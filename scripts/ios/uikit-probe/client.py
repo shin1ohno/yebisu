@@ -163,6 +163,9 @@ class HidTyper:
     def _events(names, pause):
         lines = []
         for name in names:
+            if name[0] == "%":
+                lines.append(f"sleep {int(name[1:])}")
+                continue
             held = [f" {MODIFIERS[PREFIXES[name[0]]]}"] if len(name) > 1 and name[0] in PREFIXES else []
             code = f" {usage(name[1:] if held else name)}"
             lines += ["down" + key for key in [*held, code]] + pause + ["up" + key for key in [code, *held]] + pause

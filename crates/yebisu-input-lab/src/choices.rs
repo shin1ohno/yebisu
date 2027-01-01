@@ -92,6 +92,22 @@ impl<M: Machine> Sim<M> {
             // nobody can say what a key behind it is for.
             steps.retain(|step| !matches!(step, Step::Press(_)));
         }
+        let accent = |job: &Job| matches!(job, Job::Accent(_));
+        if self.uikit.timing.is_mac()
+            && (self.uikit.accent.is_some() || self.uikit.queue.iter().any(accent))
+        {
+            // What these make of a dead key is not recorded on a Mac.
+            steps.retain(|step| {
+                !matches!(
+                    step,
+                    Step::SwitchSource
+                        | Step::SwitchKorean
+                        | Step::Resign
+                        | Step::Detach
+                        | Step::Press(Key::Space | Key::Comma)
+                )
+            });
+        }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
             // the block.
@@ -302,10 +318,6 @@ impl<M: Machine> Sim<M> {
                 }
             }
             steps.push(Step::HideKeyboard);
-        }
-        // Recorded in Japanese only.
-        if self.uikit.marks_again() && self.app.tongue == Tongue::Japanese {
-            steps.push(Step::Refresh);
         }
         if composing && !self.uikit.types() {
             if self.uikit.source == Source::Composing {

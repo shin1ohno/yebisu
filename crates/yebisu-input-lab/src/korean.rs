@@ -123,7 +123,6 @@ impl<M: Machine> Sim<M> {
     /// (docs/uikit-facts.md F23).
     fn rewrite(&mut self, old: &str, new: &str, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let before: Vec<char> = self.reads().chars().collect();
-        // One character, but for letters of the page that make none.
         let width = old.chars().count();
         let kept: String = before
             .iter()

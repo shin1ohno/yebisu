@@ -70,6 +70,8 @@ final class ProbeController: UIViewController {
             current?.wantedMode = command["mode"] as? String
         case "consume":
             current?.consume = ProbeTextView.Consume(rawValue: command["mode"] as? String ?? "") ?? .off
+        case "echo":
+            current?.echo = ProbeTextView.Echo(rawValue: command["mode"] as? String ?? "") ?? .takes
         case "native":
             takeNative()
         case "keep":
@@ -154,6 +156,9 @@ final class ProbeController: UIViewController {
         switch next.when {
         case "async": DispatchQueue.main.async { [weak self] in _ = self?.act(next.action) }
         case "delay0": perform(#selector(delayedAction(_:)), with: next.action as NSString, afterDelay: 0)
+        case let late where late.hasPrefix("after."):
+            let seconds = (Double(late.dropFirst("after.".count)) ?? 0) / 1000
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in _ = self?.act(next.action) }
         default: _ = act(next.action)
         }
     }

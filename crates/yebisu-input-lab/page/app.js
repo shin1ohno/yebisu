@@ -10,7 +10,7 @@ const call = (request) => {
   const length = lab.run();
   const answer = new Uint8Array(length);
   for (let at = 0; at < length; at++) answer[at] = lab.get(at);
-  return JSON.parse(reader.decode(answer));
+  return JSON.parse(LETTERS.take(reader.decode(answer)));
 };
 const {show, plain, label, isKorean} = LETTERS;
 
@@ -18,9 +18,14 @@ const FIELDS = {find: ['検索する文字'], palette: ['コマンド名'], sear
 const TERMINALS = {A: '端末 A', B: '端末 B', popup: 'ポップアップ', other: '別ホストの端末'};
 const KEYS = {enter: '⏎', escape: '⎋', backspace: '⌫', left: '←', tab: '⇥', 'ctrl-c': '^C', 'ctrl-e': '^E', other: '?'};
 const WIRE = {return: 'enter', escape: 'escape', delete: 'backspace', arrow: 'left', tab: 'tab', interrupt: 'ctrl-c', control: 'ctrl-e'};
-const SOURCES = {en: '英字', ja: '日本語', zh: '中国語', ko: '韓国語'};
-/** What the lab pastes into a field (ghost.rs). */
+const SOURCES = {en: '英字', ja: '日本語', zh: '中国語(拼音)', zhuyin: '中国語(注音)', ko: '韓国語'};
+/** The languages that compose with marked text. */
+const MARKS = ['ja', 'zh', 'zhuyin'];
+/** What the lab pastes into a field, and what a field holds when it opens
+    (ghost.rs). All other characters have codes of their own. */
 const PASTED = '9';
+const HELD = [[PASTED, '［貼付］'], ['7', '既'], ['8', '存'], [',', '，']];
+const readable = (text) => HELD.reduce((all, [char, drawn]) => all.replaceAll(char, drawn), text);
 /** How long the page lets text take from its key, in ms. */
 const DELAY = DATA.timing.delays;
 
@@ -34,6 +39,8 @@ let word = 0;
 let timing = 'ipad';
 /** UIKit answers in the same step, as when the next key takes its time. */
 let flows = false;
+/** Fields open with text in them. */
+let filled = false;
 /** Keys that are down, the last one pressed at the end. */
 let held = [];
 let waits = new Set();
@@ -42,9 +49,9 @@ let resting = 0;
 const same = (a, b) => a && b && (a.field ? a.field === b.field && a.index === b.index : a.terminal === b.terminal);
 const count = (text, char) => text.split(char).length - 1;
 /** `raw`: letters that the input source should have had and that arrived plain.
-    `syllables`: how many letters a Backspace deletes with the last of them.
-    UIKit gives 2c5fd08 a syllable whole, and the new core deletes letters. */
-const blank = (state) => ({state, raw: new Set(), syllables: new Map(), typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: 0});
+    `accents`: letters typed behind a dead key.
+    `syllables`: how many letters a Backspace deletes with the last of them. */
+const blank = (state) => ({state, raw: new Set(), accents: new Set(), syllables: new Map(), typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: 0});
 
 /** What a step types, and at which place. `entry` is the lab's note of it;
     `text` is what the terminals show. The port of 2c5fd08 does not paste into
@@ -54,9 +61,11 @@ const typing = (step, char, entry, text, strict) => {
   const spot = entry.cursor;
   const digits = spot?.field === 'forward';
   if (step === 'press:letter' || verb === 'soft-letter') {
-    if (entry.accent) LETTERS.accent(char);
     return {label: label(char), char, spot, state: digits && !/[0-9]/.test(char) ? 'refused' : 'wait'};
   }
+  // A space takes a candidate, or ends the accent, and then types nothing.
+  if (step === 'press:space') return entry.composing || entry.accent_here ? null : {label: '␣', char: ' ', spot, state: digits ? 'refused' : 'wait'};
+  if (step === 'press:comma') return {label: '，', char: ',', spot, state: digits ? 'refused' : 'wait'};
   if (step === 'press:accent') return {label: '^', char: '^', spot, state: digits ? 'refused' : 'wait'};
   if (step === 'press:paste' && spot?.field) return strict ? {label: '⌘V', char: PASTED, spot, state: 'wait'} : null;
   const key = verb === 'press' ? object : {'soft-return': 'return', 'soft-delete': 'delete', 'band-escape': 'escape'}[verb];
@@ -87,7 +96,6 @@ const arrive = (side, event, faults) => {
       side.back.push(back);
       continue;
     }
-    if (item.char && isKorean(item.char) && side !== sides.new) side.syllables.set(item.char, event.text.length);
     if (faults.has('raw') && event.text.length === 1) side.raw.add(item.char);
     side.text[at] += item.char ?? (item.paste ? '［貼付］' : item.key === 'enter' ? '⏎\n$ ' : KEYS[item.key] ?? item.key);
     const match = side.typed.find((one) => ['wait', 'lost'].includes(one.state)
@@ -95,15 +103,19 @@ const arrive = (side, event, faults) => {
     if (match) {
       match.state = same(match.spot, {terminal: at}) ? 'ok' : 'wrong';
       match.at = at;
-    } else if (faults.has('misrouted') || faults.has('doubled')) {
+      continue;
+    }
+    side.extra = true;
+    if (faults.has('misrouted') || faults.has('doubled')) {
       const state = again || faults.has('misrouted') ? 'wrong' : 'twice';
       side.typed.push({label: item.paste ? '⌘V' : KEYS[item.key] ?? label(item.char ?? item.key), state, at});
     }
   }
 };
 
-/** Compares the letters in the open fields with the list. */
-const fields = (side) => {
+/** Compares the letters in the open fields with the list. `faults` are those of
+    the side so far. */
+const fields = (side, faults) => {
   const {state} = side;
   for (const one of side.typed) one.shown = false;
   for (const open of state.open) {
@@ -120,12 +132,13 @@ const fields = (side) => {
         const right = same(one.spot, here);
         one.shown = true;
         if (right && count(state.marked, one.char)) continue;
-        one.state = right || !side.faults.size ? 'field' : 'wrong';
+        one.state = right || !faults.size ? 'field' : 'wrong';
         one.in = here;
         one.at = open.surface;
       }
-      if (!side.faults.has('misrouted') && !side.faults.has('doubled')) return;
+      if (!faults.has('misrouted') && !faults.has('doubled')) return;
       for (const [char, more] of left) {
+        if (more) side.extra = true;
         for (let at = 0; at < more; at++) side.typed.push({label: label(char), char, state: 'wrong', in: here, at: open.surface});
       }
     });
@@ -155,32 +168,31 @@ const follow = (side, step, char, answer) => {
   if (verb === 'press' && entry) side.down = {key: object, one, first: one?.state, spot: entry.cursor, here: true};
   if (step === 'repeat' && entry && side.down?.here && side.down.one) one = {...side.down.one, state: side.down.first, in: undefined, at: undefined};
   if (step === `lift:${side.down?.key}`) side.down = null;
-  if (one?.char && one.char !== '^' && entry.accent) {
-    // The accent of a dead key comes with the next letter, wherever that is.
-    const accent = side.typed.findLast((other) => other.char === '^' && other.state === 'wait');
-    if (accent) Object.assign(accent, {spot: one.spot, state: one.state});
-  }
+  if (step === 'press:letter' && entry?.accent) side.accents.add(char);
   if (one) side.typed.push(one);
   const events = answer.log.flatMap((entry) => entry.events);
-  // The lab wants a key for Return, and for a program a character is as good.
-  const returned = events.some((event) => event.kind === 'text' && event.text.includes('\r'));
-  const faults = new Set(events.map((event) => event.fault).filter((fault) => fault && !(returned && fault === 'doubled')));
+  const faults = new Set(events.map((event) => event.fault).filter(Boolean));
   side.back = [];
-  for (const event of events) if (event.arrived && event.kind !== 'release') arrive(side, event, faults);
-  for (const fault of faults) {
-    // To take a syllable back and give a longer one is how 2c5fd08 types Korean
-    // (src/legacy/README.md). A Backspace without that is a fault.
-    if (fault === 'doubled' && side.back.length && !side.back.join('')) continue;
-    // A field for digits says no to a letter, and that is right.
-    if (fault !== 'lost' || !side.typed.some(({state}) => state === 'refused')) side.faults.add(fault);
+  side.extra = false;
+  for (const {events: arrived, word: made} of answer.log) {
+    for (const event of arrived) if (event.arrived && event.kind !== 'release') arrive(side, event, faults);
+    for (const syllable of made) if (syllable) side.syllables.set(syllable.at(-1), syllable.length);
   }
-  for (const event of events) {
-    if (event.refused) side.notes++;
-  }
+  for (const event of events) if (event.refused) side.notes++;
   side.state = answer.state;
   const {state} = side;
   if (side.down && !same(side.down.spot, state.cursor)) side.down.here = false;
-  fields(side);
+  fields(side, new Set([...side.faults, ...faults]));
+  for (const fault of faults) {
+    // The record of the lab calls doubled what it does not expect: a syllable
+    // that 2c5fd08 takes back and gives again, longer (src/legacy/README.md),
+    // Return as a character, a key behind a Delete that emptied the
+    // composition. The list knows what was pressed once and came once.
+    if (fault === 'doubled' && !side.extra && !side.back.join('')) continue;
+    // A field for digits says no to a letter, and that is right.
+    if (fault === 'lost' && side.typed.some(({state: how}) => how === 'refused')) continue;
+    side.faults.add(fault);
+  }
   const holds = state.held + shown(state) + state.uikit.marked + state.uikit.holds;
   for (const one of side.typed) {
     if (one.state !== 'wait') continue;
@@ -209,7 +221,7 @@ const element = (name, className, text) => {
 const caret = () => element('span', 'caret');
 /** Writes `text`, and the `tail` that is still being typed underlined. */
 const write = (into, side, text, tail = '') => {
-  for (const {text: drawn, open} of show(text, tail, side.raw)) into.append(open ? element('span', 'marked', drawn) : drawn);
+  for (const {text: drawn, open} of show(text, tail, side)) into.append(open ? element('span', 'marked', drawn) : drawn);
 };
 
 const drawScreen = (id, side) => {
@@ -226,12 +238,12 @@ const drawScreen = (id, side) => {
   const here = (name) => cursor?.terminal === name && !cursor.switching;
   const tail = shown(state);
   const lines = side.text[state.shown].split('\n').slice(-7).join('\n');
-  write(term, side, lines, here(state.shown) ? tail : '');
+  write(term, side, readable(lines), here(state.shown) ? tail : '');
   if (here(state.shown)) term.append(caret());
   screen.append(tabs, term);
   if (state.popup) {
     const pop = element('div', 'pop');
-    write(pop, side, side.text.popup, here('popup') ? tail : '');
+    write(pop, side, readable(side.text.popup), here('popup') ? tail : '');
     if (here('popup')) pop.append(caret());
     screen.append(pop);
   }
@@ -246,7 +258,7 @@ const drawScreen = (id, side) => {
       const marked = on && text.endsWith(state.marked) ? state.marked : '';
       if (!text && !on) box.append(element('span', 'none', FIELDS[open.surface][index]));
       const settled = text.slice(0, text.length - marked.length);
-      write(box, side, open.surface === 'forward' ? settled : settled.replaceAll(PASTED, '［貼付］'), marked || (on && state.accent ? '^' : ''));
+      write(box, side, open.surface === 'forward' ? settled : readable(settled), marked || (on && state.accent ? '^' : ''));
       if (on) box.append(caret());
       box.onclick = () => act(`tap-field:${index}`);
       sheet.append(box);
@@ -323,9 +335,9 @@ const draw = () => {
   $('source-note').textContent = DATA.timing.sources[source] + (source === 'ko' && timing === 'mac' ? DATA.timing.sources.ko_mac
     : source === 'en' && !state.takes_accent && !state.accented ? DATA.timing.sources.en_one : '');
   for (const button of $('keyboard').querySelectorAll('[data-char]')) {
-    const jamo = source === 'ko' && LETTERS.JAMO.get(button.dataset.char);
+    const cap = LETTERS.cap(source, button.dataset.char);
     const shifted = /[A-Z]/.test(button.dataset.char);
-    button.replaceChildren(shifted ? `⇧${button.dataset.char}` : button.dataset.char, ...(jamo ? [element('small', '', jamo)] : []));
+    button.replaceChildren(shifted ? `⇧${button.dataset.char}` : button.dataset.char, ...(cap ? [element('small', '', cap)] : []));
     if (shifted) button.parentElement.hidden = source !== 'ko';
   }
   for (const button of $('keyboard').querySelectorAll('[data-hard]')) button.disabled = $('soft').checked || (button.dataset.hard === 'accent' && !state.takes_accent);
@@ -334,10 +346,12 @@ const draw = () => {
 /** Steps after which the next letter starts another word. */
 const ENDS = ['accept', 'soft-return', 'band-escape', 'switch-source', 'switch-korean', 'switch-tab', 'switch-host', 'remote-focus', 'popup', 'popup-gone', 'open', 'close', 'tap-field', 'drop', 'background', 'answer-failed'];
 const send = (step, char, itself) => {
-  const answer = call(char ? {step, char, itself} : {step});
+  const tongue = step === 'switch-source' && MARKS.includes(source) ? source : undefined;
+  const answer = call({step, tongue, ...(char ? {char: LETTERS.give(char), itself} : {})});
   if (answer.error) return;
   const [verb, object] = step.split(':');
-  if (step === 'accept' || (source === 'ja' && ['press:return', 'soft-return'].includes(step))) LETTERS.choose(word);
+  // In Pinyin Return keeps the letters.
+  if (['accept', 'press:space', 'press:comma'].includes(step) || (source === 'ja' && ['press:return', 'soft-return'].includes(step))) LETTERS.choose(word);
   for (const [name, key] of Object.entries(SIDES)) if (answer[key].log.length) follow(sides[name], step, char, answer[key]);
   if (ENDS.includes(verb) || (verb === 'press' && !['letter', 'delete'].includes(object)) || itself) word++;
   steps.push({step, char, itself, source, whole: verb !== 'lift' && step !== 'rest'});
@@ -381,7 +395,7 @@ const start = (from) => {
   forget();
   held = [];
   word++;
-  const answer = call({new: {hardware: !$('soft').checked, timing, flows}});
+  const answer = call({new: {hardware: !$('soft').checked, timing, flows, filled}});
   sides = Object.fromEntries(Object.entries(SIDES).map(([name, key]) => [name, blank(answer[key].state)]));
   source = base = from;
   for (const step of switches(from)) send(step);
@@ -401,24 +415,25 @@ const tell = (story, from) => {
   $('story').textContent = story;
   if (from) from.after($('story'));
   else $('presets').prepend($('story'));
-  for (const other of $('presets').querySelectorAll('button')) other.setAttribute('aria-pressed', other === from);
+  for (const other of document.querySelectorAll('.presets button')) other.setAttribute('aria-pressed', other === from);
 };
 const restart = () => {
   tell('');
   flows = timing === 'mac';
+  filled = false;
   start(source);
   draw();
 };
 
 /** The code for a letter, and whether the input source leaves it alone. */
 const letter = (char) => {
-  const itself = source === 'ko' ? !/[a-z]/i.test(char) : source !== 'en' && char === ' ';
-  // A field for digits has to know them.
-  if (/[0-9]/.test(char) && sides.new.state.cursor?.field === 'forward') return [char, itself];
+  const itself = (source === 'ko' && !/[a-z]/i.test(char)) || (source !== 'en' && char === ' ');
+  // A field for digits has to know them. The letters of Zhuyin have none.
+  if (/[0-9]/.test(char) && sides.new.state.cursor?.field === 'forward') return [char, itself || source === 'zhuyin'];
   if (itself) word++;
-  return [LETTERS.encode(itself ? 'en' : source, ['ja', 'zh'].includes(source) ? char.toLowerCase() : char, word), itself];
+  return [LETTERS.encode(itself ? 'en' : source, MARKS.includes(source) ? char.toLowerCase() : char, word), itself];
 };
-const NAMES = {return: 'return', escape: 'esc', delete: '⌫', arrow: '←', tab: 'tab', accent: '^', interrupt: '^C', paste: '⌘V', 'open:find': '⌘F', 'open:palette': '⇧⌘P', 'open:settings': '⌘,'};
+const NAMES = {space: 'space', return: 'return', escape: 'esc', delete: '⌫', arrow: '←', tab: 'tab', accent: '^', interrupt: '^C', paste: '⌘V', 'open:find': '⌘F', 'open:palette': '⇧⌘P', 'open:settings': '⌘,'};
 const lift = (key) => {
   if (!held.some((one) => one.key === key)) return;
   held = held.filter((one) => one.key !== key);
@@ -426,26 +441,28 @@ const lift = (key) => {
 };
 const composing = () => Object.values(sides).some(({state}) => state.uikit.source === 'composing' && (state.uikit.marked || state.uikit.holds));
 const press = (key, char, keep) => {
-  if (char === ' ' && composing()) {
-    // It asks for candidates, and in Chinese takes the first.
-    act(source === 'zh' ? 'accept' : 'remark');
-    return;
-  }
   if ($('soft').checked) {
+    // A space asks for candidates, and in Pinyin takes the first.
+    if (char === ' ' && composing()) {
+      act(source === 'zh' ? 'accept' : 'remark');
+      return;
+    }
     const soft = {letter: 'soft-letter', return: 'soft-return', delete: 'soft-delete', escape: 'band-escape'}[key];
     if (soft) act(soft, ...(char ? letter(char) : []));
     return;
   }
+  if (char === ' ') key = 'space';
+  if (char === ',' && source === 'zh') key = 'comma';
   lift(key);
-  held.push({key, char, name: char ?? NAMES[key]});
-  act(`press:${key}`, ...(char ? letter(char) : []));
+  held.push({key, char, name: NAMES[key] ?? char});
+  act(`press:${key}`, ...(key === 'letter' ? letter(char) : []));
   if ($('hold').checked) {
     $('hold').checked = false;
     draw();
   } else if (!keep) lift(key);
 };
 
-const ROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', 'QWERTOP'];
+const ROWS = ['1234567890-', 'qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./', 'QWERTOP'];
 const row = (list) => {
   const line = element('div');
   line.append(...list);
@@ -586,7 +603,10 @@ const play = (preset, from) => {
   tell(preset.story, from);
   $('soft').checked = !!preset.soft;
   timing = preset.timing ?? (preset.mac ? 'mac' : 'ipad');
+  // What is not the usual has to be in sight.
+  if (timing !== 'ipad') $('fine').open = true;
   flows = !preset.exact;
+  filled = !!preset.filled;
   start('en');
   draw();
   const rest = [...preset.steps, ...(preset.exact ? ['rest'] : [])];
@@ -594,7 +614,7 @@ const play = (preset, from) => {
     const text = rest.shift();
     if (!text) return;
     const [step, char] = text.split('=');
-    if (step === 'switch-source') source = source === 'en' ? 'ja' : 'en';
+    if (step === 'switch-source') source = source === 'en' ? preset.tongue ?? 'ja' : 'en';
     if (step === 'switch-korean') source = 'ko';
     send(step, ...(char ? letter(char) : []));
     draw();
@@ -604,7 +624,7 @@ const play = (preset, from) => {
 };
 for (const preset of DATA.presets) {
   const made = button(preset.name, () => play(preset, made));
-  $('presets').append(made);
+  $(preset.first ? 'presets' : 'presets-more').append(made);
 }
 restart();
 window.replay = (preset) => {

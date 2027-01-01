@@ -353,9 +353,10 @@ class Play:
 
     @staticmethod
     def keys(text):
-        """`gksrm,return,!j`: a part that names a key, or has a modifier, is one key; any other part is letters."""
+        """`gksrm,return,!j`: a part that names a key, or has a modifier, is one key; `%300` waits
+        300 ms; any other part is letters."""
         return [key for part in text.split(",")
-                for key in ([part] if part in NAMED or part[0] in PREFIXES else part)]
+                for key in ([part] if part in NAMED or part[0] in (*PREFIXES, "%") else part)]
 
     def do_paced(self, milliseconds, text):
         self.app.ask(cmd="note", text=f"paced {milliseconds} {text}")
@@ -392,6 +393,9 @@ class Play:
 
     def do_consume(self, mode):
         self.app.ask(cmd="consume", mode=mode)
+
+    def do_echo(self, mode):
+        self.app.ask(cmd="echo", mode=mode)
 
     def do_wait(self, milliseconds):
         time.sleep(int(milliseconds) / 1000)

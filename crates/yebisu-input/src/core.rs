@@ -294,8 +294,10 @@ impl<T: Clone + PartialEq> Core<T> {
         // With a key that opened or closed something nothing is left there, and
         // what waits is for the place that comes.
         if gone(&self.front) && !self.moving {
-            let text =
-                !self.front_text().is_empty() || self.owes_deletes() || self.late_types(keys);
+            let text = !self.front_text().is_empty()
+                || self.owes_deletes()
+                || self.awaits_delete()
+                || self.late_types(keys);
             if let Some(why) = why(&self.front).filter(|_| text) {
                 refuse(why, out);
                 self.refused = self.front_text().to_owned();
@@ -533,10 +535,12 @@ impl<T: Clone + PartialEq> Core<T> {
         self.native.keys_down > self.held.iter().filter(ours).count() + late.count()
     }
 
-    /// A letter is down that UIKit types, and repeats.
-    pub(crate) fn holds_a_letter(&self) -> bool {
+    /// How many keys are down that the core got no press of: letters that
+    /// UIKit types, and repeats.
+    pub(crate) fn letters_down(&self) -> usize {
         let unlifted = |late: &&Late| matches!(late, Late::Key { lifted: false, .. });
-        self.native.keys_down > self.held.len() + self.late.iter().filter(unlifted).count()
+        let known = self.held.len() + self.late.iter().filter(unlifted).count();
+        self.native.keys_down.saturating_sub(known)
     }
 
     /// The person tapped a field, or the terminal with no surface over it.

@@ -32,8 +32,18 @@ final class ProbeTextView: UIView, UITextInput {
         var holdsAccent: Bool { self == .accent || self == .accentNow }
     }
 
+    /// What the view does when UIKit marks a word once more that was just committed, before any other key.
+    enum Echo: String {
+        case takes, drops
+        /// Drops it, and tells UIKit in the next main queue turn that its text is not there.
+        case dropsAndTells
+    }
+
     let number: Int
     var document: ProbeDocument
+    var echo = Echo.takes
+    /// The word whose composition ended last, until the next press.
+    private var committed: String?
     var keep = Keep.all
     /// What a host would show: text that left the document, less what a Delete without text before it took.
     private var host = ""
@@ -117,8 +127,13 @@ final class ProbeTextView: UIView, UITextInput {
 
     /// The text of the document is final and leaves it.
     func finish() {
+        remember()
         document.marked = nil
         if document.text.length > 0 { leave(document.text.length, after: "end") }
+    }
+
+    private func remember() {
+        if let marked = document.marked { committed = document.text.substring(with: marked) }
     }
 
     // MARK: Responder
@@ -178,6 +193,7 @@ final class ProbeTextView: UIView, UITextInput {
         markers("\(hookName) \(label)")
         hook?(hookName + ".before")
         let began = selector == "pressesBegan"
+        if began { committed = nil }
         let kept = presses.filter { began ? keeps($0) : consumed.contains($0.key?.keyCode.rawValue ?? -1) }
         for press in kept {
             guard let key = press.key else { continue }
@@ -338,6 +354,12 @@ final class ProbeTextView: UIView, UITextInput {
 
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
         let string = markedText ?? ""
+        if echo != .takes, !string.isEmpty, string == committed {
+            recorder.write("setMarkedText.dropped", ["string": string, "on": number], calls: true)
+            guard echo == .dropsAndTells else { return }
+            DispatchQueue.main.async { [weak self] in self?.tell("act.told") }
+            return
+        }
         mutation(
             "setMarkedText",
             ["string": string, "nil": markedText == nil, "selected": pair(selectedRange), "on": number]
@@ -351,6 +373,7 @@ final class ProbeTextView: UIView, UITextInput {
     }
 
     func unmarkText() {
+        remember()
         mutation("unmarkText", ["on": number]) { document.marked = nil }
     }
 

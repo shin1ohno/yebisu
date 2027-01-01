@@ -11,20 +11,25 @@
 <body>
 <header>
   <h1>打った文字は、どこへ行ったか</h1>
-  <p>iPad 用端末 yebisu の「今の版」と、作り直している「新しい入力コア」に、同じキー・同じ変換・同じ切断を同時に与えます。好きな順で試してください。</p>
-  <nav><a href="#try">試す</a><a href="#ask">オーナーへのお願い</a><a href="#changes">移植で変わること</a><a href="#map">調べた順番の地図</a><a href="#sealed">見せていない操作例</a><a href="#fixes">過去の修正 61 件</a><a href="#state">いまの進み具合</a></nav>
+  <p>yebisu は iPad 用の端末アプリです。速く打ったり、打ちながら画面を切り替えたりすると、文字が消えたり、別の場所に入ったりすることがあります。これを直した新しい版を作っています。このページでは、今の版と新しい版に同じ操作を与えて、文字の行き先を見比べられます。</p>
+  <ol class="how">
+    <li>下の「よくある順番」から 1 つ選ぶと、両方の画面で同じ操作が動きます。</li>
+    <li>左が今の版、右が新しい版です。赤は、消えた文字と、別の場所に入った文字です。</li>
+    <li>お使いのキーボードや、画面のキーでも打てます。</li>
+  </ol>
+  <nav><a href="#try">試す</a><a href="#proof">どう確かめているか</a><a href="#state">いまの進み具合</a><a href="#ask">オーナーへのお願い</a><a href="#session">実機の iPad で 20 分</a></nav>
 </header>
 
 <section id="try">
   <div class="bench">
     <div class="side old">
-      <h2>今の版の写し <small>2c5fd08</small></h2>
+      <h2>今の版 <small>2c5fd08 の写し</small></h2>
       <div class="screen" id="screen-old"></div>
       <p class="verdict" id="verdict-old" aria-live="polite"></p>
       <ol class="keys" id="keys-old" aria-label="今の版の写しで打ったキーの行き先"></ol>
     </div>
     <div class="side new">
-      <h2>新しい入力コア</h2>
+      <h2>新しい版 <small>開発中</small></h2>
       <div class="screen" id="screen-new"></div>
       <p class="verdict" id="verdict-new" aria-live="polite"></p>
       <ol class="keys" id="keys-new" aria-label="新しい入力コアで打ったキーの行き先"></ol>
@@ -33,8 +38,9 @@
 
   <div class="desk">
     <div class="group presets">
-      <h3>ありがちな順番を再生する</h3>
+      <h3>よくある順番</h3>
       <div class="row" id="presets"><p id="story" role="status"></p></div>
+      <details id="more"><summary>ほかの順番</summary><div class="row" id="presets-more"></div></details>
     </div>
     <div class="group board">
       <h3>キーを打つ</h3>
@@ -49,16 +55,18 @@
       <div class="keyboard" id="keyboard"></div>
     </div>
     <div class="group">
-      <h3>キーから文字までの時間</h3>
-      <div class="row" id="timings" role="group" aria-label="キーから文字までの時間"></div>
-      <p class="note" id="timing-note"></p>
       <h3>画面を開く・閉じる</h3>
       <div class="row" id="surfaces"></div>
       <h3>端末と接続</h3>
       <div class="row" id="host"></div>
-      <h3>ホストの応答と描画</h3>
-      <label class="switch"><input type="checkbox" id="slow"> 自動で進めない</label>
-      <div class="row" id="time"></div>
+      <details id="fine"><summary>くわしい設定</summary>
+        <h3>キーから文字までの時間</h3>
+        <div class="row" id="timings" role="group" aria-label="キーから文字までの時間"></div>
+        <p class="note" id="timing-note"></p>
+        <h3>ホストの応答と描画</h3>
+        <label class="switch"><input type="checkbox" id="slow"> 自動で進めない</label>
+        <div class="row" id="time"></div>
+      </details>
     </div>
   </div>
   <div class="row foot"><button id="reset" type="button">最初に戻す</button><button id="undo" type="button">1 つ戻す</button><button id="copy" type="button">この順番をコピー</button><span id="copied" role="status"></span></div>
@@ -70,32 +78,52 @@
   <ol id="asks"></ol>
 </section>
 
-<section id="changes"></section>
-
-<section id="map">
-  <h2>調べた順番の地図</h2>
-  <div id="maps"></div>
-  <p class="note" id="map-note"></p>
-  <h3>試す出来事の種類と回数</h3>
-  <ul class="kinds" id="kinds"></ul>
+<section id="session">
+  <h2 id="session-title"></h2>
+  <p id="session-state"></p>
+  <details id="session-before"><summary>始める前の準備</summary><ul></ul></details>
+  <fieldset id="session-form">
+    <ol id="session-steps"></ol>
+    <div class="row"><button id="session-copy" type="button">結果をコピー</button><span id="session-count" role="status"></span></div>
+  </fieldset>
+  <p class="note">選んだ結果とメモは、このページを開いている間だけ残ります。</p>
+  <textarea id="session-text" rows="8" readonly hidden aria-label="結果の文章"></textarea>
 </section>
 
-<section id="sealed">
-  <h2>見せていない操作例</h2>
+<section id="changes">
+  <h2>移植で変わる見た目と動き</h2>
+  <p id="changes-lead"></p>
+  <details><summary id="changes-count"></summary><ol id="changes-points"></ol></details>
+</section>
+
+<section id="proof">
+  <h2>どう確かめているか</h2>
+  <h3>起こり得る順番を、機械で全部試す</h3>
+  <p id="map-lead"></p>
+  <details id="map"><summary>画面と出来事の種類ごとの結果</summary>
+    <div id="maps"></div>
+    <p class="note" id="map-note"></p>
+    <p class="note" id="map-kinds"></p>
+  </details>
+  <h3>作る側に見せていない操作例で試す</h3>
   <p id="sealed-lead"></p>
-  <table id="sealed-table"><thead></thead><tbody></tbody></table>
-  <p class="note" id="sealed-note"></p>
-</section>
-<section id="fixes">
-  <h2>過去の修正 61 件</h2>
+  <details id="sealed"><summary>場所ごとの結果</summary>
+    <table id="sealed-table"><thead></thead><tbody></tbody></table>
+    <p class="note" id="sealed-note"></p>
+  </details>
+  <h3>過去の修正 61 件をわざと戻して試す</h3>
   <p id="fixes-lead"></p>
-  <div class="row" id="fix-filter"></div>
-  <table class="stack" id="fix-table"><thead><tr><th>番号</th><th>直した内容</th><th>症状</th><th>新しいコアでは</th></tr></thead><tbody></tbody></table>
+  <details id="fixes"><summary>61 件の一覧と再生</summary>
+    <p class="note" id="fixes-note"></p>
+    <div class="row" id="fix-filter"></div>
+    <table class="stack" id="fix-table"><thead><tr><th>番号</th><th>直した内容</th><th>症状</th><th>新しいコアでは</th></tr></thead><tbody></tbody></table>
+  </details>
 </section>
 
 <section id="state">
   <h2>いまの進み具合</h2>
-  <ol class="steps" id="progress"></ol>
+  <ul class="steps" id="progress"></ul>
+  <details><summary id="done-count"></summary><ul class="steps" id="progress-done"></ul></details>
   <p class="note" id="stamp"></p>
 </section>
 <script src="lab.js"></script>
@@ -103,5 +131,6 @@
 <script src="letters.js"></script>
 <script src="app.js"></script>
 <script src="sections.js"></script>
+<script src="session.js"></script>
 </body>
 </html>

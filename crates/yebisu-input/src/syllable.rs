@@ -207,6 +207,11 @@ impl<T: Clone + PartialEq> Core<T> {
             .any(|one| matches!(one, Coming::Text | Coming::Hidden))
     }
 
+    /// The same as a key goes down, or a letter is down that UIKit repeats.
+    pub(crate) fn awaits_letters(&self) -> bool {
+        self.awaits_text() || self.letters_down() > 1
+    }
+
     pub(crate) fn awaits_delete(&self) -> bool {
         self.coming.contains(&Coming::Delete)
     }

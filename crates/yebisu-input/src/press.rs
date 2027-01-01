@@ -292,7 +292,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return !may_pass
                 || !latched.is_empty()
                 || stroke.mods.has(Mods::COMMAND)
-                || (matches!(stroke.key.as_str(), "enter" | "escape") && self.awaits_text())
+                || (matches!(stroke.key.as_str(), "enter" | "escape") && self.awaits_letters())
                 || (emptied && stroke.text.is_none() && stroke.key != "backspace")
                 || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));
         }
@@ -434,7 +434,7 @@ impl<T: Clone + PartialEq> Core<T> {
     ) {
         if stroke.key == "backspace" {
             self.pop_delete();
-            if self.deletes_accent() {
+            if self.latch.is_empty() && self.deletes_accent() {
                 return;
             }
         }

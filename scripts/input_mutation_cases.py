@@ -78,7 +78,7 @@ CASES = (
          "        }\n"
          "    }\n"
          "\n"
-         "    /// The word that keys typed last",
+         "    /// The word that keys typed last. UIKit can",
          "            let text = self.front_text().to_owned();\n"
          "            self.ends(&text);\n"
          "            self.commit(&text, out);\n"
@@ -87,7 +87,7 @@ CASES = (
          "        }\n"
          "    }\n"
          "\n"
-         "    /// The word that keys typed last"),
+         "    /// The word that keys typed last. UIKit can"),
         (CORE, "            self.syllable = false;\n"
          "            self.over.clear();\n"
          "        }\n"
@@ -239,8 +239,8 @@ CASES = (
     Case("F38", 0, ((CORE, "        let open = |id: &LayerId| world.layers.iter().any(|layer| layer.id == *id);\n",
         "        let open = |id: &LayerId| world.layers.last().is_some_and(|layer| layer.id == *id);\n"),)),
     Case("F40", 0, (
-        (NATIVE, "                    self.stale |= self.try_insert(id, range, &text, &mut out) != Taken::Whole;\n",
-         "                    let _ = (id, Taken::Whole);\n"),
+        (NATIVE, "                    let taken = self.try_insert(id, range.clone(), &text, &mut out);\n",
+         "                    let taken = Taken::Whole;\n                    let _ = id;\n"),
     )),
     Case("F41", 0, ((NATIVE, "            let goes_on = std::mem::take(&mut self.rest) == text;\n",
         "            if self.native.keys_down == 0 && matches!(self.place, Place::Field(_)) {\n"

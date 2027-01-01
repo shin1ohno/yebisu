@@ -93,6 +93,40 @@ def kept(mode):
     return found
 
 
+def echoes():
+    """E29. Return comes when UIKit's candidate refresh is due, 120 to 440 ms after the last letter: how often is the
+    word marked again after its commit (F78), and what does the next letter do when the view did not take that?"""
+    ways = [("native", "@native "), ("given", "@arm:pressBegan.before#5:drain:inline ")]
+    ways += [(f"kept.{echo}", f"@consume:ends @echo:{echo} ") for echo in ("takes", "drops", "dropsAndTells")]
+    return [(f"E29.ja.{pause}.{way}.{turn}", JA, f"{before}@paced:60:sasi,%{pause},return @wait:900 k a return")
+            for turn in (1, 2) for pause in range(120, 441, 40) for way, before in ways]
+
+
+def places_with_echo():
+    """E30. The text changes to another one some time after a word's last letter, with a tell before and a tell after
+    the change (`leave`): how often is the word marked in the NEW text within 600 ms, does a further tell end that,
+    and does the next word start clean?"""
+    ways = [("takes", "", False), ("takes-tell", "", True), ("drops", "@echo:drops ", False),
+            ("dropsAndTells", "@echo:dropsAndTells ", False)]
+    found = []
+    for mode, word, pauses, turns in ((JA, "sasi", (40, 120, 200, 280, 360, 440), (1, 2)),
+                                      (PINYIN, "nihao", (40, 200, 360), (1,))):
+        last = len(word)
+        for turn in turns:
+            for pause in pauses:
+                for way, echo, tell in ways:
+                    more = f"@arm:pressBegan.before#{last}:drain:after.{pause + 700} " if tell else ""
+                    found.append((f"E30.{SHORT[mode]}.{pause}.{way}.{turn}", mode,
+                                  f"{echo}{more}@arm:pressBegan.after#{last}:leave:after.{pause} @paced:60:{word} "
+                                  "@wait:1600 k a return"))
+        # The change comes with letters still pending.
+        found += [(f"E30.{SHORT[mode]}.pending.{way}.{turn}", mode,
+                   f"{echo}@arm:pressBegan.after#{last}:leave:async @fast:{word} @wait:1600 k a return")
+                  for turn in (1, 2) for way, echo, tell in ways if not tell]
+    return found
+
+
+ECHOES = echoes() + places_with_echo()
 KEPT = [scenario for mode in (JA, PINYIN) for scenario in kept(mode)]
 RETURNS = [scenario for mode in (JA, PINYIN) for scenario in returns(mode)]
 PENDING = [scenario for mode in (JA, PINYIN) for scenario in pending(mode)]

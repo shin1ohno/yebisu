@@ -1,6 +1,5 @@
 """Exercise the build script of the input lab's public page."""
 import importlib.util
-from itertools import combinations
 import json
 from pathlib import Path
 import re
@@ -20,8 +19,8 @@ def record(surface, groups, hardware=True, tight=False, **more):
 
 def sweep(size=1, mac=False):
     """What `sweep all SIZE` writes, with every search closed."""
-    return [record(surface, groups, *window)
-            for surface in module.SURFACES for groups in combinations(module.GROUPS, size) for window in module.windows(groups, mac)]
+    return [record(surface, sorted(groups), hardware, tight)
+            for surface, groups, hardware, tight in module.searches(module.GROUPS, [size], mac)]
 
 
 def keyed(records):
@@ -51,33 +50,47 @@ class InputPageTests(unittest.TestCase):
         with self.assertRaisesRegex(module.PageError, "other-kind"):
             module.page(keyed([odd]), keyed(sweep()))
 
+    def test_the_searches_are_those_of_the_sweep(self):
+        only, triples = module.rules()
+        self.assertEqual(only, {"Filled": {"search", "hosts", "rename"}, "Job": {"hosts"}})
+        self.assertEqual((len(triples), triples[0]), (9, ("Prefix", "Compose", "Host")))
+        keys = module.searches(module.GROUPS, [2], False)
+        self.assertEqual(len(keys), len(set(keys)))
+        # One language, a job where there is one, three windows for typing on glass, and the triples.
+        self.assertNotIn(("find", frozenset(["Pinyin", "Zhuyin"]), True, False), keys)
+        self.assertNotIn(("find", frozenset(["Job", "Keys"]), True, False), keys)
+        self.assertIn(("hosts", frozenset(["Job", "Keys"]), True, False), keys)
+        self.assertIn(("find", frozenset(["Soft", "Band", "Host"]), False, True), keys)
+        self.assertNotIn(("find", frozenset(["Soft", "Band", "Host"]), True, False), module.searches(["Held", "Host"], [2], True))
+
     def test_only_a_closed_search_counts_as_complete(self):
         records = sweep(2)
         for one in records:
-            if one["surface"] == "find" and one["groups"] == ["Paste", "Menu"]:
+            if one["surface"] == "find" and set(one["groups"]) == {"Paste", "Menu"}:
                 one["faults"] = {"lost": 2}
-            if one["surface"] == "rename" and one["groups"] == ["Compose", "Korean"]:
+            if one["surface"] == "rename" and set(one["groups"]) == {"Compose", "Korean"}:
                 one["closed"] = False
         # One of the three windows with the software keyboard did not run.
-        gone = module.key(record("hosts", ["Soft", "Band"], False, True))
+        gone = module.key(record("palette", ["Soft", "Band"], False, True))
         atlas, summary = module.atlas("iPad", {name: one for name, one in keyed(records).items() if name != gone})
         looks = {(row["surface"], family): one["state"] for row in atlas["rows"] for family, one in zip(atlas["families"], row["cells"])}
         self.assertEqual({where: state for where, state in looks.items() if state != "closed"}, {
-            ("find", "画面と貼り付け"): "faults", ("rename", "変換"): "open", ("hosts", "画面で打つ"): "open",
+            ("find", "画面と貼り付け"): "faults", ("rename", "変換"): "open", ("palette", "画面で打つ"): "open",
         })
-        self.assertEqual(cell(atlas, "find", "画面と貼り付け")["faults"], 2)
+        self.assertEqual(cell(atlas, "find", "画面と貼り付け")["faulty"], 1)
         # What a family folds is named: the faulty groups first, then the open ones, with the surface.
+        names = [module.GROUPS[group] for group in ("Paste", "Menu", "Compose", "Korean", "Soft", "Band")]
         self.assertEqual([(one["name"], one["state"], [place["surface"] for place in one["places"]]) for one in atlas["open"]], [
-            ("貼り付け", "faults", ["find"]), ("メニュー", "faults", ["find"]),
-            ("日本語", "open", ["rename"]), ("韓国語", "open", ["rename"]),
-            ("画面のキーボード", "open", ["hosts"]), ("補助キー列", "open", ["hosts"]),
+            *((name, "faults", ["find"]) for name in names[:2]), *((name, "open", ["rename"]) for name in names[2:4]),
+            *((name, "open", ["palette"]) for name in names[4:]),
         ])
         self.assertEqual(len(atlas["whole"]) + len(atlas["open"]), len(module.GROUPS))
+        self.assertIn("違反は、1 通りで見つかっています", atlas["lead"])
         self.assertIn("1 通りは上限で止まりました", atlas["lead"])
         self.assertIn("1 通りはまだ動かしていません", atlas["lead"])
         self.assertNotIn("どの探索も", atlas["lead"])
         total = len(records)
-        self.assertEqual(summary, f"iPad: {total - 1} of {total} searches, {total - 2} closed, 2 faults")
+        self.assertEqual(summary, f"iPad: {total - 1} of {total} searches, {total - 2} closed, 1 faulty")
 
     def test_only_the_whole_search_is_shown_as_complete(self):
         for mac in (False, True):
@@ -85,6 +98,7 @@ class InputPageTests(unittest.TestCase):
             self.assertEqual({one["state"] for row in atlas["rows"] for one in row["cells"]}, {"closed"})
             self.assertEqual(atlas["open"], [])
             self.assertIn("すべての順番を試し終えました", atlas["lead"])
+            self.assertIn("違反は、見つかっていません", atlas["lead"])
         self.assertNotIn("画面で打つ", atlas["families"])
         self.assertIn(module.GROUPS["Korean"], atlas["whole"])
         # One group at a time closes too, and is only a part.
@@ -133,11 +147,26 @@ class InputPageTests(unittest.TestCase):
         self.assertIn(json.loads((PAGE / "sealed.json").read_text())["commit"], page["sealed"]["lead"])
         self.assertIsNone(re.search(r"\{[a-z_]+\}", text))
 
+    def test_the_session_is_twenty_minutes_and_opens_when_it_may_start(self):
+        told = json.loads((PAGE / "session.json").read_text())
+        self.assertEqual(module.session(told)["minutes"], 20)
+        self.assertIs(module.session({**told, "state": "まだ始められません。"})["open"], False)
+        self.assertIs(module.session({**told, "state": "始めてください。"})["open"], True)
+        for step in told["steps"]:
+            self.assertEqual(step.keys(), {"minutes", "title", "do", "expect"})
+
+    def test_a_visitor_sees_few_orders_and_what_is_under_way_first(self):
+        presets = json.loads((PAGE / "presets.json").read_text())
+        self.assertEqual(sum(preset.get("first", False) for preset in presets), 4)
+        self.assertEqual(len({preset["name"] for preset in presets}), len(presets))
+        progress = json.loads((PAGE / "status.json").read_text())["progress"]
+        self.assertLessEqual(sum(step["state"] != "done" for step in progress), 5)
+
     def test_the_page_loads_nothing_from_elsewhere(self):
         html = (PAGE / "index.html").read_text()
         names = re.findall(r'(?:src|href)="([^"#]+)"', html)
-        self.assertEqual(sorted(names), ["app.js", "data.js", "data:,", "lab.js", "letters.js", "sections.js", "style.css"])
-        for name in ("index.html", "style.css", "app.js", "letters.js", "sections.js"):
+        self.assertEqual(sorted(names), ["app.js", "data.js", "data:,", "lab.js", "letters.js", "sections.js", "session.js", "style.css"])
+        for name in ("index.html", "style.css", "app.js", "letters.js", "sections.js", "session.js"):
             self.assertIsNone(re.search(r"https?:|@import|url\(", (PAGE / name).read_text()), name)
 
 

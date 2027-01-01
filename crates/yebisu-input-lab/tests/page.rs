@@ -13,6 +13,8 @@ struct Page {
     session: Session,
     letters: HashMap<char, char>,
     source: &'static str,
+    /// What `switch-source` changes to.
+    tongue: &'static str,
     answer: Value,
     faults: HashMap<&'static str, Vec<String>>,
     arrived: HashMap<&'static str, String>,
@@ -28,25 +30,27 @@ impl Page {
             session,
             letters: HashMap::new(),
             source: "en",
+            tongue: "ja",
             answer,
             faults: HashMap::new(),
             arrived: HashMap::new(),
         }
     }
 
-    /// The code for a letter, and whether the input source leaves it alone.
+    /// The code for a letter, as letters.js gives it to the lab, and whether
+    /// the input source leaves it alone.
     fn code(&mut self, char: char) -> (char, bool) {
-        let itself = match self.source {
-            "ko" => !char.is_ascii_alphabetic(),
-            "ja" => char == ' ',
-            _ => false,
-        };
+        let itself = self.source == "ko" && !char.is_ascii_alphabetic();
         let in_port = self.state()["cursor"]["field"] == "forward";
         if in_port && char.is_ascii_digit() {
             return (char, itself);
         }
-        let korean = self.source == "ko" && !itself;
-        let first = if korean { 0xb9c8 } else { 0xe000 };
+        // The core tells Korean and Zhuyin by their letters.
+        let first = match self.source {
+            "ko" if !itself => 0xb9c8,
+            "zhuyin" => 0x3109,
+            _ => 0xe000,
+        };
         let Some(code) = u32::try_from(self.letters.len())
             .ok()
             .and_then(|at| char::from_u32(first + at))
@@ -66,12 +70,15 @@ impl Page {
     fn step(&mut self, word: &str) {
         let (step, char) = word.split_once('=').unwrap_or((word, ""));
         match step {
-            "switch-source" if self.source == "en" => self.source = "ja",
+            "switch-source" if self.source == "en" => self.source = self.tongue,
             "switch-source" => self.source = "en",
             "switch-korean" => self.source = "ko",
             _ => {}
         }
         let mut request = json!({"step": step});
+        if step == "switch-source" && self.source != "en" {
+            request["tongue"] = self.source.into();
+        }
         if let Some(char) = char.chars().next() {
             let (code, itself) = self.code(char);
             request["char"] = code.to_string().into();
@@ -107,8 +114,14 @@ impl Page {
 
     fn type_all(&mut self, letters: &str) {
         for char in letters.chars() {
-            self.step(&format!("press:letter={char}"));
-            self.step("lift:letter");
+            match char {
+                ' ' => self.tap("space"),
+                ',' if self.source == "zh" => self.tap("comma"),
+                char => {
+                    self.step(&format!("press:letter={char}"));
+                    self.step("lift:letter");
+                }
+            }
         }
     }
 
@@ -144,6 +157,7 @@ fn every_prepared_order_shows_what_it_says() {
         let exact = preset["exact"] == true;
         let mut page = Page::new(&json!({
             "hardware": preset["soft"] != true, "timing": preset["timing"], "flows": !exact,
+            "filled": preset["filled"] == true,
         }));
         for step in preset["steps"].as_array().into_iter().flatten() {
             page.step(step.as_str().unwrap_or_default());
@@ -194,7 +208,7 @@ fn an_open_syllable_is_told_apart_from_what_the_program_has() {
     assert_eq!(page.spell(waits), "s");
     page.tap("return");
     page.step("rest");
-    assert_eq!(page.arrived(), "A:g A:k A:s A:<enter>");
+    assert_eq!(page.arrived(), "A:gk A:s A:<enter>");
     page.is_clean();
 }
 
@@ -207,7 +221,7 @@ fn digits_signs_and_the_space_end_a_syllable() {
     page.step("lift:letter");
     page.tap("return");
     page.step("rest");
-    assert_eq!(page.arrived(), "A:g A:  A:1 A:k A:<enter>");
+    assert_eq!(page.arrived(), "A:g  A:1 A:k A:<enter>");
     page.is_clean();
 }
 
@@ -269,7 +283,7 @@ fn a_mac_types_korean_too() {
     page.step("switch-korean");
     page.type_all("gks");
     page.tap("return");
-    assert_eq!(page.arrived(), "A:g A:k A:s A:<enter>");
+    assert_eq!(page.arrived(), "A:gk A:s A:<enter>");
     page.is_clean();
 }
 
@@ -341,7 +355,8 @@ fn letters_after_a_stalled_shortcut_go_where_it_leads() {
 }
 
 #[test]
-fn a_held_delete_and_a_quick_escape_behave_as_the_page_says() {
+fn a_held_delete_stops_where_the_composition_ends() {
+    // The page tells the owner so.
     let mut page = hand("ipad");
     page.type_all("ls");
     page.step("switch-source");
@@ -352,15 +367,65 @@ fn a_held_delete_and_a_quick_escape_behave_as_the_page_says() {
     page.step("repeat");
     page.step("rest");
     page.step("lift:delete");
-    // It has emptied the composition and stops in front of `ls`.
     assert_eq!(page.arrived(), "A:l A:s");
+}
 
+#[test]
+fn a_key_behind_a_delete_that_empties_the_composition_arrives() {
+    for (key, wire) in [("escape", "escape"), ("arrow", "left"), ("return", "enter")] {
+        let mut page = hand("ipad");
+        page.step("switch-source");
+        page.type_all("k");
+        page.step("rest");
+        page.tap("delete");
+        page.step(&format!("press:{key}"));
+        // The page puts the key on its list: it is not for the composition.
+        let entry = &page.answer["fresh"]["log"][0];
+        assert_eq!(entry["composing"], false, "{key}");
+        page.step(&format!("lift:{key}"));
+        page.step("rest");
+        assert_eq!(page.arrived(), format!("A:<{wire}>"));
+    }
+}
+
+#[test]
+fn a_syllable_is_one_character_for_the_program() {
     let mut page = hand("ipad");
-    page.step("switch-source");
-    page.type_all("k");
+    page.step("switch-korean");
+    page.type_all("gk");
     page.step("rest");
+    let log = page.answer["fresh"]["log"].as_array().map_or(0, Vec::len);
+    let word = &page.answer["fresh"]["log"][log - 1]["word"];
+    let open = word.as_array().and_then(|word| word.last());
+    let open = open.and_then(Value::as_str).unwrap_or_default();
+    assert_eq!(page.spell(open), "gk");
     page.tap("delete");
-    page.tap("escape");
     page.step("rest");
-    assert_eq!(page.arrived(), "");
+    let waits = page.state()["syllable"].as_str().unwrap_or_default();
+    assert_eq!(page.spell(waits), "g");
+    page.is_clean();
+}
+
+#[test]
+fn chinese_takes_a_candidate_as_each_input_source_does() {
+    let mut page = hand("ipad");
+    page.tongue = "zh";
+    page.step("switch-source");
+    page.type_all("ni,ma ");
+    page.step("rest");
+    assert_eq!(page.arrived(), "A:ni A:, A:ma");
+    page.is_clean();
+
+    // Escape accepts in Zhuyin and drops in Pinyin (docs/uikit-facts.md F20).
+    for (tongue, kept) in [("zhuyin", "A:su"), ("zh", "")] {
+        let mut page = hand("ipad");
+        page.tongue = tongue;
+        page.step("switch-source");
+        page.type_all("su");
+        page.step("rest");
+        page.tap("escape");
+        page.step("rest");
+        assert_eq!(page.arrived(), kept, "{tongue}");
+        page.is_clean();
+    }
 }
