@@ -34,10 +34,22 @@ pub const LIMIT: Duration = Duration::from_secs(30);
 /// An agent waits for as long as its question is open.
 const PATIENT: Duration = Duration::from_secs(600);
 
-/// An address that nobody has now.
+/// An address that nobody has now. The ports that the system picks by itself are
+/// no use: it gives them to outgoing connections as well, of which the tests
+/// beside this one make many, and a program that starts later finds its own
+/// taken. So these are below that range, and other ones for each test process.
 pub fn free_port() -> SocketAddr {
-    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap()
+    const EACH: u32 = 32;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let first = 20_000 + std::process::id() % 375 * EACH;
+    for _ in 0..EACH {
+        let port = first + NEXT.fetch_add(1, Ordering::Relaxed) % EACH;
+        let address = SocketAddr::from(([127, 0, 0, 1], u16::try_from(port).unwrap()));
+        if TcpListener::bind(address).is_ok() {
+            return address;
+        }
+    }
+    panic!("no free port");
 }
 
 /// One host: its state directory and its running program.
