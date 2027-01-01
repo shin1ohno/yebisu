@@ -29,21 +29,15 @@ type Socket = Arc<Mutex<Option<UnixStream>>>;
 /// The peers the current test thread started, shut down when it ends.
 struct Started(RefCell<Vec<Socket>>);
 
-impl Started {
-    fn shut_down(&self) {
-        for socket in self.0.borrow_mut().drain(..) {
+impl Drop for Started {
+    fn drop(&mut self) {
+        for socket in self.0.get_mut().drain(..) {
             if let Ok(mut socket) = socket.lock()
                 && let Some(peer) = socket.take()
             {
                 let _ = peer.shutdown(Shutdown::Both);
             }
         }
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        self.shut_down();
     }
 }
 
@@ -82,10 +76,4 @@ pub(crate) fn close_at_test_end(peer: &UnixStream) -> Peer {
     let socket: Socket = Arc::new(Mutex::new(Some(copy)));
     let registered = STARTED.try_with(|started| started.0.borrow_mut().push(socket.clone()));
     Peer(registered.is_ok().then_some(socket))
-}
-
-/// Shuts down every peer this test started, now: each host is gone, as when
-/// the iPad loses its network, and each client sees its transport end.
-pub(crate) fn hang_up() {
-    let _ = STARTED.try_with(Started::shut_down);
 }

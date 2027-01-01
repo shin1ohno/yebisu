@@ -114,7 +114,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
-pub(crate) use worker::PROTECTED_LAYOUT;
 
 pub(crate) enum Command {
     Input(Destination, ClientPaneInputEvent),

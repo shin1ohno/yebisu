@@ -15,19 +15,12 @@ pub(crate) enum UnavailableReason {
     MissingTarget,
     MissingMethod,
     CoreSession,
-    MissingTab {
-        number: u8,
-        count: usize,
-    },
+    MissingTab { number: u8, count: usize },
     NeedTwoTabs,
     NeedTwoPanes,
     WrongOrientation,
     AlreadyFocused,
     ForcedSidebar,
-    TerminalPriority,
-    Zoomed,
-    /// The tab's document layout is one the iPad cannot change.
-    ProtectedLayout,
     Rename(&'static str),
 }
 
@@ -53,9 +46,6 @@ impl fmt::Display for UnavailableReason {
             Self::WrongOrientation => "No pane in that direction",
             Self::AlreadyFocused => "That pane is already focused",
             Self::ForcedSidebar => crate::shell::rail::WINDOW_TOO_NARROW,
-            Self::TerminalPriority => "Shortcut priority is Terminal",
-            Self::Zoomed => "Unzoom the pane first",
-            Self::ProtectedLayout => crate::core::PROTECTED_LAYOUT,
             Self::Rename(reason) => reason,
         })
     }
@@ -74,7 +64,9 @@ pub(super) fn evaluate(
     if !catalog_context_available(terminal) {
         return Err(R::Context);
     }
-    // Before the host's state: a redial has no session to show yet.
+    if terminal.core_mode && core.is_none() {
+        return Err(R::CoreSession);
+    }
     if local(command) {
         return Ok(());
     }
@@ -88,16 +80,8 @@ pub(super) fn evaluate(
         if terminal.live.version_mismatch.get().is_some() {
             return Err(R::Version);
         }
-        if core.is_none() && terminal.live.connected {
-            return Err(R::CoreSession);
-        }
         return crate::shell::rename::herdr2::command_unavailable(terminal, command)
             .map_or(Ok(()), |reason| Err(R::Rename(reason)));
-    }
-    // A failed dial publishes no session either, but none is awaited.
-    let awaited = terminal.core.as_ref().is_some_and(|core| !core.finished());
-    if terminal.core_mode && core.is_none() && awaited {
-        return Err(R::CoreSession);
     }
     if !terminal.live.connected {
         return Err(R::Disconnected);
