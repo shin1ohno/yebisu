@@ -4,6 +4,7 @@ use super::{
     super::{
         choose,
         goal::Outcome,
+        measure,
         mind::{self, Habits, Person},
         screen::{Device, Screen},
         trace::{Film, Reel, Trace},
@@ -56,6 +57,9 @@ pub(crate) struct Job {
     /// each step with its time.
     pub(crate) touches: bool,
     pub(crate) film: Option<Reel>,
+    /// A folder for what the app itself writes down of the run when its owner
+    /// measures (`crate::measure`), to hold it against the record.
+    pub(crate) measure: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -290,9 +294,15 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     if let Some(reel) = &job.film {
         screen.hands.film = Some(Film::new(reel, screen.world.clone())?);
     }
+    if let Some(folder) = &job.measure {
+        measure(&mut screen, Some(folder.into()))?;
+    }
     let limit = setup.limit_seconds;
     let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, limit, habits);
     let score = watch.end(&mut screen, &setup, &outcome);
+    if job.measure.is_some() {
+        measure(&mut screen, None)?;
+    }
     screen.hands.film = None;
     let touches = screen.hands.trace.take().map(|trace| trace.told(start));
     let did = job.touches.then(|| {
