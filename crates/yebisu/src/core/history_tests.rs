@@ -629,3 +629,27 @@ fn a_reconnected_session_publishes_nothing_the_old_connection_delivered(cx: &mut
         this.terminal.core.take();
     });
 }
+
+/// herdr-app #417: `clear` left the old lines one scroll away.
+#[test]
+fn issue_417_clear_leaves_no_line_to_scroll_back_to() -> crate::Result<()> {
+    let host = host();
+    let backend = connect(&host)?;
+    let mut view = View::attach(&backend, "t1", 80)?;
+    host.history().print("t1", 100);
+    view.settle("t1", 99);
+    assert!(view.history() > 0, "there was history to clear");
+    // As clear(1) writes it, then the shell's prompt.
+    host.history()
+        .deliver_fixture("t1", b"\x1b[3J\x1b[H\x1b[2J$ ");
+    view.pump("the prompt", |view| view.bottom().as_deref() == Some("$"));
+    assert_eq!(view.history(), 0);
+    let mut held = view.held();
+    held.retain(|row| !row.is_empty());
+    assert_eq!(held, ["$"]);
+    // The history fills again from there.
+    host.history().print("t1", 60);
+    view.settle("t1", 159);
+    assert!(view.history() > 0);
+    Ok(())
+}

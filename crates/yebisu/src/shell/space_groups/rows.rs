@@ -118,12 +118,11 @@ fn place(
     out.extend(spaces.into_iter().map(ListRow::Space));
 }
 
-/// A drawn space row, set in while `inside` counts a group's members.
-pub(in crate::shell) fn indented(inside: &mut usize, row: AnyElement) -> AnyElement {
-    if *inside == 0 {
+/// A drawn space row, set in when it is a group's member.
+pub(in crate::shell) fn indented(member: bool, row: AnyElement) -> AnyElement {
+    if !member {
         return row;
     }
-    *inside -= 1;
     div()
         .flex_none()
         .pl(px(metric::DETAIL_INDENT))

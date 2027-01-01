@@ -103,7 +103,7 @@ fn every_status_and_a_renamed_file_are_read() {
 /// direction character reaches the screen.
 #[test]
 fn hostile_names_stay_inside_and_are_drawn_safely() {
-    let data = b" M ../../etc/passwd\0 M /etc/passwd\0 M a/../b\0 M ok\x1b[31m\n\xe2\x80\xaers\0";
+    let data = b" M ../../etc/passwd\0 M /etc/passwd\0 M a/../b\0R  new\0../old\0C  copy\0/etc/passwd\0 M ok\x1b[31m\n\xe2\x80\xaers\0";
     let listing = parse(&list_output(
         WORK,
         &[("/home/u/work/e\x1b]0;x\x07", "", data)],

@@ -5,6 +5,7 @@ use crate::{
     board::snapshot,
     layout::{RULE, SIDEBAR_HEADER_HEIGHT, SIDEBAR_WIDTH, SidebarSide},
     shell::{
+        list_window::ListView,
         pane_map::mini::mini,
         sidebar::icons::Icon,
         style::{color, metric, radius, shadow, text, tint, weight},
@@ -21,10 +22,11 @@ const SIDEBAR_SHADOW_COLOR: u32 = 0x00000066;
 impl Smoke {
     pub(super) fn render_compact_sidebar(
         &mut self,
-        width: f32,
+        (width, height): (f32, f32),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = self.render_sidebar_list(cx);
+        let list = ListView::new(self.shell.indicators.compact_sidebar.handle(), height);
+        let list = self.render_sidebar_list(list, cx);
         let side = self.look.sidebar_side;
         let selection = self.board.selection;
         let navigation = self

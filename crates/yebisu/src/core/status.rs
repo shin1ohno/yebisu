@@ -626,7 +626,12 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing::default();
+        let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        *listing = Listing {
+            serial: listing.serial,
+            ..Listing::default()
+        };
+        drop(listing);
         self.statuses
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

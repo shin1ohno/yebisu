@@ -18,6 +18,7 @@ use std::{
 pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
 mod agent_row;
+mod drawn_list;
 pub(crate) mod family_rows;
 pub(crate) mod forward_row;
 pub(crate) mod grouping;

@@ -52,6 +52,7 @@ impl Smoke {
             self.handoff.tap_to_type = false;
             cx.notify();
         }
+        self.end_unfinished_mod_selections();
         self.release_arrow_key(cx);
         self.actions.held_key.leave();
         // Or the first Return after the way back would count as the line

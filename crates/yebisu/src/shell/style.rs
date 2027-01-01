@@ -337,6 +337,8 @@ pub(crate) mod metric {
     /// (Settings.dc.html:56-57).
     pub(crate) const SEGMENT: f32 = 40.;
     pub(crate) const SEGMENT_INSET: f32 = 2.;
+    /// The fade at the edge of a row that has more to scroll to (no artboard).
+    pub(crate) const EDGE_FADE: f32 = 24.;
 }
 
 #[cfg(test)]

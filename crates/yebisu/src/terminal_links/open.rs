@@ -27,7 +27,7 @@ impl Smoke {
     pub(crate) fn command_press(
         &mut self,
         event: &MouseDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.command_held(event.modifiers.platform, window) {
@@ -74,6 +74,9 @@ impl Smoke {
                 let machine = elsewhere(&url, pane.as_ref().map(|(pane, ..)| pane.as_str()));
                 self.open_web_link(&url, whole, machine.as_deref(), cx)
             }
+            Some(ref link) if super::file::names_path(link) => {
+                self.command_path(event.position, window, cx);
+            }
             Some(Link {
                 target: Target::Refused(refusal),
                 ..
@@ -95,8 +98,12 @@ impl Smoke {
         own || self.terminal.link_hover.trusts_keyboard() && window.modifiers().platform
     }
 
-    /// The shown frame, the cell under `position`, and the link there.
+    /// The shown frame, the cell under `position`, and the link there. Hidden
+    /// text shows no link, and what opening one says would name its address.
     pub(crate) fn link_at(&self, position: Point<Pixels>) -> Option<Pressed> {
+        if self.terminal_look.text_hidden {
+            return None;
+        }
         let (_, surface) = self.terminal.coherent_frame()?;
         let (column, row) = self.terminal.geometry.cell_at(&surface, position, None)?;
         // QA: where the press read, against which frame.
@@ -201,12 +208,15 @@ impl Smoke {
     }
 
     pub(super) fn refuse_link(&mut self, refusal: &Refusal) {
-        let reason = refusal.reason();
+        self.refuse_link_as(&refusal.reason());
+    }
+
+    pub(super) fn refuse_link_as(&mut self, reason: &str) {
         crate::qa_ax::count("url_refused");
         crate::qa_ax::report("url_refused_last", || serde_json::json!(reason));
         self.observation
             .record(serde_json::json!({"kind": "url-refused", "reason": reason}));
-        self.link_status(reason);
+        self.link_status(reason.into());
     }
 }
 

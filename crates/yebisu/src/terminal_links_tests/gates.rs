@@ -44,7 +44,7 @@ fn record(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rc<RefCell<Calls>
 }
 
 /// Edits the shown surface, in the drawn copy and the reader's mailbox.
-fn edit_surface(
+pub(super) fn edit_surface(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     edit: impl FnOnce(&mut sheprd_client::protocol::PaneSurfaceFrame),
@@ -253,7 +253,12 @@ fn t5_disallowed_targets_never_open(cx: &mut TestAppContext) {
             Some(destination.as_str()),
             "{named}"
         );
-        tap_button(cx, "url-card-open");
+        // A path offers the file on its host instead (#958).
+        if card.names_path() {
+            assert!(cx.debug_bounds("url-card-open").is_none(), "{named}");
+        } else {
+            tap_button(cx, "url-card-open");
+        }
         assert_eq!(cx.opened_url(), None, "{named} opened");
         tap_button(cx, "url-card-cancel");
         edit_surface(&view, cx, |surface| {
@@ -603,4 +608,32 @@ fn t7_away_and_back(cx: &mut TestAppContext) {
     cx.update(|window, cx| view.update(cx, |this, cx| this.url_card_open(shown.token, window, cx)));
     assert_eq!(opened(&view, cx), 0, "a card came back after a change");
     assert!(card(&view, cx).is_none(), "the card came back");
+}
+
+/// herdr-app #1166: a card would show the address that hidden text hides.
+#[gpui::test]
+fn issue_1166_hidden_text_takes_its_link_card_along(cx: &mut TestAppContext) {
+    revoked_by(cx, "hidden text", |this, _| {
+        this.terminal_look.text_hidden = true
+    });
+}
+
+/// Neither a held finger nor a Command click names a hidden address.
+#[gpui::test]
+fn issue_1166_a_press_on_hidden_text_names_no_address(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    view.update(cx, |this, cx| {
+        this.terminal_look.text_hidden = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = target(&view, cx, "plain");
+    hold(cx, at);
+    lift(cx, at);
+    assert!(card(&view, cx).is_none(), "a card over hidden text");
+    super::tap::press(cx, at, super::tap::command());
+    assert_eq!(cx.opened_url(), None);
+    view.read_with(cx, |this, _| {
+        assert!(this.actions.key_status.is_none(), "the status line");
+    });
 }

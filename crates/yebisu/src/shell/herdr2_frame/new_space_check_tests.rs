@@ -168,12 +168,11 @@ fn issue_250_the_known_versions_show_at_once_on_every_open(cx: &mut TestAppConte
     // Connected with Herdr 1: known before any answer, on both opens.
     for _ in 0..2 {
         open(&view, cx);
-        assert_eq!(answers.borrow().len(), 1, "the check runs behind it");
+        assert_eq!(answers.borrow().len(), 1, "one check runs behind it");
         assert!(cx.debug_bounds("new-space-kind-0").is_some(), "Herdr 1");
         assert!(cx.debug_bounds("new-space-checking").is_some());
         assert_eq!(selection(&view, cx), Some(HerdrKind::Herdr1), "Create");
         click(cx, "new-space-cancel-0");
-        answers.borrow_mut().clear();
     }
     // The answer adds Herdr 2 and leaves the pick alone.
     open(&view, cx);
@@ -187,6 +186,8 @@ fn issue_250_the_known_versions_show_at_once_on_every_open(cx: &mut TestAppConte
 
     // Not connected any more: what the last check found still shows at once.
     view.update(cx, |this, _| this.terminal.live.connected = false);
+    // That answer is too old now, so the host is asked again (issue 292).
+    cx.background_executor.advance_clock(check::KEPT);
     open(&view, cx);
     assert!(cx.debug_bounds("new-space-kind-1").is_some());
     assert_eq!(selection(&view, cx), Some(HerdrKind::Herdr2));

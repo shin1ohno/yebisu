@@ -1,9 +1,32 @@
-//! Files on the clipboard, as the Files app's Copy leaves it, for a Herdr 2
-//! paste (`core_file_paste.rs`). Text or a picture that
-//! `handoff_clipboard` reads goes before it. Whether there is a file is read
-//! from the types alone; the bytes are read on a worker, all of them before
-//! the first is sent.
-use crate::{Error, Result};
+//! Files on the clipboard, as the Files app's Copy leaves them: which items
+//! are files, and their bytes. What is there is decided from the types alone,
+//! on the main thread. A worker reads the files, all or none, and looks at the
+//! size of each before its bytes are in memory. `core_file_paste.rs` takes
+//! them to the host.
+use crate::{
+    Error, Result,
+    handoff::{IMAGE_LIMIT, pictures},
+};
+use std::{
+    fs::{self, Metadata},
+    io::{ErrorKind, Read as _},
+    path::Path,
+};
+
+/// Files of one paste.
+const MOST: usize = 10;
+/// The longest name sent to a host, in bytes.
+const NAME_LIMIT: usize = 120;
+/// The name of a file whose own cannot be read.
+const UNNAMED: &str = "pasted-file";
+/// Stands for the name in a refusal, when the clipboard gives none.
+const NO_NAME: &str = "one of the copied items";
+const CHUNK: usize = 256 * 1024;
+/// How long the system can take to bring a file, for example from iCloud.
+#[cfg(target_os = "ios")]
+const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub(crate) const CANCELLED: &str = "Paste cancelled: the terminal changed";
 
 /// The bytes of one file, and what it is called.
 #[derive(Debug, PartialEq, Eq)]
@@ -12,35 +35,103 @@ pub(crate) struct File {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// What the files of one paste are.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Content {
+    /// One picture alone, as PNG: it goes the way of every pasted picture.
+    Picture(Vec<u8>),
+    /// In the clipboard's order.
+    Files(Vec<File>),
+}
+
+/// The most bytes that a host takes.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    /// For one picture alone, which is made smaller until it fits.
+    pub(crate) picture: usize,
+    /// For each file.
+    pub(crate) file: usize,
+}
+
 /// Whether the paste still goes somewhere: if not, nothing else is read.
 pub(crate) type Pending<'a> = &'a dyn Fn() -> bool;
 
-/// Reads the files, in the clipboard's order; blocks, so only on a worker.
-pub(crate) type Read = Box<dyn FnOnce(Pending<'_>) -> Result<Vec<File>> + Send>;
+/// The copied files of one paste, not read yet, or why there will be none.
+pub(crate) struct Files(Result<Vec<Source>>);
 
-pub(crate) const CANCELLED: &str = "Paste cancelled: the terminal changed";
+pub(crate) enum Source {
+    #[cfg(any(not(target_os = "ios"), test))]
+    Path(std::path::PathBuf),
+    /// One that never comes: why, and whether its worker knew by then that
+    /// nobody waits any more.
+    #[cfg(test)]
+    Missing(Refused, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    #[cfg(target_os = "ios")]
+    Copied(yebisu_native::copied::Copied),
+}
 
-/// An error once the paste is cancelled.
-fn wanted(pending: Pending<'_>) -> Result<()> {
-    if pending() {
-        Ok(())
-    } else {
-        Err(Error::Ssh(CANCELLED.into()))
+/// Why a file is not pasted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Refused {
+    #[error("is a folder")]
+    Folder,
+    #[error("is a link to another file")]
+    Link,
+    #[error("is not a regular file")]
+    Special,
+    #[error("is not downloaded, or is no file")]
+    Gone,
+    #[error("is still in iCloud; open it in Files first")]
+    Cloud,
+    #[error("cannot be read")]
+    Unreadable,
+    #[error("is empty")]
+    Empty,
+    #[error("is too large; {} MiB at most", .0 / 1024 / 1024)]
+    TooLarge(usize),
+    #[error("changed while it was read")]
+    Changed,
+    /// iPadOS made up a type for the extension of the file.
+    #[cfg(any(target_os = "ios", test))]
+    #[error("has a type that iPadOS does not know")]
+    Unknown,
+    /// Something else was copied before the files were asked for.
+    #[cfg(any(target_os = "ios", test))]
+    #[error("is not on the clipboard any more")]
+    Replaced,
+    #[error("is not wanted any more")]
+    Stopped,
+}
+
+impl Refused {
+    /// What the person reads about the file `name`.
+    fn about(self, name: &str) -> Error {
+        match self {
+            Self::Stopped => Error::Ssh(CANCELLED.into()),
+            #[cfg(any(target_os = "ios", test))]
+            Self::Replaced => refused("the clipboard changed"),
+            #[cfg(any(target_os = "ios", test))]
+            Self::Unknown => refused(&format!("iPadOS does not offer the contents of {name}")),
+            _ => refused(&format!("{name} {self}")),
+        }
     }
 }
 
-/// Files sent with one paste.
-const MOST: usize = 10;
+fn refused(why: &str) -> Error {
+    Error::Ssh(format!("Paste refused: {why}"))
+}
 
-/// The longest name sent to a host, in bytes.
-const NAME_LIMIT: usize = 120;
-/// The name of a file whose own cannot be read.
-const UNNAMED: &str = "pasted-file";
+fn admit_count(count: usize) -> Result<()> {
+    if count > MOST {
+        return Err(refused(&format!("{count} files; {MOST} at most")));
+    }
+    Ok(())
+}
 
 /// `name` as it goes to a host: its last component without control, joining,
 /// line or direction characters, short enough for every file system. It comes from
 /// another app.
-pub(crate) fn clean_name(name: &str) -> String {
+fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let shown: String = last
         .chars()
@@ -68,231 +159,500 @@ pub(crate) fn clean_name(name: &str) -> String {
     format!("{}{extension}", &stem[..end])
 }
 
-fn refused(why: &str) -> Error {
-    Error::Ssh(format!("Paste refused: {why}"))
-}
-
-fn admit_count(count: usize) -> Result<()> {
-    if count > MOST {
-        return Err(refused(&format!("{count} files; {MOST} at most")));
+/// The name of a file that came as `path`: its `own`, which can lack the
+/// extension that the system gave to its copy.
+fn full_name(own: Option<&str>, path: &Path) -> String {
+    let name = clean_name(own.unwrap_or(UNNAMED));
+    match (extension(Path::new(&name)), extension(path)) {
+        (None, Some(extension)) => clean_name(&format!("{name}.{extension}")),
+        _ => name,
     }
-    Ok(())
 }
 
-/// Refused before, or right after, the bytes are in memory.
-fn admit(name: &str, len: u64) -> Result<()> {
-    if len > crate::handoff::CORE_IMAGE_LIMIT as u64 {
-        return Err(refused(&format!("{name} is too large; 2 MiB at most")));
-    }
-    Ok(())
+/// The extension when it is a few plain letters and digits, in small letters.
+pub(crate) fn extension(path: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?;
+    let plain = (1..=10).contains(&extension.len())
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    plain.then(|| extension.to_ascii_lowercase())
 }
 
-/// iPadOS made up a type for its extension, so its bytes cannot be asked for.
+/// What an item of the iPad's clipboard is, by its type identifiers alone.
 #[cfg(any(target_os = "ios", test))]
-fn unknown_type(name: &str) -> Error {
-    refused(&format!("iPadOS does not offer the contents of {name}"))
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// It says where the file is, with the address at `place` of the `of`
+    /// addresses of the clipboard. Those of web pages count too: iPadOS gives
+    /// all of them in one list, without the numbers of their items.
+    Address {
+        place: usize,
+        of: usize,
+    },
+    /// The file as this type.
+    Data(String),
+    Folder,
+    /// A file without a type that its bytes can be asked for by.
+    Unknown,
 }
 
-/// The Files app offers a file that is only in iCloud too, and a folder.
-fn not_there(name: &str) -> Error {
-    refused(&format!("{name} is not downloaded, or is no file"))
+#[cfg(any(target_os = "ios", test))]
+const FILE_URL: &str = "public.file-url";
+/// How the types begin that the Files app marks its items with.
+#[cfg(any(target_os = "ios", test))]
+const FILES_APP: &str = "com.apple.DocumentManager.";
+
+#[cfg(any(target_os = "ios", test))]
+fn is_mark(kind: &str) -> bool {
+    kind == FILE_URL || kind.starts_with(FILES_APP)
 }
 
-#[cfg(target_os = "ios")]
-pub(crate) fn copied(_: &gpui::App) -> Option<Read> {
-    let items = types()?;
-    let kinds = file_types(&items)?;
-    // Files on iCloud Drive may be fetched only now.
-    Some(Box::new(move |pending| {
-        admit_count(kinds.len())?;
-        kinds
-            .into_iter()
-            .map(|(index, kind)| {
-                wanted(pending)?;
-                let name = data(FILE_URL, index)
-                    .and_then(|url| String::from_utf8(url.to_vec()).ok())
-                    .and_then(|url| url_name(&url))
-                    .map_or_else(
-                        || unnamed(kind.as_deref().unwrap_or_default()),
-                        |name| clean_name(&name),
-                    );
-                let kind = kind.ok_or_else(|| unknown_type(&name))?;
-                let bytes = data(&kind, index);
-                // Something copied while these were fetched is not theirs.
-                if types().as_ref() != Some(&items) {
-                    return Err(refused("the clipboard changed"));
-                }
-                let bytes = bytes.ok_or_else(|| not_there(&name))?;
-                admit(&name, bytes.len() as u64)?;
-                Ok(File {
-                    name,
-                    bytes: bytes.to_vec(),
-                })
-            })
-            .collect()
-    }))
+/// An address, or a type made up for an extension that iPadOS does not know:
+/// neither has the contents of a file.
+#[cfg(any(target_os = "ios", test))]
+fn is_bare(kind: &str) -> bool {
+    is_mark(kind) || kind.starts_with("public.url") || kind.starts_with("dyn.")
 }
 
-/// The types of each item on the clipboard.
-#[cfg(target_os = "ios")]
-fn types() -> Option<Vec<Vec<String>>> {
-    let types = objc2_ui_kit::UIPasteboard::generalPasteboard().pasteboardTypesForItemSet(None)?;
-    let kinds = |item: objc2::rc::Retained<_>| -> Vec<String> {
-        let item: &objc2_foundation::NSArray<objc2_foundation::NSString> = &item;
-        item.iter().map(|kind| kind.to_string()).collect()
-    };
-    Some(types.iter().map(kinds).collect())
+/// The type that has the bytes of a file, a public one before Apple's own.
+#[cfg(any(target_os = "ios", test))]
+fn content(types: &[String]) -> Option<&String> {
+    let known = || types.iter().filter(|kind| !is_bare(kind));
+    known()
+        .find(|kind| !kind.starts_with("com.apple."))
+        .or_else(|| known().next())
 }
 
-/// What the clipboard's item `index` holds as `kind`.
-#[cfg(target_os = "ios")]
-fn data(kind: &str, index: usize) -> Option<objc2::rc::Retained<objc2_foundation::NSData>> {
-    use objc2_foundation::{NSIndexSet, NSString};
-    let item = NSIndexSet::indexSetWithIndex(index);
-    objc2_ui_kit::UIPasteboard::generalPasteboard()
-        .dataForPasteboardType_inItemSet(&NSString::from_str(kind), Some(&item))?
-        .iter()
-        .next()
-}
-
-#[cfg(not(target_os = "ios"))]
-pub(crate) fn copied(cx: &gpui::App) -> Option<Read> {
-    let item = cx.read_from_clipboard()?;
-    let mut paths = Vec::new();
-    for entry in item.entries {
-        match entry {
-            gpui::ClipboardEntry::ExternalPaths(more) => paths.extend_from_slice(more.paths()),
-            _ => return None,
-        }
+/// Whether an item is a copied picture, though it may have an address or
+/// another sign of a file too: a photo or a screenshot stays the picture paste
+/// it always was. An app writes the truest form first, so a PDF with a small
+/// picture of its page, or a file with its name and icon, is none. Photos and
+/// UIKit sign their pictures; the Files app's mark says that it is a file.
+#[cfg(any(target_os = "ios", test))]
+fn is_picture_copy(types: &[String]) -> bool {
+    const SIGNED: [&str; 3] = [
+        "com.apple.mobileslideshow",
+        "com.apple.photos",
+        "com.apple.uikit.image",
+    ];
+    /// They say nothing about what the item is.
+    const VAGUE: [&str; 4] = [
+        "public.item",
+        "public.content",
+        "public.data",
+        "public.image",
+    ];
+    let is_picture = |kind: &String| crate::handoff_clipboard::IMAGES.contains(&kind.as_str());
+    let signed = |kind: &String| SIGNED.iter().any(|sign| kind.starts_with(sign));
+    if types.iter().any(signed) {
+        return types.iter().any(is_picture);
     }
-    (!paths.is_empty()).then(|| -> Read {
-        Box::new(move |pending| {
-            admit_count(paths.len())?;
-            let read = |path: &std::path::PathBuf| {
-                wanted(pending)?;
-                read_path(path)
-            };
-            paths.iter().map(read).collect()
+    let mut telling = types.iter().filter(|kind| {
+        !is_bare(kind) && !kind.starts_with("com.apple.") && !VAGUE.contains(&kind.as_str())
+    });
+    !types.iter().any(|kind| kind.starts_with(FILES_APP)) && telling.next().is_some_and(is_picture)
+}
+
+/// The items that are copied files, with their numbers.
+///
+/// An item with the mark of a file is one, whatever other forms it has. One
+/// without is a file only when no such item is text, a web address or a
+/// picture, which a paste takes as before: a PDF from Mail.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
+    const FOLDERS: [&str; 3] = ["public.folder", "public.directory", "public.volume"];
+    /// Text, links and system objects that are no file.
+    const NO_FILE: [&str; 10] = [
+        "public.text",
+        "public.plain-text",
+        "public.utf",
+        "public.url",
+        "public.html",
+        "public.rtf",
+        "com.apple.flat-rtfd",
+        "com.apple.rtfd",
+        "com.apple.webarchive",
+        "com.apple.uikit.",
+    ];
+    let marked = |types: &[String]| types.iter().any(|kind| is_mark(kind));
+    // Among files a picture is a file, so that none is left out.
+    let files = items
+        .iter()
+        .any(|types| marked(types) && !is_picture_copy(types));
+    let is_file = |types: &[String]| files && marked(types);
+    let understood = |kind: &String| {
+        kind == crate::handoff_clipboard::TEXT
+            || crate::handoff_clipboard::IMAGES.contains(&kind.as_str())
+            || NO_FILE.iter().any(|known| kind.starts_with(known))
+    };
+    let others = !items
+        .iter()
+        .filter(|types| !is_file(types))
+        .flatten()
+        .any(understood);
+    let made_up = |types: &[String]| types.iter().any(|kind| kind.starts_with("dyn."));
+    // A made-up type alone may be anything that another app copied.
+    let others = others
+        && items
+            .iter()
+            .any(|types| is_file(types) || content(types).is_some());
+    let addressed = |types: &&Vec<String>| {
+        let mut types = types.iter();
+        types.any(|kind| kind == FILE_URL || kind == "public.url")
+    };
+    let addresses = |items: &[Vec<String>]| items.iter().filter(addressed).count();
+    let kind = |index: usize, types: &[String]| {
+        let has = |wanted: &str| types.iter().any(|kind| kind == wanted);
+        if FOLDERS.into_iter().any(has) {
+            Kind::Folder
+        } else if has(FILE_URL) {
+            Kind::Address {
+                place: addresses(&items[..index]),
+                of: addresses(items),
+            }
+        } else {
+            content(types).map_or(Kind::Unknown, |kind| Kind::Data(kind.clone()))
+        }
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, types)| {
+            is_file(types) || others && (content(types).is_some() || made_up(types))
         })
+        .map(|(index, types)| (index, kind(index, types)))
+        .collect()
+}
+
+/// The files among items with these `types`. Those that cannot be pasted
+/// refuse them all here, before `begin` has one copied or downloaded.
+#[cfg(any(target_os = "ios", test))]
+fn choose(
+    types: &[Vec<String>],
+    name: impl Fn(usize) -> Option<String>,
+    begin: impl FnOnce(&[(usize, Kind)]) -> Vec<Source>,
+) -> Option<Files> {
+    let items = file_items(types);
+    if items.is_empty() {
+        return None;
+    }
+    let bad = items.iter().find_map(|(index, kind)| {
+        let refused = match kind {
+            Kind::Folder => Refused::Folder,
+            Kind::Unknown => Refused::Unknown,
+            _ => return None,
+        };
+        let name = name(*index).map(|name| clean_name(&name));
+        Some(refused.about(name.as_deref().unwrap_or(NO_NAME)))
+    });
+    let checked = admit_count(items.len()).and_then(|()| bad.map_or(Ok(()), Err));
+    Some(Files(checked.map(|()| begin(&items))))
+}
+
+/// Whether the clipboard has copied files. It reads types only, so iPadOS
+/// asks nothing and no file is opened.
+pub(crate) fn held(cx: &gpui::App) -> bool {
+    #[cfg(test)]
+    if let Some(types) = crate::handoff_clipboard::board::types() {
+        return !file_items(&types).is_empty();
+    }
+    held_there(cx)
+}
+
+/// The copied files for a paste of the person. On iPadOS they start to come
+/// here; a worker waits for them.
+pub(crate) fn copied(cx: &gpui::App) -> Option<Files> {
+    #[cfg(test)]
+    if let Some(types) = crate::handoff_clipboard::board::types() {
+        use crate::handoff_clipboard::board::{name, source};
+        return choose(&types, name, |items| {
+            items.iter().map(|(index, _)| source(*index)).collect()
+        });
+    }
+    copied_there(cx)
+}
+
+#[cfg(target_os = "ios")]
+fn held_there(_: &gpui::App) -> bool {
+    !file_items(&yebisu_native::copied::types().1).is_empty()
+}
+
+#[cfg(target_os = "ios")]
+fn copied_there(_: &gpui::App) -> Option<Files> {
+    use yebisu_native::copied::{Wanted, begin, name, types};
+    let (change, types) = types();
+    choose(&types, name, |items| {
+        let wanted: Vec<_> = items
+            .iter()
+            .filter_map(|(index, kind)| match kind {
+                Kind::Data(kind) => Some(Wanted::Data(*index, kind)),
+                Kind::Address { place, of } => Some(Wanted::Address {
+                    place: *place,
+                    of: *of,
+                }),
+                // `choose` refused those.
+                Kind::Folder | Kind::Unknown => None,
+            })
+            .collect();
+        let started = begin(change, &wanted);
+        started.into_iter().map(Source::Copied).collect()
     })
 }
 
 #[cfg(not(target_os = "ios"))]
-fn read_path(path: &std::path::Path) -> Result<File> {
-    use std::io::Read as _;
-    let name = clean_name(&path.to_string_lossy());
-    let unread = |_: std::io::Error| not_there(&name);
-    let file = std::fs::File::open(path).map_err(unread)?;
-    let about = file.metadata().map_err(unread)?;
-    if !about.is_file() {
-        return Err(not_there(&name));
-    }
-    admit(&name, about.len())?;
-    let mut bytes = Vec::new();
-    file.take(crate::handoff::CORE_IMAGE_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(unread)?;
-    admit(&name, bytes.len() as u64)?;
-    Ok(File { name, bytes })
+fn held_there(cx: &gpui::App) -> bool {
+    copied_there(cx).is_some()
 }
 
-#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
-const FILE_URL: &str = "public.file-url";
-
-/// What `handoff_clipboard` reads.
-#[cfg(any(target_os = "ios", test))]
-const READ_THERE: [&str; 5] = [
-    "public.utf8-plain-text",
-    "public.png",
-    "public.jpeg",
-    "com.compuserve.gif",
-    "org.webmproject.webp",
-];
-
-/// The items that are files, and the type that holds the bytes of each: its
-/// first that is no address of something else. A file without such a type
-/// stays in the list, so that it is refused and not left out in silence.
-/// `None` without a file, and with text or a picture on the clipboard.
-#[cfg(any(target_os = "ios", test))]
-fn file_types(items: &[Vec<String>]) -> Option<Vec<(usize, Option<String>)>> {
-    let mut types = items.iter().flatten();
-    if types.any(|kind| READ_THERE.contains(&kind.as_str())) {
-        return None;
-    }
-    let found: Vec<_> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let mut kinds = item.iter();
-            let kind = kinds.find(|kind| kind.contains('.') && !is_address(kind));
-            let made_up = |kind: &String| kind == FILE_URL || kind.starts_with("dyn.");
-            (kind.is_some() || item.iter().any(made_up)).then(|| (index, kind.cloned()))
+#[cfg(not(target_os = "ios"))]
+fn copied_there(cx: &gpui::App) -> Option<Files> {
+    let paths: Vec<_> = cx
+        .read_from_clipboard()?
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            gpui::ClipboardEntry::ExternalPaths(paths) => Some(paths.0),
+            _ => None,
         })
+        .flatten()
+        .map(Source::Path)
         .collect();
-    // A made-up type alone may be anything another app copied.
-    let mut files = found.iter();
-    files
-        .any(|(index, kind)| kind.is_some() || items[*index].iter().any(|kind| kind == FILE_URL))
-        .then_some(found)
+    (!paths.is_empty()).then(|| Files(admit_count(paths.len()).map(|()| paths)))
 }
 
-/// A link, an app's own object, or a type made up for a file extension that
-/// iPadOS does not know, whose data is not asked for by name.
-#[cfg(any(target_os = "ios", test))]
-fn is_address(kind: &str) -> bool {
-    [FILE_URL, "public.url", "public.url-name"].contains(&kind)
-        || ["com.apple.", "dyn."]
-            .iter()
-            .any(|prefix| kind.starts_with(prefix))
+impl Files {
+    #[cfg(test)]
+    pub(crate) fn of(sources: Vec<Source>) -> Self {
+        Self(Ok(sources))
+    }
+
+    /// Reads every file, or none: the first that cannot be pasted ends it.
+    /// Blocks, so only on a worker.
+    pub(crate) fn read(self, limits: Limits, pending: Pending<'_>) -> Result<Content> {
+        let sources = self.0?;
+        let alone = sources.len() == 1;
+        let mut files = Vec::with_capacity(sources.len());
+        for source in sources {
+            let own = source.name();
+            let shown = own.as_deref().map(clean_name);
+            let shown = shown.as_deref().unwrap_or(NO_NAME);
+            let read = source.read(own.as_deref(), limits.file, pending);
+            let (mut file, form) = read.map_err(|refused| refused.about(shown))?;
+            let most = if alone { limits.picture } else { limits.file };
+            // A picture that hosts know stays exact among other files, unless
+            // it is too large for one.
+            let as_png = match form {
+                Form::Known => alone || file.bytes.len() > most,
+                Form::Converted => true,
+                Form::Other => false,
+            };
+            if as_png {
+                file.bytes = pictures::png(file.bytes, most)
+                    .map_err(|reason| refused(&format!("{}: {reason}", file.name)))?;
+                if alone {
+                    return Ok(Content::Picture(file.bytes));
+                }
+                let name = Path::new(&file.name).with_extension("png");
+                file.name = clean_name(&name.to_string_lossy());
+            }
+            files.push(file);
+        }
+        Ok(Content::Files(files))
+    }
 }
 
-/// The last component of a `file://` address, decoded.
-#[cfg(any(target_os = "ios", test))]
-fn url_name(url: &str) -> Option<String> {
-    let path = url.trim_end_matches('\0').strip_prefix("file://")?;
-    let last = path.trim_end_matches('/').rsplit('/').next()?;
-    let mut bytes = Vec::with_capacity(last.len());
-    let mut rest = last.as_bytes();
-    while let [first, tail @ ..] = rest {
-        let hex = |byte: &u8| char::from(*byte).to_digit(16);
-        rest = match (first, tail) {
-            (b'%', [high, low, after @ ..]) => {
-                let value = hex(high)? * 16 + hex(low)?;
-                bytes.push(u8::try_from(value).ok()?);
-                after
-            }
-            (b'%', _) => return None,
-            _ => {
-                bytes.push(*first);
-                tail
-            }
+impl Source {
+    /// What the file is called where it was copied.
+    fn name(&self) -> Option<String> {
+        match self {
+            #[cfg(any(not(target_os = "ios"), test))]
+            Self::Path(path) => path.file_name().map(|n| n.to_string_lossy().into_owned()),
+            #[cfg(test)]
+            Self::Missing(..) => Some("late.pdf".into()),
+            #[cfg(target_os = "ios")]
+            Self::Copied(file) => file.name().map(str::to_owned),
+        }
+    }
+
+    fn read(
+        self,
+        own: Option<&str>,
+        most: usize,
+        pending: Pending<'_>,
+    ) -> std::result::Result<(File, Form), Refused> {
+        let file = |path: &Path| {
+            let (bytes, form) = read_path(path, most, pending)?;
+            let name = full_name(own, path);
+            Ok((File { name, bytes }, form))
         };
+        match self {
+            #[cfg(any(not(target_os = "ios"), test))]
+            Self::Path(path) => file(&path),
+            #[cfg(test)]
+            Self::Missing(why, stopped) => {
+                stopped.store(!pending(), std::sync::atomic::Ordering::Release);
+                Err(why)
+            }
+            #[cfg(target_os = "ios")]
+            Self::Copied(copied) => {
+                use yebisu_native::copied::Missing;
+                let ready = copied
+                    .wait(pending, WAIT)
+                    .map_err(|missing| match missing {
+                        Missing::Stopped => Refused::Stopped,
+                        Missing::Late => Refused::Cloud,
+                        Missing::Replaced => Refused::Replaced,
+                        Missing::Unreadable => Refused::Unreadable,
+                    })?;
+                // `ready` holds the access until the bytes are here.
+                file(ready.path())
+            }
+        }
     }
-    String::from_utf8(bytes)
-        .ok()
-        .filter(|name| !name.is_empty())
 }
 
-/// A name for a file whose own is not on the clipboard, by its type.
-#[cfg(any(target_os = "ios", test))]
-fn unnamed(kind: &str) -> String {
-    let extension = match kind {
-        "public.plain-text" | "public.text" => "txt",
-        "public.comma-separated-values-text" => "csv",
-        "net.daringfireball.markdown" => "md",
-        kind => kind
-            .rsplit('.')
-            .next()
-            .filter(|last| last.len() <= 5 && last.chars().all(|c| c.is_ascii_alphanumeric()))
-            .unwrap_or_default(),
-    };
-    if extension.is_empty() {
-        UNNAMED.to_owned()
-    } else {
-        format!("{UNNAMED}.{extension}")
+/// What kind of file the bytes are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// A picture that programs on a host read.
+    Known,
+    /// TIFF or HEIC, which few of them read.
+    Converted,
+    Other,
+}
+
+impl Form {
+    /// By how a file begins. The raw files of cameras are TIFF inside, and
+    /// stay as they are.
+    fn of(head: &[u8], extension: Option<&str>) -> Self {
+        use image::ImageFormat::{Gif, Jpeg, Png, Tiff, WebP};
+        match image::guess_format(head) {
+            Ok(Png | Jpeg | Gif | WebP) => Self::Known,
+            Ok(Tiff) if extension.is_none_or(|name| matches!(name, "tif" | "tiff")) => {
+                Self::Converted
+            }
+            _ if pictures::is_heic(head) => Self::Converted,
+            _ => Self::Other,
+        }
     }
+}
+
+fn read_path(
+    path: &Path,
+    most: usize,
+    pending: Pending<'_>,
+) -> std::result::Result<(Vec<u8>, Form), Refused> {
+    if !pending() {
+        return Err(Refused::Stopped);
+    }
+    // Before it is opened: opening a FIFO waits, and a link leads elsewhere.
+    let seen = fs::symlink_metadata(path).map_err(|error| lost(path, &error))?;
+    let kind = seen.file_type();
+    if kind.is_symlink() {
+        return Err(Refused::Link);
+    } else if kind.is_dir() {
+        return Err(Refused::Folder);
+    } else if !kind.is_file() {
+        return Err(Refused::Special);
+    } else if in_cloud(&seen) {
+        return Err(Refused::Cloud);
+    }
+    let (mut file, opened) = open(path, &seen)?;
+    let size = usize::try_from(opened.len()).unwrap_or(usize::MAX);
+    if size == 0 {
+        return Err(Refused::Empty);
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(32)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Refused::Unreadable)?;
+    let form = Form::of(&bytes, extension(path).as_deref());
+    let most = if form == Form::Other {
+        most
+    } else {
+        IMAGE_LIMIT
+    };
+    if size > most {
+        return Err(Refused::TooLarge(most));
+    }
+    bytes.reserve_exact(size.saturating_sub(bytes.len()));
+    loop {
+        if !pending() {
+            return Err(Refused::Stopped);
+        }
+        let before = bytes.len();
+        // Never more than a chunk past the size that was checked.
+        (&mut file)
+            .take(CHUNK as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Refused::Unreadable)?;
+        if bytes.len() > size {
+            return Err(Refused::Changed);
+        }
+        if bytes.len() == before {
+            break;
+        }
+    }
+    if bytes.len() != size {
+        return Err(Refused::Changed);
+    }
+    Ok((bytes, form))
+}
+
+/// Opens the file that was `seen`, not one that took its place since, by a
+/// link for example.
+fn open(path: &Path, seen: &Metadata) -> std::result::Result<(fs::File, Metadata), Refused> {
+    let file = fs::File::open(path).map_err(|error| lost(path, &error))?;
+    let opened = file.metadata().map_err(|_| Refused::Unreadable)?;
+    if !opened.is_file() || !same_file(seen, &opened) {
+        return Err(Refused::Changed);
+    }
+    Ok((file, opened))
+}
+
+/// Why there is no file at `path`. iCloud Drive can leave `.name.icloud` in
+/// the place of a file that is not on the iPad.
+fn lost(path: &Path, error: &std::io::Error) -> Refused {
+    if error.kind() != ErrorKind::NotFound {
+        return Refused::Unreadable;
+    }
+    let placeholder = path.file_name().map(|name| {
+        let mut hidden = std::ffi::OsString::from(".");
+        hidden.push(name);
+        hidden.push(".icloud");
+        path.with_file_name(hidden)
+    });
+    if placeholder.is_some_and(|file| fs::symlink_metadata(file).is_ok()) {
+        Refused::Cloud
+    } else {
+        Refused::Gone
+    }
+}
+
+/// Whether the file has a size but no content here: reading it would wait for
+/// a download.
+#[cfg(target_os = "ios")]
+fn in_cloud(file: &Metadata) -> bool {
+    use std::os::ios::fs::MetadataExt as _;
+    /// `SF_DATALESS` of sys/stat.h.
+    const DATALESS: u32 = 0x4000_0000;
+    file.st_flags() & DATALESS != 0
+}
+#[cfg(not(target_os = "ios"))]
+fn in_cloud(_: &Metadata) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn same_file(one: &Metadata, other: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    (one.dev(), one.ino()) == (other.dev(), other.ino())
+}
+#[cfg(not(unix))]
+fn same_file(one: &Metadata, other: &Metadata) -> bool {
+    one.len() == other.len()
 }
 
 #[cfg(test)]
 #[path = "clipboard_file_tests.rs"]
-mod tests;
+pub(crate) mod tests;

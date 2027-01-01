@@ -19,7 +19,7 @@ mod tests;
 /// The four solid prompt separators (U+E0B0, U+E0B2, U+E0B4, U+E0B6) occupy
 /// the cell, not the font's ink bounds. Font glyphs leave line-height padding
 /// above and below a colored prompt bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CellSeparator {
     RightTriangle,
     LeftTriangle,
@@ -94,6 +94,27 @@ impl CellSeparator {
     }
 }
 
+/// The width of a light line in a cell `width` wide, in device pixels.
+fn light(width: f32) -> f32 {
+    (width / 8.).round().max(1.)
+}
+
+/// The pixels a line `width` wide takes around `center`.
+fn band(center: f32, width: f32) -> (f32, f32) {
+    let start = (center - width / 2.).floor();
+    (start, start + width)
+}
+
+/// Where the light lines cross `cell`, in device pixels: their width, the
+/// vertical one's left edge and the horizontal one's top.
+pub(super) fn light_bands(cell: Bounds<Pixels>, scale: f32) -> (f32, f32, f32) {
+    let width = f32::from(cell.size.width) * scale;
+    let x = f32::from(cell.left()) * scale + width / 2.;
+    let y = f32::from(cell.top()) * scale + f32::from(cell.size.height) * scale / 2.;
+    let light = light(width);
+    (light, band(x, light).0, band(y, light).0)
+}
+
 /// Where the legacy computing symbols drawn below live.
 fn starts_legacy_computing(ch: char) -> bool {
     matches!(ch, '\u{1fb00}'..='\u{1fbbf}')
@@ -135,8 +156,8 @@ const PARTS: [u8; 5] = [2, 3, 5, 6, 7];
 
 impl Graphic {
     pub(crate) fn from_symbol(symbol: &str) -> Option<Self> {
-        // Every graphic below is one character in U+2500..=U+259F, three UTF-8
-        // bytes, or in U+1FB00..=U+1FBBF, four; this rejects ASCII, most of any
+        // Every graphic below is one character of three UTF-8 bytes, most in
+        // U+2500..=U+259F, or in U+1FB00..=U+1FBBF, four; this rejects ASCII, most of any
         // grid, before decoding.
         if symbol.len() != 3 && !(symbol.len() == 4 && symbol.starts_with(starts_legacy_computing))
         {
@@ -152,9 +173,10 @@ impl Graphic {
             return legacy_computing(ch as u32);
         }
         let lines = match ch {
-            '─' => [1, 1, 0, 0],
+            // U+F5D0 and U+F5D1 are the branch drawing set's own two lines.
+            '─' | '\u{f5d0}' => [1, 1, 0, 0],
             '━' => [2, 2, 0, 0],
-            '│' => [0, 0, 1, 1],
+            '│' | '\u{f5d1}' => [0, 0, 1, 1],
             '┃' => [0, 0, 2, 2],
             '┌'..='╋' => {
                 const ARMS: [[u8; 4]; 64] = [
@@ -315,12 +337,7 @@ impl Graphic {
                 }
             }
             Self::Lines([left, right, up, down]) => {
-                let light = (w / 8.).round().max(1.);
-                let band = |center: f32, weight: u8| {
-                    let width = light * f32::from(weight);
-                    let start = (center - width / 2.).floor();
-                    (start, start + width)
-                };
+                let band = |center: f32, weight: u8| band(center, light(w) * f32::from(weight));
                 let center_x = (x + w / 2.).round();
                 let center_y = (y + h / 2.).round();
                 // Arms overlap the widest perpendicular stroke at the joint.

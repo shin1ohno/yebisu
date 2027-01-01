@@ -513,7 +513,7 @@ impl Smoke {
     ) {
         let result = match item {
             OverflowItem::Compose => {
-                self.open_compose(window, cx);
+                self.open_compose_by_tap(window, cx);
                 Ok(())
             }
             OverflowItem::Paste => {

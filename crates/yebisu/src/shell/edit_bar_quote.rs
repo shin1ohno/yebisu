@@ -84,8 +84,20 @@ impl Smoke {
             }
         };
         self.open_compose(window, cx);
-        // Without a sheet, `open_compose` said why.
+        self.put_quote(quote, window, cx);
+    }
+
+    /// Puts `quote` at the caret of the open sheet's draft. Without a sheet,
+    /// `open_compose` said why; if that was a question about old drafts, the
+    /// quote waits for its answer.
+    pub(in crate::shell) fn put_quote(
+        &mut self,
+        quote: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(field) = self.compose_field() else {
+            self.shell.compose.quote = Some(quote);
             return;
         };
         field.update(cx, |field, cx| {

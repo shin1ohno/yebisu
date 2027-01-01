@@ -229,6 +229,7 @@ impl Smoke {
                 // hidden ones and is closed below.
                 self.select_host(&next);
             } else {
+                self.terminal.painter.retire_images(cx);
                 self.input_transition(Self::clear_selected_terminal);
             }
         }
@@ -239,6 +240,7 @@ impl Smoke {
         .into_iter()
         .flatten()
         {
+            view.painter.retire_images(cx);
             disconnect(&mut view);
         }
         self.shell.herdr2.forget_host(host);

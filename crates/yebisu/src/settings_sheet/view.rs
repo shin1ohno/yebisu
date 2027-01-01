@@ -29,8 +29,10 @@ mod feedback_field;
 mod gestures;
 pub(crate) mod key_rows;
 mod look;
+mod scroll_speed;
 mod shortcut_style;
 mod terminal_font;
+mod terminal_look;
 mod zoom;
 
 pub(crate) use feedback::FeedbackState;
@@ -174,6 +176,7 @@ impl Smoke {
                     can_edit,
                     cx,
                 ))
+                .child(self.settings_touch(&values, can_edit, cx))
                 .into_any_element(),
             Page::Connection => {
                 self.settings_choices(&[(None, &choices::CONNECTION)], &values, can_edit, cx)
@@ -525,6 +528,7 @@ impl Smoke {
             })),
         );
         view.child(self.settings_terminal_face(values, enabled, window, cx))
+            .child(self.settings_terminal_look(values, enabled, cx))
             .child(self.settings_interface_look(values, enabled, cx))
             .child(self.settings_choices(&[(None, &choices::TERMINAL)], values, enabled, cx))
             .into_any_element()
@@ -677,7 +681,12 @@ impl Smoke {
             .child(choice_row("Group agents", None, groups))
             .child(self.settings_sidebar_side(values, enabled, cx))
             .child(self.settings_nav_order(values, enabled, cx))
-            .child(self.settings_choices(&[(None, &choices::CLOSING)], values, enabled, cx))
+            .child(self.settings_choices(
+                &[(None, &choices::SIDEBAR), (None, &choices::CLOSING)],
+                values,
+                enabled,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -857,12 +866,18 @@ fn segments(label: &'static str) -> Stateful<Div> {
         .p(px(metric::SEGMENT_INSET))
 }
 
-fn segment(id: String, label: &'static str, selected: bool, enabled: bool) -> Stateful<Div> {
+fn segment(
+    id: String,
+    label: impl Into<SharedString>,
+    selected: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
         .role(Role::RadioButton)
-        .aria_label(label)
+        .aria_label(label.clone())
         .aria_toggled(if selected {
             Toggled::True
         } else {

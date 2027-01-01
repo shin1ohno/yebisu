@@ -19,6 +19,8 @@ mod ink;
 #[path = "../terminal_view/pane_chrome.rs"]
 mod pane_chrome;
 mod slide;
+#[path = "../terminal_view/cell_sprite.rs"]
+mod sprite;
 
 use self::area::whole;
 pub(crate) use self::area::{Layer, Part, Span, cell_ranges, clip, covers};
@@ -31,7 +33,9 @@ use self::glyphs::GlyphCache;
 pub(crate) use self::graphics::CellSeparator;
 use self::graphics::Graphic;
 pub(crate) use self::grid::Ground;
-use self::grid::{background_extent, grid_corners, grid_rect, last_row_has_separator};
+#[cfg(test)]
+use self::grid::grid_corners;
+use self::grid::{background_extent, grid_rect, last_row_has_separator};
 use self::images::{ImageCache, ImageGeometry, below_text};
 pub(crate) use self::images::{ImageTarget, PlacedImages, PlacedReady, ReadyImage};
 pub(crate) use self::images::{fit_bgra, texture};
@@ -153,6 +157,8 @@ pub(crate) struct TerminalPainter {
     cell_width: Option<f32>,
     options: FaceOptions,
     cursor_active: bool,
+    /// The person's choices and the blink, see `cursor.rs`.
+    look: cursor::Look,
     /// Ascent and descent of the terminal face, for every cell's baseline.
     line_metrics: Option<(Pixels, Pixels)>,
     diagnostics: PaintDiagnostics,
@@ -162,6 +168,7 @@ pub(crate) struct TerminalPainter {
     pub(crate) keys_elsewhere: bool,
     /// How the frames of a split look now (`terminal_view/pane_status.rs`).
     pub(crate) frames: crate::terminal_view::PaneFrames,
+    sprites: sprite::Sprites,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -191,9 +198,11 @@ impl Default for TerminalPainter {
             cell_width: None,
             options: FaceOptions::default(),
             cursor_active: true,
+            look: cursor::Look::default(),
             line_metrics: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
+            sprites: sprite::Sprites::default(),
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
@@ -314,6 +323,9 @@ impl TerminalPainter {
         rows: &[(u16, std::ops::Range<u16>)],
         window: &mut Window,
     ) {
+        if self.look.text_hidden() {
+            return;
+        }
         let Some(bounds) = link_bounds(frame, rows) else {
             return;
         };
@@ -353,12 +365,6 @@ impl TerminalPainter {
                 }
             }
         });
-    }
-
-    /// Releases the textures of images no paint has placed for a while, for
-    /// frames that paint without placing any.
-    pub(crate) fn release_idle_images(&mut self, window: &mut Window) {
-        self.images.release_idle(window);
     }
 
     /// Paints one layer of the cells of one frame that `part` covers, or
@@ -463,7 +469,11 @@ impl TerminalPainter {
             bars.iter()
                 .any(|r| in_rect(*r, (index % width) as u16, (index / width) as u16))
         };
-        let placed = images.map_or_else(Vec::new, |images| {
+        let text = !self.look.text_hidden();
+        if !text {
+            self.images.release_idle(window);
+        }
+        let placed = images.filter(|_| text).map_or_else(Vec::new, |images| {
             self.images.prepare(
                 images,
                 origin,
@@ -558,7 +568,7 @@ impl TerminalPainter {
                         tint.color(&self.theme),
                     ));
                 }
-                if text_with_backgrounds {
+                if text && text_with_backgrounds {
                     paint_errors += self.paint_text(
                         frame,
                         area,
@@ -570,11 +580,12 @@ impl TerminalPainter {
                         &in_bar,
                         &shows_through,
                         window,
+                        cx,
                     );
                 }
             });
         }
-        if !text_with_backgrounds && draws(Layer::Text) {
+        if text && !text_with_backgrounds && draws(Layer::Text) {
             paint_errors += self.paint_images(&below, window);
             window.paint_layer(grid, |window| {
                 paint_errors += self.paint_text(
@@ -588,6 +599,7 @@ impl TerminalPainter {
                     &in_bar,
                     &shows_through,
                     window,
+                    cx,
                 );
             });
         }
@@ -600,7 +612,7 @@ impl TerminalPainter {
                     let cell = &frame.cells[index];
                     // Hidden cells draw in their background's color, which
                     // over a backdrop's skipped quad would show.
-                    if in_bar(index) || shows_through(cell) {
+                    if !text || in_bar(index) || shows_through(cell) {
                         continue;
                     }
                     let position = origin
@@ -719,7 +731,9 @@ impl TerminalPainter {
             failed += u64::from(painted.is_err());
             #[cfg(test)]
             {
-                self.painted_images.push((*_z, geometry.visible));
+                tests::painted::image(texture);
+                self.painted_images
+                    .push((*_z, geometry.visible.intersect(&geometry.image)));
                 self.painted_steps.push(tests::Step::Image(*_z));
             }
         }
@@ -740,6 +754,7 @@ impl TerminalPainter {
         in_bar: &impl Fn(usize) -> bool,
         shows_through: &impl Fn(&CellData) -> bool,
         window: &mut Window,
+        cx: &App,
     ) -> u64 {
         let mut paint_errors = 0;
         let metrics = self.line_metrics(font, window);
@@ -758,53 +773,45 @@ impl TerminalPainter {
             {
                 continue;
             }
-            if let Some(separator) = CellSeparator::from_symbol(&cell.symbol) {
-                let (column, row) = (
-                    index % usize::from(frame.width),
-                    index / usize::from(frame.width),
-                );
-                // A separator the daemon measures as wide spans its continuation cell,
+            if let Some(sprite) = sprite::Sprite::from_symbol(&cell.symbol) {
+                let column = index % usize::from(frame.width);
+                // A shape the daemon measures as wide spans its continuation cell,
                 // as the font glyph would.
                 let wide = column + 1 < usize::from(frame.width)
                     && frame.cells.get(index + 1).is_some_and(|next| next.skip);
-                let cells = if wide { 2 } else { 1 };
-                let (near, far) = grid_corners(
-                    window,
-                    origin,
-                    point(
-                        px(column as f32 * cell_width),
-                        px(row as f32 * self.cell_height),
-                    ),
-                    point(
-                        px((column + cells) as f32 * cell_width),
-                        px((row + 1) as f32 * self.cell_height),
-                    ),
+                let near = point(
+                    px(column as f32 * cell_width),
+                    px((index / usize::from(frame.width)) as f32 * self.cell_height),
                 );
-                // A degenerate cell whose path cannot tessellate keeps the font glyph.
-                if let Ok(path) = separator.path(near, far) {
-                    let color = rgb(inks.of(index, cell, &self.theme));
+                let width = if wide { 2. } else { 1. } * cell_width;
+                let bounds = Bounds::new(near, size(px(width), px(self.cell_height)));
+                let color = rgb(inks.of(index, cell, &self.theme));
+                // A degenerate cell keeps the font glyph.
+                if let Some(_bounds) = self
+                    .sprites
+                    .paint(sprite, origin, bounds, color, window, cx)
+                {
                     #[cfg(test)]
-                    self.painted_separators.push((path.bounds, color));
-                    window.paint_path(path, color);
+                    self.painted_separators.push((_bounds, color));
                     continue;
                 }
             }
             let style = glyphs::cell_style(cell);
             let newly_shaped;
-            let shaped = match cached
+            let (shaped, ink) = match cached
                 .then(|| self.glyphs.get(style, &cell.symbol))
                 .flatten()
             {
-                Some(line) => line,
+                Some(glyph) => glyph,
                 None => {
-                    newly_shaped = self.shape(font, style, &cell.symbol, window);
+                    let line = self.shape(font, style, &cell.symbol, window);
+                    let ink = fit::Ink::measure(&line, &cell.symbol, window);
+                    newly_shaped = (line, ink);
                     if cached {
                         self.glyphs
                             .insert(style, &cell.symbol, newly_shaped.clone());
                     }
-                    self.glyphs
-                        .get(style, &cell.symbol)
-                        .unwrap_or(&newly_shaped)
+                    &newly_shaped
                 }
             };
             let position = origin
@@ -816,8 +823,14 @@ impl TerminalPainter {
             #[cfg(test)]
             self.painted_text.push((index, color));
             let room = fit::room(frame, area, index, in_bar) * cell_width;
-            let fitted =
-                fit::Fitted::new(shaped, position, px(room), px(self.cell_height), metrics);
+            let fitted = fit::Fitted::new(
+                shaped,
+                *ink,
+                position,
+                px(room),
+                px(self.cell_height),
+                metrics,
+            );
             let result = fitted.paint(shaped, color, window);
             #[cfg(test)]
             self.painted_glyphs.push(fitted);
@@ -840,7 +853,7 @@ impl TerminalPainter {
         font: &Font,
         window: &mut Window,
     ) {
-        if text.is_empty() {
+        if text.is_empty() || self.look.text_hidden() {
             return;
         }
         self.compose(text, font, window)
@@ -886,3 +899,5 @@ impl TerminalPainter {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{glyphs_painted, picture, placed};

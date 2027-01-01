@@ -47,11 +47,11 @@ fn page_row_takes_44_points_only_when_visible() {
         bottom: 0.0,
     };
     assert_eq!(
-        window.fit(false, false),
+        window.fit(false, false, true),
         TerminalFit::Fits(Rect::new(0.0, 53.0, 320.0, 680.0)),
     );
     assert_eq!(
-        window.fit(true, false),
+        window.fit(true, false, true),
         TerminalFit::Fits(Rect::new(0.0, 97.0, 320.0, 636.0)),
     );
 }
@@ -384,4 +384,55 @@ fn issue_566_the_selected_tab_stays_inside_the_rounded_card(cx: &mut TestAppCont
             }
         });
     }
+}
+
+/// herdr-app #2106: in a short window the bars take a quarter of the height.
+/// A hardware keyboard has the keys, so their row is the terminal's.
+#[gpui::test]
+fn issue_2106_a_hardware_keyboard_gives_the_key_row_to_the_terminal(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(340.0), px(744.0)));
+    let (client, _receipts) =
+        crate::mock_peer::connect_quiet().unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, _| {
+        this.select_host("short");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.surface.is_some()
+    }) {
+        assert!(std::time::Instant::now() < deadline, "no frame");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut attached = |hardware: bool| {
+        view.update(cx, |this, cx| {
+            this.shell.fit.hardware_keyboard_attached = hardware;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let terminal = cx
+            .debug_bounds("shell-terminal")
+            .unwrap_or_else(|| panic!("terminal"));
+        let fit = view.update_in(cx, |this, window, _| {
+            this.compact_terminal_fit(window)
+                .and_then(|fit| fit.rect())
+                .unwrap_or_else(|| panic!("terminal fit"))
+        });
+        assert_eq!(terminal.size.height, px(fit.height), "fit and drawing");
+        (
+            terminal.size.height,
+            cx.debug_bounds("key-band-ctrl").is_some(),
+        )
+    };
+    let (touch, keys) = attached(false);
+    assert!(keys, "a finger needs the keys");
+    assert_eq!(attached(true), (touch + px(56.0), false));
+    assert_eq!(
+        attached(false),
+        (touch, true),
+        "back with the keyboard gone"
+    );
 }

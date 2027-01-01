@@ -128,7 +128,8 @@ pub(crate) fn supported(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             // New space (plan v2 7.6): a Herdr 1 workspace, from the footer.
             | Workspace
             // Of the open space (`shell/worktree.rs`).
@@ -279,7 +280,8 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             | CloseTab
             | NewWorktree
             | ReopenClosedTab
@@ -600,7 +602,10 @@ impl Smoke {
         if matches!(command, Command::CloseTab | Command::ClosePane) {
             self.note_close();
         }
-        self.handoff.cancel();
+        // Copy mode types nothing, so a message on its way goes on.
+        if command != Command::CopyMode {
+            self.handoff.cancel();
+        }
         self.handoff.selection = None;
         if let Some(step) = moves::step(command)
             && moves::follows_pane_change(&self.terminal, &self.actions, command)
@@ -642,6 +647,10 @@ impl Smoke {
                 if let Some(asked) = self.ask_close_command(command) {
                     return asked;
                 }
+            }
+            Command::CopyMode => {
+                self.start_copy_mode();
+                return Ok(());
             }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();

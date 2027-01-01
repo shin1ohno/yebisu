@@ -6,7 +6,7 @@ use super::{
     herdr_doc_move::{Moved, Side},
     pane_tree,
     paste::Upload,
-    tab_program, vacate,
+    read_all, tab_program, vacate,
 };
 use crate::terminal_input::Destination;
 use sheprd_backend::{ClientPaneInputEvent, Size};
@@ -36,8 +36,12 @@ pub(crate) enum Command {
     Resize(Size),
     /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
     TakeSize,
-    /// The app, or this host in it, is in front again (`keep.rs`).
+    /// The app, its window or this host is in front again (`keep.rs`).
     Returned,
+    /// The size this view would be drawn at, while another host is on screen.
+    Refit(Size),
+    /// The view is on screen from now on (`worker/view.rs`).
+    Show,
     Split,
     SplitInDirection(bool),
     NewTab,
@@ -80,6 +84,8 @@ pub(crate) enum Command {
     Find(find::Ask),
     /// Searches every terminal of the connection.
     FindAll(find_all::AskAll),
+    /// Select All, then Copy (parity #871).
+    ReadAll(read_all::Ask),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;

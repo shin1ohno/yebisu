@@ -22,6 +22,12 @@ pub(crate) enum Choice {
     VimMoves,
     ControlJ,
     PaneShadow,
+    CursorBlink,
+    TerminalText,
+    PageKeys,
+    TerminalTap,
+    OpenSidebar,
+    WorkingAgents,
 }
 
 /// The Input page's rows, in canvas order.
@@ -48,6 +54,11 @@ pub(crate) const SHORTCUTS: [Choice; 4] = [
     Choice::VimMoves,
     Choice::ControlJ,
 ];
+/// The Input page's rows for scrolling and touch, after those.
+pub(crate) const TOUCH: [Choice; 2] = [Choice::PageKeys, Choice::TerminalTap];
+
+/// The Sidebar page's rows, after its density.
+pub(crate) const SIDEBAR: [Choice; 2] = [Choice::OpenSidebar, Choice::WorkingAgents];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -55,10 +66,12 @@ pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
 /// The Sidebar page's rows under the board's density.
 pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
 
-/// The Display page's last row.
+/// The Display page's row for pictures, its last.
 pub(crate) const TERMINAL: [Choice; 1] = [Choice::Pictures];
 /// The Display page's rows about the panes of a split.
 pub(crate) const PANES: [Choice; 1] = [Choice::PaneShadow];
+/// The Display page's rows, after the font's.
+pub(crate) const DISPLAY: [Choice; 2] = [Choice::CursorBlink, Choice::TerminalText];
 
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
@@ -80,6 +93,12 @@ impl Choice {
             Self::VimMoves => "vim-moves",
             Self::ControlJ => "control-j",
             Self::PaneShadow => "pane-shadow",
+            Self::CursorBlink => "cursor-blink",
+            Self::TerminalText => "terminal-text",
+            Self::PageKeys => "page-keys",
+            Self::TerminalTap => "terminal-tap",
+            Self::OpenSidebar => "open-sidebar",
+            Self::WorkingAgents => "working-agents",
         }
     }
 
@@ -102,6 +121,12 @@ impl Choice {
             Self::VimMoves => "Pane keys in Vim",
             Self::ControlJ => "Control-J",
             Self::PaneShadow => "Pane shadow",
+            Self::CursorBlink => "Cursor blinking",
+            Self::TerminalText => "Terminal text",
+            Self::PageKeys => "Page Up and Page Down",
+            Self::TerminalTap => "Tap with the keyboard open",
+            Self::OpenSidebar => "Open sidebar",
+            Self::WorkingAgents => "Working agents",
         }
     }
 
@@ -132,6 +157,18 @@ impl Choice {
             }
             Self::ControlJ => "Some Japanese input methods switch to kana with it.",
             Self::PaneShadow => "A flat edge under each pane of a split.",
+            Self::CursorBlink => "A program that asks for a steady cursor still gets one.",
+            Self::TerminalText => {
+                "Hidden keeps colors and the cursor, for sharing the screen while agents work."
+            }
+            Self::OpenSidebar => "Over terminals keeps their size, also in a narrow window.",
+            Self::WorkingAgents => "A turning ring stays still with Reduce Motion.",
+            Self::PageKeys => {
+                "Full-screen and mouse programs always get these keys. Shift sends them too."
+            }
+            Self::TerminalTap => {
+                "Hide gives the terminal the whole window; the next tap types again."
+            }
         }
     }
 
@@ -156,6 +193,12 @@ impl Choice {
             Self::VimMoves => ["Herdr", "Vim"],
             Self::ControlJ => ["Terminal", "Input method"],
             Self::PaneShadow => ["Off", "On"],
+            Self::CursorBlink => ["Off", "On"],
+            Self::TerminalText => ["Shown", "Hidden"],
+            Self::OpenSidebar => ["Beside terminals", "Over terminals"],
+            Self::WorkingAgents => ["Still dot", "Turning ring"],
+            Self::PageKeys => ["To the program", "Scroll history"],
+            Self::TerminalTap => ["Keep keyboard", "Hide keyboard"],
         }
     }
 
@@ -186,6 +229,12 @@ impl Choice {
             Self::VimMoves => values.vim_moves,
             Self::ControlJ => values.control_j_ime,
             Self::PaneShadow => values.pane_shadow,
+            Self::CursorBlink => values.terminal_look.cursor_blink,
+            Self::TerminalText => values.terminal_look.text_hidden,
+            Self::PageKeys => values.feel.page_keys_scroll,
+            Self::OpenSidebar => values.sidebar_look.opens_over,
+            Self::WorkingAgents => values.sidebar_look.working_turns,
+            Self::TerminalTap => values.feel.tap_hides_keyboard,
         }
     }
 
@@ -210,6 +259,12 @@ impl Choice {
             Self::VimMoves => values.vim_moves = value,
             Self::ControlJ => values.control_j_ime = value,
             Self::PaneShadow => values.pane_shadow = value,
+            Self::CursorBlink => values.terminal_look.cursor_blink = value,
+            Self::TerminalText => values.terminal_look.text_hidden = value,
+            Self::PageKeys => values.feel.page_keys_scroll = value,
+            Self::OpenSidebar => values.sidebar_look.opens_over = value,
+            Self::WorkingAgents => values.sidebar_look.working_turns = value,
+            Self::TerminalTap => values.feel.tap_hides_keyboard = value,
         }
     }
 }

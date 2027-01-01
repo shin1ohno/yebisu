@@ -2,6 +2,7 @@ mod controller;
 mod field;
 mod field_input;
 mod field_view;
+mod host_files;
 mod links;
 mod model;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]

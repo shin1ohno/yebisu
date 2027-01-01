@@ -37,6 +37,7 @@ impl TerminalView {
         surface: &PaneSurfaceFrame,
     ) {
         if self.core_mode {
+            self.tell_core_in_front(active, &snapshot.boot_id);
             return;
         }
         let boot = &snapshot.boot_id;
@@ -216,6 +217,7 @@ impl TerminalView {
         let now = std::time::Instant::now();
         let mut pulsing = false;
         painter.frames.inks = inks;
+        painter.set_boot(&surface.boot_id);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if panes.is_empty()
                 && let Some(slide) = slide.as_ref().filter(|slide| {

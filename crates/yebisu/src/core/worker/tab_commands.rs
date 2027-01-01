@@ -36,15 +36,14 @@ pub(super) fn in_document(
         .inspect_err(|error| listing.refuse_space(doc.asks, &error.to_string()))
 }
 
-/// A new tab, or `Err` with what the core said when it started no terminal:
-/// the tabs are as they were then. A lost link is the outer error.
-pub(super) fn create(
+/// Starts the terminal of a new tab, which is the active one then, without
+/// attaching it: its id, or what the core said when it started none.
+pub(super) fn start(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     doc: &mut DocTabs,
-    (size, column): (Size, Option<ColumnMetrics>),
     start: &Start,
-) -> crate::Result<Result<Active, String>> {
+) -> crate::Result<Result<String, String>> {
     let folder = doc.folder(backend, workspace);
     let tab = match spawn_tab(backend, folder.as_deref(), start, &doc.variables()) {
         Ok(tab) => tab,
@@ -52,15 +51,31 @@ pub(super) fn create(
         Err(error) => return Err(error),
     };
     // Beside a terminal in no space, a new tab is one of the iPad's own.
-    let unplaced = doc.drawing_space();
-    if unplaced {
+    if doc.drawing_space() {
         doc.select(None, workspace);
     }
     let id = tab.id.clone();
     doc.opened(&id, workspace);
     workspace.tabs.push(tab);
-    let place = workspace.tabs.len() - 1;
-    workspace.active = place;
+    workspace.active = workspace.tabs.len() - 1;
+    Ok(Ok(id))
+}
+
+/// A new tab, or `Err` with what the core said when it started no terminal:
+/// the tabs are as they were then. A lost link is the outer error.
+pub(super) fn create(
+    backend: &CoreBackend,
+    workspace: &mut Workspace,
+    doc: &mut DocTabs,
+    (size, column): (Size, Option<ColumnMetrics>),
+    with: &Start,
+) -> crate::Result<Result<Active, String>> {
+    let unplaced = doc.drawing_space();
+    let id = match start(backend, workspace, doc, with)? {
+        Ok(id) => id,
+        Err(said) => return Ok(Err(said)),
+    };
+    let place = workspace.active;
     let active = Active::attach(backend, workspace, size, column)?;
     if workspace.tabs.iter().any(|tab| tab.id == id) {
         return Ok(Ok(active));

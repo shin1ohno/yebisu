@@ -113,6 +113,7 @@ impl Smoke {
             drag_select: self.handoff.drag_select,
             copy_on_select: self.handoff.copy_on_select,
             clear_after_copy: self.handoff.clear_after_copy,
+            feel: self.feel,
             herdr_prefix: self.actions.herdr_prefix,
             use_server_keybindings: self.actions.use_server_keybindings,
             option_alt,
@@ -130,11 +131,13 @@ impl Smoke {
             vim_moves: self.actions.key_style.vim_moves,
             control_j_ime,
             clipboard_reads: self.clipboard_reads.allowed,
+            sidebar_look: self.sidebar_look,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
             typing_pulse,
             pictures: self.shell.single_pane.pictures().on(),
             pane_shadow: self.shell.panes.shadow,
+            terminal_look: self.terminal_look,
         }
     }
     /// The choices the shell keeps. The first load and every edit both take
@@ -223,9 +226,12 @@ impl Smoke {
             self.actions.board_hidden = host.draft.board_hidden;
             self.handoff.drag_select = host.draft.drag_select;
             self.handoff.copy_on_select = host.draft.copy_on_select;
+            self.feel = host.draft.feel;
             self.handoff.clear_after_copy = host.draft.clear_after_copy;
             self.text_scale.chosen = host.draft.text_scale;
             self.look = host.draft.look.clone();
+            self.sidebar_look = host.draft.sidebar_look;
+            self.terminal_look = host.draft.terminal_look;
             self.adopt_shell_settings(&values);
             self.adopt_input_settings(&values);
             cx.notify();
@@ -382,7 +388,14 @@ impl Smoke {
         family: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.change_settings_font(Key::Family, |font| font.family = family, cx);
+        self.change_settings_font(
+            Key::Family,
+            |font| {
+                font.family = family;
+                font.fallbacks.clear();
+            },
+            cx,
+        );
     }
 
     /// An explicit choice of one value of the terminal font.
@@ -425,10 +438,13 @@ impl Smoke {
         self.actions.board_hidden = values.board_hidden;
         self.handoff.drag_select = values.drag_select;
         self.handoff.copy_on_select = values.copy_on_select;
+        self.feel = values.feel;
         self.handoff.clear_after_copy = values.clear_after_copy;
+        self.sidebar_look = values.sidebar_look;
         self.adopt_shell_settings(&values);
         self.text_scale.chosen = values.text_scale;
         self.look = values.look.clone();
+        self.terminal_look = values.terminal_look;
         self.adopt_input_settings(&values);
         if let Some(host) = &mut self.settings {
             host.edit(values);

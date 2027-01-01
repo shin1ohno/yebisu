@@ -385,7 +385,9 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.controlled_text_retirement());
         cx.run_until_parked();
         cx.simulate_input("fresh-after-escape");
-        let deadline = Instant::now() + Duration::from_secs(3);
+        // As `assert_fresh_input` waits: each letter is a write of its own, late
+        // on a busy machine; a lost one never comes.
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut received = String::new();
         loop {
             cx.run_until_parked();

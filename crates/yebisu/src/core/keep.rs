@@ -12,11 +12,13 @@
 //! have its size from the start. A host can be set to fit every tab at once.
 //! When another screen sizes one of those, this iPad reads what the program
 //! draws since at the wrong size: it is attached anew, at this iPad's size, as
-//! soon as the person is here again: with the app or the host in front, or a
-//! key.
+//! soon as the person is here again: with the app, its window or the host in
+//! front, a key, a tap or a turn of the wheel. A visible window nobody touches
+//! changes nothing, so two devices side by side do not take the size from each
+//! other in turns, and a core that keeps the other one's size is asked once.
 use super::{status::StatusMailbox, store::Workspace, worker::Active};
 use crate::shell::single_pane::ColumnMetrics;
-use sheprd_backend::{ClientPaneInputEvent, Size, Terminal as _};
+use sheprd_backend::{ClientMouseKind, ClientPaneInputEvent, Size, Terminal as _};
 use sheprd_core_client::CoreBackend;
 use std::{
     collections::BTreeMap,
@@ -65,8 +67,12 @@ pub(super) struct Keep {
     /// The list read last, and how many in a row said another size.
     read: u64,
     lost: u8,
-    /// Another screen sized the drawn tab, which is this iPad's.
-    elsewhere: bool,
+    /// The panes of the drawn tab, which is this iPad's, that another screen
+    /// sized, with that size.
+    elsewhere: BTreeMap<String, Size>,
+    /// What `elsewhere` said when the sizes were asked back last: while the
+    /// core keeps them, no key asks again.
+    refused: BTreeMap<String, Size>,
     /// The lists since the person came back or typed that are still to come.
     back: u8,
     /// The size each terminal had when the session began: the first attach
@@ -120,17 +126,26 @@ impl Workspace {
             return false;
         };
         let keep = &mut self.keep;
-        keep.elsewhere = false;
+        keep.elsewhere.clear();
         keep.back = 0;
         if keep.taken.as_ref().is_some_and(|taken| *taken != tab.id) {
             keep.taken = None;
         }
+        self.watches(self.active)
+    }
+
+    /// Whether tab `index` has the computer's size, which nothing done here
+    /// but its first key may change.
+    pub(super) fn watches(&self, index: usize) -> bool {
+        let (keep, Some(tab)) = (&self.keep, self.tabs.get(index)) else {
+            return false;
+        };
         let own = |id: &sheprd_backend::TerminalId| {
             keep.started.iter().any(|address| address == id.as_str())
         };
         keep.applied
             && self.doc_view.space.is_some()
-            && keep.taken.is_none()
+            && keep.taken.as_ref() != Some(&tab.id)
             && !tab.layout.ids.iter().all(own)
     }
 }
@@ -138,25 +153,40 @@ impl Workspace {
 /// The iPad's room for the drawn tab.
 pub(super) type Room = (Size, Option<ColumnMetrics>);
 
-/// The person is here: gives the drawn tab this iPad's size, and draws one that
-/// another screen sized anew, now or when the next lists tell of it. True when
-/// it was attached anew.
+/// The person asks for it: gives the drawn tab this iPad's size, and draws one
+/// that another screen sized anew, now or when the next lists tell of it. True
+/// when it was attached anew.
 pub(super) fn take(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
     room: Room,
 ) -> crate::Result<bool> {
+    workspace.keep.refused.clear();
+    used(backend, workspace, active, room)
+}
+
+/// `take`, for what the person types or scrolls: a core that keeps the other
+/// screen's size is not asked with every key.
+fn used(
+    backend: &CoreBackend,
+    workspace: &mut Workspace,
+    active: &mut Active,
+    room: Room,
+) -> crate::Result<bool> {
+    let keep = &mut workspace.keep;
     if active.watching() {
-        workspace.keep.taken = workspace
+        keep.taken = workspace
             .tabs
             .get(workspace.active)
             .map(|tab| tab.id.clone());
-        workspace.keep.lost = 0;
-    } else if !workspace.keep.elsewhere {
+        keep.lost = 0;
+    } else if keep.elsewhere.is_empty() || keep.elsewhere == keep.refused {
         // The lists may tell of another size only now.
-        workspace.keep.back = BACK;
+        keep.back = BACK;
         return Ok(false);
+    } else {
+        keep.refused = std::mem::take(&mut keep.elsewhere);
     }
     active.attach_again(backend, workspace, room)?;
     Ok(true)
@@ -164,7 +194,7 @@ pub(super) fn take(
 
 /// Gives pane `index` of the drawn tab `event`, after what it needs first: a
 /// key takes the size, the mouse goes to a program that reads it at the size
-/// it has. True when the tab was attached anew.
+/// a watched tab has. True when the tab was attached anew.
 pub(super) fn input(
     backend: &CoreBackend,
     workspace: &mut Workspace,
@@ -180,10 +210,16 @@ pub(super) fn input(
         return Ok(false);
     };
     let mut changed = false;
-    if !matches!(event, ClientPaneInputEvent::Mouse { .. }) {
-        changed = take(backend, workspace, active, room)?;
-    } else if active.watching() {
-        active.drive(backend, &id, (index, event))?;
+    match event {
+        ClientPaneInputEvent::Mouse { .. } if active.watching() => {
+            active.drive(backend, &id, (index, event))?;
+        }
+        // A pointer that only passes over the tab does not use it.
+        ClientPaneInputEvent::Mouse {
+            kind: ClientMouseKind::Moved,
+            ..
+        } => {}
+        _ => changed = used(backend, workspace, active, room)?,
     }
     // A pane that had ended left the tab meanwhile, and the ones after it
     // moved up: only the pane the event is for gets it.
@@ -194,7 +230,7 @@ pub(super) fn input(
     Ok(changed)
 }
 
-/// The app, or this host in it, is in front again. A tab of this iPad's size
+/// The app, its window or this host is in front again. A tab of this iPad's size
 /// that another screen sized meanwhile is attached anew; the lists may tell
 /// of that only now.
 pub(super) fn returned(
@@ -211,12 +247,13 @@ pub(super) fn returned(
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab
 /// another screen sized since is watched again. True when the drawn tab was
-/// attached anew.
+/// attached anew. A changed rule waits until the space is `shown`, as a size
+/// this iPad takes back does.
 pub(super) fn follow(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
-    statuses: &StatusMailbox,
+    (statuses, shown): (&StatusMailbox, bool),
     room: Room,
 ) -> crate::Result<bool> {
     let rule = workspace
@@ -224,7 +261,7 @@ pub(super) fn follow(
         .rule
         .as_ref()
         .is_some_and(|rule| rule.load(Ordering::Acquire));
-    if rule != workspace.keep.applied {
+    if shown && rule != workspace.keep.applied {
         workspace.keep.applied = rule;
         workspace.keep.taken = None;
         active.attach_again(backend, workspace, room)?;
@@ -240,19 +277,26 @@ pub(super) fn follow(
     let Some(tab) = workspace.tabs.get(workspace.active) else {
         return Ok(false);
     };
-    let mut elsewhere = false;
+    let mut elsewhere = BTreeMap::new();
     for (index, id) in tab.layout.ids.iter().enumerate() {
         let listed = facts
             .get(id.as_str())
             .and_then(|fact| Size::new(fact.cols, fact.rows).ok());
         if let Some(listed) = listed {
             active.follow(index, listed);
-            elsewhere |= active.sent(index).is_some_and(|sent| sent != listed);
+            if active.sent(index).is_some_and(|sent| sent != listed) {
+                elsewhere.insert(id.as_str().to_owned(), listed);
+            }
         }
     }
     // While this iPad's own size keeps changing every list is a step behind.
-    if active.take_resized() || !elsewhere {
+    if active.take_resized() {
         workspace.keep.lost = 0;
+        return Ok(false);
+    }
+    if elsewhere.is_empty() {
+        workspace.keep.lost = 0;
+        workspace.keep.refused.clear();
         return Ok(false);
     }
     workspace.keep.lost += 1;
@@ -265,11 +309,14 @@ pub(super) fn follow(
         active.attach_again(backend, workspace, room)?;
         return Ok(true);
     }
-    if workspace.keep.taken.take().is_none() && !back {
+    if workspace.keep.taken.take().is_none() {
         // Not a tab of the computer's: it is not watched, and has this iPad's
         // size again when the person is back.
-        workspace.keep.elsewhere = true;
-        return Ok(false);
+        if !back || !shown || elsewhere == workspace.keep.refused {
+            workspace.keep.elsewhere = elsewhere;
+            return Ok(false);
+        }
+        workspace.keep.refused = elsewhere;
     }
     active.attach_again(backend, workspace, room)?;
     Ok(true)

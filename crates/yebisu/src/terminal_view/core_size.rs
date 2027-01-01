@@ -29,6 +29,20 @@ impl TerminalView {
         });
     }
 
+    /// Tells the worker once that the window came to the front. In Stage
+    /// Manager it stays on the screen behind another one, so no lifecycle
+    /// phase says that it is back (`reconnect.rs` hears those).
+    pub(super) fn tell_core_in_front(&mut self, active: bool, boot: &str) {
+        let now = (self.link.generation, boot.to_owned(), active);
+        if self.surface_focus.as_ref() == Some(&now) {
+            return;
+        }
+        if active {
+            self.session_returned();
+        }
+        self.surface_focus = Some(now);
+    }
+
     /// The size this view sent last for `space` of `host`.
     pub(crate) fn last_core_size(&self, host: &str, space: &str) -> Option<Size> {
         let kept = self

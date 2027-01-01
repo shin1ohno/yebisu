@@ -2,7 +2,7 @@ use super::*;
 use crate::core::Command;
 use gpui::AppLifecyclePhase as Phase;
 
-fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) {
+pub(super) fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) {
     if mode == 0 {
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
@@ -79,7 +79,7 @@ fn open_search(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
         });
     });
 }
-fn preparation_gate(
+pub(super) fn preparation_gate(
     view: &Entity<Smoke>,
     cx: &mut TestAppContext,
 ) -> Arc<std::sync::Mutex<(bool, Option<std::task::Waker>)>> {

@@ -166,7 +166,7 @@ fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
 }
 
 /// The app on `host`, whose rule is set under `name`. Keep the wire.
-fn window<'a>(
+pub(super) fn window<'a>(
     host: &Host,
     name: &'static str,
     cx: &'a mut TestAppContext,

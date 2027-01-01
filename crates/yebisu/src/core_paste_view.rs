@@ -70,13 +70,15 @@ impl Smoke {
                 _ => Err("Paste failed: unexpected preparation".into()),
             }
         };
-        self.start_core_upload("Preparing image", upload, cx);
+        self.start_core_upload("Preparing image", "pasted_images", upload, cx);
     }
 
-    /// Sends what `prepare` gives, on a worker, and pastes its paths.
+    /// Sends what `prepare` gives, on a worker, and pastes its paths. QA reads
+    /// the pastes that went out as `counted`.
     pub(crate) fn start_core_upload(
         &mut self,
         status: &str,
+        counted: &'static str,
         prepare: impl FnOnce(&PasteTicket) -> Result<Upload, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -178,7 +180,7 @@ impl Smoke {
                         for event in std::mem::take(&mut this.handoff.held) {
                             this.send_terminal(event);
                         }
-                        crate::qa_ax::core::count("pasted_images");
+                        crate::qa_ax::core::count(counted);
                     }
                     Err(error) => {
                         this.refuse_paste(&error, cx);

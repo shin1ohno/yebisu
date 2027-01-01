@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 /// The demo's host is no computer: nothing is ever sent to it.
-fn refuse_demo(host: &str) -> sheprd_client::Result<()> {
+pub(crate) fn refuse_demo(host: &str) -> sheprd_client::Result<()> {
     if crate::shell::demo::is(host) {
         return Err(sheprd_client::ssh::Error::InvalidTarget.into());
     }

@@ -352,7 +352,6 @@ impl Smoke {
                 .min_w_0()
                 .h_full()
                 .overflow_x_scroll()
-                .track_scroll(self.shell.tab_strip.handle())
                 // A vertical swipe stays vertical: it reaches an outer list, not
                 // this strip as sideways motion.
                 .restrict_scroll_to_axis()
@@ -363,7 +362,14 @@ impl Smoke {
                         let widths = (cap, editing);
                         self.tab_element(index, tab, maps.next(), widths, show_status_dot, cx)
                     },
-                ));
+                ))
+                .map(|strip| {
+                    let handle = self.shell.tab_strip.handle();
+                    self.shell
+                        .edges
+                        .tabs
+                        .over(handle, strip, color::SURFACE, 0.)
+                });
         let new_tab = self.pinned_button(
             "shell-new-tab",
             "New tab",

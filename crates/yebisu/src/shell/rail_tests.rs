@@ -12,6 +12,8 @@ mod canvas;
 mod collapse;
 #[path = "rail_tests/document_spaces.rs"]
 mod document_spaces;
+#[path = "rail_tests/drawer.rs"]
+mod drawer;
 #[path = "rail_tests/entries.rs"]
 mod entries;
 #[path = "rail_tests/navigation.rs"]

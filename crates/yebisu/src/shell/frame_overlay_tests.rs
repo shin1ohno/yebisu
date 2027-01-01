@@ -271,5 +271,12 @@ mod plain_tab;
 #[path = "frame_overlay_tests/wave1_follow_up.rs"]
 mod wave1_follow_up;
 
+#[path = "frame_overlay_tests/ring_and_terminal.rs"]
+mod ring_and_terminal;
+#[path = "frame_overlay_tests/working_ring.rs"]
+mod working_ring;
 #[path = "frame_overlay_tests/working_still.rs"]
 mod working_still;
+
+#[path = "frame_overlay_tests/toast_press.rs"]
+mod toast_press;

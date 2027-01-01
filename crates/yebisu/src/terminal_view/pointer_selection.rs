@@ -11,7 +11,7 @@ use gpui::{Context, MouseDownEvent, Window};
 pub(crate) struct TapCell(Option<(u16, u16)>);
 
 impl Smoke {
-    pub(super) fn pointer_down(
+    pub(crate) fn pointer_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
@@ -97,8 +97,11 @@ impl Smoke {
             this.handoff.passive_highlight = false;
             this.handoff.tap_to_type = false;
             this.terminal.input.detach();
+            let stretched = this.stretch_to(end);
             if let Some(selection) = &mut this.handoff.selection {
-                selection.end = end;
+                if !stretched {
+                    selection.end = end;
+                }
                 selection.dragging = true;
             }
         });

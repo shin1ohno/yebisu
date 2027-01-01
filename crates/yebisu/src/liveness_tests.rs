@@ -66,7 +66,12 @@ fn connected(
 ) -> Result<CoreBackend, String> {
     let (core, _) =
         core_mock::controlled(Probe::default(), control).map_err(|e| format!("peer: {e}"))?;
-    let dialed = core.clone();
+    open(view, cx, core.clone())?;
+    Ok(core)
+}
+
+/// Opens `space-a` on `dialed`.
+fn open(view: &Entity<Smoke>, cx: &mut TestAppContext, dialed: CoreBackend) -> Row {
     view.update(cx, |this, cx| {
         this.on_mac = false;
         this.grace.begin = seams::granted;
@@ -79,8 +84,7 @@ fn connected(
     })?;
     until(view, cx, "space-a did not connect", |this| {
         this.terminal.live.connected
-    })?;
-    Ok(core)
+    })
 }
 
 /// Leaves for less than the grace and comes back; the next dial, if any,
@@ -293,4 +297,95 @@ fn a1_nc_a_hidden_view_that_keeps_its_silent_session_fails_the_row(cx: &mut Test
         mutants::with(Mutant::SilentSessionKept, || silent_hidden_link(cx)),
         Err("the silent hidden link was not dialed again".into())
     );
+}
+
+/// herdr-app #2057: a held link that receives 2.7 MB when the app returns
+/// answers only after it. Bytes that arrive are a sign of life: the link is
+/// not dialed again, and the window keeps polling meanwhile.
+#[gpui::test]
+fn issue_2057_a_link_receiving_a_large_frame_is_not_dialed_again(cx: &mut TestAppContext) {
+    const LARGE: usize = 2_700_000;
+    const SLICE: usize = 50_000;
+    let host = core_mock::Host::default();
+    let control = Control::default();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (core, _) = host
+        .controlled(control.clone())
+        .unwrap_or_else(|e| panic!("peer: {e}"));
+    open(&view, cx, core).unwrap_or_else(|e| panic!("{e}"));
+    let terminal = view.update(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        let sessions = core.map(|core| core.sessions(this.terminal.live.input_epoch));
+        sessions.unwrap_or_default()[0].tabs[0].panes[0].clone()
+    });
+    // From here on bytes arrive only as the test allows them, and the large
+    // frame is in front of every answer.
+    control.slow.store(true, Ordering::Release);
+    host.history()
+        .deliver_fixture(&terminal, &vec![b'x'; LARGE]);
+    control.allowed.store(SLICE, Ordering::Release);
+    until(&view, cx, "the frame did not start", |_| {
+        control.allowed.load(Ordering::Acquire) == 0
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let before = leave_and_return(&view, cx).unwrap_or_else(|e| panic!("{e}"));
+    // Four seconds of the application's clock, a slice every half second.
+    for step in 0..8 {
+        control.allowed.store(SLICE, Ordering::Release);
+        until(&view, cx, "the slice did not arrive", |_| {
+            control.allowed.load(Ordering::Acquire) == 0
+        })
+        .unwrap_or_else(|e| panic!("{step}: {e}"));
+        // The window's poll takes what the mailbox has.
+        let inbox = view.update(cx, |this, _| this.terminal.link.inbox.clone());
+        let dirty = |set: bool| {
+            let mut live = inbox.lock().unwrap_or_else(|e| panic!("inbox: {e}"));
+            live.dirty |= set;
+            live.dirty
+        };
+        dirty(true);
+        for _ in 0..10 {
+            cx.executor().advance_clock(TICK);
+            cx.run_until_parked();
+        }
+        view.update(cx, |this, _| {
+            assert!(!this.grace.liveness.answered(), "{step}: not yet");
+            assert_eq!(
+                this.terminal.link.generation, before,
+                "{step}: dialed again"
+            );
+            assert!(!dirty(false), "{step}: the window stopped polling");
+        });
+    }
+    control.slow.store(false, Ordering::Release);
+    until(&view, cx, "the answer behind the frame", |this| {
+        this.grace.liveness.answered()
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    pass_the_deadline(cx);
+    view.update(cx, |this, _| {
+        assert_eq!(this.terminal.link.generation, before);
+        assert_eq!(this.grace.liveness.waiting(), 0);
+    });
+}
+
+/// The same link gone silent in the middle of the frame is dialed again.
+#[gpui::test]
+fn issue_2057_a_link_silent_within_a_large_frame_is_dialed_again(cx: &mut TestAppContext) {
+    let control = Control::default();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    connected(&view, cx, control.clone()).unwrap_or_else(|e| panic!("{e}"));
+    control.slow.store(true, Ordering::Release);
+    let before = leave_and_return(&view, cx).unwrap_or_else(|e| panic!("{e}"));
+    control.allowed.store(5, Ordering::Release);
+    until(&view, cx, "five bytes of the answer", |_| {
+        control.allowed.load(Ordering::Acquire) == 0
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    pass_the_deadline(cx);
+    cx.executor().advance_clock(TICK);
+    cx.run_until_parked();
+    view.update(cx, |this, _| {
+        assert_ne!(this.terminal.link.generation, before);
+    });
 }

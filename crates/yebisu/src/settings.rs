@@ -2,6 +2,7 @@
 pub(crate) mod after_copy;
 pub(crate) mod agent_groups;
 pub(crate) mod erase;
+pub(crate) mod feel;
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_memory;
@@ -11,8 +12,10 @@ pub(crate) mod look;
 pub(crate) mod nav_order;
 pub(crate) mod pictures;
 pub(crate) mod sidebar_density;
+pub(crate) mod sidebar_look;
 pub(crate) mod sidebar_view;
 mod store;
+pub(crate) mod terminal_look;
 mod text_scale;
 mod theme_file;
 mod worker;
@@ -45,6 +48,7 @@ pub(crate) struct Values {
     pub command_control: bool,
     pub caret_anchor: bool,
     pub reconnect_automatic: bool,
+    pub feel: feel::Feel,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
     // The Hosts / Inbox switch, see sidebar_view.rs.
@@ -64,6 +68,7 @@ pub(crate) struct Values {
     pub control_j_ime: bool,
     /// Settings › Input: programs may read the clipboard (OSC 52 `?`).
     pub clipboard_reads: bool,
+    pub sidebar_look: sidebar_look::SidebarLook,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
     pub typing_pulse: bool,
@@ -71,6 +76,7 @@ pub(crate) struct Values {
     pub pictures: bool,
     /// A flat shadow under each pane of a split (herdr-app #1517).
     pub pane_shadow: bool,
+    pub terminal_look: terminal_look::TerminalLook,
 }
 
 impl Default for Values {
@@ -93,6 +99,7 @@ impl Default for Values {
             command_control: false,
             caret_anchor: false,
             reconnect_automatic: true,
+            feel: Default::default(),
             sidebar_density: sidebar_density::SidebarDensity::default(),
             sidebar_view: sidebar_view::SidebarView::default(),
             agent_groups: Default::default(),
@@ -104,11 +111,13 @@ impl Default for Values {
             vim_moves: false,
             control_j_ime: false,
             clipboard_reads: false,
+            sidebar_look: Default::default(),
             text_scale: Default::default(),
             look: Default::default(),
             typing_pulse: false,
             pictures: true,
             pane_shadow: false,
+            terminal_look: Default::default(),
         }
     }
 }
@@ -120,12 +129,14 @@ struct Edited {
     theme: bool,
     host_theme: bool,
     font: font::Edits,
+    cursor_style: bool,
     compact: bool,
     terminal_priority: bool,
     board_hidden: bool,
     drag_select: bool,
     copy_on_select: bool,
     agent_groups: bool,
+    scroll_speed: bool,
     text_scale: bool,
     look: look::Edits,
     // One flag per input_options::FIELDS entry, in that order.
@@ -279,6 +290,8 @@ impl SettingsHost {
                 self.edited_before_load
                     .font
                     .track(&self.draft.font, &values.font);
+                self.edited_before_load.cursor_style |=
+                    self.draft.terminal_look.cursor != values.terminal_look.cursor;
                 self.edited_before_load.compact |= self.draft.compact != values.compact;
                 self.edited_before_load.terminal_priority |=
                     self.draft.terminal_priority != values.terminal_priority;
@@ -293,6 +306,8 @@ impl SettingsHost {
                     self.draft.agent_groups != values.agent_groups;
                 self.edited_before_load.copy_on_select |=
                     self.draft.copy_on_select != values.copy_on_select;
+                self.edited_before_load.scroll_speed |=
+                    self.draft.feel.scroll_speed != values.feel.scroll_speed;
                 for (edited, field) in self
                     .edited_before_load
                     .choices
@@ -344,6 +359,9 @@ impl SettingsHost {
                             self.edited_before_load
                                 .font
                                 .merge(&mut self.draft.font, &values.font);
+                            if !self.edited_before_load.cursor_style {
+                                self.draft.terminal_look.cursor = values.terminal_look.cursor;
+                            }
                             if !self.edited_before_load.compact {
                                 self.draft.compact = values.compact;
                             }
@@ -361,6 +379,9 @@ impl SettingsHost {
                             }
                             if !self.edited_before_load.agent_groups {
                                 self.draft.agent_groups = values.agent_groups;
+                            }
+                            if !self.edited_before_load.scroll_speed {
+                                self.draft.feel.scroll_speed = values.feel.scroll_speed;
                             }
                             if !self.edited_before_load.text_scale {
                                 self.draft.text_scale = values.text_scale;

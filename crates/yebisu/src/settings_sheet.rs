@@ -157,7 +157,9 @@ impl Smoke {
         self.settings_family.close();
         // Recompute from current live state. No opening-time destination is retained.
         self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
+        if self.refocus_files_sheet(window, cx) {
+            // The files sheet was open under Settings.
+        } else if self.terminal.open && self.terminal.input.ready {
             self.terminal_focus.focus(window, cx);
             // GPUI focus alone did not give the native text responder back:
             // after Settings closed, keys typed without touching the terminal
@@ -220,3 +222,7 @@ mod close_keys_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/look_choices.rs"]
 mod look_choices_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/feel.rs"]
+mod feel_tests;

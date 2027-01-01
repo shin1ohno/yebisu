@@ -15,11 +15,13 @@ pub(crate) mod close_items;
 pub(crate) mod compose_sheet;
 pub(crate) mod demo;
 pub(crate) mod disconnect;
+pub(crate) mod edge_cues;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
 #[cfg(test)]
 pub(crate) mod field_mark_tests;
+pub(crate) mod files_sheet;
 pub(crate) mod filter;
 pub(crate) mod fit;
 pub(crate) mod footer;
@@ -36,6 +38,7 @@ pub(crate) mod inbox;
 pub(crate) mod jump;
 pub(crate) mod key_band;
 pub(crate) mod key_hint;
+pub(crate) mod list_window;
 pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
 pub(crate) mod mod_links;
@@ -76,6 +79,7 @@ pub(crate) mod tab_history;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
+mod working_ring;
 pub(crate) mod worktree;
 // keep-sorted end
 
@@ -202,6 +206,7 @@ pub(crate) struct ShellState {
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
     pub(crate) changes: changes::ChangesState,
     pub(crate) resume_offer: resume_offer::ResumeOfferState,
+    pub(crate) files_sheet: files_sheet::FilesSheetState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// The question before a tab or a terminal closes (F25, F26).
@@ -216,6 +221,10 @@ pub(crate) struct ShellState {
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
     /// The tabs shown before, for Back and Forward.
     pub(crate) tab_history: tab_history::TabHistory,
+    /// Whether the window is still changing its size.
+    pub(crate) settle: crate::terminal_view::settle::Settle,
+    /// Which rows have more past an edge.
+    pub(crate) edges: edge_cues::EdgeCues,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     pub(crate) mod_windows: mod_windows::ModWindows,

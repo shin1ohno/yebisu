@@ -41,9 +41,7 @@ impl Herd {
     /// Connects to the herd. Waits for its hello, so call it from a worker.
     pub(super) fn connect(&self) -> crate::Result<sheprd_core_client::CoreBackend> {
         let client = self.open()?;
-        Ok(crate::core::history::backend(
-            sheprd_core_client::Core::over(client)?,
-        ))
+        Ok(crate::core::history::over(client)?)
     }
 
     /// The client's end of a new connection, with its thread running.

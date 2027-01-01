@@ -253,7 +253,8 @@ impl Smoke {
     /// Drops the swipe of a row whose agent or connection is gone.
     pub(super) fn retain_swipes(&mut self, cx: &mut Context<Self>) {
         let column = !self.compact_active() && !self.shell.frame.sidebar_collapsed;
-        if !column && !self.compact_panel_open() && !self.inbox_drawer_open() {
+        let over = self.inbox_drawer_open() || self.sidebar_drawer_open();
+        if !column && !self.compact_panel_open() && !over {
             // No list on screen gets the rest of a gesture.
             self.close_swipes(cx);
         }

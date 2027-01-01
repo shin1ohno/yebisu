@@ -337,7 +337,7 @@ impl Smoke {
         self.watch_message(started, answer, cx);
     }
 
-    fn host_files(&self) -> Option<Put> {
+    pub(crate) fn host_files(&self) -> Option<Put> {
         let own = self.shell.compose.host_files.clone();
         #[cfg(target_os = "ios")]
         let own = own.or_else(|| Some(super::host_files::ssh()));

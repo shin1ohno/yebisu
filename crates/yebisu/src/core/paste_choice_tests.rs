@@ -1,6 +1,7 @@
 //! What a paste takes from a clipboard with text, an image or both, and a
 //! text paste on a link that ends, on Herdr 2.
 use super::*;
+use crate::clipboard_file::tests::Folder;
 use gpui::{AppContext as _, Keystroke, VisualTestContext};
 
 const ADDRESS: &str = "machine/t7";
@@ -179,6 +180,57 @@ fn issue_1285_paste_image_with_only_text_pastes_the_text_on_herdr_2(cx: &mut Tes
     assert!(probe.lock().puts.is_empty());
     let status = view.read_with(cx, |this, _| this.terminal.live.status.clone());
     assert!(!status.contains("No supported clipboard"), "{status}");
+}
+
+/// Copies a file as a file manager does: the file, and its name as text.
+fn write_file(cx: &mut TestAppContext, folder: &Folder) {
+    let path = folder.file("report 1.pdf", b"%PDF-1.7\n%%x");
+    let paths = gpui::ExternalPaths([path].into_iter().collect());
+    let entries = vec![
+        ClipboardEntry::String("report 1.pdf".to_owned().into()),
+        ClipboardEntry::ExternalPaths(paths),
+    ];
+    cx.write_to_clipboard(ClipboardItem { entries });
+}
+
+#[gpui::test]
+fn issue_1867_control_v_pastes_a_copied_file_into_an_agent_only(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let (view, cx, probe) = focused(cx, true);
+    write_file(cx, &folder);
+    assert_eq!(press(&view, cx, &probe, "ctrl-v"), [uploaded(0)]);
+    assert_eq!(
+        probe.lock().puts[0]["request"]["params"]["name"],
+        "report 1.pdf"
+    );
+    // The Files app copies no text beside a file.
+    let alone = gpui::ExternalPaths([folder.path("report 1.pdf")].into_iter().collect());
+    cx.write_to_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(alone)],
+    });
+    assert_eq!(press(&view, cx, &probe, "ctrl-v"), [uploaded(1)]);
+    let (view, cx, probe) = focused(cx, false);
+    assert_eq!(press(&view, cx, &probe, "ctrl-v"), ["\u{16}"]);
+    assert!(probe.lock().puts.is_empty());
+}
+
+#[gpui::test]
+fn issue_1867_a_file_pasted_during_a_resize_is_not_its_name(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let (view, cx, probe) = focused(cx, false);
+    write_file(cx, &folder);
+    view.update(cx, |this, cx| {
+        let surface = this.terminal.live.surface.clone();
+        let (cols, rows) = surface.map_or((0, 0), |s| (s.frame.width, s.frame.height));
+        let mut size = sheprd_client::ConnectOptions::default();
+        size.surface_size.cols = cols + 1;
+        size.surface_size.rows = rows;
+        this.terminal.size = Some(size);
+        this.start_paste(false, cx);
+        this.terminal.size = None;
+    });
+    wait(&view, cx, |_| !probe.lock().inputs.is_empty());
+    assert_eq!(inputs(&probe), [uploaded(0).into_bytes()]);
 }
 
 /// An image waits for no frame of the new size either, unless keys typed

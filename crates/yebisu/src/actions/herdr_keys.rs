@@ -43,6 +43,7 @@ const BINDINGS: &[(&str, Command, &str)] = &[
         "prefix+shift+tab",
     ),
     ("close_pane", Command::ClosePane, "prefix+x"),
+    ("copy_mode", Command::CopyMode, "prefix+["),
     ("zoom", Command::Zoom, "prefix+z"),
     ("toggle_sidebar", Command::ToggleSidebar, "prefix+b"),
     ("resize_mode", Command::ResizeMode, "prefix+r"),

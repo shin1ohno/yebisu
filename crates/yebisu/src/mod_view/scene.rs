@@ -30,6 +30,7 @@ pub(crate) use window::ModWindow;
 use super::{
     Error, Result, depth,
     markdown::{Budget, Document, hidden::shown},
+    motion::{self, Loop},
     tables::{
         CONTENT, GROUP_HOVER, ON_CLICK, ON_HOVER, ON_KEY_DOWN, ON_SIZE_CHANGE, ON_TEXT_LAYOUT,
         OVERLAY_WINDOW, SCROLL_X, SCROLL_Y, SCROLLABLE, TRIGGER,
@@ -94,6 +95,8 @@ pub(crate) struct SceneNode {
     /// The only ID of a node that lasts over publications.
     pub(crate) entity: Option<wire::EntityRef>,
     pub(crate) children: Vec<usize>,
+    /// What moves of it, at most one for a property (`motion.rs`).
+    pub(crate) loops: Vec<Loop>,
 }
 
 #[cfg(test)]
@@ -115,6 +118,8 @@ impl SceneNode {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Scene {
     pub(crate) source: Source,
+    /// The ID of its view, the same over publications.
+    pub(crate) view: u64,
     pub(crate) generation: u64,
     pub(crate) pub_rev: u64,
     pub(crate) root: usize,
@@ -155,6 +160,7 @@ impl Scene {
         shape::batches(&mut nodes);
         let mut scene = Self {
             source,
+            view: view.view_ref.id.0,
             generation: view.generation.0,
             pub_rev: publish.pub_rev.0,
             root: view.root,
@@ -243,6 +249,7 @@ impl Reader<'_> {
             layout: None,
             entity: wire.entity.clone(),
             children: wire.children.clone(),
+            loops: Vec::new(),
         };
         let mut text = text::TextOps::default();
         for op in &wire.ops {
@@ -281,6 +288,12 @@ fn apply(node: &mut SceneNode, text: &mut text::TextOps, op: &wire::Op) -> Resul
                 SCROLL_X => node.style.scroll_x = true,
                 SCROLL_Y => node.style.scroll_y = true,
                 SCROLLABLE => node.style.scroll_y = text::flag(name, args)?,
+                motion::LOOP => {
+                    let new = Loop::parse(args)?;
+                    node.loops.retain(|old| old.property != new.property);
+                    node.loops.push(new);
+                }
+                motion::TRANSITION => motion::check_transition(args)?,
                 other if text.method(other, args)? => {}
                 other if node.look.method(other, args)? => {}
                 // Read with the root of its view (`window::windows`).

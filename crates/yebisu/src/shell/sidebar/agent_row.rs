@@ -111,7 +111,7 @@ impl Smoke {
             })
             .h(px(height))
             .children(unread)
-            .child(Dot::filled(status.dot_color()).draw())
+            .child(self.agent_dot(Dot::filled(status.dot_color()).draw(), status, &name_id))
             .child(
                 div()
                     .flex_1()
