@@ -3,7 +3,7 @@
 use super::acts_run;
 use std::collections::BTreeSet;
 use yebisu_check::{
-    catalog::{Act, Catalog, Claim, Cycle, Gesture},
+    catalog::{Act, Catalog, Claim, Cycle, Gesture, cycle::Ask},
     checks::Check,
 };
 
@@ -36,38 +36,55 @@ pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
     found.into_iter().filter(|mark| !mark.is_empty()).collect()
 }
 
-/// The painted parts that the claims and questions of a gesture name, for the card
-/// to keep clear of. What fills the window is none: the card lies on it.
-pub(super) fn parts(gesture: &Gesture) -> BTreeSet<String> {
-    fn gather(value: &serde_json::Value, found: &mut BTreeSet<String>) {
-        match value {
-            serde_json::Value::Object(fields) => {
-                let named = [
-                    // keep-sorted start
-                    "above",
-                    "below",
-                    "centred_on",
-                    "clear_of",
-                    "ended_off",
-                    "ended_on",
-                    "left_of",
-                    "on",
-                    "part",
-                    // keep-sorted end
-                ];
-                let named = named.iter().filter_map(|key| fields.get(*key)?.as_str());
-                found.extend(named.map(str::to_owned));
-                fields.values().for_each(|value| gather(value, found));
-            }
-            serde_json::Value::Array(values) => {
-                values.iter().for_each(|value| gather(value, found));
-            }
-            _ => {}
+/// The parts that a pattern or a check names.
+fn gather(value: &serde_json::Value, found: &mut BTreeSet<String>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            let named = [
+                // keep-sorted start
+                "above",
+                "below",
+                "centred_on",
+                "clear_of",
+                "ended_off",
+                "ended_on",
+                "left_of",
+                "on",
+                "part",
+                // keep-sorted end
+            ];
+            let named = named.iter().filter_map(|key| fields.get(*key)?.as_str());
+            found.extend(named.map(str::to_owned));
+            fields.values().for_each(|value| gather(value, found));
         }
+        serde_json::Value::Array(values) => {
+            values.iter().for_each(|value| gather(value, found));
+        }
+        _ => {}
     }
+}
+
+/// What a word of a cycle has the hand touch.
+pub(super) fn touched(ask: &Ask) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    gather(&serde_json::json!(ask.hand), &mut found);
+    found
+}
+
+/// The painted parts that a gesture names, for the card to keep clear of: what its
+/// claims and questions are about, what its steps and its cycle ask the hand to touch,
+/// and what a hint has a ring around. What fills the window is none: the card lies on it.
+pub(super) fn parts(gesture: &Gesture) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     gather(&serde_json::json!(gesture.claims), &mut found);
     gather(&serde_json::json!(gesture.questions), &mut found);
+    let done = gesture.steps.iter().filter_map(|step| step.done.as_ref());
+    gather(&serde_json::json!(done.collect::<Vec<_>>()), &mut found);
+    for ask in gesture.cycle.iter().flat_map(|cycle| &cycle.asks) {
+        gather(&serde_json::json!([ask.hand, ask.done]), &mut found);
+    }
+    let hints = gesture.hints.iter();
+    found.extend(hints.filter_map(|hint| hint.at.clone()));
     found.retain(|part| {
         !matches!(
             part.as_str(),

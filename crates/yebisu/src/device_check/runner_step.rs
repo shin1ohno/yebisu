@@ -4,7 +4,7 @@
 use super::{
     acts::{self, Copying, Turn},
     acts_run, auto, guard, recorder,
-    runner_catalog::{marks, opened_hosts, option, parts, set_options},
+    runner_catalog::{marks, opened_hosts, option, parts, set_options, touched},
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
@@ -122,8 +122,9 @@ pub(super) struct Run {
     pub(super) session: Session,
     pub(super) phase: Phase,
     kit: Kit,
-    /// The last event the log has.
+    /// The last event the log has, and the last one from before this run.
     written: u64,
+    before: u64,
     /// The stage whose setup page was shown.
     stage: String,
     acts: VecDeque<Act>,
@@ -134,6 +135,9 @@ pub(super) struct Run {
     /// have to go back.
     touched: BTreeSet<String>,
     revert: BTreeSet<String>,
+    /// The hand may have changed a setting, as the card said or not. The gesture finds
+    /// the owner's all the same.
+    strayed: bool,
     /// The gesture before this one had yebisu run commands, which may have left
     /// a sheet open.
     untidy: bool,
@@ -289,6 +293,7 @@ impl Run {
             touched: session.gesture().map(set_options).unwrap_or_default(),
             autos: Vec::new(),
             revert: BTreeSet::new(),
+            strayed: false,
             untidy: false,
             ran: false,
             told: Vec::new(),
@@ -297,6 +302,7 @@ impl Run {
             phase: Phase::Doing,
             kit,
             written,
+            before: written,
             stage: stage.unwrap_or_default(),
             acts: VecDeque::new(),
             waiting: None,
@@ -462,9 +468,14 @@ impl Run {
         // `owner` holds the owner's settings once they are safe on the disk;
         // nothing was set before that.
         let owner_safe = owner.is_some();
-        if let Some(owner) = owner.filter(|_| !self.revert.is_empty()) {
-            let options = std::mem::take(&mut self.revert);
-            if let Err(error) = acts::revert(app, &options, owner, cx) {
+        if let Some(owner) = owner.filter(|_| self.strayed || !self.revert.is_empty()) {
+            let mut options = std::mem::take(&mut self.revert);
+            if std::mem::take(&mut self.strayed) && app.settings_values() != *owner {
+                options.insert(acts::ALL.to_owned());
+            }
+            if !options.is_empty()
+                && let Err(error) = acts::revert(app, &options, owner, cx)
+            {
                 tracing::warn!(%error, "device session options not reverted");
             }
         }
@@ -479,7 +490,7 @@ impl Run {
             // not observed.
             Phase::Broken(_) if self.is_alone() => self.close(store, None, now),
             // What the page asks for is there: nobody has to say so.
-            Phase::Setup if self.session.is_ready() => self.ready(store, now),
+            Phase::Setup if self.session.is_ready(self.before) => self.ready(store, now),
             Phase::Setup | Phase::Broken(_) => {}
             Phase::Preparing => {
                 if self.arrange(app, store, owner_safe, now, cx) == Some(true) && self.at_rest(now)
@@ -702,6 +713,18 @@ impl Run {
     /// Where the parts that the running gesture is about are painted, and the texts it
     /// wants touched or selected.
     pub(super) fn looked_at(&self) -> Vec<Rect> {
+        self.places_of(&self.about)
+    }
+
+    /// Of these only what the word of a cycle on the card has the hand touch now.
+    pub(super) fn asked_now(&self) -> Vec<Rect> {
+        match self.session.asked_word() {
+            Some(ask) => self.places_of(&touched(ask)),
+            None => Vec::new(),
+        }
+    }
+
+    fn places_of(&self, names: &BTreeSet<String>) -> Vec<Rect> {
         let painted = self.painted.iter();
         let parts = painted
             .filter(|(part, _)| {
@@ -709,13 +732,10 @@ impl Run {
                     Some(beginning) => part.starts_with(beginning),
                     None => name == *part,
                 };
-                self.about.iter().any(named)
+                names.iter().any(named)
             })
             .map(|(_, rect)| *rect);
-        let texts = self
-            .about
-            .iter()
-            .filter_map(|one| one.strip_prefix("text:"));
+        let texts = names.iter().filter_map(|one| one.strip_prefix("text:"));
         parts
             .chain(texts.flat_map(|text| self.place_of(text)))
             .collect()

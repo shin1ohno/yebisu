@@ -345,7 +345,7 @@ enum Next {
 /// The next step where the record tells it, or all of them. While nobody has to do
 /// anything there is none.
 fn next(step: &Step) -> Option<Next> {
-    if step.turn != Turn::Open || step.alone {
+    if step.turn != Turn::Open && !step.goes_on_failed() || step.alone {
         return None;
     }
     if let Some(round) = &step.round {
@@ -422,10 +422,23 @@ fn placed(app: &Smoke, wish: Wish, opened: bool, next: Option<&Next>, window: &W
         keyboard: app.device_check.floating().map(area_of),
     };
     if opened && !wish.pill {
-        place::open(area, &clear, wish, widths)
-    } else {
-        place(area, &clear, wish, widths)
+        return place::open(area, &clear, wish, widths);
     }
+    let placed = place(area, &clear, wish, widths);
+    if placed.pill && placed.width <= PILL_WIDTH && matches!(next, Some(Next::Round(_))) {
+        // A sheet may be full of what the cycle is about. Without the word nobody knows
+        // where to go, so the strip leaves free only what that is.
+        let now = app.device_check.asked_now().into_iter();
+        let clear = Clear {
+            parts: now.map(area_of).collect(),
+            ..clear
+        };
+        let strip = place(area, &clear, Wish { pill: true, ..wish }, widths);
+        if strip.width > PILL_WIDTH {
+            return strip;
+        }
+    }
+    placed
 }
 
 /// The card or its pill where it covers no composed row and no part that the

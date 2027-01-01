@@ -211,6 +211,47 @@ fn a_link_card_is_shown_and_its_address_stays_here(cx: &mut TestAppContext) {
     }
 }
 
+/// How much of a long address the card hides: at its beginning below, after the finger
+/// moved it above, and nothing any more when the card is gone.
+#[gpui::test]
+fn the_card_tells_how_much_of_an_address_it_cuts_off(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    let shell = r#"{"do":"shell","host":"h1","line":"links long 1200"}"#;
+    stage.act(&view, cx, shell);
+    painted(&view, cx, "/long/");
+    let cut = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let events = stage.rig.events();
+        let of = |name: &str| {
+            let told = events.iter().rev().find_map(|event| match event {
+                Event::Screen { key, value } if key == name => Some(value.as_f64()),
+                _ => None,
+            });
+            told.unwrap_or_else(|| panic!("nothing of {name}"))
+        };
+        (of("link_card.cut_above"), of("link_card.cut_below"))
+    };
+    stage.act(&view, cx, &run("link_card"));
+    let (above, below) = cut(cx);
+    assert_eq!(above, Some(0.0));
+    assert!(below.is_some_and(|below| below > 20.0), "{below:?}");
+    let address = cx.debug_bounds("url-card-target");
+    let position = address.unwrap_or_else(|| panic!("no address")).center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-20.))),
+        ..Default::default()
+    });
+    let (moved, left) = cut(cx);
+    assert_eq!(moved, Some(20.0));
+    assert_eq!(left, below.map(|below| below - 20.0));
+    stage.act(&view, cx, H1);
+    assert!(card(&view, cx).is_none(), "the card is gone");
+    assert_eq!(cut(cx), (None, None));
+}
+
 /// The pages, the sheets and the modes that a gesture begins with. Each is there when
 /// its act is done, and the next `open` finds the terminal as it was.
 #[gpui::test]

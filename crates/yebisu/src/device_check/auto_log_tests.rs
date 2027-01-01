@@ -56,6 +56,19 @@ fn a_code_counts_from_the_gestures_beginning_and_this_process() {
     let _ = path.parent().map(std::fs::remove_dir_all);
 }
 
+/// "No grace period began" asks for every code of that kind.
+#[test]
+fn a_code_may_be_named_by_its_beginning() {
+    for (wanted, found, fits) in [
+        ("grace_*", "grace_held", true),
+        ("grace_*", "startup", false),
+        ("grace_held", "grace_held", true),
+        ("grace", "grace_held", false),
+    ] {
+        assert_eq!(is_code(wanted, found), fits, "{wanted} and {found}");
+    }
+}
+
 #[test]
 fn a_log_rotated_during_the_session_is_read_whole() {
     let path = scratch("auto-rotated").join("log.jsonl");

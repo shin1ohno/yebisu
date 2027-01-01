@@ -221,16 +221,15 @@ fn file(reading: &Reading, place: Option<&files::Place>) -> Finding {
     let Some(place) = place else {
         return Finding::Open("no session runs".into());
     };
-    match (own(reading), &reading.line) {
-        (Ok(_), Ok(line)) => {
-            let text = format!("{}\n", line.trim_end());
-            match std::fs::write(place.dir.join(OWN_KEY), text) {
-                Ok(()) => Finding::Good(format!("written as {OWN_KEY}")),
-                Err(error) => Finding::Bad(format!("the line was not written: {}", error.kind())),
-            }
-        }
-        (Err(why), _) => why,
-        (_, Err(why)) => Finding::Bad(format!("the key could not be read: {why}")),
+    // The host lets in whoever has the key of this line.
+    let checked = line(reading, "");
+    let (true, Ok(line)) = (checked.is_good(), &reading.line) else {
+        return checked;
+    };
+    let text = format!("{}\n", line.trim_end());
+    match std::fs::write(place.dir.join(OWN_KEY), text) {
+        Ok(()) => Finding::Good(format!("written as {OWN_KEY}")),
+        Err(error) => Finding::Bad(format!("the line was not written: {}", error.kind())),
     }
 }
 

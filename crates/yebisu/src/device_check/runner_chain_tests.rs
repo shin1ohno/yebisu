@@ -398,3 +398,71 @@ fn a_gesture_goes_on_in_the_window_that_was_opened_again(cx: &mut TestAppContext
     let count = |wanted: fn(&Event) -> bool| log.iter().filter(|e| wanted(&e.event)).count();
     assert_eq!(count(|event| matches!(event, Event::Launch { .. })), 1);
 }
+
+/// The keyboard was there when the owner paused, and is not when he goes on: what was
+/// recorded before says nothing about now.
+#[gpui::test]
+fn a_page_does_not_close_by_what_was_so_before_a_break(cx: &mut TestAppContext) {
+    let bench = Bench::new("ready-stale");
+    let stage = |id: &str, more: Value| {
+        let mut stage = json!({"id": id, "title": id, "setup": []});
+        for (name, value) in more.as_object().into_iter().flatten() {
+            stage[name] = value.clone();
+        }
+        stage
+    };
+    let mut second = word("b");
+    second["stage"] = json!("keyboard");
+    let text = json!({"id": "ready", "gestures": [word("a"), second], "stages": [
+        stage("s", json!({})),
+        stage("keyboard", json!({"setup": ["キーボードをつなぎます。"],
+            "ready_when": {"check": "is", "fact": "hardware_keyboard", "value": true,
+                "given": {"is": "start"}}}))]});
+    let catalog = Catalog::parse(&text.to_string()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = bench.launch(catalog, cx);
+    press(&view, cx, Press::Begin);
+    owners_turn(&view, cx);
+    keyboard(true);
+    types(&view, cx, "a");
+    // It is there already, so the page needs nobody.
+    owners_turn(&view, cx);
+    assert_eq!(gesture(&view, cx).0, "b");
+    press(&view, cx, Press::Pause);
+    rest(&view, cx);
+    view.update(cx, |this, cx| {
+        this.press_device_check(None, Press::GoOn, cx);
+        // The poll comes before the first frame, which tells how things are now.
+        this.poll_device_check_at(Instant::now(), cx);
+    });
+    assert_eq!(phase(&view, cx), Phase::Setup, "nobody knows yet");
+    keyboard(false);
+    poll_ahead(&view, cx, Duration::from_millis(1000));
+    assert_eq!(phase(&view, cx), Phase::Setup);
+    keyboard(true);
+    owners_turn(&view, cx);
+    types(&view, cx, "b");
+    summary_of(&view, cx);
+}
+
+/// A gesture that has the hand change a setting leaves the owner's to the next one.
+#[gpui::test]
+fn a_setting_that_the_hand_changed_goes_back(cx: &mut TestAppContext) {
+    let bench = Bench::new("hand-sets");
+    let (view, cx) = bench.launch(words(), cx);
+    press(&view, cx, Press::Begin);
+    owners_turn(&view, cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    view.update(cx, |this, cx| {
+        let mut values = this.settings_values();
+        values.option_alt = true;
+        this.apply_settings(values, cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(option_key(&view, cx));
+    types(&view, cx, "a");
+    owners_turn(&view, cx);
+    assert_eq!(gesture(&view, cx).0, "b");
+    wait(&view, cx, "the owner's option", |this| {
+        !this.settings_values().option_alt
+    });
+}

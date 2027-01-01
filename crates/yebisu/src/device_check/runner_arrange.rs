@@ -172,6 +172,7 @@ impl Run {
             .partition(|act| matches!(act, Act::Auto { .. }));
         self.arranged = None;
         self.stirred = now;
+        self.strayed = true;
         self.phase = if acts.is_empty() && self.revert.is_empty() {
             self.acts = autos.into();
             Phase::Doing

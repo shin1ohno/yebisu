@@ -64,14 +64,14 @@ pub(super) fn lifecycle(away: bool) {
 
 /// Whether yebisu keeps an address to itself now.
 pub(crate) fn stays_here() -> bool {
-    tap::recording() && STAYS.load(Ordering::Acquire)
+    tap::running().is_some() && STAYS.load(Ordering::Acquire)
 }
 
 /// Whether the key of this installation has to stay. A slip on "Confirm
 /// replacement" would lock the owner out of his hosts, so while a session records
 /// the button does nothing.
 pub(crate) fn keeps_the_key() -> bool {
-    let kept = tap::recording();
+    let kept = tap::running().is_some();
     if kept {
         recorder::key_kept();
     }

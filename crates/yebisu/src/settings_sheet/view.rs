@@ -684,7 +684,7 @@ impl Smoke {
                 })))
                 .child(button("settings-key-confirm","Confirm replacement",idle).on_click(cx.listener(move|this,_,_,cx|{
                     let visible=this.settings_modal && this.settings_page==Page::DeviceKey && this.key_ticket==Some(ticket);
-                    if !check_guard!(keeps_the_key()){this.confirm_device_key(ticket,visible);}
+                    if check_guard!(keeps_the_key()){if let Some(h)=&mut this.settings{h.keys.cancel();}}else{this.confirm_device_key(ticket,visible);}
                     this.key_ticket=None;cx.notify();
                 })));
         }

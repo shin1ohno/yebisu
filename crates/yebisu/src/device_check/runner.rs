@@ -205,6 +205,14 @@ impl DeviceCheck {
         }
     }
 
+    /// And where the hand has to go now.
+    pub(super) fn asked_now(&self) -> Vec<yebisu_check::event::Rect> {
+        match &self.mode {
+            Mode::Running(run) => run.asked_now(),
+            _ => Vec::new(),
+        }
+    }
+
     fn active(&self) -> bool {
         !matches!(self.mode, Mode::Off)
             || !matches!(self.owner, Owner::InPlace)

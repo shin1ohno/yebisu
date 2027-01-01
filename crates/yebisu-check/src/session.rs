@@ -367,14 +367,20 @@ impl Session {
         self.told.take();
     }
 
-    /// Whether what the running stage waits for is so by now.
-    pub fn is_ready(&self) -> bool {
+    /// Whether what the running stage waits for is so by now. Only what was recorded
+    /// after the event `since` tells: before that the app may have been closed, and the
+    /// owner may have taken the keyboard off meanwhile.
+    pub fn is_ready(&self, since: u64) -> bool {
         let stage = self.gesture().map(|gesture| gesture.stage.as_str());
         let stage = stage.and_then(|id| self.catalog.stage(id));
         let Some(ready) = stage.and_then(|stage| stage.ready_when.as_ref()) else {
             return false;
         };
-        let seen = Seen::new(&self.record, self.start).at(self.ms);
+        let began = self.began().map(|began| began.seq);
+        let told = |event: &&Stamped| event.seq > since || Some(event.seq) == began;
+        let record: Vec<Stamped> = self.record.iter().filter(told).cloned().collect();
+        let start = record.iter().position(|event| Some(event.seq) == began);
+        let seen = Seen::new(&record, start.unwrap_or(0)).at(self.ms);
         ready.judge(&seen) == Verdict::Pass
     }
 
