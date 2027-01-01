@@ -100,3 +100,7 @@ impl Smoke {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "held_press_tests.rs"]
+mod tests;

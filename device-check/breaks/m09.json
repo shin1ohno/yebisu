@@ -199,7 +199,8 @@
   "new": "if event.is_held && self.handoff.blocks_input() {",
   "tests": [
    "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change",
-   "discard_recovery_tests::a_held_key_does_not_follow_a_host_switch"
+   "discard_recovery_tests::a_held_key_does_not_follow_a_host_switch",
+   "held_press::tests::a_held_key_stays_out_of_the_pane_another_client_uncovers"
   ],
   "items": [],
   "defect": "d01"
@@ -234,7 +235,8 @@
   "new": "            if self.typed_on_elsewhere(text, window) && text.is_empty() {\n",
   "tests": [
    "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane",
-   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane"
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane",
+   "held_press::tests::a_held_key_stays_out_of_the_pane_another_client_uncovers"
   ],
   "items": [],
   "defect": "d01"

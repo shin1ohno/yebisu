@@ -356,9 +356,15 @@ fn a_held_key_does_not_follow_a_remote_focus_change(cx: &mut TestAppContext) {
                 P2,
             ),
             ("a popup opens", &[Say::Popup(P1, 7, "popup-1")], "popup-1"),
+            (
+                "another client shows another tab",
+                &[Say::Snapshot("w1:p4", 8), Say::Surface("w1:p4", 8)],
+                "w1:p4",
+            ),
         ] {
             let what = format!("d01 {name}, report={report}");
             let mut bench = bench(cx, &[]);
+            bench.list("w1:p4");
             bench.say(&[Say::ReportAll(report)]);
             bench.poll();
             bench.key_down("ctrl-c", false);
