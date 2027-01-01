@@ -3,6 +3,7 @@
     "id": "ime", "title": "外付けキーボードで日本語を変換する",
     "setup": [
       "キーボードはつないだまま、入力を日本語のローマ字入力に切り替えます。",
+      "文節は右の矢印キーで選び、スペースで候補を出します。",
       "画面の向きのロックを外し、iPad を縦向きにします。"
     ],
     "needs": ["hardware_keyboard", "japanese_input"]
@@ -11,10 +12,8 @@
     {
       "id": "ime.sentence", "title": "文を変換し、途中の文節を選ぶ",
       "steps": [
-        "下の文を打ち、スペースで変換します。",
-        "右の矢印キーで「日本語を」の文節を選びます。",
-        "スペースで候補を出し、候補ウィンドウの場所を見ます。",
-        "Return を1回押して確定します。"
+        "下の文を打ってスペースで変換し、右の矢印キーで「日本語を」を選びます。",
+        "スペースで候補を出し、場所を見てから Return で確定します。"
       ],
       "text": "きょうはにほんごをにゅうりょくする", "seconds": 60,
       "prepare": [
@@ -160,11 +159,8 @@
     {
       "id": "ime.rotate", "title": "変換の途中で iPad を回す",
       "steps": [
-        "下の文を打って変換し、右の矢印キーで「東京へ」の文節を選びます。",
-        "スペースで候補を出します。まだ確定しません。",
-        "iPad を横向きに回し、2秒待って候補ウィンドウの場所を見ます。",
-        "縦向きに戻し、2秒待って候補ウィンドウの場所を見ます。",
-        "Return を1回押して確定します。"
+        "下の文を変換して「東京へ」を選び、スペースで候補を出します。",
+        "横向き、縦向きの順に回し、それぞれ2秒待って候補の場所を見てから、Return で確定します。"
       ],
       "text": "あしたはとうきょうへしゅっちょうする", "seconds": 85,
       "prepare": [
@@ -336,10 +332,8 @@
     {
       "id": "ime.emoji_clause", "title": "変換の途中で絵文字だけを消す",
       "steps": [
-        "「かなえがおへんかん」と打ち、スペースで変換します。",
-        "右の矢印キーで「えがお」の文節を選び、スペースで顔の絵文字にします。",
-        "その文節を選んだまま、絵文字がなくなるまで Backspace を押します。",
-        "「も」を打ち、Return を1回押して確定します。"
+        "「かなえがおへんかん」を変換し、「えがお」の文節を顔の絵文字にします。",
+        "選んだまま Backspace で絵文字を消し、「も」を打って Return で確定します。"
       ],
       "text": "かな😀変換", "seconds": 60,
       "prepare": [{ "do": "open", "host": "h1" }],
@@ -453,9 +447,8 @@
     {
       "id": "ime.escape", "title": "変換の途中で Esc を押す",
       "steps": [
-        "下の文をひらがなで打ちます。変換はしません。",
-        "Esc を1回押し、打った文がどうなったかを見ます。",
-        "もう一度 Esc を1回押します。"
+        "下の文をひらがなで打ち、変換せずに Esc を1回押します。",
+        "打った文がどうなったかを見て、もう一度 Esc を押します。"
       ],
       "text": "けしてください", "seconds": 25,
       "prepare": [{ "do": "open", "host": "h1" }],
@@ -533,10 +526,8 @@
     {
       "id": "ime.pane_switch", "title": "変換の途中で画面のペインが切り替わる",
       "steps": [
-        "下の文を打って変換し、確定せずに待ちます。",
-        "別のペインに切り替わったら、変換中だった文を見て、Return を1回押します。",
-        "端末を指で1回タップします。",
-        "「あたらしいぶんしょう」と打って変換し、Return を1回押して確定します。"
+        "下の文を変換して待ち、ペインが切り替わったら文を見て Return を1回押します。",
+        "端末を1回タップし、「あたらしいぶんしょう」を変換して Return で確定します。"
       ],
       "text": "ふるいきろく", "seconds": 60,
       "prepare": [{ "do": "open", "host": "h1" }],
@@ -562,7 +553,7 @@
           ]
         },
         {
-          "items": ["dc-r1r2/r2-4.1"],
+          "items": ["dc-p4/7.2", "dc-r1r2/r2-4.1"],
           "say": "遅れて確定した前の文が届かないこと", "source": "hand",
           "only_if": [
             {
@@ -583,40 +574,9 @@
             { "check": "composition_discarded", "field": "terminal" },
             { "check": "receives", "at": "h1/p2", "stream": "{maybe:<enter>}{commits}" },
             {
-              "check": "seen", "times": { "at_least": 1 },
-              "what": {
-                "is": "after",
-                "first": { "is": "host", "did": "focus_pane p2" },
-                "then": {
-                  "is": "after",
-                  "first": { "is": "touched", "pointer": "finger", "phase": "ended" },
-                  "then": { "is": "key", "chord": "enter", "phase": "up", "origin": "hardware" }
-                }
-              }
-            }
-          ]
-        },
-        {
-          "items": ["dc-p4/7.2"],
-          "say": "遅れて押した Return で新しいペインに届いたもの", "source": "hand",
-          "only_if": [
-            {
-              "check": "seen", "times": { "at_least": 1 },
-              "what": { "is": "marked", "field": "terminal", "refused_too": true }
-            }
-          ],
-          "checks": [
-            { "check": "hardware_typing", "min": 8 },
-            {
-              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal", "refused_too": true },
-              "until": { "is": "host", "did": "focus_pane p2" }
+              "check": "noted", "name": "late Return in the new pane", "what": { "pattern": { "is": "key_received", "chord": "enter" } },
+              "given": { "is": "host", "did": "focus_pane p2" }
             },
-            {
-              "check": "follows", "first": { "is": "host", "did": "focus_pane p2" },
-              "then": { "is": "key", "chord": "enter", "phase": "up", "origin": "hardware" }
-            },
-            { "check": "composition_discarded", "field": "terminal" },
-            { "check": "receives", "at": "h1/p2", "stream": "{commits}" },
             {
               "check": "seen", "times": { "at_least": 1 },
               "what": {
@@ -687,10 +647,8 @@
     {
       "id": "ime.right_edge", "title": "画面の右端で長い文を変換する",
       "steps": [
-        "下の文を打ち、スペースで変換します。",
-        "右の矢印キーで「長い文を」の文節を選びます。",
-        "スペースで候補を出し、候補ウィンドウの場所を見ます。",
-        "Return を1回押して確定します。"
+        "下の文を打ってスペースで変換し、右の矢印キーで「長い文を」を選びます。",
+        "スペースで候補を出し、場所を見てから Return で確定します。"
       ],
       "text": "みぎはしまでながいぶんをへんかんしてみる", "seconds": 65,
       "prepare": [

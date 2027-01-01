@@ -447,6 +447,30 @@ fn only_a_record_is_settled_by_writing_a_value_down() {
     assert!(other.records_only_records(|_| false).is_ok());
 }
 
+/// Beside a check that asks something of yebisu, a note only writes down.
+#[test]
+fn a_note_settles_nothing_beside_what_the_hand_did() {
+    let rotated = json!({"is":"rotated"});
+    let noted = json!({"check":"noted","name":"n","what":"received","given":rotated});
+    let pressed = json!({"is":"key","chord":"enter","origin":"hardware"});
+    for (beside, settles) in [
+        (input()[0].clone(), true),
+        (json!({"check":"receives_nothing","given":rotated}), true),
+        (seen(rotated.clone()), false),
+        (
+            json!({"check":"follows","first":rotated,"then":pressed}),
+            false,
+        ),
+        (json!({"check":"hardware_typing","min":1}), false),
+    ] {
+        let Ok(catalog) = parse(json!([]), json!([beside, noted]), None) else {
+            panic!("{beside} is refused")
+        };
+        let found = catalog.records_only_records(|_| false);
+        assert_eq!(found.is_ok(), settles, "{beside}: {found:?}");
+    }
+}
+
 #[test]
 fn the_shipped_catalog_keeps_every_rule() {
     let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));

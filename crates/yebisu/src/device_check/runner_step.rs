@@ -4,6 +4,7 @@
 use super::{
     acts::{self, Copying, Turn},
     acts_run, recorder,
+    runner_catalog::{marks, opened_hosts, option, parts, set_options},
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
@@ -14,8 +15,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use yebisu_check::{
-    catalog::{Act, Catalog, Gesture},
-    event::{Event, Rect, Stamped},
+    catalog::{Act, Gesture},
+    event::{Event, Placement, Rect, Stamped},
     result::Build,
     session::{Session, Standing},
 };
@@ -40,32 +41,6 @@ const JUDGED_AT_ONCE: usize = 1000;
 /// ones are judged again this often although nothing new was recorded.
 const JUDGED_AGAIN: u64 = 1000;
 
-/// The marker lines that the claims, questions and cues of a gesture name.
-pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
-    fn gather(value: &serde_json::Value, found: &mut BTreeSet<String>) {
-        match value {
-            serde_json::Value::Object(parts) => {
-                found.extend(
-                    parts
-                        .get("mark")
-                        .and_then(|mark| mark.as_str().map(str::to_owned)),
-                );
-                let listed = parts.get("marks").and_then(serde_json::Value::as_array);
-                let listed = listed.into_iter().flatten();
-                found.extend(listed.filter_map(|mark| mark.as_str().map(str::to_owned)));
-                parts.values().for_each(|part| gather(part, found));
-            }
-            serde_json::Value::Array(parts) => {
-                parts.iter().for_each(|part| gather(part, found));
-            }
-            _ => {}
-        }
-    }
-    let mut found = BTreeSet::new();
-    gather(&serde_json::json!(gesture), &mut found);
-    found.into_iter().filter(|mark| !mark.is_empty()).collect()
-}
-
 /// What does the acts of a practice host. `false` means the act is the
 /// app's own ([`acts::perform`]).
 pub(crate) trait Hosts {
@@ -74,6 +49,14 @@ pub(crate) trait Hosts {
     /// closed window, with everything that was typed into them.
     fn fresh(&self) -> bool {
         true
+    }
+}
+
+/// The practice hosts of a session that ends on a page: nobody does anything there.
+pub(super) struct Nobody;
+impl Hosts for Nobody {
+    fn act(&self, _: &Act) -> Result<bool> {
+        Ok(true)
     }
 }
 
@@ -200,11 +183,14 @@ pub(super) struct Run {
     since: SystemTime,
     /// Lives as long as the attempt: see [`Turn`].
     alive: Arc<()>,
-    /// The answers of this attempt. An answer stays: the card says afterwards
-    /// what it means, so a second one would not be the owner's eye.
-    pub(super) answers: BTreeMap<String, String>,
+    /// Where each part was painted last, by the recorder's names, and the parts
+    /// that the running gesture is about.
+    painted: BTreeMap<String, Rect>,
+    about: BTreeSet<String>,
     /// Where marked text was last drawn, while it is open.
     pub(super) composing: Option<Rect>,
+    /// Where a keyboard that is not docked lies over the app.
+    pub(super) floating: Option<Rect>,
     /// The claims' standing when they were last judged, and when that was on
     /// the session's clock.
     standing: Standing,
@@ -229,19 +215,20 @@ pub(super) struct Run {
 
 impl Run {
     /// A session whose running gesture begins now, or begins again after `end`.
+    /// `back` is one that failed and is done first.
     pub(super) fn new(
         session: Session,
         written: u64,
         kit: Kit,
         end: End,
+        back: Option<&str>,
         store: &mut Store,
-    ) -> Self {
+    ) -> Result<Self> {
         let now = kit.clock.origin;
         let mut run = Self {
             // A session from the start page begins with a stage's page.
             stage: String::new(),
             phase: Phase::Setup,
-            answers: BTreeMap::new(),
             opened: Vec::new(),
             touched: BTreeSet::new(),
             ..Self::going_on(session, written, kit)
@@ -265,8 +252,12 @@ impl Run {
             }
         }
         run.launched(store, now);
+        if let Some(gesture) = back {
+            run.session.go_back(gesture)?;
+            run.write_new(store);
+        }
         run.arrive(store, now);
-        run
+        Ok(run)
     }
 
     /// The same gesture goes on after the app was started again, because it
@@ -305,7 +296,6 @@ impl Run {
         let now = kit.clock.origin;
         let stage = session.gesture().map(|gesture| gesture.stage.clone());
         Self {
-            answers: answers(&session),
             opened: opened_hosts(session.catalog(), session.position().0),
             // They are still set: the settings file outlived the process.
             touched: session.gesture().map(set_options).unwrap_or_default(),
@@ -327,6 +317,9 @@ impl Run {
             since: SystemTime::now(),
             alive: Arc::new(()),
             composing: None,
+            floating: None,
+            painted: BTreeMap::new(),
+            about: BTreeSet::new(),
             standing: Standing::Open,
             judged: 0,
             events: 0,
@@ -410,6 +403,20 @@ impl Run {
                         self.undone = Some((act.clone(), format!("{host} {did}")));
                     }
                 }
+            }
+            Event::Keyboard {
+                placement, frame, ..
+            } => {
+                let apart = matches!(placement, Placement::Floating | Placement::Split);
+                self.floating = Some(*frame).filter(|frame| apart && frame.h > 0.);
+            }
+            Event::Drawn { part, rect, .. } => {
+                // One that is scrolled out of its list has no size.
+                let seen = rect.filter(|rect| rect.w > 0. && rect.h > 0.);
+                match seen {
+                    Some(rect) => self.painted.insert(part.clone(), rect),
+                    None => self.painted.remove(part),
+                };
             }
             _ => {}
         }
@@ -624,7 +631,6 @@ impl Run {
         self.phase = Phase::Doing;
         self.new_turn(now);
         self.stirred = now;
-        self.answers.clear();
         self.acts.extend(std::mem::take(&mut self.autos));
         self.events = 0;
         self.judge();
@@ -633,7 +639,6 @@ impl Run {
 
     /// The session put another gesture (or the same one again) up.
     fn arrive(&mut self, store: &mut Store, now: Instant) {
-        self.answers.clear();
         self.acts.clear();
         self.waiting = None;
         self.told.clear();
@@ -649,6 +654,8 @@ impl Run {
             Some(gesture) => gesture.stage != self.stage,
         };
         if new_stage {
+            // Its page is about nothing that is painted.
+            self.about.clear();
             self.phase = Phase::Setup;
             self.stage = self.gesture().map(|g| g.stage.clone()).unwrap_or_default();
         } else {
@@ -662,10 +669,11 @@ impl Run {
     /// What the card asks for may be recorded as it is, also where a saved
     /// host's address would go, and the marker lines the claims name are looked
     /// for on the terminal.
-    fn tell_prompt(&self) {
-        let Some(gesture) = self.gesture() else {
+    fn tell_prompt(&mut self) {
+        let Some(gesture) = self.session.gesture() else {
             return;
         };
+        self.about = parts(gesture);
         if let Some(text) = gesture.text.as_deref() {
             recorder::shows(text);
         }
@@ -753,13 +761,42 @@ impl Run {
         self.drop_unproven();
         self.write_new(store);
         while self.gesture().is_some_and(|gesture| gesture.stage == stage) {
+            // One that was done before is all there is of the stage.
+            let back = self.session.is_back();
             self.session.close(Some(reason));
             self.write_new(store);
+            if back {
+                break;
+            }
         }
         self.arrive(store, now);
     }
 
-    /// The first answer of an attempt counts.
+    /// Ends the session here: what was not reached is written down as that.
+    pub(super) fn end(&mut self, store: &mut Store, now: Instant) {
+        self.catch_up(now);
+        self.drop_unproven();
+        self.write_new(store);
+        if matches!(self.phase, Phase::Setup | Phase::Preparing) {
+            self.session.end_ahead();
+        } else {
+            self.session.end();
+        }
+        self.arrive(store, now);
+    }
+
+    /// The owner did it and saw nothing come of it.
+    pub(super) fn nothing_happened(&mut self, store: &mut Store, now: Instant) {
+        if self.phase != Phase::Doing {
+            return;
+        }
+        let stamped = self.session.nothing_happened(self.kit.clock.ms(now));
+        self.recorded(store, stamped);
+        self.judge();
+    }
+
+    /// The first answer counts: the card says afterwards what it means, so a
+    /// second one would not be the owner's eye.
     pub(super) fn answer(
         &mut self,
         store: &mut Store,
@@ -767,15 +804,50 @@ impl Run {
         choice: &str,
         now: Instant,
     ) -> Result<()> {
-        if self.phase != Phase::Doing || self.answers.contains_key(question) {
+        if self.phase != Phase::Doing || self.session.answered(question).is_some() {
             return Ok(());
         }
         let ms = self.kit.clock.ms(now);
-        let stamped = self.session.answer(question, choice, ms)?;
-        self.recorded(store, stamped);
-        self.answers.insert(question.to_owned(), choice.to_owned());
+        match self.session.answer(question, choice, ms) {
+            Ok(stamped) => self.recorded(store, stamped),
+            // Its moment passed while the finger was on its way.
+            Err(yebisu_check::Error::NotAsked(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
         self.judge();
         Ok(())
+    }
+
+    /// Where the parts that the running gesture is about are painted.
+    pub(super) fn looked_at(&self) -> Vec<Rect> {
+        let painted = self.painted.iter();
+        painted
+            .filter(|(part, _)| {
+                let named = |name: &String| match name.strip_suffix('*') {
+                    Some(beginning) => part.starts_with(beginning),
+                    None => name == *part,
+                };
+                self.about.iter().any(named)
+            })
+            .map(|(_, rect)| *rect)
+            .collect()
+    }
+
+    /// The session after its end, with the last event the log has and the time
+    /// now on its clock.
+    pub(super) fn leave_behind(self, now: Instant) -> (Session, u64, u64) {
+        let ms = self.kit.clock.ms(now);
+        (self.session, self.written, ms)
+    }
+
+    /// The build that the results name.
+    pub(super) fn build(&self) -> &Build {
+        &self.kit.build
+    }
+
+    /// The practice hosts end.
+    pub(super) fn dismiss_hosts(&mut self) {
+        self.kit.hosts = Box::new(Nobody);
     }
 
     /// The claims' standing as the card shows it.
@@ -803,8 +875,14 @@ impl Run {
 
     /// The app leaves the screen, or has left it already.
     pub(super) fn leave(&mut self) {
-        let failed = self.phase == Phase::Doing && self.standing == Standing::Failed;
+        let failed = self.had_its_turn() && self.standing == Standing::Failed;
         self.left.get_or_insert(failed);
+    }
+
+    /// The owner's turn of this attempt began. What failed in it stays, also when
+    /// the app then could not do its part.
+    fn had_its_turn(&self) -> bool {
+        matches!(self.phase, Phase::Doing | Phase::Broken(_)) && !self.paused
     }
 
     /// The app is on the screen; whether it had left it.
@@ -815,10 +893,23 @@ impl Run {
     /// The state and the results so far, for a relaunch.
     pub(super) fn save(&mut self, store: &mut Store) {
         self.write_new(store);
+        let at = At {
+            hands: self.phase == Phase::Doing && !self.paused,
+            left: self.left.is_some(),
+            failed: self.stands_failed(),
+        };
         if let Some(saved) = self.session.saved() {
-            store.state(saved);
+            store.state(saved, at);
         }
         store.results(self.results(false));
+    }
+
+    /// The running attempt failed in the owner's turn, before the app left the
+    /// screen.
+    fn stands_failed(&self) -> bool {
+        self.had_its_turn()
+            && self.left.unwrap_or(true)
+            && self.session.standing() == Standing::Failed
     }
 
     /// The session itself records the beginning of a gesture; the log gets it
@@ -842,12 +933,7 @@ impl Run {
     /// The results as if the owner stopped here: a running attempt that failed
     /// already is among them.
     fn results(&self, finished: bool) -> serde_json::Value {
-        let hands = self.phase == Phase::Doing && !self.paused;
-        let failed = hands
-            && !finished
-            && self.left.unwrap_or(true)
-            && self.session.standing() == Standing::Failed;
-        let stopped = failed
+        let stopped = (!finished && self.stands_failed())
             .then(|| self.session.saved())
             .flatten()
             .and_then(|saved| Session::resume(self.session.catalog().clone(), saved).ok())
@@ -860,84 +946,7 @@ impl Run {
             &self.kit.name,
             self.session.catalog(),
             finished,
-            At {
-                hands,
-                left: self.left.is_some(),
-                failed,
-            },
             stopped.as_deref().unwrap_or_else(|| self.session.results()),
         )
     }
-}
-
-fn answers(session: &Session) -> BTreeMap<String, String> {
-    let Some(saved) = session.saved() else {
-        return BTreeMap::new();
-    };
-    saved
-        .record
-        .into_iter()
-        .skip(saved.start)
-        .filter_map(|event| match event.event {
-            Event::Answer { question, choice } => Some((question, choice)),
-            _ => None,
-        })
-        .collect()
-}
-
-fn set_options(gesture: &Gesture) -> BTreeSet<String> {
-    let cued = gesture.cues.iter().map(|cue| &cue.act);
-    gesture
-        .prepare
-        .iter()
-        .chain(cued)
-        .filter_map(|act| option(act).map(str::to_owned))
-        .collect()
-}
-
-/// The owner's setting that `act` changes.
-fn option(act: &Act) -> Option<&str> {
-    match act {
-        Act::Set { option, .. } => Some(option),
-        Act::Run { command, .. } => acts_run::sets(command),
-        _ => None,
-    }
-}
-
-/// Whether the gesture asks the owner to start the app again, so that the
-/// session goes on by itself afterwards.
-pub(super) fn expects_relaunch(gesture: &Gesture) -> bool {
-    fn asks(value: &serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(fields) => {
-                fields.get("is").and_then(|is| is.as_str()) == Some("relaunched")
-                    || fields.values().any(asks)
-            }
-            serde_json::Value::Array(values) => values.iter().any(asks),
-            _ => false,
-        }
-    }
-    serde_json::to_value(gesture).is_ok_and(|gesture| asks(&gesture))
-}
-
-/// The practice hosts the session opened up to its running gesture; a
-/// relaunched app needs them in the host list before it restores what was
-/// open.
-fn opened_hosts(catalog: &Catalog, index: usize) -> Vec<String> {
-    let mut hosts: Vec<String> = catalog
-        .gestures
-        .iter()
-        .take(index + 1)
-        .flat_map(|gesture| {
-            let cued = gesture.cues.iter().map(|cue| &cue.act);
-            gesture.prepare.iter().chain(cued)
-        })
-        .filter_map(|act| match act {
-            Act::Open { host, .. } => Some(host.clone()),
-            _ => None,
-        })
-        .collect();
-    hosts.sort();
-    hosts.dedup();
-    hosts
 }

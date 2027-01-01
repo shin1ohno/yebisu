@@ -31,7 +31,8 @@ pub use noted::{Note, What};
 pub use pattern::Pattern;
 pub(crate) use pattern::{Need, words};
 pub use seen::Seen;
-pub(crate) use state::is_asked;
+pub use state::OWNER_SAW;
+pub(crate) use state::{answered, is_asked, is_over};
 
 /// Input that did not arrive after this long was lost: a practice host is in
 /// the same process and has it within a few frames.
@@ -303,8 +304,8 @@ pub enum Check {
         checks: Vec<Check>,
     },
     /// Whatever `what` was once `given` had happened and the quiet time was
-    /// over goes into the result. It proves only that somebody looked, so it is
-    /// for inventory items of the kind `record` alone.
+    /// over goes into the result. It proves only that somebody looked: without
+    /// another check it settles inventory items of the kind `record` alone.
     Noted {
         name: String,
         what: What,

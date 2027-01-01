@@ -10,7 +10,7 @@ use crate::{
     app::Smoke,
     device_check::{
         practice,
-        view_model::{Card, State, Turn},
+        view_model::{Card, Failures, State, Turn},
     },
     qa_ax,
 };
@@ -74,7 +74,7 @@ pub(super) fn facts(app: &Smoke, placed: Option<Placed>) -> Value {
         return Value::Null;
     };
     let (drawn, progress) = match card {
-        Card::Start(_) | Card::Summary(_) => (None, None),
+        Card::Start(_) | Card::Paused(_) | Card::Summary(_) => (None, None),
         Card::Setup(setup) => (setup.drawn.clone(), Some(setup.place)),
         Card::Step(step) => (step.drawn.clone(), Some(step.place)),
     };
@@ -87,6 +87,7 @@ pub(super) fn facts(app: &Smoke, placed: Option<Placed>) -> Value {
         "all": progress.map(|place| place.all),
         "warning": check.warning(),
         "reasons": check.look.reasons,
+        "read": check.look.read.was_over(),
         "seq": check.recorded(),
         "pill": placed.map(|placed| placed.pill),
         "edge": placed.map(|placed| match placed.edge {
@@ -98,6 +99,8 @@ pub(super) fn facts(app: &Smoke, placed: Option<Placed>) -> Value {
         Card::Start(start) => {
             facts["ready"] = start.ready.into();
             facts["unfinished"] = start.unfinished.is_some().into();
+            let rest = start.unfinished.as_ref();
+            facts["failures"] = rest.map_or(Value::Null, |rest| failures(&rest.failures));
         }
         Card::Step(step) => {
             let (turn, why) = turn(&step.turn);
@@ -121,15 +124,26 @@ pub(super) fn facts(app: &Smoke, placed: Option<Placed>) -> Value {
                 })
                 .collect();
         }
-        Card::Setup(_) | Card::Summary(_) => {}
+        Card::Summary(summary) => facts["failures"] = failures(&summary.failures),
+        Card::Setup(_) | Card::Paused(_) => {}
     }
     terminal(app, &mut facts);
     facts
 }
 
+/// The gestures that the page lists as failed.
+fn failures(failures: &Failures) -> Value {
+    failures
+        .all
+        .iter()
+        .map(|one| one.gesture.as_str())
+        .collect()
+}
+
 fn page(card: &Card) -> &'static str {
     match card {
         Card::Start(_) => "start",
+        Card::Paused(_) => "paused",
         Card::Setup(_) => "setup",
         Card::Step(_) => "step",
         Card::Summary(_) => "summary",
@@ -142,6 +156,7 @@ fn turn(turn: &Turn) -> (&'static str, Option<&str>) {
         Turn::Open => ("open", None),
         Turn::Settled => ("settled", None),
         Turn::Failed => ("failed", None),
+        Turn::Unsettled(_) => ("unsettled", None),
         Turn::Broken(why) => ("broken", Some(why)),
     }
 }
@@ -150,6 +165,7 @@ fn state(state: &State) -> Value {
     match state {
         State::Waiting => json!(["waiting"]),
         State::Seen => json!(["seen"]),
+        State::Recorded => json!(["recorded"]),
         State::Wrong(why) => json!(["wrong", why]),
     }
 }

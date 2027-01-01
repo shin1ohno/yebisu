@@ -41,11 +41,11 @@ happens and writes the result itself.
 | `crates/yebisu-check` | Event format, checks, catalog of gestures, session state, result format. No GPUI, no UIKit, no clock | events, answers, time | progress, results | new; used by the app, the host tests and the try-it page |
 | `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events; what was painted (`parts`, `canvas`), what the fields hold (`fields`), what UIKit and the system say (`native`, `trace`, `system`) | taps in the input and the paint path | bounded queue of events | additive calls that compile to nothing without the feature |
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell ("Practice hosts" below) | the real client wire, acts | receipts as events | same wire crates as `mock_peer` and `core_mock` |
-| `crates/yebisu/src/device_check/runner`, `runner_step` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
+| `crates/yebisu/src/device_check/runner`, `runner_step`, `runner_pages` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
 | `crates/yebisu/src/device_check/acts`, `acts_run`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run one of its own commands or a check alone | acts | events | the same functions a tap or the settings sheet uses |
-| `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
+| `crates/yebisu/src/device_check/view`, `view_step`, `view_pages`, `view_place`, `view_read`, `view_words` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies; from when on a tap counts | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
-| `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
+| `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there. `interrupted` plays the hour with pauses, skips and crashes at places that a seed chooses |
 | `scripts/ios/session-check.py` | Runs the session in the iPad Simulator with an XCUITest, which shows that it works under UIKit and nothing else | a build for the Simulator | a verdict, the record and a picture of each step | dispatch of `ci.yml` with `scope=session`; docs/ci-simulator.md, "Guided device session" |
 | `scripts/device_check/*.py` | `inventory.py` checks the inventory against the documents, `breaks.py` runs the deliberate breaks, `ingest.py` takes a session's results into the repository, `status.py` merges everything into the state of every item | inventory, proofs, results | `device-check/results/`, the page | new |
 
@@ -232,6 +232,8 @@ the middle clause, turn the iPad twice, confirm". It has
 - `cues`: what the practice host does when something happens (switch the pane
   from outside when a composition starts), which replaces a second person;
 - `claims`: the observations it settles, each with one or more checks;
+- `steps`: what the card says, at most two short sentences. What holds for the
+  whole stage, such as how to correct a typing mistake, stands on its setup page;
 - `questions`: what the app cannot see, such as where iPadOS drew the candidate
   window. One with `when` is asked at that moment, while the owner still sees the
   thing, and can be answered until `holds_until`; the next `when` asks anew, and
@@ -281,11 +283,15 @@ open for good.
 | Check | Use |
 |---|---|
 | `during` | `checks` hold on the part from `from` to `until`; with `each`, on every such part. What is missing when a part ends is a failure, so end it with a key going up or a picture, not with a press whose own effect comes after it. Input outside every part is stray |
-| `noted` | writes a value into the result, "none" included. Only for items of the kind `record`; the report says "recorded: ..." and never a bare pass |
+| `noted` | writes a value into the result, "none" included. Alone it settles only items of the kind `record`; beside checks that ask something of yebisu it only adds the value. The report says "recorded: ..." and never a bare pass |
 | `selects` | a drag over a printed text: what is highlighted, selected and copied |
 | `scrolls` | the history `follows` the finger, `coasts` after it, or is `caught`. A pan that runs into an end of the history says nothing |
 | `placed` | where a part was painted: inside, above or clear of something, at the end or `always` |
 | `painted_as_marked` | the painted composition is the marked one, and gone with it |
+
+After the host moved the focus, a Return that should have confirmed the old text
+is a key and may reach the new pane without a tap (docs/variants.md). So
+`dc-p4/7.2` is judged on the old text alone, and the Return is a note.
 
 A confirmation that UIKit delivers late, after an explicit Paste or Select off,
 settles nothing: whether it is new input is open (dc-log-p8/p8r2-4.6).
@@ -323,9 +329,13 @@ it back (`release_focus`, `focus_terminal`). It is recorded as a `synthetic` key
 act. `copy_image` with `noise` makes a picture no encoder can shrink (2700 by 2700
 is over 16 MiB); with `text` the same copy also has that text.
 
-The card must not hide what a question asks about. It keeps clear of the row
-with the cursor, so a practice program shows what the owner has to read near
-it: `edit` has its mode on the first row, not on the last as vi does.
+The card must not hide what a gesture looks at. It keeps clear of the row with
+the cursor, so a practice program shows what the owner has to read near it:
+`edit` has its mode on the first row, not on the last as vi does. It also keeps
+clear of every part that a claim or a question of the gesture names (`part`,
+`on`, `ended_on`, `above`, `clear_of`), where that was painted last; `terminal`
+and `pane:ID` are none, because the card has to lie on something. So name the
+part in a claim, or the card may cover it.
 
 A gesture ends when all its claims are settled and nothing more arrived for its
 quiet time. A text the practice host receives that the running gesture did not
@@ -457,29 +467,65 @@ On the Mac, with the iPad connected and unlocked:
 
 On the card:
 
+- Its first line has the number of the gesture and the minutes left: the plan of
+  the gestures ahead at the pace of those the owner did so far. The bar under it
+  is the part of the planned hour that is done.
 - A stage begins with a page that lists what to connect or change. 「準備できた」
-  begins its first gesture; 「この段はできない」 asks for a reason and records
+  begins its first gesture; 「今は準備できない」 asks for a reason and records
   every gesture of the stage as not possible.
 - A gesture closes by itself once every claim was seen. When one is wrong the
   card waits: 「もう一度」 repeats the gesture (the failure stays in the record),
   「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
-- The first answer to a question counts. What a claim about it says is on the
-  card only after the answer, so only 「もう一度」 asks again.
+  What was wrong is said in Japanese (`view_words.rs`), with the record's own
+  reason behind it.
+- 「操作したのに反応がない」 is for an act that had no effect. It is judged at once:
+  what the hand did counts, and what is missing fails. When the record has
+  nothing of the hand either, nothing fails, and the card asks to do it again.
+  When it has all of it and only an answer is missing, the card asks for that.
+- An attempt that nothing can settle any more says so: the owner was not looking,
+  a question's moment passed without an answer, marked text went when the app left
+  the screen in a gesture that is not about that, or the record has nothing of what
+  the hand did. 「見られなかったと記録して次へ」 goes on, and the claim ends as
+  `not_observed`.
+- A question that asks about a moment is on the card only then, and the pill
+  lights up. The first answer to a question counts. What a claim about it says is
+  on the card only after the answer, so only 「もう一度」, or the next such moment,
+  asks again.
+- A claim that only writes something down says 「記録した」 and the value, never
+  that it was right. The last page counts such items apart.
 - A touch on the card is recorded as one on the card (`on: card`), so it never
   passes for one on the app.
+- A tap counts only after the card looked the same for half a second. After a tap
+  another button may lie under the finger, and the second one of a double tap
+  would skip a stage or answer a question that nobody read.
 - ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
-  where text is being composed by itself, and becomes a pill when neither edge
-  has room.
-- 「今はできない」 also holds 「ここで中断する」: the owner's hosts and settings come
-  back and the start page offers 「続きから」, which begins at the setup page of
-  the same gesture. An attempt that had failed by then stays in the results,
-  also when the owner closes the app instead. What closing it does to an open
-  attempt, such as ending a composition, is no failure.
-- After the session, or a pause, the owner's own terminal takes no input before
-  a tap on it: the hand may still type, and a page lies over it.
+  where text is being composed and the parts the gesture is about by itself, and
+  becomes a pill when there is no room. A tap on the pill opens it all the same,
+  over the parts, or over the row where nothing else has room: above a docked
+  keyboard the pill is often the only way to the steps and the buttons. It never
+  lies under a floating keyboard while there is a place beside it.
+- 「中断」 pauses at once: the owner's hosts and settings come back, and the start
+  page opens. 「いったん端末を使う」 leaves it for the terminal; a pill at the edge
+  leads back. 「続きから」 begins at the setup page of the same gesture. An attempt
+  that had failed by then stays in the results, also when the owner closes the
+  app instead, and also when the app could not do its part after that. What
+  closing it does to an open attempt, such as ending a composition, is no failure.
+- The start page of an unfinished session and the last page list what failed, each
+  gesture with the recorded reason, then what could not be done or was not seen,
+  and the gesture done last, also when it passed: a finger may have slipped onto an
+  answer. 「やり直す」 does one again as a new attempt,
+  and the session goes on where it stood. Only the build that recorded it can.
+- 「ここで終える」 on the start page ends the session for good and asks first.
+- While a page lies over the app, nothing typed reaches a host, and no keyboard
+  comes up. After the session or a pause, and on the first setup page, the owner's
+  own terminal takes no input before a tap on it: the hand may still type.
 - The pasteboard is not given back. A gesture that puts something there replaces
   what the owner had copied; iPadOS would ask before yebisu could read and keep
-  that.
+  that. The start page says so when the catalog has such a gesture.
+
+Whatever ends a session before its last gesture gives every claim ahead a result
+"not reached": 「ここで終える」, a new session in its place, and a new build, under
+which the old record is closed with its own build's name.
 
 A gesture that asks for a relaunch (its catalog entry names `relaunched`) goes
 on by itself when the app is opened again within ten minutes, without the start
@@ -490,7 +536,8 @@ attempt is recorded as a failure of every claim that was still open, and the
 gesture begins again. A
 window that is closed and opened again in the same process is no relaunch
 either. A new build never goes on in the old record: its results name one
-commit, so it begins a new session at the gesture where the old one stopped.
+commit, so 「続きから」 ends that and begins a new session at the gesture where it
+stopped.
 
 ### Files
 
@@ -498,9 +545,9 @@ commit, so it begins a new session at the gesture where the old one stopped.
 
 | File | Content |
 |---|---|
-| `events.jsonl` | every event, in order, without a gap |
-| `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items` (an item that a gesture ahead names too has not passed yet), and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `events.jsonl` | every event, in order and without a gap in the numbers. One that could not be written, because the disk stood still for more than a minute or refused for long, is a `lost` in its place |
+| `state.json` | `yebisu_check::session::Saved`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among those of `results.json`); replaced at every gesture and whenever the app leaves the foreground; gone once the session ended, and of no use beside results that are `finished` |
+| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached") and `items` (an item that a gesture ahead names too has not passed yet) |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS

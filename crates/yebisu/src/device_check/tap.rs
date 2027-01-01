@@ -33,10 +33,10 @@ fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
 }
 
 /// The time on the record's clock. Only a scripted hand in a process of its own
-/// ever moves it on instead of waiting (`tests::skip`).
+/// ever stops it and moves it on instead of waiting (`tests::stop`).
 pub(crate) fn now() -> Instant {
     #[cfg(test)]
-    return Instant::now() + tests::skipped();
+    return tests::clock();
     #[cfg(not(test))]
     Instant::now()
 }

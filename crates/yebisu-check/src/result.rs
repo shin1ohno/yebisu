@@ -131,6 +131,24 @@ pub fn items_so_far(catalog: &Catalog, claims: &[ClaimResult]) -> Vec<ItemResult
     items(&all).into_iter().filter(begun).collect()
 }
 
+/// The failures that no later attempt took back, oldest first: why an item of
+/// [`items`] has failed.
+pub fn failures(claims: &[ClaimResult]) -> Vec<&ClaimResult> {
+    let counts = |failed: &ClaimResult, item: &String| {
+        !claims.iter().any(|later| {
+            later.gesture == failed.gesture
+                && later.attempt > failed.attempt
+                && matches!(later.status, Status::Pass | Status::Fail)
+                && later.items.contains(item)
+        })
+    };
+    claims
+        .iter()
+        .filter(|claim| claim.status == Status::Fail)
+        .filter(|claim| claim.items.iter().any(|item| counts(claim, item)))
+        .collect()
+}
+
 /// The items' standing. An attempt passes an item only when every claim of it
 /// that names the item passed. Of a gesture's attempts the last one that
 /// decided counts: an attempt that showed nothing does not take a failure

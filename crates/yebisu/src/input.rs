@@ -96,6 +96,12 @@ impl Smoke {
 #[cfg(any(target_os = "ios", test))]
 impl EntityInputHandler for Smoke {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        // Under a page of the device session nothing is typed, so no keyboard
+        // comes up for it.
+        #[cfg(any(test, feature = "device-check"))]
+        if self.device_check.covers() {
+            return false;
+        }
         let terminal_owns = self.terminal_owns_text_input();
         let find = self.find.is_some() || self.find_handoff.paused;
         let focused = self.active_focus().is_focused(window);
