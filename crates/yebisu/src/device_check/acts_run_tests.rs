@@ -373,6 +373,25 @@ fn the_next_launch_takes_the_saved_tabs_away(cx: &mut TestAppContext) {
     crate::core::TEST_ROOT.with(|own| own.take());
 }
 
+#[gpui::test]
+fn the_next_launch_takes_the_pins_of_practice_agents_away(cx: &mut TestAppContext) {
+    let bench = Bench::new("killed-pins");
+    let root = bench.root.join("pins");
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    crate::core::TEST_ROOT.with(|own| own.replace(Some(root.clone())));
+    let file = root.join("yebisu-agent-pins.json");
+    let pin = |host: &str| serde_json::json!({"host": host, "herdr": 1, "pane": "p1", "boot": "b"});
+    let (own, left) = (pin("owner@own-host"), pin(&practice::address("h1")));
+    let both = serde_json::json!([left, own]).to_string();
+    std::fs::write(&file, both).unwrap_or_else(|e| panic!("{e}"));
+    let (view, cx) = bench.launch(catalog(), cx);
+    let only = serde_json::json!([own]).to_string();
+    wait(&view, cx, "only the owner's pin", |_| {
+        std::fs::read_to_string(&file).is_ok_and(|pins| pins == only)
+    });
+    crate::core::TEST_ROOT.with(|own| own.take());
+}
+
 /// The runner waits for what it arranged, and takes away what its commands left
 /// open when the gesture is repeated.
 #[gpui::test]

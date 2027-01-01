@@ -175,6 +175,7 @@ impl DeviceCheck {
                     if !matches!(self.mode, Mode::Running(_)) {
                         // Of a session that was killed in the middle.
                         acts::forget_layouts(cx);
+                        acts::forget_pins(app, cx);
                     }
                 }
                 Reply::OwnerKept => {
@@ -732,6 +733,17 @@ impl Smoke {
             ..DeviceCheck::default()
         };
         cx.notify();
+    }
+
+    /// The sidebar has read its pins, which may take longer than finding the
+    /// session that left some. One that goes on keeps them.
+    pub(crate) fn forget_left_pins(&mut self, cx: &mut Context<Self>) {
+        if !matches!(
+            self.device_check.mode,
+            Mode::Loading { launch: true } | Mode::Running(_)
+        ) {
+            acts::forget_pins(self, cx);
+        }
     }
 
     /// The app has heard of `phase` already, and what it did about it is among

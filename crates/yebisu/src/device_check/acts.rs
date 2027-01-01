@@ -234,6 +234,13 @@ fn open_anew(app: &mut Smoke, address: String, turn: &Turn, cx: &mut Context<Smo
     .detach();
 }
 
+/// Takes the pins of practice agents out of the sidebar and its file.
+pub(super) fn forget_pins(app: &mut Smoke, cx: &mut Context<Smoke>) {
+    for address in practice::addresses() {
+        app.forget_sidebar_host(&address, cx);
+    }
+}
+
 /// Takes the tabs of Herdr 2 practice hosts that the app wrote down away again.
 pub(super) fn forget_layouts(cx: &mut Context<Smoke>) {
     let root = crate::core::workspace_root();
@@ -424,8 +431,8 @@ pub(super) fn leave(
     });
     for address in practice::addresses() {
         app.shell.herdr2.forget_host(&address);
-        app.forget_sidebar_host(&address, cx);
     }
+    forget_pins(app, cx);
     // After the views, whose workers would write them again.
     forget_layouts(cx);
     cx.notify();

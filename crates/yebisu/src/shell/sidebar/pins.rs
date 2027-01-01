@@ -139,6 +139,17 @@ impl Pins {
     }
 }
 
+#[cfg(any(not(test), target_os = "ios"))]
+fn state_dir() -> Option<PathBuf> {
+    sheprd_client::local_path::state_dir()
+}
+
+/// A host test keeps no pins, unless it is about what a launch finds.
+#[cfg(all(test, not(target_os = "ios")))]
+fn state_dir() -> Option<PathBuf> {
+    crate::core::workspace_root()
+}
+
 fn invalid() -> Error {
     Error::Settings("Invalid sidebar pin data".into())
 }
@@ -206,11 +217,7 @@ impl Smoke {
         let state = &mut self.shell.sidebar;
         match &mut state.pin_store {
             Store::Initial => {
-                if cfg!(all(test, not(target_os = "ios"))) {
-                    state.pin_store = Store::Unavailable;
-                    return;
-                }
-                let Some(root) = sheprd_client::local_path::state_dir() else {
+                let Some(root) = state_dir() else {
                     state.pin_store = Store::Unavailable;
                     return;
                 };
@@ -231,6 +238,9 @@ impl Smoke {
                                     saved: 0,
                                     writing: false,
                                 };
+                                // Those of a device session that was killed.
+                                #[cfg(any(test, feature = "device-check"))]
+                                this.forget_left_pins(cx);
                             }
                             Err(error) => {
                                 state.pin_store = Store::Unavailable;
