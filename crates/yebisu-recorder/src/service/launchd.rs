@@ -1,6 +1,6 @@
 //! macOS: a LaunchAgent of the user.
 
-use super::{Places, call};
+use super::{Places, call, systemd::for_shell};
 use crate::{Error, Result};
 use std::{thread, time::Duration};
 
@@ -91,9 +91,25 @@ const PAUSE: Duration = Duration::from_millis(500);
 pub fn start(places: &Places) -> Result<()> {
     let unit = places.unit.display().to_string();
     start_with(&unit, &mut |arguments| call("launchctl", arguments), PAUSE)
+        .map_err(|why| Error::refused(by_hand(places, &why)))
 }
 
-pub(super) fn start_with(unit: &str, launchctl: Launchctl<'_>, pause: Duration) -> Result<()> {
+/// What to do on a Mac whose launchd does not take it.
+pub(super) fn by_hand(places: &Places, why: &str) -> String {
+    let run = for_shell(&places.binary.display().to_string());
+    format!(
+        "everything is in place, but the recorder does not run yet: {why}\n\
+         It starts at your next login at the screen of this Mac. To start it now:\n  \
+         nohup {run} run >/dev/null 2>&1 &"
+    )
+}
+
+/// The error says why it does not run.
+pub(super) fn start_with(
+    unit: &str,
+    launchctl: Launchctl<'_>,
+    pause: Duration,
+) -> std::result::Result<(), String> {
     // What stays loaded is said by what follows.
     let _ = stop_with(launchctl, pause);
     let mut why = String::new();
@@ -102,16 +118,17 @@ pub(super) fn start_with(unit: &str, launchctl: Launchctl<'_>, pause: Duration) 
             match launchctl(&["bootstrap", &domain, unit]) {
                 Some((true, _)) => return Ok(()),
                 Some((false, said)) => why = said,
-                None => return Err(Error::refused("launchctl is not there")),
+                None => return Err("launchctl is not there".to_owned()),
             }
         }
         // The old one may still be ending: "5: Input/output error" and "37:
         // Operation already in progress" say so.
         thread::sleep(pause);
     }
-    Err(Error::refused(format!(
-        "launchctl bootstrap failed, and the recorder does not run: {why}"
-    )))
+    Err(["launchctl bootstrap failed", &why]
+        .join(" ")
+        .trim_end()
+        .to_owned())
 }
 
 /// The error says why it may still run.

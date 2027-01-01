@@ -130,6 +130,20 @@ fn an_update_waits_for_the_end_of_the_old_recorder() {
     assert!(launchd::stop_with(&mut call, Duration::ZERO).is_err());
 }
 
+/// A Mac that is only reached from afar may have no launchd for the account.
+#[test]
+fn a_mac_that_refuses_the_service_is_told_how_to_start_it_by_hand() {
+    let mut refuses = |_: &[&str]| Some((false, String::new()));
+    let why = match launchd::start_with("unit", &mut refuses, Duration::ZERO) {
+        Ok(()) => panic!("it runs"),
+        Err(why) => why,
+    };
+    assert_eq!(why, "launchctl bootstrap failed");
+    let said = launchd::by_hand(&places(), &why);
+    let command = r#"nohup '/home/a b/.local/bin/100% "r"$x' run >/dev/null 2>&1 &"#;
+    assert!(said.contains(&why) && said.ends_with(command), "{said}");
+}
+
 /// The service manager says that it stopped it, or that it could not. What counts
 /// is whether a recorder runs.
 #[test]
