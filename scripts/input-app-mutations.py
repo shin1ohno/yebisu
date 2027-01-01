@@ -26,7 +26,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from input_app_mutation_cases import CASES, PINNED  # noqa: E402
+from input_app_mutation_cases import CASES, GONE, MECHANISMS, PINNED  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("input_mutations", Path(__file__).with_name("input-mutations.py"))
 core = importlib.util.module_from_spec(spec)
@@ -43,21 +43,28 @@ def listed(root=ROOT):
     return {key: part["check"] for key, part in core.parts(root).items() if part["layer"] == "app"}
 
 
+def mechanisms(root=ROOT):
+    """{(fault, part): what it does} for each mechanism that is in the source again."""
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted((root / SRC).rglob("*.rs")))
+    return {key: does for key, (pattern, allowed, does) in MECHANISMS.items() if len(re.findall(pattern, sources)) > allowed}
+
+
 def problems(cases=CASES, pinned=PINNED, root=ROOT):
     """What keeps the list and the cases from being complete."""
     tests = listed(root)
-    covered = [(case.fault, case.part) for case in cases] + list(pinned)
+    covered = [(case.fault, case.part) for case in (*cases, *GONE)] + list(pinned)
     found = [f"{fault} part {part}: a fault of the app without a case" for fault, part in sorted(set(tests) - set(covered))]
     found += [f"{fault} part {part}: a case without a fault of the app" for fault, part in sorted(set(covered) - set(tests))]
     found += [f"{fault} part {part}: two cases" for fault, part in sorted(set(covered)) if covered.count((fault, part)) > 1]
     sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted((root / SRC).rglob("*.rs")))
     names = set(re.findall(r"#\[(?:gpui::)?test\]\s+fn (\w+)\(", sources))
     for (fault, part), test in sorted(tests.items()):
-        if (fault, part) in pinned:
+        if (fault, part) in pinned or (fault, part) in MECHANISMS:
             continue
         if test.split("::")[-1] not in names:
             found.append(f"{fault} part {part}: no test {test}")
-    return found + core.misplaced(cases, root)
+    found += [f"{fault} part {part}: {does}" for (fault, part), does in sorted(mechanisms(root).items())]
+    return found + core.misplaced((*cases, *GONE), root)
 
 
 def own_version(text):
@@ -105,6 +112,8 @@ class Copy:
 def run(cases, jobs):
     tests = listed()
     copy = Copy(jobs)
+    gone = [case for case in cases if (case.fault, case.part) in MECHANISMS]
+    cases = [case for case in cases if case not in gone]
     wanted = sorted({tests[case.fault, case.part] for case in cases})
     clean = copy.test(*wanted)
     if clean.returncode != 0 or f"running {len(wanted)} test" not in clean.stdout:
@@ -113,6 +122,11 @@ def run(cases, jobs):
         return 1
     failures = 0
     start = time.monotonic()
+    for case in gone:
+        copy.change(case)
+        does = mechanisms(copy.tree).get((case.fault, case.part))
+        failures += not does
+        print(f"INPUT_MUTATION {case.name}: {tests[case.fault, case.part]} {'CAUGHT ' + does if does else 'SURVIVED'}", flush=True)
     for case in cases:
         test = tests[case.fault, case.part]
         copy.change(case)
@@ -122,7 +136,7 @@ def run(cases, jobs):
         print(f"INPUT_MUTATION {case.name}: {test} {word} {why}".rstrip(), flush=True)
         if word not in ("CAUGHT", "SURVIVED"):
             print(result.stdout)
-    print(f"INPUT_MUTATIONS {len(cases) - failures} of {len(cases)} caught in {time.monotonic() - start:.0f} s")
+    print(f"INPUT_MUTATIONS {len(cases) + len(gone) - failures} of {len(cases) + len(gone)} caught in {time.monotonic() - start:.0f} s")
     return 1 if failures else 0
 
 
@@ -137,10 +151,10 @@ def main(argv=None):
         print("\n".join(found), file=sys.stderr)
         return 1
     if args.check_anchors:
-        print(f"{len(CASES)} cases and {len(PINNED)} pins: every fault of the app has one, every anchor is unique, every test exists")
+        print(f"{len(CASES) + len(GONE)} cases and {len(PINNED)} pins: every fault of the app has one, every anchor is unique, every test exists")
         return 0
     names = set(args.cases)
-    chosen = [case for case in CASES if not names or {case.name, case.fault} & names]
+    chosen = [case for case in (*CASES, *GONE) if not names or {case.name, case.fault} & names]
     unknown = names - {name for case in chosen for name in (case.name, case.fault)}
     if unknown:
         parser.error(f"no such case: {', '.join(sorted(unknown))}")

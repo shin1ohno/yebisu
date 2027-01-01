@@ -44,16 +44,13 @@ CASES = (
     Case("F15", 3, ((SRC + "handoff.rs", "            self.select_mode = false; // A selection belongs to one destination.\n", ""),)),
     Case("F17", 0, ((CONTROLS, "        if !self.terminal.open || self.place_is_field() {\n", "        if !self.terminal.open {\n"),)),
     Case("F19", 0, ((EFFECTS, "                    self.input_port.later.push(effect)\n", "                    drop(effect)\n"),)),
-    # A key goes by what was open when the last frame was drawn.
-    Case("F20", 0, ((PORT, "        // A host switch must not encode keys with the new view's defaults.\n",
-                     "        if !DRAWS.with(|draws| draws.replace(false)) {\n            return;\n        }\n"),
-                    (PORT, "impl Smoke {\n", "thread_local! {\n    pub(crate) static DRAWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };\n}\n\nimpl Smoke {\n"),
-                    (SRC + "app.rs", "        self.sync_input(Some(window), cx);\n",
-                     "        crate::input_port::DRAWS.with(|draws| draws.set(true));\n        self.sync_input(Some(window), cx);\n"))),
     Case("F21", 0, ((PORT, "        if self.takes_text() != took {\n", "        if false && self.takes_text() != took {\n"),)),
     Case("F23", 0, ((SRC + "link.rs", "            return Err(crate::Error::InputQueue);\n        }\n        self.pump();\n",
                      "            return Err(crate::Error::InputQueue);\n        }\n        if self.inbox.try_lock().is_ok() {\n            self.pump();\n        }\n"),)),
-    Case("F27", 1, ((SRC + "handoff_view.rs", "            self.handoff.passive_highlight = true;\n", ""),)),
+    # A tap starts a selection, and while there is one the terminal has no cursor.
+    Case("F27", 1, ((SRC + "terminal_view.rs", "                                // L66: Command + press on a link opens it and\n",
+                     "                                this.handoff.select_mode = true;\n                                // L66: Command + press on a link opens it and\n"),
+                    (SRC + "input_target/send.rs", "self.shell.fit.too_small.is_none(),", "self.shell.fit.too_small.is_none() && !self.handoff.select_mode,"))),
     # What it says of a selection takes a line from the terminal.
     Case("F29", 0, ((SRC + "terminal_view.rs", '            .child(\n                div()\n                    .id("terminal-input")',
                      '            .when(self.is_selecting(), |view| view.child(div().h(gpui::px(60.))))\n            .child(\n                div()\n                    .id("terminal-input")'),)),
@@ -64,7 +61,7 @@ CASES = (
     Case("F37", 0, ((SRC + "shell/rail/view.rs", "                                this.footer_tap(\n                                    crate::shell::footer::FooterItem::Hosts,\n                                    window,\n                                    cx,\n                                );\n",
                      "                                let _ = window;\n                                this.shell.hosts_sheet.open_list();\n                                cx.notify();\n"),)),
     Case("F38", 1, ((SRC + "actions.rs", "        // A new action replaces an earlier key binding's failure.\n",
-                     "        self.input_port.core = yebisu_input::Core::default();\n        // A new action replaces an earlier key binding's failure.\n"),)),
+                     "        self.input_port.core = Default::default();\n        // A new action replaces an earlier key binding's failure.\n"),)),
     Case("F39", 0, ((APP, SEARCH_DRAWN, "            .children(self.render_search(window, cx).filter(|_| !self.actions.board_hidden))\n"),)),
     Case("F46", 1, ((KEYMAP, "        if is_settings_shortcut(key) {\n", "        if !self.herdr_style && is_settings_shortcut(key) {\n"),)),
     Case("F47", 0, ((SRC + "shell/key_band/mod.rs", "        // Any band key ends an earlier key binding's failure reason (L57).\n",
@@ -78,11 +75,22 @@ CASES = (
     # Asked again with every frame.
     Case("F56", 0, ((KEYBOARD, "            None if at_terminal => last.covered.take(),\n", "            None if at_terminal => last.covered,\n"),)),
     # A new connection takes the text input away from the field above it.
-    Case("F58", 0, ((SRC + "input_port/world.rs", "                let enabled = self.host_editable() && !self.setup.busy;\n",
-                     "                let enabled = self.host_editable()\n                    && !self.setup.busy\n                    && (!self.terminal.open || self.terminal.link.generation < 3);\n"),)),
     # The half of it that is in this repository.
     Case("F59", 0, ((SRC + "input_port/wire.rs", "        (modifiers.shift, Mods::SHIFT),\n", ""),)),
 )
+# The mechanism that broke here is gone, and no order of events can show the
+# fault without it. So the mechanism is put back, and MECHANISMS finds it in the
+# source: the pattern, how often it may be there, and what it does.
+GONE = (
+    Case("F20", 0, ((SRC + "input_port/field_paint.rs", "    pub(super) fn paint(\n",
+                     "    fn listen(focus: &FocusHandle, handler: RootInputHandler, window: &mut Window, cx: &mut App) {\n        window.handle_input(focus, handler, cx);\n    }\n\n    pub(super) fn paint(\n"),)),
+    Case("F58", 0, ((KEYBOARD, "            window.dismiss_virtual_keyboard();\n",
+                     "            herdr_uikit::request_native_edit_retirement(window.window_handle());\n            window.dismiss_virtual_keyboard();\n"),)),
+)
+MECHANISMS = {
+    ("F20", 0): (r"\.handle_input\(", 1, "a field has an input handler of its own, and UIKit talks to the one of the last frame"),
+    ("F58", 0): (r"request_native_edit_retirement|native_retirement", 0, "the app asks for another text view under the field that has the cursor"),
+}
 # Mended in a fork, so only the pin can bring them back: the commit that
 # mends it, by crate. scripts/tests/test_input_app_mutations.py looks at them.
 PINNED = {

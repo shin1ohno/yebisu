@@ -291,7 +291,8 @@ fn a_finished_paste_notifies_with_a_quiet_peer(cx: &mut TestAppContext) {
     loop {
         if view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            this.switch_is_over()
+            // Before the first frame a paste waits, rightly.
+            this.switch_is_over() && this.terminal.live.surface.is_some()
         }) {
             break;
         }
