@@ -94,7 +94,7 @@ struct Gathered {
 enum Next {
     /// Searches a segment, which has to be read from the disk or not.
     Segment(u64, bool),
-    Index(Task),
+    Index(Box<Task>),
     /// Others are at work, which may lead to more.
     Wait,
     Over,
@@ -200,7 +200,7 @@ impl Gathered {
         }
         let hunt = self.hunt.as_mut();
         if let Some(task) = hunt.and_then(index::Hunt::next_task) {
-            return Next::Index(task);
+            return Next::Index(Box::new(task));
         }
         let is_running = self.hunt.as_ref().is_some_and(index::Hunt::is_running);
         if is_running || self.running > 0 || !self.segments.is_empty() {
