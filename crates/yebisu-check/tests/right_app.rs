@@ -20,6 +20,12 @@ fn start() -> Tape {
     tape().wait(300)
 }
 
+#[track_caller]
+fn run(tables: &[Table]) {
+    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 fn claim(only_if: Value, checks: Value) -> Claim {
     let text = json!({"items": ["i/1"], "say": "x", "source": "hand",
         "only_if": only_if, "checks": checks});
@@ -114,8 +120,7 @@ fn a_refused_call_of_an_old_client_changes_nothing() {
             ],
         ),
     ];
-    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&tables);
     let typed = table(
         json!({"check":"each_press_once","min":2}),
         vec![
@@ -131,12 +136,17 @@ fn a_refused_call_of_an_old_client_changes_nothing() {
             ),
         ],
     );
-    assert_eq!(typed.run(), Vec::<String>::new());
+    run(&[typed]);
 }
 
 fn mark_at(tape: Tape, ms: u64, text: &str) -> Tape {
     let end = text.encode_utf16().count();
     tape.wait(ms).mark(text, (end, end))
+}
+
+/// The second key was let go this very moment: a receipt may still come.
+fn rolled_only() -> Tape {
+    mark_at(start(), 100, "k").up("k").up("a")
 }
 
 /// Two keys within a few milliseconds are two presses.
@@ -183,6 +193,11 @@ fn a_hand_that_rolls_loses_no_press() {
             ("the second letter was lost", Fail, typed(false)),
             ("a receipt noted after the release", Pass, enter(false)),
             ("it stands for one press only", Fail, enter(true)),
+            ("yebisu refused the first", Fail, {
+                let refused = start().wait(100).commit("a", false, false);
+                refused.up("a").types("b").wait(600)
+            }),
+            ("just let go", Pending, rolled_only()),
             (
                 // Live conversion marks the text once more by itself.
                 "a second picture of the first press hides no lost one",
@@ -212,8 +227,7 @@ fn a_hand_that_rolls_loses_no_press() {
             ),
         ],
     );
-    let wrong = table.run();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&[table]);
 }
 
 /// The owner picks another word the second time: nothing of it was lost.
@@ -301,8 +315,7 @@ fn a_throw_scrolls_as_far_as_the_finger_and_then_coasts() {
             ],
         ),
     ];
-    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&tables);
 }
 
 /// On the iPad itself the text stops at the ends of the history.
@@ -343,8 +356,7 @@ fn a_finger_that_goes_on_at_the_end_of_the_history_scrolls_nothing() {
             ),
         ],
     );
-    let wrong = table.run();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&[table]);
 }
 
 /// Herdr 1 is told to scroll, Herdr 2 is told nothing: one gesture may show both.
@@ -381,7 +393,7 @@ fn each_herdr_scrolls_in_its_own_way() {
             ("the second one lost it", Fail, both(0.0)),
         ],
     );
-    assert_eq!(table.run(), Vec::<String>::new());
+    run(&[table]);
 }
 
 /// The finger that caught the text rests, and then pulls it on. Moves are
@@ -409,8 +421,7 @@ fn a_finger_that_rests_and_then_drags_has_caught_the_text() {
             ("it went on meanwhile", Fail, dragged(300, true)),
         ],
     );
-    let wrong = table.run();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&[table]);
 }
 
 /// The hand types into the old pane just before another one switches it.
@@ -434,8 +445,7 @@ fn input_from_before_a_switch_belongs_to_the_old_pane() {
             ("after it", Fail, typed(true)),
         ],
     );
-    let wrong = table.run();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&[table]);
 }
 
 /// A record that does not say over which connection something came.
@@ -519,7 +529,7 @@ fn a_withheld_text_decides_nothing() {
         .wait(300)
         .up("k");
     let table = table(marked, vec![("from before the gesture", Pending, before)]);
-    assert_eq!(table.run(), Vec::<String>::new());
+    run(&[table]);
 }
 
 /// The iPad sleeps in the middle, and the record's clock with it.
@@ -563,8 +573,7 @@ fn a_sleep_between_two_keys_took_its_time() {
             ],
         ),
     ];
-    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    run(&tables);
 }
 
 /// An effect that comes in the last moment came in time.
@@ -603,5 +612,82 @@ fn receipts_keep_their_own_kind() {
         .up("a")
         .wait(600);
     let table = table(check, vec![("a letter that comes as a key", Pass, keyed)]);
-    assert_eq!(table.run(), Vec::<String>::new());
+    run(&[table]);
+}
+
+/// A limit itself is inside the limit.
+#[test]
+fn a_limit_is_still_within_it() {
+    let popup = json!({"is":"host","did":"popup"});
+    let focus = json!({"is":"host","did":"focus"});
+    let after = |ms: u64| start().host("popup").wait(ms - 5).host("focus");
+    let stalled = |ms: u64| start().host("popup").add(Event::Stall { ms });
+    run(&[
+        table(
+            json!({"check":"follows","first":popup,"then":focus,"ms":1500}),
+            vec![("just so", Pass, after(1500)), ("late", Fail, after(1501))],
+        ),
+        table(
+            json!({"check":"no_stall","ms":100,"given":popup}),
+            vec![
+                ("just so", Pass, stalled(100)),
+                ("longer", Fail, stalled(101)),
+            ],
+        ),
+    ]);
+}
+
+/// The hand confirms the clause instead of deleting it, and gives up the next
+/// text: both are its own doing.
+#[test]
+fn a_clause_that_is_confirmed_was_not_lost() {
+    let confirmed = start()
+        .reading("きょうは")
+        .clause("今日は日本語を", (3, 6))
+        .confirm("今日は日本語を")
+        .mark("あ", (1, 1))
+        .mark("", (0, 0))
+        .up("escape");
+    run(&[table(
+        json!({"check":"clause_edited","field":"terminal"}),
+        vec![("confirmed, then cancelled", Pending, confirmed)],
+    )]);
+}
+
+/// A host may note the text a moment before the app notes the key.
+#[test]
+fn a_part_begins_with_what_its_key_gave() {
+    let key = json!({"is":"any_key","origin":"hardware"});
+    let each = |checks: Value| json!({"check":"during","from":key,"each":true,"times":{"exactly":2},"checks":checks});
+    let letter = |tape: Tape, text: &str| {
+        tape.wait(300)
+            .got_text(text)
+            .key_event("a", KeyPhase::Down, Outcome::InputMethod)
+    };
+    let release = |tape: Tape| tape.up("a").wait(300).got_key("a", KeyPhase::Up);
+    run(&[
+        table(
+            each(json!([{"check":"receives","stream":"a"}])),
+            vec![
+                ("noted before", Pass, letter(letter(start(), "a"), "a")),
+                (
+                    "one of them doubled",
+                    Fail,
+                    letter(letter(start(), "a"), "aa"),
+                ),
+            ],
+        ),
+        // A release belongs to the press before it.
+        table(
+            each(
+                json!([{"check":"never","what":{"is":"key_received","phase":"up"},
+                "given":{"is":"start"}}]),
+            ),
+            vec![(
+                "released just before the second",
+                Fail,
+                release(start().letter_down('a').got_text("a")).letter_down('a'),
+            )],
+        ),
+    ]);
 }

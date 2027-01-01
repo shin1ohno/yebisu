@@ -175,8 +175,13 @@ fn nothing_at_all_after_the_stimulus_is_a_failure() {
         let Verdict::Fail { at, .. } = verdict else {
             panic!("{check}")
         };
-        // It points at the last thing that happened.
-        assert_eq!(at.len(), 1, "{check}");
+        // It points at the last thing that the hand did.
+        let released = late.events.iter().rev();
+        let released = released.map(|event| (event.seq, &event.event));
+        let released = released
+            .filter(|(_, event)| matches!(event, Event::Key { .. }))
+            .map(|(seq, _)| seq);
+        assert_eq!(at, released.take(1).collect::<Vec<_>>(), "{check}");
         passes(&claim, &window(settles(quiet()).wait(SETTLE + 100)));
         // Nobody pressed anything: nothing is missing.
         let idle = start().screen("palette.open", json!(false));
@@ -276,6 +281,114 @@ fn a_hand_that_is_not_through_fails_nothing() {
     );
     // What is wrong shows at once, and the hand need not go on.
     fails(&claim, &looking().discard(), "dropped");
+}
+
+/// While any check still waits for the hand, nothing that is missing counts;
+/// once the hand is through it does.
+#[test]
+fn every_check_that_waits_for_the_hand_holds_silence_back() {
+    use support::{drawn, rect};
+    use yebisu_check::event::{Pointer, TouchPhase::Began};
+    let popup = json!({"is":"host","did":"popup"});
+    let field = "terminal";
+    // The check, the hand in the middle of it, and the same hand when it is done.
+    type Row = (Value, fn(Tape) -> Tape, Option<fn(Tape) -> Tape>);
+    let rows: Vec<Row> = vec![
+        (
+            json!({"check":"composition_survives","field":field,"across":{"is":"rotated"},"times":2}),
+            |tape| tape.reading("あ").landscape(),
+            Some(|tape| tape.portrait()),
+        ),
+        (
+            json!({"check":"clause_edited","field":field,"then_edited":true}),
+            |tape| {
+                let tape = tape.clause("今日は日本語を", (3, 6));
+                tape.mark("今日はを", (3, 3)).up("backspace")
+            },
+            None,
+        ),
+        (
+            json!({"check":"scrolls","how":"follows"}),
+            |tape| tape.touch(Pointer::Finger, Began, 300.0, 300.0),
+            None,
+        ),
+        (json!({"check":"scrolls","how":"caught"}), Tape::tap, None),
+        (
+            json!({"check":"composition_discarded","field":field,"same_again":true}),
+            |tape| tape.reading("あい").discard(),
+            Some(|tape| tape.reading("あい").commit("あい", true, true).up("enter")),
+        ),
+        (
+            json!({"check":"painted_as_marked","field":field}),
+            |tape| {
+                tape.mark("あ", (1, 1))
+                    .part("composition", "あ", drawn(0, 1))
+            },
+            None,
+        ),
+        (
+            json!({"check":"cancelled_by","field":field,"chord":"escape"}),
+            |tape| tape.reading("あ"),
+            Some(|tape| tape.up("escape")),
+        ),
+        (
+            json!({"check":"receives_nothing","given":popup,"until":{"is":"host","did":"popup off"}}),
+            |tape| tape.host("popup"),
+            Some(|tape| tape.host("popup off")),
+        ),
+        (
+            json!({"check":"during","from":popup,"each":true,"times":{"exactly":2},
+                "checks":[{"check":"never","what":{"is":"any_input"},"given":popup}]}),
+            |tape| tape.host("popup"),
+            Some(|tape| tape.wait(500).host("popup")),
+        ),
+        (
+            json!({"check":"during","from":popup,"until":{"is":"host","did":"popup off"},
+                "checks":[{"check":"never","what":{"is":"any_input"},"given":popup}]}),
+            |tape| tape.host("popup"),
+            Some(|tape| tape.host("popup off")),
+        ),
+        (
+            json!({"check":"kept","fact":{"screen":"palette.open"},"across":popup,
+                "until":{"is":"host","did":"popup off"}}),
+            |tape| tape.host("popup"),
+            Some(|tape| tape.host("popup off")),
+        ),
+        (
+            json!({"check":"selects","pointer":"finger","block":"abc"}),
+            Tape::tap,
+            None,
+        ),
+        (
+            json!({"check":"placed","part":"palette","inside":"window","given":popup}),
+            |tape| tape.part("palette", "", rect(1.0, 1.0, 9.0, 9.0)),
+            Some(|tape| tape.host("popup")),
+        ),
+        (
+            json!({"check":"each_press_once","min":9}),
+            |tape| tape.types("a"),
+            None,
+        ),
+    ];
+    for (check, middle, end) in rows {
+        let claim = claim(
+            json!([seen(&key("cmd-t", "up"))]),
+            json!([seen(&tab()), check]),
+        );
+        let begun = || {
+            let tape = start().portrait().screen("palette.open", json!(false));
+            middle(chord(tape))
+        };
+        stays_open(&claim, &begun().wait(SETTLE + 2000));
+        if let Some(end) = end {
+            let done = end(begun().wait(SETTLE + 2000)).wait(SETTLE + 2000);
+            let verdict = judge(&claim, &done);
+            assert!(
+                matches!(verdict, Verdict::Fail { .. }),
+                "{check}: {verdict:?}"
+            );
+        }
+    }
 }
 
 /// The hand stops at the chord that did nothing; it need not do the others.

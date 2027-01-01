@@ -122,6 +122,13 @@ fn another_claim_about_the_same_thing_makes_it_a_condition() {
         "given":{"is":"touched","pointer":"finger"}});
     assert!(parse(json!([never]), input(), None).is_err());
     assert!(parse(json!([never]), input(), Some(json!([never]))).is_ok());
+    // A fact that only has to stay is noticed by whatever looks at it.
+    let key = json!({"is":"any_key","origin":"hardware"});
+    let kept = json!([{"check":"kept","fact":{"screen":"pane"},"across":key}]);
+    assert!(parse(kept.clone(), input(), None).is_err());
+    let is = |name: &str| json!([{"check":"is","fact":{"screen":name},"value":"p1","given":key}]);
+    assert!(parse(kept.clone(), input(), Some(is("pane"))).is_ok());
+    assert!(parse(kept, input(), Some(is("tab"))).is_err());
     // A host answers what yebisu asked.
     let answered = json!([seen(json!({"is":"host","did":"answered pane.split"}))]);
     let asked = json!([seen(json!({"is":"request","method":"pane.split"}))]);
@@ -321,6 +328,15 @@ fn a_claim_that_silence_leaves_open_is_named() {
     // A state that was there before says nothing about when the hand was done.
     let docked = json!([{"check":"is","fact":"keyboard","value":"docked","given":{"is":"start"}}]);
     assert!(silent(docked, input()));
+    for act in [
+        json!({"check":"middle_clause","field":"terminal"}),
+        json!({"check":"hardware_typing","min":3}),
+        json!({"check":"modifier_first","chord":"ctrl-g"}),
+        json!({"check":"follows","first":{"is":"rotated"},"then":{"is":"rotated"}}),
+        json!({"check":"never","what":{"is":"rotated"},"given":{"is":"touched"}}),
+    ] {
+        assert!(!silent(json!([act]), input()), "{act}");
+    }
     for check in [
         json!({"check":"each_press_once","min":3}),
         json!({"check":"follows","first":{"is":"rotated"},"then":{"is":"any_input"}}),

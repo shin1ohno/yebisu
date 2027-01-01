@@ -7,7 +7,7 @@ use support::{Table, Tape, Want::*, table, tape};
 use yebisu_check::{
     catalog::Catalog,
     event::{
-        Cells, Event, Field, KeyPhase, Outcome, Pointer, Spot,
+        Cells, Event, Field, KeyPhase, Outcome, Pointer, Size, Spot,
         TouchPhase::{Began, Ended, Moved},
     },
     session::{Session, Standing},
@@ -197,6 +197,130 @@ fn a_highlight_that_vanishes_is_missed() {
             ),
         ],
     )]);
+}
+
+/// What the hand did beside the text, and what was not copied.
+#[test]
+fn a_drag_that_leaves_the_block_says_nothing() {
+    let printed = || tape().add(block()).begin().wait(300);
+    let below = printed()
+        .on_cell(Pointer::Finger, Began, 5, 1)
+        .on_cell(Pointer::Finger, Ended, 6, 3)
+        .add(Event::Selection {
+            text: Some("bcdefgh".into()),
+            range: true,
+        });
+    let copied = |clipboard: Value| json!({"check":"selects","pointer":"finger","block":BLOCK,"clipboard":clipboard});
+    run(&[
+        table(
+            copied(Value::Null),
+            vec![(
+                "one row below it",
+                Pending,
+                highlight(below, Some(Cells(5, 1, 7))).wait(3000),
+            )],
+        ),
+        table(
+            copied(json!("lines")),
+            vec![("nothing was copied", Pending, select(printed()).wait(3000))],
+        ),
+    ]);
+}
+
+/// Half of the screen, a place in the terminal, and a name nobody knows.
+#[test]
+fn a_place_is_judged_by_both_sides() {
+    let given = json!({"is":"host","did":"popup"});
+    let window = |width: f32, height: f32| {
+        start()
+            .add(Event::Geometry {
+                width,
+                height,
+                columns: 80,
+                rows: 40,
+                terminal: support::AREA,
+                screen: Some(Size {
+                    w: 1376.0,
+                    h: 1032.0,
+                }),
+                cell: None,
+            })
+            .host("popup")
+    };
+    let full = json!({"check":"is","fact":"full_screen","value":true,"given":given});
+    let inside = json!({"check":"placed","part":"caret","inside":"terminal","given":given});
+    let always = json!({"check":"placed","part":"caret","inside":"terminal","given":given,
+        "always":true});
+    let caret =
+        |x: f32| window(1376.0, 1032.0).part("caret", "", support::rect(x, 60.0, 2.0, 20.0));
+    let named = json!({"check":"is","fact":{"drawn":"caret"},"value":{"glow":true},"given":given});
+    run(&[
+        table(
+            full,
+            vec![
+                ("all of it", Pass, window(1376.0, 1032.0)),
+                ("half as wide", Pending, window(688.0, 1032.0)),
+                ("half as high", Pending, window(1376.0, 516.0)),
+            ],
+        ),
+        table(
+            inside,
+            vec![
+                ("in it", Pass, caret(300.0)),
+                ("beside it", Pending, caret(20.0)),
+            ],
+        ),
+        table(
+            always,
+            vec![
+                ("in it", Pass, caret(300.0).wait(300)),
+                ("beside it for a moment so far", Pending, caret(20.0)),
+                ("beside it", Fail, caret(20.0).wait(300)),
+            ],
+        ),
+        table(named, vec![("no such name", Pending, caret(300.0))]),
+    ]);
+}
+
+/// The text lags behind: too early to say whether it follows.
+#[test]
+fn a_pan_is_judged_once_its_last_step_had_time() {
+    let pan = |wait: u64| {
+        tape()
+            .window(1032.0, 1376.0, 60)
+            .begin()
+            .touch(Pointer::Finger, Began, 300.0, 300.0)
+            .wait(900)
+            .touch(Pointer::Finger, Ended, 300.0, 500.0)
+            .wait(wait)
+    };
+    run(&[table(
+        json!({"check":"scrolls","how":"follows"}),
+        vec![("at once", Pending, pan(50)), ("lost", Fail, pan(2000))],
+    )]);
+}
+
+/// A part without an end holds what comes in it, and nothing from before.
+#[test]
+fn an_open_part_asks_for_its_own_input_only() {
+    let claims = json!([{"items":["i/1"],"say":"x","source":"hand","checks":[
+        {"check":"during","from":{"is":"host","did":"popup"},
+            "checks":[{"check":"receives","stream":"b"}]}]}]);
+    let standing = |tape: Tape| {
+        let mut session = Session::new(catalog(claims.clone()), 0);
+        for event in tape.events {
+            if !matches!(event.event, Event::Gesture { .. }) {
+                session.push(event.event, event.ms);
+            }
+        }
+        session.standing()
+    };
+    assert_eq!(
+        standing(start().host("popup").types("b")),
+        Standing::Settled
+    );
+    let early = start().types("a").wait(500).host("popup").types("b");
+    assert_eq!(standing(early), Standing::Failed);
 }
 
 fn catalog(claims: Value) -> Catalog {
