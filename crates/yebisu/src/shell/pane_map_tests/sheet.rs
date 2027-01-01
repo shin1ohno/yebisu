@@ -329,11 +329,7 @@ fn the_terminal_gets_no_key_while_the_map_is_open(cx: &mut TestAppContext) {
 fn opening_the_map_in_a_narrow_window_resizes_nothing(cx: &mut TestAppContext) {
     let host = Host::default();
     let (view, _, cx) = herdr2(cx, &host, 340.);
-    for _ in 0..5 {
-        draw(&view, cx);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let before = host.viewers().resizes().len();
+    let before = rested(&view, cx, &host, |_| true).1;
     tap(cx, "shell-compact-map");
     assert!(view.read_with(cx, |this, _| this.pane_map_open()));
     for _ in 0..5 {
@@ -382,7 +378,10 @@ fn a_helper_in_no_tab_is_peeked_before_it_is_opened(cx: &mut TestAppContext) {
             .as_ref()
             .is_some_and(|core| core.previews().latest().screens.contains_key("t50"))
     });
-    let attaches = host.viewers().attaches().split_off(before);
+    // The hidden tab may get its width meanwhile (see `given`).
+    let mut attaches = host.viewers().attaches().split_off(before);
+    attaches.retain(|viewer| viewer.terminal == "t50");
+    assert!(!attaches.is_empty());
     assert!(attaches.iter().all(|viewer| viewer.observe), "{attaches:?}");
     assert_eq!(
         view.read_with(cx, |this, _| this.core_tabs().len()),
