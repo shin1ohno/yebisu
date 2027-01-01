@@ -18,6 +18,11 @@ final class DeckQA: XCTestCase {
     /// The question that changes while it is on the screen: deck-check.py gives it this id.
     private static let changing = "deadbeef"
 
+    override class func setUp() {
+        super.setUp()
+        _ = QAIdleGuard.missing
+    }
+
     override func setUpWithError() throws {
         continueAfterFailure = false
         executionTimeAllowance = 900
