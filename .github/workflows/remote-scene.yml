@@ -1,0 +1,90 @@
+name: Remote scene
+# The remote window (docs/remote-scene.md) on an iPad Simulator: scripts/ios/remote-scene-check.py
+# plays a recording of real frames and judges what the app shows and sends. A workflow of its own
+# rather than a job in ci.yml, so that it runs by itself on demand and only for changes of the
+# surface. No Simulator job runs on a pull request (docs/ci-simulator.md, owner decision
+# 2026-11-26), and this one neither: it runs for main. The branch named below is the one that
+# brings the surface. No Mac has run this check on it, so its pushes do; its name goes with its
+# merge.
+on:
+  push:
+    branches:
+      - main
+      - claude/gifted-babbage-365zqp
+    paths:
+      - 'crates/yebisu-scene-wire/**'
+      - 'crates/yebisu-scene-client/**'
+      - 'crates/yebisu/src/remote_scene.rs'
+      - 'crates/yebisu/src/remote_scene/**'
+      - 'crates/yebisu/src/shell/remote_window.rs'
+      - 'scripts/ios/remote-scene-check.py'
+      - 'scripts/ios/ci-remote-scene.py'
+      - 'scripts/ios/smoke-qa/Tests/SmokeQA+RemoteScene.swift'
+      - '.github/workflows/remote-scene.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+# macOS runners are few: a newer push of the branch takes the place of the one before.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  remote-scene:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # The same step as in ci.yml's simulator-smoke (see edit-menu there).
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      # What simulator-smoke saved on main. Nothing is saved here: another entry would
+      # evict the others (docs/ci-simulator.md).
+      - name: Cargo cache (restore only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install simulator tools
+        run: brew install just xcodegen
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Play a recording in the remote window
+        run: just guarded python3 scripts/ios/ci-remote-scene.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-scene-evidence
+          path: |
+            target/ios-remote-scene/
+            !target/ios-remote-scene/attachments/
+            target/disk.log

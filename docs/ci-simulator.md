@@ -713,7 +713,11 @@ and confirmed through `qa.state`'s `remote`.
 - The verdicts come from the test's `REMOTE_OBS` lines, two screenshots, `Documents/p0-smoke.jsonl`
   (`remote-input`) and `Documents/p4-peer.jsonl`.
 - Not shown here: SSH, a real host, a link with delay, real IME, a hardware keyboard, the speed of an iPad.
-- No CI job runs it yet.
+- CI: the workflow `remote-scene.yml` runs it through `scripts/ios/ci-remote-scene.py` on a disposable
+  Simulator, on demand and on a push to main that touches the surface. It runs for no pull request, as
+  decided on 2026-11-26. Until the branch that brings the surface is merged, a push of that branch runs it
+  too: nobody has run the check on a Mac, so the branch has no local result to merge on. It restores the
+  Cargo cache of `simulator-smoke` and saves none. Evidence: the artifact `remote-scene-evidence`.
 
 ### AGENTS row menu (`scripts/ios/agent-menu-check.py`)
 
