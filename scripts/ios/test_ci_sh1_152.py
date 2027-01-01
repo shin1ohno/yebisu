@@ -260,6 +260,8 @@ UNRELATED = {
                       "Simulator launch with any YEBISU_ variable skips it, so no edit-menu check reaches it",
     "liveness": "outside the checks: the return to links the Background grace held, called from reconnect.rs; no "
                 "Simulator launch with a YEBISU_ variable holds links, so no edit-menu check reaches it",
+    "measure": "outside the checks: Settings > Sidebar > Measure, off by default; off, its marks and its listener add no "
+               "element, and no edit-menu check turns it on",
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",

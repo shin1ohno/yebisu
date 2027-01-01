@@ -173,7 +173,7 @@ def unmeasured(app):
     """A commit that does not have `crate::measure` yet gets a lab that does
     not ask for it; the cfg itself is never set, for Cargo would build all anew."""
     run = app / 'src/ux_lab/tasks/run.rs'
-    if not (app / 'src/measure.rs').exists():
+    if run.exists() and not (app / 'src/measure.rs').exists():
         run.write_text(run.read_text().replace('cfg(not(ux_lab_unmeasured))', 'cfg(any())')
                        .replace('cfg(ux_lab_unmeasured)', 'cfg(all())'))
 
