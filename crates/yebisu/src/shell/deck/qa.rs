@@ -471,6 +471,7 @@ impl Smoke {
             "suggested": question
                 .and_then(|front| Some(suggested(&front.item, front.item.card()?))),
             "phase": phase,
+            "ready": deck.ready(Instant::now()).is_some(),
             "armed": armed.map(|armed| armed.caution.word()),
             "flags": card.map_or(0, |card| card.flags.len()),
             "unseen_rows": unseen,
@@ -548,6 +549,8 @@ mod simulator {
     }
 
     /// Connects the one host and opens the deck once its cards are read.
+    /// Then it has `qa.state` tell when what is on the screen takes presses:
+    /// nothing else draws at that moment.
     pub(crate) fn launch(
         view: &mut Smoke,
         window: &mut gpui::Window,
@@ -575,6 +578,21 @@ mod simulator {
                 if done.unwrap_or(true) {
                     break;
                 }
+            }
+            let mut told = false;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let seen = weak.update(cx, |this, cx| {
+                    let ready = this.shell.deck.deck.ready(Instant::now()).is_some();
+                    if ready != told {
+                        cx.notify();
+                    }
+                    ready
+                });
+                let Ok(ready) = seen else { break };
+                told = ready;
             }
         })
         .detach();

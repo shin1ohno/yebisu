@@ -88,3 +88,18 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
     }
     assert!(compared > cards);
 }
+
+/// What DeckQA.swift waits for before it presses.
+#[gpui::test]
+fn qa_state_tells_when_the_screen_takes_presses(cx: &mut TestAppContext) {
+    let mut test = connected(cx, "default", &[(3, permission(1, "npm test"))]);
+    test.open_with(1);
+    test.pass();
+    let ready = |this: &Smoke| this.answer_deck_state(view::Class::Wide)["ready"].clone();
+    assert_eq!(test.read(ready), json!(true));
+    let covered = test.view.update(test.cx, |this, _| {
+        this.shell.deck.deck.covered(Instant::now());
+        ready(this)
+    });
+    assert_eq!(covered, json!(false));
+}
