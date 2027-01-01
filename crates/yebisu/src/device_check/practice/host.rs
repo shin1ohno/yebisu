@@ -10,7 +10,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -31,7 +31,60 @@ const DIAL_LIMIT: Duration = Duration::from_secs(5);
 pub(super) type LinkId = u64;
 
 /// How long a dial that the host takes still lasts.
-type Taken = Option<Duration>;
+type Taken = Option<Slow>;
+
+/// Holds dials back as long as it is there, so none outlives the order that made
+/// it slow.
+#[derive(Default)]
+pub(super) struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    /// What a dial waits for that comes now.
+    pub(super) fn hold(&self, rest: Duration) -> Slow {
+        Slow {
+            rest,
+            gate: self.0.clone(),
+        }
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let (open, waits) = &*self.0;
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        waits.notify_all();
+    }
+}
+
+/// A dial that takes longer.
+pub(super) struct Slow {
+    rest: Duration,
+    gate: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Slow {
+    fn wait(&self) {
+        let (open, waits) = &*self.gate;
+        let open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        // A poisoned lock ends the wait as well: the host is gone.
+        drop(waits.wait_timeout_while(open, self.rest, |open| !*open));
+    }
+}
+
+/// The app's end of a connection that the host took.
+pub(super) struct Dialed {
+    app: UnixStream,
+    slow: Slow,
+}
+
+impl Dialed {
+    /// The connection, once the dial is over. The caller's own thread waits, so
+    /// the host goes on meanwhile, and ends when the session does.
+    pub(super) fn wait(self) -> UnixStream {
+        self.slow.wait();
+        self.app
+    }
+}
 
 enum Letter<M> {
     Dial(UnixStream, SyncSender<Taken>),
@@ -159,16 +212,12 @@ impl Host {
 
     /// The app's end of a new connection, or `None` when the host is away.
     /// Waits for the host's thread: never call it on the UI thread.
-    pub(super) fn dial(&self) -> io::Result<Option<UnixStream>> {
+    pub(super) fn dial(&self) -> io::Result<Option<Dialed>> {
         let (app, host) = UnixStream::pair()?;
         let (reply, answer) = sync_channel(1);
         let asked = self.post.dial(host, reply);
         let taken = asked.then(|| answer.recv_timeout(DIAL_LIMIT).ok().flatten());
-        Ok(taken.flatten().map(|slow| {
-            // The caller's own thread waits, so the host goes on meanwhile.
-            std::thread::sleep(slow);
-            app
-        }))
+        Ok(taken.flatten().map(|slow| Dialed { app, slow }))
     }
 
     /// Hands an act over without waiting; `false` when the queue is full.

@@ -5,7 +5,7 @@ use super::{
     arrange::{Greeting, State},
     chord,
     decode::Decoder,
-    host::{Daemon, Link, LinkId},
+    host::{Daemon, Link, LinkId, Slow},
     orders::{Orders, image, size},
     pane::Pane,
 };
@@ -27,7 +27,7 @@ use std::{
     collections::BTreeMap,
     io::{self, BufReader, Read},
     os::unix::net::UnixStream,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use yebisu_check::{
     catalog::{Act, FaultKind},
@@ -641,7 +641,7 @@ impl Daemon for Herdr1 {
         })
     }
 
-    fn dialed(&mut self, link: Link) -> Option<Duration> {
+    fn dialed(&mut self, link: Link) -> Option<Slow> {
         let taken = self.orders.dialed();
         if taken.is_some() {
             self.seats.push(Seat {

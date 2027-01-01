@@ -89,9 +89,7 @@ impl Herdr1 {
             Act::Restart { .. } => {
                 self.orders.did("restart");
                 self.hang_up();
-                let (up, incompatible) = (self.orders.up, self.orders.incompatible);
-                self.orders.reset();
-                (self.orders.up, self.orders.incompatible) = (up, incompatible);
+                self.orders.restarted();
                 self.boot += 1;
                 self.revision = 1;
                 self.begin(Board::new());

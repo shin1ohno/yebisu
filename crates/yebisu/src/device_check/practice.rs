@@ -63,7 +63,7 @@ mod screen;
 mod shared;
 mod shell;
 use arrange::{Plan, State};
-use host::Host;
+use host::{Dialed, Host};
 use pages::Pages;
 pub(crate) use shared::Mark;
 use shared::Shared;
@@ -234,8 +234,15 @@ impl Practice {
         Ok(())
     }
 
+    /// The app's end of a new connection to the running host `name`.
+    /// A slow dial does not hold the hosts: they end with their session.
+    fn connect(name: &str, kind: [&str; 2]) -> Result<std::os::unix::net::UnixStream, Error> {
+        let dialed = Self::running()?.dial(name, kind)?;
+        Ok(dialed.wait())
+    }
+
     /// The app's end of a connection to `name`, if it is one of `kind`.
-    fn dial(&self, name: &str, kind: [&str; 2]) -> Result<std::os::unix::net::UnixStream, Error> {
+    fn dial(&self, name: &str, kind: [&str; 2]) -> Result<Dialed, Error> {
         let host = self.0.hosts.get(name).filter(|_| kind.contains(&name));
         let host = host.ok_or_else(|| Error::Unknown(name.to_owned()))?;
         host.host
@@ -343,7 +350,7 @@ fn is_prefix(prefix: &str) -> bool {
 /// Connects the production Herdr 1 client to a running practice host. Waits
 /// for the host: never call it on the UI thread.
 pub(crate) fn dial_herdr1(name: &str) -> crate::Result<sheprd_client::Client> {
-    let stream = Practice::running()?.dial(name, HERDR1)?;
+    let stream = Practice::connect(name, HERDR1)?;
     sheprd_client::connect_with_connector(
         sheprd_client::ConnectTarget::Local,
         sheprd_client::ConnectOptions::default(),
@@ -363,7 +370,7 @@ pub(crate) fn dial_herdr2(
     if session != "default" {
         return Err(Error::Session(session.to_owned()).into());
     }
-    let stream = Practice::running()?.dial(name, HERDR2)?;
+    let stream = Practice::connect(name, HERDR2)?;
     let timeouts = stream
         .set_read_timeout(Some(Duration::from_millis(10)))
         .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(5))));

@@ -319,6 +319,7 @@ fn a_dropped_host_is_away_until_it_is_restored_and_replays_nothing() {
 fn a_host_dropped_during_the_dial_is_a_plain_loss() {
     let rig = Rig::start();
     let stream = rig.practice.dial("h1", super::super::HERDR1);
+    let stream = stream.map(super::super::Dialed::wait);
     let stream = stream.unwrap_or_else(|e| panic!("{e}"));
     rig.act(r#"{"do":"drop","host":"h1"}"#);
     rig.wait_did("h1", "drop");
@@ -694,6 +695,7 @@ fn nothing_that_arrives_is_left_unrecorded() {
     let rig = Rig::start();
     let dial = || {
         let stream = rig.practice.dial("h1", super::super::HERDR1);
+        let stream = stream.map(super::super::Dialed::wait);
         stream.unwrap_or_else(|e| panic!("{e}"))
     };
     let size = ClientSurfaceSize { cols: 80, rows: 24 };

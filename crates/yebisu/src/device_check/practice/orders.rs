@@ -1,6 +1,9 @@
 //! What the session told a host to be from now on, and the record of what
 //! the host did and received. Both Herdrs share it.
-use super::{chord, host::LinkId};
+use super::{
+    chord,
+    host::{Gate, LinkId, Slow},
+};
 use crate::device_check::tap;
 use serde_json::{Map, Value};
 use std::{
@@ -23,8 +26,9 @@ pub(super) struct Orders<C> {
     /// The host speaks a version the app does not.
     pub(super) incompatible: bool,
     refuse: bool,
-    /// How long a dial lasts from now on.
+    /// How long a dial lasts from now on, and what those that wait wait for.
     slow_dial: Duration,
+    gate: Gate,
     delay: Duration,
     /// Commands whose answer waits, oldest first.
     waiting: VecDeque<(Instant, C)>,
@@ -38,6 +42,7 @@ impl<C> Orders<C> {
             incompatible: false,
             refuse: false,
             slow_dial: Duration::ZERO,
+            gate: Gate::default(),
             delay: Duration::ZERO,
             waiting: VecDeque::new(),
         }
@@ -56,13 +61,20 @@ impl<C> Orders<C> {
     pub(super) fn reset(&mut self) {
         (self.up, self.incompatible, self.refuse) = (true, false, false);
         (self.slow_dial, self.delay) = (Duration::ZERO, Duration::ZERO);
+        // A dial that is still held back goes on now.
+        self.gate = Gate::default();
+    }
+    /// The daemon starts again. What it was told about its commands is gone; how
+    /// it is reached is not.
+    pub(super) fn restarted(&mut self) {
+        (self.refuse, self.delay) = (false, Duration::ZERO);
     }
     /// How long a dial lasts that comes now, or `None` while the host is away.
-    pub(super) fn dialed(&self) -> Option<Duration> {
+    pub(super) fn dialed(&self) -> Option<Slow> {
         if self.up && !self.slow_dial.is_zero() {
             self.did("fault slow_dial");
         }
-        self.up.then_some(self.slow_dial)
+        self.up.then(|| self.gate.hold(self.slow_dial))
     }
     pub(super) fn refusing(&self) -> bool {
         self.refuse

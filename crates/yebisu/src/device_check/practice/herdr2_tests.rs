@@ -597,6 +597,7 @@ struct Wire {
 impl Wire {
     fn dial(rig: &Rig) -> Self {
         let stream = rig.practice.dial("h2", super::super::HERDR2);
+        let stream = stream.map(super::super::Dialed::wait);
         let mut stream = stream.unwrap_or_else(|e| panic!("{e}"));
         let hello = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{}}\n";
         stream.write_all(hello).unwrap_or_else(|e| panic!("{e}"));

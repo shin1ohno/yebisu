@@ -249,7 +249,7 @@ fn a_burst_is_one_write() {
     app.set_nonblocking(true).unwrap_or_else(|e| panic!("{e}"));
     let link = Link::new(7, UnixStream::from(OwnedFd::from(end)));
     let taken = daemon.dialed(link.unwrap_or_else(|e| panic!("{e}")));
-    assert_eq!(taken, Some(Duration::ZERO));
+    assert!(taken.is_some());
     let mut buffer = vec![0; 1 << 20];
     let mut writes = |daemon: &mut Herdr1, message| {
         daemon.message(7, Mail::Message(Box::new(message)));
@@ -499,4 +499,23 @@ fn a_block_is_told_with_its_place_and_again_when_that_changes() {
             .collect::<Vec<_>>(),
         ["p1"]
     );
+}
+
+/// What the vocabulary calls a slow dial lasts until the next `open`, also when
+/// the daemon is started again in between: that is when the app dials.
+#[test]
+fn a_dial_stays_slow_over_a_restart() {
+    let rig = Rig::start();
+    for host in ["h1", "h2"] {
+        let fault = r#""kind":{"slow_dial":1}"#;
+        rig.act(&format!(r#"{{"do":"fault","host":"{host}",{fault}}}"#));
+        rig.act(&format!(r#"{{"do":"restart","host":"{host}"}}"#));
+        rig.wait_did(host, "restart");
+    }
+    drop(Viewer::dial("h1"));
+    let core = crate::device_check::practice::dial_herdr2("h2", "default");
+    assert!(core.is_ok());
+    for host in ["h1", "h2"] {
+        rig.wait_did(host, "fault slow_dial");
+    }
 }

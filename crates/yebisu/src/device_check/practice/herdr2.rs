@@ -6,7 +6,7 @@ use super::{
     arrange::{Agent, Greeting, State},
     chord,
     decode::{Decoder, Input},
-    host::{Daemon, Link, LinkId},
+    host::{Daemon, Link, LinkId, Slow},
     orders::{Orders, image, size},
     pane::Pane,
     shell::IMAGE_PATH,
@@ -22,7 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{self, BufRead, BufReader, Read},
     os::unix::net::UnixStream,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use yebisu_check::{catalog::Act, event::Spot};
 
@@ -632,7 +632,7 @@ impl Daemon for Herdr2 {
         })
     }
 
-    fn dialed(&mut self, link: Link) -> Option<Duration> {
+    fn dialed(&mut self, link: Link) -> Option<Slow> {
         let taken = self.orders.dialed();
         if taken.is_some() {
             self.seats.push(Seat {

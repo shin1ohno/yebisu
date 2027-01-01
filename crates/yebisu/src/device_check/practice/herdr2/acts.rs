@@ -91,6 +91,7 @@ impl Herdr2 {
             }
             Act::Restart { .. } => {
                 self.orders.did("restart");
+                self.orders.restarted();
                 self.restart();
             }
             Act::Incompatible { on, .. } => {
@@ -133,13 +134,15 @@ impl Herdr2 {
         }
     }
 
+    /// The first terminals and the first document again. What the session
+    /// ordered stays in force: an arrangement starts the core too.
     fn restart(&mut self) {
         self.hang_up();
-        let (up, incompatible) = (self.orders.up, self.orders.incompatible);
+        let host = self.orders.host;
+        let orders = std::mem::replace(&mut self.orders, Orders::new(host));
         let seats = std::mem::take(&mut self.seats);
-        *self = Self::new(self.orders.host, self.shared.clone());
-        (self.orders.up, self.orders.incompatible) = (up, incompatible);
-        self.seats = seats;
+        *self = Self::new(host, self.shared.clone());
+        (self.orders, self.seats) = (orders, seats);
     }
 
     /// Breaks every connection, with the commands that wait on them.

@@ -457,3 +457,55 @@ fn an_idle_host_does_not_spin() {
     assert!(ticks() - before <= 3, "{} ticks", ticks() - before);
     drop(rig);
 }
+
+/// A dial that is held back belongs to its gesture. The app's own dial thread
+/// waits for it, so without an end it would hold up the next gesture, or keep
+/// the hosts and the port of their pages after the session.
+#[test]
+fn a_slow_dial_ends_with_its_gesture_and_with_the_session() {
+    let rig = Rig::start();
+    let hosts = ["h1", "h2"];
+    let slow = || {
+        for host in hosts {
+            rig.act(&format!(
+                r#"{{"do":"fault","host":"{host}","kind":{{"slow_dial":60000}}}}"#
+            ));
+        }
+        let before = rig.events().len();
+        let dials = hosts.map(|host| {
+            let (done, dialed) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let one = Practice::connect(host, if host == "h1" { HERDR1 } else { HERDR2 });
+                let _ = done.send(one.is_ok());
+            });
+            dialed
+        });
+        for host in hosts {
+            rig.wait("the slow dial", |events| {
+                hosts_record(&events[before..], host).contains(&"fault slow_dial")
+            });
+        }
+        dials
+    };
+    let dials = slow();
+    for host in hosts {
+        let open = Act::Open {
+            host: host.into(),
+            prefix: None,
+        };
+        assert!(rig.practice.act(&open).is_ok());
+    }
+    for dialed in dials {
+        assert_eq!(dialed.recv_timeout(LIMIT), Ok(true), "it goes on at once");
+    }
+    let dials = slow();
+    let _turn = rig.end();
+    let deadline = Instant::now() + LIMIT;
+    while Practice::running().is_ok() {
+        assert!(Instant::now() < deadline, "a dial keeps the hosts");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for dialed in dials {
+        assert!(dialed.recv_timeout(LIMIT).is_ok());
+    }
+}
