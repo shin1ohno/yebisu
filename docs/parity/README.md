@@ -5,7 +5,13 @@
 - `issues.json`: the decision on every issue of https://github.com/herdrdev/herdr-app/issues in the working set (953 of
   1,191). The other 238 were drawn at random before anyone read one; a separate team holds them and reports only counts.
   Issues opened after that draw (#2151 and later) are added by the nightly intake.
-- `reviews.json`: the same for public App Store reviews of the official app and its rivals (258 of 329).
+- `reviews.json`: the same for public App Store reviews of the official app and its rivals, for those decided so far.
+- `reviews-read.json`: every concrete behaviour that the 6,507 open reviews of the nine apps report, in our own words, with
+  the ids of its reviews (read 2027-01-02). The store feed had answered with empty lists for most countries on 2026-12-24,
+  so only 329 reviews were known then and 258 were decided. The true number is 8,164; the seal rule holds back 1,657 of them,
+  which nobody has read but the 71 that the separate team has. 4,424 of the 6,249 reviews read on 2027-01-02 name no
+  behaviour. The 1,006 behaviours of the rest were compared with this ledger by subject, not yet one by one: what was clearly
+  new is in `reviews.json`, and the decision on each of the others is still to do.
 
 `applies: false` needs a `code` and a concrete `reason`. All 258 of the first such decisions were argued again by agents
 that had not made them (`argued_again`); a judge confirmed 86 as applying after all. For the rest, `base` says what 2c5fd08 does: `missing`, `broken`,

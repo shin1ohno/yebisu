@@ -64,7 +64,7 @@ def write_lines(path, items):
     path.write_text("[\n" + ",\n".join(json.dumps(i, ensure_ascii=False) for i in items) + "\n]\n", encoding="utf-8")
 
 
-def status(features, table, info):
+def status(features, table, info, read):
     """The figures and texts above the tables; info holds what a person or a run recorded."""
     count = Counter(row["s"] for row in table if "n" in row)
     applies = sum(count[s] for s in ("fixed", "tested", "had", "untested", "open"))
@@ -83,7 +83,8 @@ def status(features, table, info):
             {"name": "読んで判定した課題", "value": f"{decided:,}", "unit": "件"},
             {"name": "yebisu に当てはまる課題", "value": f"{applies}", "unit": "件"},
             {"name": "検査が通った課題", "value": f"{done}", "unit": f"/ {applies} 件"},
-            {"name": "判定した公開レビュー", "value": str(sum("app" in r for r in table)), "unit": "件"},
+            {"name": "読んだ公開レビュー", "value": f"{read['open_reviews']:,}", "unit": f"件（封印した {read['held_back']:,} 件を除く）"},
+            {"name": "1 件ずつ判定した公開レビュー", "value": str(sum("app" in r for r in table)), "unit": "件"},
             {"name": "使える機能", "value": f"{ready}", "unit": f"/ {len(features)} 項目"},
             *info["numbers"],
         ],
@@ -105,7 +106,7 @@ def main():
     write_lines(args.out / "features.json", [
         {"id": f["id"], "ja": f["ja"], "url": f["official_source"], "base": f["base"], "now": f["now"],
          "note": f.get("now_note_ja") or f["base_note_ja"]} for f in features])
-    (args.out / "status.json").write_text(json.dumps(status(features, table, info), ensure_ascii=False, indent=1), encoding="utf-8")
+    (args.out / "status.json").write_text(json.dumps(status(features, table, info, records("reviews-read.json")), ensure_ascii=False, indent=1), encoding="utf-8")
     if args.wasm:
         (args.out / "play.wasm.txt").write_bytes(base64.b64encode(args.wasm.read_bytes()))
 
