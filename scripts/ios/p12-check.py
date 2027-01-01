@@ -203,8 +203,9 @@ def main():
     peer.write_text("")
     project = directory / "project"
     shutil.copytree(ROOT / "scripts/ios/p12-qa", project)
-    # P12QA finds the fixture controls and reads qa.state with SmokeQA's QA layer helper.
+    # P12QA finds the fixture controls and reads qa.state with SmokeQA's QA layer helper, and bounds the same idle wait.
     shutil.copyfile(ROOT / "scripts/ios/smoke-qa/Tests/QAAx.swift", project / "Tests/QAAx.swift")
+    shutil.copyfile(ROOT / "scripts/ios/smoke-qa/Tests/QAIdleGuard.swift", project / "Tests/QAIdleGuard.swift")
     run("xcodegen", ["xcodegen", "generate", "--spec", str(project / "project.yml"), "--project", str(project)])
     # Class D (issue #142 stage 4): a new Simulator can be missing from xcodebuild's list for a while.
     sim_ready.wait_for_destination(project / "P12Oracle.xcodeproj", "P12Oracle", device)
