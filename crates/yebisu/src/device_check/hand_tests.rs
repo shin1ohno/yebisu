@@ -381,12 +381,12 @@ fn a_new_session_that_wants_a_tap_is_noticed(cx: &mut TestAppContext) {
     let catalog = shipped().select(|gesture| gesture.id == "alone.quiet");
     let mut hand = Hand::begin(catalog, Player::default(), cx);
     let gesture = hand.turn().unwrap_or_else(|| panic!("no gesture"));
-    hand.ipad.watches(|ipad| {
-        ipad.app(|this, _, _| {
-            let h2 = crate::device_check::practice::address("h2");
-            this.terminal.reconnect.target == h2 && this.terminal.live.connected
-        })
-    });
+    let h2 = crate::device_check::practice::address("h2");
+    hand.ipad
+        .watches(|ipad| ipad.app(|this, _, _| this.terminal.reconnect.target == h2));
+    // However long a busy machine takes to connect, the host after it is not due yet.
+    hand.ipad
+        .until(|ipad| ipad.app(|this, _, _| this.terminal.live.connected));
     faults::refuse(&mut hand.ipad);
     hand.watch();
     hand.close(&gesture);
