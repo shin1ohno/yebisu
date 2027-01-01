@@ -199,7 +199,10 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
 /// the keys it had.
 fn default_shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
     use Command::*;
-    let later = matches!(info.command, Back | Forward | NewWorktree | ReopenClosedTab);
+    let later = matches!(
+        info.command,
+        Back | Forward | NewWorktree | ReopenClosedTab | CopyMode
+    );
     if later && terminal.input.options.command_control {
         return &[];
     }

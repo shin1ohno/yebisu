@@ -87,6 +87,15 @@ fn issue_1653_command_as_control_keeps_escape_and_its_neighbours(cx: &mut TestAp
             lift(cx, keystroke(chord, None));
         }
         let sent = bytes(&view, cx, &receipts);
+        // Copy mode's ⌘⇧C is Control-Shift-C; where the Linux defaults rule,
+        // no command has that key, so the keys themselves are asked too.
+        view.read_with(cx, |this, _| {
+            let rows = crate::actions::catalog(&this.terminal);
+            let copies = rows
+                .iter()
+                .find(|row| row.info.command == sheprd_commands::Command::CopyMode);
+            assert!(copies.is_some_and(|row| row.shortcuts.is_empty()));
+        });
         let which = format!("prefix {herdr_prefix}, priority {terminal_priority}");
         assert_eq!(sent, b"\x1b\x1d\x0e\x14", "{which}");
         for chord in ["cmd-[", "cmd-]", "cmd-n", "cmd-shift-t"] {
