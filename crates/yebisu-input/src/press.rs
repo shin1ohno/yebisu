@@ -5,7 +5,6 @@ use crate::{
     effect::{Answer, Effect, Item, Keymap, Phase, Route, Why},
     key::{Mods, Stroke},
     outbox::refuse,
-    syllable::is_zhuyin,
     world::{Arrival, FieldId, Place, Slot},
 };
 
@@ -535,7 +534,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let plain = stroke.mods.is_empty();
         match stroke.key.as_str() {
             // Zhuyin commits it (docs/uikit-facts.md F20).
-            "escape" if plain && !is_zhuyin(self.front_text()) => self.drop_composition(),
+            "escape" if plain && !self.zhuyin => self.drop_composition(),
             "enter" | "escape" if plain => self.finish(out),
             "backspace" if plain => self.shorten(out),
             _ if stroke.interrupts() && matches!(self.front, Place::Terminal(_)) => {

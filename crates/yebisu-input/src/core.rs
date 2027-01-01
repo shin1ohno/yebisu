@@ -149,6 +149,9 @@ pub struct Core<T> {
     /// What was marked behind the text UIKit just inserted. A composition
     /// that goes on with it is not a new key: no latch or prefix takes it.
     pub(crate) rest: String,
+    /// The composition was begun in Zhuyin. A space or a tone leaves none of its
+    /// letters.
+    pub(crate) zhuyin: bool,
     /// The part of a Korean word that the program has.
     pub(crate) given: String,
     /// The syllables of a word that are kept.
@@ -211,6 +214,7 @@ impl<T> Default for Core<T> {
             done_for_good: false,
             ended: false,
             rest: String::new(),
+            zhuyin: false,
             given: String::new(),
             word: WORD,
             took: String::new(),
@@ -320,9 +324,12 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(why) = self.accent.as_ref().and_then(|accent| why(&accent.place)) {
             refuse(why, out);
         }
-        // With a key that opened or closed something nothing is left there, and
-        // what waits is for the place that comes.
-        if gone(&self.front) && !self.moving {
+        if gone(&self.front) && self.moving {
+            // A key closed it, so nothing is left there, and what waits is for
+            // the place that comes. If none does, UIKit has to be told all the
+            // same: it goes on with a Korean word (F10).
+            self.stale |= self.syllable;
+        } else if gone(&self.front) {
             let text = !self.front_text().is_empty()
                 || self.owes_deletes()
                 || self.awaits_delete()

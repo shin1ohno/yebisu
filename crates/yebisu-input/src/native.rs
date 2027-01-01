@@ -11,7 +11,7 @@ use crate::{
     key::{Mods, Stroke},
     outbox::refuse,
     press::{Claim, Held},
-    syllable::ends_in_syllable,
+    syllable::{ends_in_syllable, is_zhuyin},
     world::{FieldId, Place, Slot},
 };
 
@@ -213,6 +213,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
+        self.zhuyin = is_zhuyin(text) || (marked && self.zhuyin);
         let deletes = self.coming.front() == Some(&Coming::Delete);
         let goes_on = text != self.front_text() && text.starts_with(self.front_text());
         self.ending = Ending::No;

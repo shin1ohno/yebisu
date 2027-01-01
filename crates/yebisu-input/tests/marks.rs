@@ -1,6 +1,6 @@
 //! The same text marked again, as recorded (docs/uikit-facts.md F16, F87): new
 //! candidates do it once, a Space that changes nothing three times.
-use yebisu_input::{Answer, Core, Dest, Mods, Native, NoKeys, Stroke, World};
+use yebisu_input::{Answer, Core, Dest, Effect, Item, Mods, Native, NoKeys, Stroke, World};
 
 fn down(core: &mut Core<&'static str>, keys_down: usize) {
     core.observe::<()>(Native {
@@ -71,4 +71,29 @@ fn a_letter_behind_such_a_space_is_still_on_its_way() {
     typed(&mut core);
     (0..3).for_each(|_| mark(&mut core, "日本"));
     assert!(!uikit_gets_return(&mut core));
+}
+
+/// Return and Escape that wait for text end the composition in the core.
+fn ended_by(key: &str, marks: &[&str]) -> Vec<Effect<&'static str, ()>> {
+    let mut core = composing();
+    mark(&mut core, "");
+    marks.iter().for_each(|_| typed(&mut core));
+    down(&mut core, 1);
+    let key = Stroke::new(key, Mods::NONE);
+    let (answer, _) = core.key_down(&key, false, &mut NoKeys);
+    assert_eq!(answer, Answer::Taken, "text is on its way");
+    assert!(core.drains());
+    marks.iter().for_each(|text| mark(&mut core, text));
+    let mut effects = core.quiet(&mut NoKeys);
+    effects.retain(|effect| matches!(effect, Effect::Send(..)));
+    effects
+}
+
+/// Escape commits in Zhuyin, and there alone (F20).
+#[test]
+fn escape_commits_what_a_space_made_of_zhuyin() {
+    let sent = |text: &str| vec![Effect::Send("a", Item::Text(text.into()))];
+    assert_eq!(ended_by("escape", &["ㄋ", "你"]), sent("你"));
+    assert_eq!(ended_by("escape", &["に", "日"]), []);
+    assert_eq!(ended_by("enter", &["に", "日"]), sent("日"));
 }

@@ -200,3 +200,24 @@ fn a_syllable_that_outlived_a_tell_does_not_go_along_to_the_next_place() {
     core.sync(world(None), &mut NoKeys);
     assert!(block(&mut core), "or it writes the syllable again");
 }
+
+/// Escape on the key band closes the field, and the window has no room for a
+/// terminal beside the keyboard: no place follows.
+#[test]
+fn uikit_hears_of_a_field_that_closed_with_nothing_behind_it() {
+    let (mut core, mut line) = (Core::default(), String::new());
+    let world = |open: bool| World::<&'static str> {
+        layers: open
+            .then(|| Layer::with_field(LayerId(1), Field::line(FieldId(1), 64)))
+            .into_iter()
+            .collect(),
+        ..World::default()
+    };
+    core.sync(world(true), &mut NoKeys);
+    uikit(&mut core, &mut line, &["ㄱ"]);
+    core.tap(&Stroke::new("escape", Mods::NONE), &mut NoKeys);
+    core.drains();
+    core.quiet(&mut NoKeys);
+    core.sync(world(false), &mut NoKeys);
+    assert!(core.tells(), "or a Delete writes what is left of it");
+}
