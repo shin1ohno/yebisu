@@ -247,7 +247,8 @@
     }
    ],
    "breaks": [
-    "m01-late-answer-fills"
+    "m01-late-answer-fills",
+    "m01-late-answer-opens"
    ]
   },
   {
@@ -287,7 +288,8 @@
     }
    ],
    "breaks": [
-    "m01-card-leaves-the-terminal"
+    "m01-card-leaves-the-terminal",
+    "m01-buttons-below-the-window"
    ]
   },
   {
@@ -319,7 +321,8 @@
    ],
    "breaks": [
     "m01-card-leaves-the-terminal",
-    "m01-copy-paste-missing"
+    "m01-copy-paste-missing",
+    "m01-buttons-below-the-window"
    ]
   },
   {
@@ -363,7 +366,8 @@
     }
    ],
    "breaks": [
-    "m01-card-leaves-the-terminal"
+    "m01-card-leaves-the-terminal",
+    "m01-buttons-below-the-window"
    ]
   },
   {

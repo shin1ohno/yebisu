@@ -87,6 +87,18 @@
   ]
  },
  {
+  "id": "m01-late-answer-opens",
+  "file": "crates/yebisu/src/terminal_links/resolve.rs",
+  "old": "            (Purpose::CardPreview(token), resolved) => self.url_card_resolved(token, resolved),\n",
+  "new": "            (Purpose::CardPreview(token), resolved) => {\n                if let Ok(resolved) = &resolved {\n                    self.open_web_link(&resolved.url, None, cx);\n                }\n                self.url_card_resolved(token, resolved);\n            }\n",
+  "tests": [
+   "terminal_links::tests::changes::a_late_answer_opens_nothing_on_a_changed_screen"
+  ],
+  "items": [
+   "dc-linkhold/D4.31"
+  ]
+ },
+ {
   "id": "m01-front-closes-silently",
   "file": "crates/yebisu/src/app.rs",
   "old": "this.url_card_left_front();",
@@ -185,6 +197,20 @@
   "file": "crates/yebisu/src/terminal_links/menu.rs",
   "old": "    (x.min(right).max(left), y.min(bottom).max(top))\n",
   "new": "    (x, y)\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_can_be_reached_and_works"
+  ],
+  "items": [
+   "dc-linkhold/D6.7",
+   "dc-linkhold/D6.10",
+   "dc-linkhold/D6.13"
+  ]
+ },
+ {
+  "id": "m01-buttons-below-the-window",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "                    .snap_to_window()\n                    .child(layer),\n",
+  "new": "                    .snap_to_window()\n                    .child(div().h(px(0.)).mt(px(height)).child(layer)),\n",
   "tests": [
    "terminal_links::tests::menu::every_card_button_can_be_reached_and_works"
   ],
