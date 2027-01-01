@@ -156,7 +156,7 @@ fn put(window: AnyWindowHandle, text: &str, replace: bool, cx: &mut App) {
 }
 
 /// Selects all of `text` on the host in front, as a pointer that was let go does.
-pub(super) fn select(
+fn select_now(
     app: &mut Smoke,
     host: &str,
     text: &str,
@@ -194,12 +194,19 @@ pub(super) fn select(
     Ok(())
 }
 
-/// Polls a card has to stand for: output that was still on its way takes it back.
+/// Polls that a card or a selection has to stand for: a surface that was still on its
+/// way takes it back.
 const STANDS: usize = 6;
 
-/// Shows the card of the practice address on the screen, as a hold and a lift do.
-/// The answer comes once it stands.
-pub(super) fn link_card(after_ms: u64, turn: &Turn, cx: &mut Context<Smoke>) -> Copying {
+/// Does `show` again and again until it says, often enough in a row, that its work is
+/// still there. The answer comes then, or with the last reason why not.
+fn until_it_stands(
+    command: &'static str,
+    after_ms: u64,
+    turn: &Turn,
+    cx: &mut Context<Smoke>,
+    mut show: impl FnMut(&mut Smoke, &mut Window, &mut Context<Smoke>) -> Result<bool> + 'static,
+) -> Copying {
     let (sender, shown) = sync_channel(1);
     let turn = turn.clone();
     cx.spawn(async move |_, cx| {
@@ -208,32 +215,67 @@ pub(super) fn link_card(after_ms: u64, turn: &Turn, cx: &mut Context<Smoke>) -> 
             cx.background_executor().timer(wait).await;
         }
         if !turn.over() {
-            said("link_card");
+            said(command);
         }
         let mut stood = 0;
+        let mut why = Error::DeviceCheck(format!("{command} did not last"));
         for _ in 0..TRIES {
             if turn.over() {
                 return;
             }
             let there = cx.update(|cx| {
                 let window = window(cx)?;
-                let show = |app: &mut Smoke, window: &mut Window, cx: &mut Context<Smoke>| {
-                    show_card(app, window, cx)
-                };
-                window.update(cx, show).ok()
+                window
+                    .update(cx, |app, window, cx| show(app, window, cx))
+                    .ok()
             });
-            stood = if there == Some(true) { stood + 1 } else { 0 };
+            stood = match there {
+                Some(Ok(true)) => stood + 1,
+                Some(Err(error)) => {
+                    why = error;
+                    0
+                }
+                Some(Ok(false)) | None => 0,
+            };
             if stood > STANDS {
                 let _ = sender.try_send(Ok(()));
                 return;
             }
             cx.background_executor().timer(AGAIN).await;
         }
-        let why = "no practice address on the screen shows its card";
-        let _ = sender.try_send(Err(Error::DeviceCheck(why.into())));
+        let _ = sender.try_send(Err(why));
     })
     .detach();
     shown
+}
+
+/// Selects `text` on `host`. The answer comes once the selection stands.
+pub(super) fn select(host: &str, text: &str, turn: &Turn, cx: &mut Context<Smoke>) -> Copying {
+    let (host, text) = (host.to_owned(), text.to_owned());
+    // One that stands from before is another gesture's.
+    let mut own = false;
+    until_it_stands("select", 0, turn, cx, move |app, window, cx| {
+        let selected = app.handoff.selection.as_ref();
+        if own && selected.is_some_and(|selection| !selection.dragging) {
+            return Ok(true);
+        }
+        own = false;
+        select_now(app, &host, &text, window, cx)?;
+        own = true;
+        Ok(false)
+    })
+}
+
+/// Shows the card of the practice address on the screen, as a hold and a lift do.
+/// The answer comes once it stands.
+pub(super) fn link_card(after_ms: u64, turn: &Turn, cx: &mut Context<Smoke>) -> Copying {
+    until_it_stands("link_card", after_ms, turn, cx, |app, window, cx| {
+        if show_card(app, window, cx) {
+            return Ok(true);
+        }
+        let why = "no practice address on the screen shows its card";
+        Err(Error::DeviceCheck(why.into()))
+    })
 }
 
 /// Whether the card is there; if not, it comes up now.

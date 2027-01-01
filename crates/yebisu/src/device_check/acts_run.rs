@@ -134,27 +134,6 @@ pub(super) fn start(command: &str, after_ms: u64, turn: &Turn, cx: &mut Context<
     ran
 }
 
-/// Selects a printed text ([`acts_fill::select`]), which needs the window.
-pub(super) fn select(host: &str, text: &str, turn: &Turn, cx: &mut Context<Smoke>) -> Copying {
-    let (sender, done) = sync_channel(1);
-    let (host, text, turn) = (host.to_owned(), text.to_owned(), turn.clone());
-    cx.defer(move |cx| {
-        if turn.over() {
-            return;
-        }
-        said("select");
-        let selected = window(cx).map(|window| {
-            let select = window.update(cx, |app, window, cx| {
-                acts_fill::select(app, &host, &text, window, cx)
-            });
-            select.map_err(|error| Error::DeviceCheck(error.to_string()))?
-        });
-        let none = || Err(Error::DeviceCheck("yebisu has no window".into()));
-        let _ = sender.try_send(selected.unwrap_or_else(none));
-    });
-    done
-}
-
 /// Sends a key that no hand pressed, down and up, the way a key event of UIKit
 /// comes in. The recorder marks it as synthetic.
 fn press(window: AnyWindowHandle, key: &str, cx: &mut App) -> Result<()> {

@@ -3,6 +3,7 @@
 //! through the same functions as the hand's.
 use super::super::{
     acts_run::tests::{Stage, View, launch, wait},
+    bench_tests::turn,
     guard,
     prepared::{self, Prepared},
 };
@@ -158,6 +159,36 @@ fn a_printed_text_is_selected_as_by_a_pointer(cx: &mut TestAppContext) {
     }
     let gone = r#"{"do":"select","host":"h1","text":"nowhere"}"#;
     assert!(stage.try_act(&view, cx, gone).is_err());
+}
+
+/// A surface that was still on its way takes a selection back. The gesture begins with
+/// one all the same, and not before it is there again.
+#[gpui::test]
+fn a_selection_that_was_taken_back_is_made_again(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    stage.act(
+        &view,
+        cx,
+        r#"{"do":"print","host":"h1","text":"mikan momo","at":{}}"#,
+    );
+    painted(&view, cx, "mikan momo");
+    let (turn, _alive) = turn();
+    let done = view.update(cx, |_, cx| select("h1", "mikan momo", &turn, cx));
+    let selected = |this: &Smoke| {
+        let selection = this.handoff.selection.as_ref();
+        selection.is_some_and(|selection| !selection.dragging)
+    };
+    wait(&view, cx, "a selection", selected);
+    view.update(cx, |this, _| this.handoff.selection = None);
+    assert!(!view.read_with(cx, |this, _| selected(this)));
+    let mut answer = None;
+    wait(&view, cx, "an answer", |_| {
+        answer = done.try_recv().ok();
+        answer.is_some()
+    });
+    assert!(matches!(answer, Some(Ok(()))), "{answer:?}");
+    assert!(view.read_with(cx, |this, _| selected(this)));
 }
 
 fn card(view: &View, cx: &mut VisualTestContext) -> Option<u64> {

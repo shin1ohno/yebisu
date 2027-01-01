@@ -163,7 +163,7 @@ pub(super) fn perform(
             return Ok(Some(acts_fill::fill(*field, text, turn, cx)?));
         }
         Act::Select { host, text } => {
-            return Ok(Some(acts_run::select(host, text, turn, cx)));
+            return Ok(Some(acts_fill::select(host, text, turn, cx)));
         }
         Act::CallBack { after_ms } => guard::call_back(*after_ms),
         Act::StayHere => guard::stay(),
