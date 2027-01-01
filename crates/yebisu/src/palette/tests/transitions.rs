@@ -52,8 +52,8 @@ struct Scene<'a> {
     rig: Rig<'a>,
     /// What the host shown now got.
     host: Ledger,
-    /// A connected host behind it, until it is shown.
-    behind: Option<Peer>,
+    /// A connected host behind it and what it got, until it is shown.
+    behind: Option<(Peer, Ledger)>,
     /// Hosts and connections that were left, and what they got.
     left: Vec<(Peer, Ledger)>,
     old: Entity<Field>,
@@ -139,12 +139,9 @@ impl Scene<'_> {
 
     /// The host behind is shown now.
     fn arrive(&mut self) {
-        let Some(peer) = self.behind.take() else {
+        let Some((peer, host)) = self.behind.take() else {
             panic!("no host behind")
         };
-        let mut host = Ledger::default();
-        host.read(&peer);
-        host.forget();
         let peer = std::mem::replace(&mut self.rig.peer, peer);
         self.left
             .push((peer, std::mem::replace(&mut self.host, host)));
@@ -239,6 +236,10 @@ const RENAME: (&str, &str) = ("pal/7.57", "pal/7.58");
 const SEARCH: (&str, &str) = ("pal/7.59", "pal/7.60");
 const HERDR2: (&str, &str) = ("dc-p9p10/p9r-1.4", "dc-p9p10/p9r-1.4");
 
+/// What a new Herdr 2 connection asks for by itself, also without a palette.
+/// New Tab would be a second one.
+const FIRST_TERMINAL: &[&str] = &["terminal.run"];
+
 const ROWS: [Row; 19] = [
     Row {
         behind: Some(HerdrKind::Herdr1),
@@ -290,6 +291,8 @@ const ROWS: [Row; 19] = [
     Row {
         behind: Some(HerdrKind::Herdr1),
         lives: true,
+        // The tapped row is a space of that host.
+        requests: &["workspace.focus"],
         ..row(HOST, "a tap on another host's row", false, |scene| {
             // The first tap closes the palette that lies over the sidebar.
             scene.hand("the first tap", |rig| {
@@ -305,9 +308,7 @@ const ROWS: [Row; 19] = [
         scene.reconnect()
     }),
     Row {
-        // The first terminal of a new Herdr 2 connection, which the app starts
-        // without a palette too. New Tab would be a second one.
-        requests: &["terminal.run"],
+        requests: FIRST_TERMINAL,
         ..row(LINK, "the link ends, and Reconnect", true, |scene| {
             scene.reconnect()
         })
@@ -436,12 +437,14 @@ const ROWS: [Row; 19] = [
     ),
     Row {
         lives: true,
+        requests: FIRST_TERMINAL,
         ..row(HERDR2, "Herdr 2 of the same host", false, |scene| {
             open_herdr2(scene, "rig")
         })
     },
     Row {
         lives: true,
+        requests: FIRST_TERMINAL,
         ..row(HERDR2, "Herdr 2 of another host", false, |scene| {
             open_herdr2(scene, OTHER)
         })
@@ -484,7 +487,7 @@ fn open_herdr2(scene: &mut Scene, host: &'static str) {
     let (backend, _) = other
         .with_paste(false, probe.clone())
         .unwrap_or_else(|e| panic!("peer: {e}"));
-    scene.behind = Some(Peer::Herdr2(other, probe));
+    scene.behind = Some((Peer::Herdr2(other, probe), Ledger::default()));
     scene.turn("Herdr 2 opens", |this, _, cx| {
         this.terminal.core_test_backend = Some(backend);
         this.connect_named_core(host.into(), "default".into(), None, cx)
@@ -501,7 +504,7 @@ fn open_herdr2(scene: &mut Scene, host: &'static str) {
 }
 
 /// A second connected host, and the first one shown again.
-fn connect_behind(rig: &mut Rig, kind: HerdrKind) -> Peer {
+fn connect_behind(rig: &mut Rig, kind: HerdrKind) -> (Peer, Ledger) {
     let fail = |error: crate::Error| -> ! { panic!("peer: {error}") };
     let peer = rig.view.update(rig.cx, |this, cx| match kind {
         HerdrKind::Herdr1 => {
@@ -523,11 +526,14 @@ fn connect_behind(rig: &mut Rig, kind: HerdrKind) -> Peer {
         }
     });
     rig.ready();
+    let first = std::mem::replace(&mut rig.peer, peer);
+    let mut host = Ledger::default();
+    host.until(rig, "behind-marker");
     rig.view
         .update(rig.cx, |this, _| this.select_host_kind("rig", kind));
     rig.uikit_retires();
     rig.ready();
-    peer
+    (std::mem::replace(&mut rig.peer, first), host)
 }
 
 /// What the app asks a host for by itself, whatever the hand does.

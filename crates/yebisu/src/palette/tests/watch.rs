@@ -65,12 +65,6 @@ pub(super) struct Ledger {
 }
 
 impl Ledger {
-    /// What came so far is no longer looked at.
-    pub(super) fn forget(&mut self) {
-        self.input.clear();
-        self.requests.clear();
-    }
-
     pub(super) fn read(&mut self, peer: &Peer) {
         match peer {
             Peer::Herdr1(wire) => {

@@ -508,7 +508,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
-     "shows": "`new tab` is typed into the palette, then another host is shown, by the call a tapped notification makes (Herdr 1 and Herdr 2) and by two taps on its row in the sidebar. In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+     "shows": "`new tab` is typed into the palette, then another host is shown, by the call a tapped notification makes (Herdr 1 and Herdr 2), by the same call before the closed palette's next frame, and by two taps on its row in the sidebar. In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
     }
    ],
    "breaks": [
@@ -521,7 +521,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
-     "shows": "`new tab` is typed into the palette, then another host is shown, by the call a tapped notification makes (Herdr 1 and Herdr 2) and by two taps on its row in the sidebar. In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+     "shows": "`new tab` is typed into the palette, then another host is shown, by the call a tapped notification makes (Herdr 1 and Herdr 2), by the same call before the closed palette's next frame, and by two taps on its row in the sidebar. In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
     }
    ],
    "breaks": [
