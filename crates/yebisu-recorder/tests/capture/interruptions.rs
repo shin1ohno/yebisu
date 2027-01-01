@@ -87,6 +87,9 @@ fn a_program_printing_flat_out_is_recorded_byte_for_byte() {
     let tape = Tape::of(&tapes, &print.address);
     let verdict = report("flat out", &tape, &print);
     assert_eq!((verdict.lost, verdict.holes), (0, 0));
+    let (copy, printer) = (host.path("out/alone"), host.path("printer.py"));
+    let [copy, printer] = [copy, printer].map(|path| path.display().to_string());
+    host.ask_kernel(&["flood", &copy, &printer]);
     assert!(is_exact(&tape, &print));
 }
 
@@ -195,6 +198,33 @@ fn a_core_that_restarts_costs_no_line() {
     }
 }
 
+/// The last lines of a program that stays there come back with the core's history when
+/// nothing is printed any more that would push them along.
+#[test]
+fn the_last_lines_come_back_when_the_core_was_away_for_them() {
+    let Some(binary) = binary() else { return };
+    let host = Host::start(binary);
+    let recorder = Inside::start(&host);
+    let mut client = Client::new(&host);
+    let plan = Plan {
+        count: 4_000,
+        lines: 2,
+        pause: 2,
+        linger: 60,
+        ..Plan::default()
+    };
+    let print = host.print(&mut client, &plan);
+    print.go();
+    until("most lines", 60, || print.printed() > 3_750 * 64);
+    host.hc(&["server", "restart"]);
+    until("the lines", 60, || print.is_done());
+    thread::sleep(Duration::from_secs(2));
+    let tape = Tape::of(&recorder.stop(), &print.address);
+    let verdict = judge(&tape, &print);
+    println!("the last lines: {verdict} {:?}", tape.gaps());
+    assert_eq!((verdict.lost, verdict.undeclared, verdict.wrong), (0, 0, 0));
+}
+
 #[test]
 fn a_core_that_is_killed_costs_only_what_is_declared() {
     let Some(binary) = binary() else { return };
@@ -271,35 +301,43 @@ fn a_full_queue_is_declared() {
 #[test]
 fn a_recorder_that_stops_reading_declares_what_the_core_dropped() {
     let Some(binary) = binary() else { return };
-    let host = Host::start(binary);
-    let recorder = Outside::start(&host);
-    let mut client = Client::new(&host);
-    let plan = Plan {
-        count: 820_000,
-        lines: 1000,
-        pause: 0,
-        linger: 8,
-        ..Plan::default()
-    };
-    let print = host.print(&mut client, &plan);
-    print.go();
-    until("some output", 20, || print.printed() > 4_000_000);
-    let stopped = now();
-    recorder.signal("-STOP");
-    thread::sleep(Duration::from_secs(5));
-    recorder.signal("-CONT");
-    ended(&recorder.tapes, 1);
-    let tape = Tape::of(&recorder.tapes, &print.address);
-    recorder.kill();
-    let verdict = report("recorder stopped 5 s", &tape, &print);
-    assert!(verdict.lost > 0 && verdict.holes > 0);
-    let gaps = interruptions(&tape);
-    assert!(gaps.iter().all(|gap| gap.cause == GapCause::FellBehind));
-    // The lines were lost while it stood still, not when it came back.
-    assert!(
-        gaps[0].from.0 < stopped + 200 && gaps[0].to.0 > stopped + 4000,
-        "{stopped}"
-    );
+    // A person who joins meanwhile changes the size: that excuses nothing.
+    for (name, joined) in [("stopped 5 s", false), ("stopped while resized", true)] {
+        let host = Host::start(binary.clone());
+        let recorder = Outside::start(&host);
+        let mut client = Client::new(&host);
+        let plan = Plan {
+            count: 820_000,
+            lines: 1000,
+            pause: 0,
+            linger: 8,
+            ..Plan::default()
+        };
+        let print = host.print(&mut client, &plan);
+        print.go();
+        until("some output", 20, || print.printed() > 4_000_000);
+        let stopped = now();
+        recorder.signal("-STOP");
+        let mut person = Client::new(&host);
+        if joined {
+            thread::sleep(Duration::from_millis(100));
+            person.sit(&print.address, 90, 35);
+        }
+        thread::sleep(Duration::from_secs(5));
+        recorder.signal("-CONT");
+        ended(&recorder.tapes, 1);
+        let tape = Tape::of(&recorder.tapes, &print.address);
+        recorder.kill();
+        let verdict = report(name, &tape, &print);
+        assert!(verdict.lost > 0 && verdict.holes > 0);
+        let gaps = interruptions(&tape);
+        assert!(gaps.iter().all(|gap| gap.cause == GapCause::FellBehind));
+        // The lines were lost while it stood still, not when it came back.
+        assert!(
+            gaps[0].from.0 < stopped + 200 && gaps[0].to.0 > stopped + 4000,
+            "{stopped}"
+        );
+    }
 }
 
 #[test]

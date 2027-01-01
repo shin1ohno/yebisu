@@ -2,13 +2,19 @@
 //! prove after an interruption that nothing is missing, and to compare with
 //! the core's own screen.
 
-use super::overlap::{EVIDENCE, Tail, Text};
+use super::{
+    order::Order,
+    overlap::{EVIDENCE, Tail, Text},
+};
 use alacritty_terminal::{
     grid::Dimensions,
     index::{Column, Line},
     term::{TermMode, cell::Flags},
 };
-use yebisu_recall::tap::{Nothing, Tap};
+use yebisu_recall::{
+    model::PaintReason,
+    tap::{Nothing, Tap},
+};
 
 /// The empty halves of wide characters.
 const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
@@ -24,6 +30,8 @@ pub(crate) struct Screen {
     /// Bytes not drawn yet. Drawing a kilobyte here and one there costs three
     /// times what drawing many at once does.
     waiting: Vec<u8>,
+    /// What came around a change of size, until the screen is compared.
+    order: Option<Box<Order>>,
 }
 
 const AT_ONCE: usize = 32 << 10;
@@ -35,10 +43,21 @@ impl Screen {
             // evidence enough.
             tap: Tap::new(cols, rows, 0, Nothing),
             waiting: Vec::new(),
+            order: None,
         }
     }
 
+    /// The screen that another one was when it gave this drawing of itself.
+    pub fn drawn_from((cols, rows): (u16, u16), drawing: &[u8]) -> Self {
+        let mut screen = Self::new(cols, rows);
+        screen.tap.paint(PaintReason::Keyframe, drawing);
+        screen
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) {
+        if self.order.as_mut().is_some_and(|order| !order.feed(bytes)) {
+            self.order = None;
+        }
         self.waiting.extend_from_slice(bytes);
         if self.waiting.len() >= AT_ONCE {
             self.drawn();
@@ -54,9 +73,52 @@ impl Screen {
         &self.tap
     }
 
+    /// The core says that it has this size now. Nobody says since which byte.
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        if !self.order().change(cols, rows) {
+            self.order = None;
+        }
+        self.set_size(cols, rows);
+    }
+
+    pub(super) fn set_size(&mut self, cols: u16, rows: u16) {
         self.drawn();
         self.tap.resize(cols, rows);
+    }
+
+    /// What comes now may belong behind the next change of size.
+    pub fn doubt(&mut self) {
+        self.order().doubt();
+    }
+
+    fn order(&mut self) -> &mut Order {
+        let size = (small(self.tap.cols()), small(self.tap.rows()));
+        // Only a new one needs the drawing.
+        if self.order.is_none() {
+            self.drawn();
+        }
+        let tap = &mut self.tap;
+        self.order
+            .get_or_insert_with(|| Box::new(Order::new(tap.keyframe(), size)))
+    }
+
+    /// It is the core's screen, so every change of size stands well enough.
+    pub fn settle(&mut self) {
+        self.order = None;
+    }
+
+    /// Whether all that these rows show was on this screen shortly before its size changed
+    /// or has come since. False also when nobody can tell.
+    pub fn has_shown(&mut self, rows: &[String]) -> bool {
+        let ours = self.rows();
+        let order = self.order.as_ref();
+        order.is_some_and(|order| order.has(&ours, rows))
+    }
+
+    /// This screen as it is when the changes of size since it was compared last
+    /// stand at other places in the output, if one of these `is_right`.
+    pub fn in_other_order(&self, is_right: impl FnMut(&mut Self) -> bool) -> Option<Self> {
+        self.order.as_ref()?.find(is_right)
     }
 
     /// Whether a full-screen program has the screen; it has no history.

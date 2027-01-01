@@ -3,7 +3,7 @@
 
 use super::{
     overlap::Text,
-    screen::{compare_text, is_reflowed},
+    screen::{Screen, compare_text, is_reflowed},
     settle::PROMPT,
     terminal::{Desk, Tracked},
 };
@@ -177,13 +177,27 @@ impl Tracked {
         let Some(ours) = &mut self.screen else {
             return;
         };
-        let (ours, full) = (ours.rows(), ours.is_full_screen());
-        let (rows, mut differed) = compare_text(&ours, text);
-        if self.resized && !full && is_reflowed(&ours, &[text]) {
+        let (rows, mut differed) = compare_text(&ours.rows(), text);
+        let is_moved =
+            |screen: &mut Screen| !screen.is_full_screen() && is_reflowed(&screen.rows(), &[text]);
+        // Every byte is there when the size at another place gives the core's screen.
+        let is_core =
+            |screen: &mut Screen| compare_text(&screen.rows(), text).1 == 0 || is_moved(screen);
+        let mut reason = None;
+        if differed > 0 && !(self.resized && is_moved(ours)) {
+            let is_late = ours.in_other_order(is_core).is_some();
+            reason = Some(if is_late {
+                PaintReason::Redrawn
+            } else {
+                PaintReason::AttachedAgain
+            });
+        }
+        if reason != Some(PaintReason::AttachedAgain) {
             differed = 0;
         }
         desk.count(|c| &c.compared);
         self.put(desk, Event::Compared { rows, differed });
+        let Some(reason) = reason else { return };
         if differed > 0 {
             desk.count(|c| &c.differed);
             self.count.whole = false;
@@ -194,15 +208,13 @@ impl Tracked {
                 to,
                 lines: None,
             };
-            let lines: Vec<&str> = text.lines().collect();
-            let paint = Event::Paint {
-                reason: PaintReason::AttachedAgain,
-                bytes: typed(&lines),
-            };
-            if self.gap(desk, gap) {
-                self.put(desk, paint);
+            if !self.gap(desk, gap) {
+                return;
             }
         }
+        let lines: Vec<&str> = text.lines().collect();
+        let bytes = typed(&lines);
+        self.put(desk, Event::Paint { reason, bytes });
     }
 
     /// The core's own count of what the program printed.

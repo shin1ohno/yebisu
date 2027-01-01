@@ -138,6 +138,8 @@ fn some_cursor(tape: &Tape) -> Cursor {
 pub struct Tape {
     pub entries: Vec<Entry>,
     pub ended: bool,
+    /// Until when nothing was missing for certain, by the recorder's last word.
+    pub heard: u64,
     length: u64,
 }
 
@@ -152,9 +154,11 @@ impl Tape {
             entries.extend(decoded.known());
             length = (bytes.len() - reader.remaining()) as u64;
         }
+        let heard = fs::read_to_string(path.with_extension("heard")).unwrap_or_default();
         Self {
             entries,
             ended: path.with_extension("ended").exists(),
+            heard: heard.parse().unwrap_or(0),
             length,
         }
     }
@@ -163,6 +167,7 @@ impl Tape {
         Self {
             entries,
             ended: false,
+            heard: 0,
             length: 0,
         }
     }

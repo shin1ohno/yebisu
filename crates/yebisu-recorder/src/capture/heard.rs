@@ -74,7 +74,7 @@ impl Tracked {
             // What is held back is not recorded yet.
             main.channel == channel && main.painted && !main.stale && !main.detector.holds()
         });
-        if !is_live || self.lost.is_some() || self.refused.is_some() {
+        if !is_live || self.lost.is_some() || self.refused.is_some() || self.prove_later(until) {
             return;
         }
         let scrolls = self.screen.as_mut().is_some_and(|s| s.is_scrollable());

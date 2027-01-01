@@ -57,6 +57,8 @@ struct Core {
     room: usize,
     /// What the recorder has sent: credit, or a question by its number.
     sent: VecDeque<Result<(u32, usize), u64>>,
+    /// Everything that was passed on, in order: the stream, and its bytes so far.
+    order: Vec<(u32, usize)>,
 }
 
 impl Core {
@@ -82,13 +84,14 @@ impl Core {
     fn print(&mut self, dice: &mut Dice) {
         self.now += dice.roll(3);
         let busy = dice.roll(self.outlets.len() as u64 * 3);
-        if let Some((_, outlet)) = self.outlets.iter_mut().nth(busy as usize) {
+        if let Some((channel, outlet)) = self.outlets.iter_mut().nth(busy as usize) {
             // One of them prints far more than the others.
             let most = if busy == 1 { 60_000 } else { 200 };
             let bytes = 1 + dice.roll(most) as usize;
             outlet.pending += bytes;
             let so_far = outlet.passed.last().map_or(0, |(_, bytes)| *bytes);
             outlet.passed.push((self.now, so_far + bytes));
+            self.order.push((*channel, so_far + bytes));
             self.tasks.push_back(Task::Write);
         }
     }
@@ -134,8 +137,39 @@ impl Core {
     }
 }
 
-/// How many proofs there were, and the first one that was wrong.
-fn play(seed: u64, prints: u64, naive: bool) -> (usize, Option<String>) {
+impl Core {
+    /// Whether an event is still to come that was passed on before output that the
+    /// recorder has read. The first stream has the events.
+    fn owes_an_event(&self) -> bool {
+        let told = self.outlets[&1].read;
+        let mut before = BTreeMap::new();
+        for (channel, so_far) in &self.order {
+            if *channel == 1 && *so_far > told {
+                break;
+            }
+            before.insert(*channel, *so_far);
+        }
+        let all = |channel: &u32| self.outlets[channel].passed.last().map_or(0, |p| p.1);
+        let owes = all(&1) > told;
+        owes && self.outlets.iter().any(|(channel, outlet)| {
+            *channel != 1 && outlet.read > before.get(channel).copied().unwrap_or(0)
+        })
+    }
+}
+
+#[derive(Default)]
+struct Played {
+    proofs: usize,
+    /// The first proof that was wrong.
+    wrong: Option<String>,
+    /// How often everything stood where it belongs by its word, how often it did
+    /// not say so, and how often that was right.
+    in_order: usize,
+    in_doubt: usize,
+    rightly: usize,
+}
+
+fn play(seed: u64, prints: u64, naive: bool) -> Played {
     let mut dice = Dice(seed);
     let outlet = |_| Outlet {
         pending: 0,
@@ -157,14 +191,16 @@ fn play(seed: u64, prints: u64, naive: bool) -> (usize, Option<String>) {
         wire: VecDeque::new(),
         room: 1 + dice.roll(12) as usize,
         sent: VecDeque::new(),
+        order: Vec::new(),
     };
     let start = Instant::now();
     let mut hearing = Hearing::new(OWED, start);
     // The first one is not known to it: the events.
     (2..=count).for_each(|channel| hearing.open(channel, false));
+    hearing.open_events(1);
+    let mut played = Played::default();
     let mut next = 0;
     let mut asked = 0;
-    let mut proofs = 0;
     for _ in 0..4_000 {
         match dice.roll(4) {
             0 if dice.roll(100) < prints => core.print(&mut dice),
@@ -190,6 +226,14 @@ fn play(seed: u64, prints: u64, naive: bool) -> (usize, Option<String>) {
                         }
                         None => break,
                     }
+                    let owes = seed.is_multiple_of(8) && core.owes_an_event();
+                    if hearing.is_in_order() {
+                        played.in_order += 1;
+                        assert!(!owes, "seed {seed}: an event is still to come");
+                    } else {
+                        played.in_doubt += 1;
+                        played.rightly += usize::from(owes);
+                    }
                     if core.stuck.is_some() {
                         core.tasks.push_back(Task::Write);
                     }
@@ -201,7 +245,7 @@ fn play(seed: u64, prints: u64, naive: bool) -> (usize, Option<String>) {
                     }
                 }
                 for (channel, until) in hearing.take() {
-                    proofs += 1;
+                    played.proofs += 1;
                     // What is under way elsewhere is not what this is about.
                     let until = until.0 + UNDER_WAY;
                     let outlet = &core.outlets[&channel];
@@ -210,7 +254,8 @@ fn play(seed: u64, prints: u64, naive: bool) -> (usize, Option<String>) {
                     if outlet.read < passed {
                         let lacks = passed - outlet.read;
                         let what = format!("seed {seed}: {channel} lacks {lacks} at {until}");
-                        return (proofs, Some(what));
+                        played.wrong = Some(what);
+                        return played;
                     }
                 }
                 let now = start + Duration::from_millis(core.now * 20);
@@ -223,27 +268,34 @@ fn play(seed: u64, prints: u64, naive: bool) -> (usize, Option<String>) {
             }
         }
     }
-    (proofs, None)
+    played
 }
 
 #[test]
 fn no_proof_is_ever_wrong_however_the_core_is_loaded() {
     for prints in [0, 5, 30, 90] {
         let mut proofs = 0;
+        let (mut in_order, mut in_doubt, mut rightly) = (0, 0, 0);
         for seed in 0..400 {
-            let (found, wrong) = play(seed, prints, false);
-            assert_eq!(wrong, None);
-            proofs += found;
+            let played = play(seed, prints, false);
+            assert_eq!(played.wrong, None);
+            proofs += played.proofs;
+            in_order += played.in_order;
+            in_doubt += played.in_doubt;
+            rightly += played.rightly;
         }
         // It would be no use if there were none.
-        println!("{prints}: {proofs} proofs");
+        println!(
+            "{prints}: {proofs} proofs; {in_order} in order, {in_doubt} not, {rightly} rightly"
+        );
         assert!(proofs > 400, "{prints}: {proofs}");
+        assert!(in_order > in_doubt / 2 && (rightly > 0 || prints == 0));
     }
 }
 
 #[test]
 fn one_answer_alone_would_prove_nothing() {
-    assert!((0..400).any(|seed| play(seed, 30, true).1.is_some()));
+    assert!((0..400).any(|seed| play(seed, 30, true).wrong.is_some()));
 }
 
 const SECOND: Duration = BEAT;

@@ -314,7 +314,11 @@ impl Open<'_> {
         let read = self.credit.entry(number).or_default();
         *read = read.saturating_add(len);
         if self.events == Some(number) {
-            return self.lines(bytes);
+            self.lines(bytes)?;
+            if self.is_in_order() {
+                self.reader.queue.settle_behind_events(self.at);
+            }
+            return Ok(());
         }
         let counters = &self.reader.shared.counters;
         counters.bytes.fetch_add(u64::from(len), Ordering::Relaxed);
@@ -323,7 +327,11 @@ impl Open<'_> {
             counters
                 .dropped
                 .fetch_add(u64::from(len), Ordering::Relaxed);
-        } else if !self.reader.queue.push_data(self.at, channel, bytes) {
+        } else if !self
+            .reader
+            .queue
+            .push_data(self.at, channel, bytes, self.is_in_order())
+        {
             counters
                 .dropped
                 .fetch_add(u64::from(len), Ordering::Relaxed);
@@ -338,6 +346,12 @@ impl Open<'_> {
             )?;
         }
         Ok(())
+    }
+
+    /// Of a core whose way of sending I do not know, nothing can be said that would
+    /// be worth waiting for.
+    fn is_in_order(&self) -> bool {
+        self.hearing.is_in_order() || self.core.as_ref().is_none_or(|core| !core.is_heard())
     }
 
     fn close(&mut self, number: u32, reason: &[u8]) -> Result<()> {
@@ -433,6 +447,9 @@ impl Open<'_> {
             .and_then(|reply| self.link()?.answered(reply.id));
         if matches!(ask, Some(Ask::Word)) {
             self.hearing.answer();
+            if self.is_in_order() {
+                self.reader.queue.settle(self.at);
+            }
             return Ok(());
         }
         self.hearing.other();
@@ -461,6 +478,7 @@ impl Open<'_> {
                     return Err(Error::Protocol("subscription"));
                 };
                 self.events = Some(events);
+                self.hearing.open_events(events);
                 self.up = true;
                 let terminals: Vec<_> = snapshot
                     .terminals

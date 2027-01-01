@@ -158,14 +158,24 @@ fn an_idle_terminal_is_known_to_have_missed_nothing() {
     let line = "for i in 1 2 3 4 5 6; do echo \"$i of the lines an idle shell shows\"; done; \
         printf '$ '; sleep 1000";
     let address = client.run(&["sh".into(), "-c".into(), line.into()], &json!({}));
-    // The kernel notes writes in steps of eight seconds. The comparison of the
-    // screen some steps later is the last thing recorded.
-    until("the comparison", 60, || {
-        let tape = Tape::find(&recorder.tapes, &address);
-        tape.is_some_and(|tape| {
-            let last = tape.entries.last().map(|entry| &entry.event);
-            matches!(last, Some(Event::Compared { rows: 1.., .. }))
-        })
+    // The kernel notes writes in steps of eight seconds, and the last one has to lie
+    // some steps before the moment until which the recorder has heard the terminal.
+    const STEP: u64 = 8000;
+    until("the comparison and three steps", 90, || {
+        let Some(tape) = Tape::find(&recorder.tapes, &address) else {
+            return false;
+        };
+        let printed = tape
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry.event {
+                Event::Output(_) | Event::Paint { .. } => Some(entry.at.0 / STEP),
+                _ => None,
+            });
+        let last = tape.entries.last().map(|entry| &entry.event);
+        matches!(last, Some(Event::Compared { rows: 1.., .. }))
+            && printed.is_some_and(|step| tape.heard / STEP > step + 2)
     });
     recorder.stop();
     pause(500);

@@ -34,7 +34,7 @@ fn an_agent_takes_any_path() {
         text.matches("<dict>").count(),
         text.matches("</dict>").count()
     );
-    assert_eq!(text.matches("<key>").count(), 11);
+    assert_eq!(text.matches("<key>").count(), 13);
 }
 
 #[test]

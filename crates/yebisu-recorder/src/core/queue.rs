@@ -57,6 +57,13 @@ pub(crate) enum Item {
         at: Moment,
         channel: Channel,
         bytes: Vec<u8>,
+        /// So many of them stand where they belong. An event that comes later may
+        /// have been passed on before the rest: see [`super::hearing`].
+        sure: usize,
+    },
+    /// Everything that came before this stands where it belongs.
+    Settled {
+        at: Moment,
     },
     /// The size of what follows on this channel.
     Size {
@@ -108,6 +115,7 @@ impl Item {
             | Self::Read { at, .. }
             | Self::Stirred { at, .. }
             | Self::Data { at, .. }
+            | Self::Settled { at }
             | Self::Size { at, .. }
             | Self::Closed { at, .. }
             | Self::Dropped { at, .. }
@@ -138,6 +146,8 @@ struct State {
     items: VecDeque<(usize, Item)>,
     /// How many items have left the queue: the number of the first one in it.
     taken: usize,
+    /// Streams whose last output may belong behind an event that is still to come.
+    unsettled: Vec<Channel>,
     /// The number of the first item behind the last fact. Output may join an
     /// item from there on, but never pass a fact.
     behind_facts: usize,
@@ -158,6 +168,32 @@ struct Waiting {
     last: usize,
 }
 
+impl State {
+    /// What waits is marked in its place. Of what the worker has it is told.
+    fn settle(&mut self, at: Moment) {
+        let mut is_gone = false;
+        for channel in std::mem::take(&mut self.unsettled) {
+            let waiting = self.streams.get(&channel);
+            let last = waiting.and_then(|waiting| waiting.last.checked_sub(self.taken));
+            match last.and_then(|last| self.items.get_mut(last)) {
+                Some((_, Item::Data { bytes, sure, .. })) => *sure = bytes.len(),
+                _ => is_gone = true,
+            }
+        }
+        if is_gone {
+            self.tell_settled(at);
+        }
+    }
+
+    fn tell_settled(&mut self, at: Moment) {
+        // It is taken even when there is no room: there is at most one for each
+        // piece of output.
+        self.bytes += ITEM;
+        self.items.push_back((ITEM, Item::Settled { at }));
+        self.behind_facts = self.taken + self.items.len();
+    }
+}
+
 impl Queue {
     pub fn new(limit: usize) -> Self {
         Self {
@@ -173,8 +209,13 @@ impl Queue {
 
     /// Terminal output; false when it was not taken. One stream may fill half
     /// of the queue, so that a program printing flat out costs only itself.
-    pub fn push_data(&self, at: Moment, channel: Channel, bytes: &[u8]) -> bool {
+    /// `in_order`: no event comes that was passed on before this or before
+    /// anything else that was read.
+    pub fn push_data(&self, at: Moment, channel: Channel, bytes: &[u8], in_order: bool) -> bool {
         let mut guard = self.lock();
+        if in_order {
+            guard.settle(at);
+        }
         let state = &mut *guard;
         let waiting = state.streams.entry(channel).or_default();
         let cost = bytes.len();
@@ -192,26 +233,53 @@ impl Queue {
                 Item::Data {
                     at: first,
                     bytes: held,
+                    sure,
                     ..
                 },
             )) if held.len() + cost <= PIECE && at.since(*first) <= TOGETHER => {
                 held.extend_from_slice(bytes);
+                if in_order {
+                    *sure = held.len();
+                }
                 *counted += cost;
                 cost
             }
             _ => {
                 let cost = cost + ITEM;
                 waiting.last = state.taken + state.items.len();
-                let bytes = bytes.to_vec();
-                let item = Item::Data { at, channel, bytes };
+                let item = Item::Data {
+                    at,
+                    channel,
+                    bytes: bytes.to_vec(),
+                    sure: if in_order { bytes.len() } else { 0 },
+                };
                 state.items.push_back((cost, item));
                 cost
             }
         };
         waiting.bytes += cost;
         state.bytes += cost;
+        if !in_order && !state.unsettled.contains(&channel) {
+            state.unsettled.push(channel);
+        }
         self.wake(guard);
         true
+    }
+
+    /// No event comes that was passed on before anything that was read.
+    pub fn settle(&self, at: Moment) {
+        let mut state = self.lock();
+        state.settle(at);
+        self.wake(state);
+    }
+
+    /// The same, but the events that were read last may belong before some of it.
+    pub fn settle_behind_events(&self, at: Moment) {
+        let mut state = self.lock();
+        if !std::mem::take(&mut state.unsettled).is_empty() {
+            state.tell_settled(at);
+        }
+        self.wake(state);
     }
 
     fn wake(&self, mut state: MutexGuard<'_, State>) {

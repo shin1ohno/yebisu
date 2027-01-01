@@ -72,6 +72,8 @@ impl Host {
             ("printer.py", include_str!("printer.py")),
             ("screenful.py", include_str!("screenful.py")),
             ("inline.py", include_str!("inline.py")),
+            ("sized.py", include_str!("sized.py")),
+            ("kernel.py", include_str!("kernel.py")),
         ] {
             ok(fs::write(folder.path().join(name), text));
         }
@@ -116,6 +118,27 @@ impl Host {
 
     pub fn hc(&self, arguments: &[&str]) -> Output {
         ok(self.command(&self.binary).args(arguments).output())
+    }
+
+    /// Asks `kernel.py` what this system does without any core, and says it.
+    pub fn ask_kernel(&self, arguments: &[&str]) {
+        let mut python = self.command(Path::new("python3"));
+        let said = ok(python.arg(self.path("kernel.py")).args(arguments).output());
+        println!("{}", String::from_utf8_lossy(&said.stdout).trim_end());
+        let error = String::from_utf8_lossy(&said.stderr);
+        assert!(said.status.success(), "kernel.py {arguments:?}: {error}");
+    }
+
+    /// The line feeds that the core has counted of a terminal, and how it ended.
+    pub fn counted(&self, address: &str) -> String {
+        let file = format!("state/herdr-core/{}/terminals.json", self.session);
+        let text = fs::read(self.path(&file)).unwrap_or_default();
+        let registry: Value = serde_json::from_slice(&text).unwrap_or_default();
+        let all = registry["terminals"].as_object();
+        let one = all.and_then(|all| all.values().find(|one| one["address"] == address));
+        one.map_or("unknown to the core".to_owned(), |one| {
+            format!("printed {} reason {}", one["printed"], one["reason"])
+        })
     }
 
     /// Starts numbered lines; they are printed once `go` is called.

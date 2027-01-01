@@ -7,6 +7,7 @@ use super::{
     ending::Rest,
     facts::Facts,
     heard::Heard,
+    order::Held,
     overlap::{Tail, Text},
     screen::Screen,
     second::Second,
@@ -138,6 +139,8 @@ pub(super) struct Tracked {
     /// The recorded screen; `None` until something was drawn.
     pub screen: Option<Screen>,
     pub main: Option<Stream>,
+    /// The end of what the main stream brought: a new size may belong before it.
+    pub held: Option<Held>,
     pub second: Option<Second>,
     /// No viewer may join it now, so there is no stream.
     pub aside: Option<Aside>,
@@ -170,6 +173,8 @@ pub(super) struct Tracked {
     /// It was resized since the core last drew it: the two emulators move rows
     /// differently.
     pub resized: bool,
+    /// When it was, until the next comparison.
+    pub turned: Option<Instant>,
     /// When the screen was last known to be the core's.
     pub verified: Moment,
     pub checked: Instant,
@@ -203,6 +208,7 @@ impl Tracked {
             prompt: prompt.then_some(created),
             screen: None,
             main: None,
+            held: None,
             second: None,
             aside: None,
             asked: None,
@@ -220,6 +226,7 @@ impl Tracked {
             patience: REFUSED,
             touched: false,
             resized: false,
+            turned: None,
             verified: created,
             checked: Instant::now(),
             paused: None,
@@ -444,6 +451,7 @@ impl Tracked {
         result: Result<Box<Attached>, Refusal>,
     ) {
         self.asked = None;
+        self.release(desk);
         match result {
             Ok(attached) => {
                 let channel = Channel {
@@ -486,14 +494,18 @@ impl Tracked {
         }
     }
 
-    pub fn data(&mut self, desk: &mut Desk<'_>, channel: Channel, bytes: &[u8]) {
+    /// `sure`: so many of the bytes stand where they belong; see [`super::order`].
+    pub fn data(&mut self, desk: &mut Desk<'_>, channel: Channel, bytes: &[u8], sure: usize) {
         if self.second.as_ref().is_some_and(|s| s.is_on(channel)) {
             self.second_data(desk, bytes);
-            return;
+        } else if self.main.as_ref().is_some_and(|m| m.channel == channel) {
+            self.arrives(desk, bytes, sure);
         }
-        let Some(main) = self.main.as_mut().filter(|main| main.channel == channel) else {
-            return;
-        };
+    }
+
+    /// Output of the main stream, in its place.
+    pub(super) fn stream(&mut self, desk: &mut Desk<'_>, bytes: &[u8]) {
+        let Some(main) = &mut self.main else { return };
         main.arrive(bytes.len());
         if main.stale {
             return;
@@ -619,6 +631,7 @@ impl Tracked {
         self.screen = Some(screen);
         self.touched = false;
         self.resized = false;
+        self.turned = None;
         self.verified = at;
         self.checked = Instant::now();
     }
@@ -637,6 +650,7 @@ impl Tracked {
         {
             screen.resize(cols, rows);
             self.resized = true;
+            self.turned = Some(Instant::now());
             self.touched = true;
         }
     }
@@ -651,6 +665,7 @@ impl Tracked {
     /// A kept terminal has a new program on a new screen. When that started the
     /// core does not say; its device may.
     pub fn restarted(&mut self, desk: &mut Desk<'_>, listed: &wire::Terminal, cause: GapCause) {
+        self.release(desk);
         self.conclude(desk);
         if self.lost.is_some() {
             self.declare(desk);
@@ -731,6 +746,7 @@ impl Tracked {
 
     /// Bytes held back as the possible start of a paint are the program's.
     pub fn flush(&mut self, desk: &mut Desk<'_>) {
+        self.release(desk);
         let mut pieces = Vec::new();
         if let Some(main) = self.main.as_mut().filter(|main| !main.stale)
             && !main.detector.is_opening()
@@ -743,6 +759,7 @@ impl Tracked {
 
     /// The reader's queue was full, and the rest of the stream is not kept.
     pub fn dropped(&mut self, desk: &mut Desk<'_>, channel: Channel) {
+        self.release(desk);
         if self.second.as_ref().is_some_and(|s| s.is_on(channel)) {
             self.drop_second(desk);
         } else if let Some(main) = self.main.take_if(|main| main.channel == channel) {
@@ -812,6 +829,7 @@ impl Tracked {
         {
             self.open(desk);
         }
+        self.release_old(desk);
         match &self.main {
             Some(main) if main.painted => {
                 if main.holding.is_some_and(|since| since.elapsed() > BURST) {

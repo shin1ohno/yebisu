@@ -505,7 +505,10 @@ fn screens_are_compared_while_others_keep_the_queue_busy() {
         generation: 1,
         number: 77,
     };
-    let _ = play.worker.queue.push_data(Moment(1), other, b"waits");
+    let _ = play
+        .worker
+        .queue
+        .push_data(Moment(1), other, b"waits", true);
     for _ in 0..3 {
         play.data(1301, 1, steady.as_bytes());
         play.data(1301, 2, steady.as_bytes());

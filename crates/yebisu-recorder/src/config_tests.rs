@@ -107,3 +107,30 @@ fn each_kind_of_rule_excludes_its_own() {
     assert!(excludes("directories = [\"/elsewhere\"]"));
     assert!(!excludes("directories = [\"/nowhere\"]"));
 }
+
+#[test]
+fn a_rule_counts_for_what_its_link_leads_to() {
+    let folder = ok(tempfile::tempdir());
+    let real = ok(folder.path().canonicalize());
+    ok(std::fs::create_dir_all(real.join("disk/plans")));
+    ok(std::os::unix::fs::symlink(
+        real.join("disk"),
+        real.join("link"),
+    ));
+    let excludes = |rule: &str, cwd: &str| {
+        let rule = real.join(rule).display().to_string();
+        let mut config = ok(Config::parse(&format!(
+            "[exclude]\ndirectories = [{rule:?}]"
+        )));
+        config.exclude.follow_links();
+        let mut terminal = record("t1");
+        terminal.cwd = real.join(cwd).display().to_string();
+        config.exclude.applies(&terminal, "")
+    };
+    assert!(excludes("link/plans", "disk/plans/a"));
+    assert!(excludes("link/plans", "link/plans"));
+    // One that is not there yet, and one for many.
+    assert!(excludes("link/later", "disk/later/b"));
+    assert!(excludes("link/p*", "disk/plans"));
+    assert!(!excludes("link/plans", "disk/other"));
+}

@@ -11,6 +11,7 @@ use std::{
     io::{ErrorKind, Read},
     os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 use yebisu_recall::model::Moment;
 
@@ -200,17 +201,26 @@ pub(crate) fn counted(state: &Path, address: &str, created: Moment) -> Result<Op
         }))
 }
 
-/// When the host started, where the system says so cheaply.
+/// When the host started, where the system says so.
 pub(crate) fn booted() -> Option<Moment> {
+    if cfg!(target_os = "macos") {
+        let said = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.boottime"])
+            .stdin(Stdio::null())
+            .output();
+        // `{ sec = 1767225600, usec = 120000 } Thu Jan  1 00:00:00 2026`
+        return started(&String::from_utf8_lossy(&said.ok()?.stdout), "{ sec = ");
+    }
     let bytes = read(Path::new("/proc/stat"), 1 << 20).ok()??;
-    let text = String::from_utf8_lossy(&bytes);
-    let seconds = text.lines().find_map(|line| line.strip_prefix("btime "))?;
-    seconds
-        .trim()
-        .parse::<u64>()
-        .ok()?
-        .checked_mul(1000)
-        .map(Moment)
+    started(&String::from_utf8_lossy(&bytes), "btime ")
+}
+
+/// The seconds behind `word` at the start of a line.
+fn started(text: &str, word: &str) -> Option<Moment> {
+    let said = text.lines().find_map(|line| line.strip_prefix(word))?;
+    let end = said.find(|c: char| !c.is_ascii_digit());
+    let seconds: u64 = said[..end.unwrap_or(said.len())].parse().ok()?;
+    seconds.checked_mul(1000).map(Moment)
 }
 
 /// A file of at most `limit` bytes; `None` when there is none.

@@ -137,12 +137,22 @@ impl Worker {
     fn work(&mut self, item: Item) {
         self.reached = item.at().unwrap_or(self.reached);
         match item {
-            Item::Data { at, channel, bytes } => {
+            Item::Data {
+                at,
+                channel,
+                bytes,
+                sure,
+            } => {
                 self.on(
                     channel,
-                    |terminal, desk| terminal.data(desk, channel, &bytes),
+                    |terminal, desk| terminal.data(desk, channel, &bytes, sure),
                     at,
                 );
+            }
+            Item::Settled { at } => {
+                for terminal in self.terminals.values_mut() {
+                    terminal.release(desk!(self, at));
+                }
             }
             Item::Size {
                 at,
@@ -426,7 +436,7 @@ impl Worker {
                 .terminals
                 .values_mut()
                 .filter(|terminal| terminal.is_due(every))
-                .min_by_key(|terminal| terminal.checked)
+                .min_by_key(|terminal| (terminal.turned.is_none(), terminal.checked))
         {
             self.compared = Instant::now();
             terminal.check(desk!(self, at));

@@ -177,9 +177,10 @@ is known comes from the way it sends:
   nothing without a new drawing unless a program has the whole screen.
 - Any other difference is a loss like every other: an `Unexplained` gap since the screens were last the same.
 
-Measured on 2027-01-01 with four recorders side by side on a busy host, each with 15 programs and 24 changes of size:
-of the pages that a program at rest drew for a new size, 47 of 750 stood before that size (12 runs), and now none of
-1,800 (24 runs). Of a program that draws every 20 ms 0 to 4 of 1,100 pages still do.
+Measured on 2027-01-01 with four recorders side by side on a busy host, each with 15 to 17 programs and 24 changes of
+size: of the pages that a program at rest drew for a new size, 47 of 750 stood before that size (12 runs), and now none
+of 9,000 (72 runs). Of a program that draws every 20 ms, 7 of 10,000 still do (19 before). None of these runs declared
+a gap.
 
 ### Where a gap starts
 

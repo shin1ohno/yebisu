@@ -48,20 +48,29 @@ pub struct Fit {
     pub needless: Vec<u64>,
 }
 
-/// Holds the gaps against the moments at which the lost lines were printed.
-pub fn fit(tape: &Tape, print: &Print, verdict: &Verdict) -> Fit {
-    let times = ok(fs::read_to_string(print.copy.with_added_extension("times")));
-    let times: Vec<(usize, u64)> = times
-        .lines()
-        .filter_map(|line| {
+/// When each line was printed, by the program's own clock.
+pub struct Times(Vec<(usize, u64)>);
+
+impl Times {
+    pub fn read(print: &Print) -> Self {
+        let times = ok(fs::read_to_string(print.copy.with_added_extension("times")));
+        let write = |line: &str| {
             let (first, at) = line.split_once(' ')?;
             Some((first.parse().ok()?, at.parse().ok()?))
-        })
-        .collect();
-    let printed = |line: &usize| {
-        let write = times.partition_point(|(first, _)| first <= line);
-        times[write.saturating_sub(1)].1
-    };
+        };
+        Self(times.lines().filter_map(write).collect())
+    }
+
+    pub fn of(&self, line: usize) -> u64 {
+        let write = self.0.partition_point(|(first, _)| *first <= line);
+        self.0[write.saturating_sub(1)].1
+    }
+}
+
+/// Holds the gaps against the moments at which the lost lines were printed.
+pub fn fit(tape: &Tape, print: &Print, verdict: &Verdict) -> Fit {
+    let times = Times::read(print);
+    let printed = |line: &usize| times.of(*line);
     let lost: Vec<u64> = verdict.missing.iter().map(printed).collect();
     let gaps = tape.holes();
     let mut fit = Fit::default();
@@ -271,15 +280,88 @@ fn number(bytes: &[u8]) -> Option<usize> {
         .then(|| std::str::from_utf8(digits).ok()?.parse().ok())?
 }
 
+/// What a terminal has made of the program's bytes besides its own line ends.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Made {
+    /// Line ends with more than one carriage return, which no screen shows, and where
+    /// the first of them is.
+    twice: usize,
+    first: Option<usize>,
+    /// The first byte that is otherwise, in the output and in the copy.
+    other: Option<(usize, usize)>,
+}
+
+fn made(output: &[u8], copy: &[u8]) -> Made {
+    let mut made = Made::default();
+    let mut at = 0;
+    for (wanted, byte) in copy.iter().enumerate() {
+        if *byte == b'\n' {
+            let start = at;
+            at += output[at..]
+                .iter()
+                .take_while(|byte| **byte == b'\r')
+                .count();
+            if at == start {
+                made.other = Some((at, wanted));
+                return made;
+            }
+            if at > start + 1 {
+                made.twice += 1;
+                made.first.get_or_insert(start);
+            }
+        }
+        if output.get(at) != Some(byte) {
+            made.other = Some((at, wanted));
+            return made;
+        }
+        at += 1;
+    }
+    if at < output.len() {
+        made.other = Some((at, copy.len()));
+    }
+    made
+}
+
 /// The recording holds exactly the program's bytes, the terminal's own line
-/// ends apart.
+/// ends apart. Says what is not as it should be.
 pub fn is_exact(tape: &Tape, print: &Print) -> bool {
-    let copy = ok(fs::read_to_string(&print.copy));
-    tape.output() == copy.replace('\n', "\r\n").as_bytes()
+    let (copy, output) = (ok(fs::read(&print.copy)), tape.output());
+    let made = made(&output, &copy);
+    let around = |bytes: &[u8], at: usize| {
+        let (from, to) = (at.saturating_sub(40), (at + 40).min(bytes.len()));
+        format!("{:?}", String::from_utf8_lossy(&bytes[from.min(to)..to]))
+    };
+    if let Some(at) = made.first {
+        let around = around(&output, at);
+        println!(
+            "  {} line ends with two carriage returns, the first {around}",
+            made.twice
+        );
+    }
+    if let Some((at, wanted)) = made.other {
+        println!(
+            "  otherwise from byte {at} of {}: recorded {}, printed {}",
+            output.len(),
+            around(&output, at),
+            around(&copy, wanted)
+        );
+    }
+    // A Mac tries a line feed again that found no room behind its carriage return.
+    made.other.is_none() && (made.twice == 0 || cfg!(target_os = "macos"))
 }
 
 /// Recordings with one fault each, and what the oracle must say of them.
 pub fn accuse() {
+    let twice = made(b"a\r\r\nb\r\nc\r\r\n", b"a\nb\nc\n");
+    assert_eq!((twice.twice, twice.first, twice.other), (2, Some(1), None));
+    for (output, at) in [
+        (&b"a\r\nc\r\n"[..], 3),
+        (b"a\nb\r\n", 1),
+        (b"a\r\n", 3),
+        (b"a\r\nb\r\nc", 6),
+    ] {
+        assert_eq!(made(output, b"a\nb\n").other.map(|other| other.0), Some(at));
+    }
     let line = |n: u32| format!("L{n:09} some text of its own {}\r\n", n * 7);
     let lines = |range: std::ops::Range<u32>| range.map(line).collect::<String>();
     let copy = lines(1..101).replace("\r\n", "\n");

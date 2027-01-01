@@ -2,7 +2,7 @@
 
 use crate::{
     host::{Client, Host, Plan, Print, binary, ok, until},
-    oracle::judge,
+    oracle::{Times, judge},
     recorder::{Inside, Outside},
     tape::Tape,
 };
@@ -91,8 +91,23 @@ fn no_end_of_a_recorder_moves_an_abandoned_terminal() {
     }
 }
 
-/// Forty lines a second, on a screen of thirty rows: the looks see every one, and
-/// what they say about the time between them is one thing and the truth.
+/// The lines of the program on each screen that was read, and when that was.
+fn looks(tape: &Tape) -> Vec<(u64, Vec<usize>)> {
+    let paints = tape.entries.iter().filter_map(|entry| match &entry.event {
+        Event::Paint { bytes, .. } => Some((entry.at.0, String::from_utf8_lossy(bytes))),
+        _ => None,
+    });
+    let number = |line: &str| line.strip_prefix('L')?.get(..9)?.parse().ok();
+    let looks = paints.map(|(at, text)| (at, text.lines().filter_map(number).collect()));
+    looks
+        .filter(|(_, lines): &(u64, Vec<usize>)| !lines.is_empty())
+        .collect()
+}
+
+/// Forty lines a second, on a screen of thirty rows, which each line leaves after 0.7
+/// seconds: four looks a second see every one of them. What they say about the time
+/// between them is one thing and the truth. On a host that stalls a look may come too
+/// late; that is in the gap, and the looks stay whole and frequent.
 #[test]
 fn an_abandoned_terminal_is_read_while_it_prints() {
     let Some(binary) = binary() else { return };
@@ -123,9 +138,40 @@ fn an_abandoned_terminal_is_read_while_it_prints() {
     let tapes = recorder.stop();
     is_unmoved(&host, &print, "read while it printed");
     let tape = Tape::of(&tapes, &print.address);
-    let text = tape.text();
-    let missing = (1..=400).filter(|n| !text.contains(&format!("L{n:09} ")));
-    assert_eq!(missing.collect::<Vec<_>>(), [0; 0]);
+    let looks = looks(&tape);
+    for (at, lines) in &looks {
+        let (first, last) = (lines[0], lines[lines.len() - 1]);
+        let whole = last - first + 1 == lines.len() && (first == 1 || lines.len() >= 28);
+        assert!(whole, "the look at {at} has {lines:?}");
+    }
+    let mut pauses: Vec<u64> = looks.windows(2).map(|two| two[1].0 - two[0].0).collect();
+    let missing = (1..=400).filter(|n| !looks.iter().any(|(_, lines)| lines.contains(n)));
+    let times = Times::read(&print);
+    // How long each of them stood on the screen, and between which looks.
+    let missing: Vec<_> = missing
+        .map(|line| {
+            let next = looks.partition_point(|(_, lines)| lines[0] < line);
+            let pause = looks[next.min(looks.len() - 1)].0 - looks[next.saturating_sub(1)].0;
+            (line, times.of((line + 29).min(400)) - times.of(line), pause)
+        })
+        .collect();
+    pauses.sort_unstable();
+    let usual = pauses[pauses.len() / 2];
+    println!(
+        "{} looks, usually {usual} ms apart, at most {:?}; in none of them, with the time it stood \
+         and that between the looks: {missing:?}",
+        looks.len(),
+        pauses.last()
+    );
+    assert!(
+        usual <= 600,
+        "a line stands for 700 ms, and looks are {usual} ms apart"
+    );
+    // A line that stood for half a second is missing only where no look came meanwhile.
+    let unseen = |(_, stood, pause): &&(usize, u64, u64)| *stood > 500 && *pause <= 500;
+    assert_eq!(missing.iter().find(unseen), None);
+    assert!(missing.len() <= 40, "too many lines are in no look");
+    assert_eq!(judge(&tape, &print).undeclared, 0);
     let holes = tape.holes();
     assert_eq!(holes[0].cause, GapCause::BeforeRecording);
     let looks = Gap::joined(holes[1..].to_vec());

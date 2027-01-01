@@ -28,6 +28,9 @@ const PATIENCE: Duration = Duration::from_secs(3);
 const MOST: usize = 1 << 20;
 /// After an attempt that never found one.
 const PAUSE: Duration = Duration::from_secs(20);
+/// A size that has changed is compared after this, when its program has drawn for it:
+/// the change may stand at a wrong place ([`super::order`]), and is soon put right.
+const DRAWS: Duration = Duration::from_millis(300);
 /// A screen that changes and cannot be compared for so many intervals, or for
 /// so long, is said to be unaudited.
 const INTERVALS: u32 = 3;
@@ -70,9 +73,13 @@ impl Second {
 }
 
 impl Tracked {
-    /// Whether its screen has gone uncompared for `every`.
+    /// Whether its screen has gone uncompared for `every`, or has another size now.
     pub fn is_due(&self, every: Duration) -> bool {
-        self.touched && self.checked.elapsed() > every && self.is_steady()
+        let is_time = match self.turned {
+            Some(at) => at.elapsed() > DRAWS.min(every),
+            None => self.checked.elapsed() > every,
+        };
+        self.touched && is_time && self.is_steady()
     }
 
     /// Recorded without a question open.
@@ -113,6 +120,10 @@ impl Tracked {
         result: Result<Box<Attached>, Refusal>,
     ) {
         let size = |attached: &Attached| (attached.terminal.cols, attached.terminal.rows);
+        if result.as_ref().is_ok_and(|now| size(now) == self.size) {
+            // No other size has come before what was read so far.
+            self.release(desk);
+        }
         match (&mut self.second, channel, result) {
             (Some(second), Some(channel), Ok(attached))
                 if second.stream.is_none() && size(&attached) == second.size =>
@@ -182,7 +193,7 @@ impl Tracked {
     /// Looks whether the two streams agree by now. `waits`: output of a stream
     /// is still in the queue.
     pub fn second_tick(&mut self, desk: &mut Desk<'_>, waits: &dyn Fn(Channel) -> bool) {
-        self.own_up(desk);
+        self.own_up(desk, waits);
         let (Some(second), Some(main)) = (&self.second, &self.main) else {
             return;
         };
@@ -194,7 +205,7 @@ impl Tracked {
                 && (second.fresh.len() >= SAME || silent(main) && silent(stream))
         });
         let settled = second.differs.is_none_or(|since| since.elapsed() > DOUBT);
-        if level && settled && second.agrees() {
+        if level && self.held.is_none() && settled && second.agrees() {
             self.judge(desk);
         } else if second.since.elapsed() > PATIENCE {
             self.put_off(desk);
@@ -202,13 +213,15 @@ impl Tracked {
     }
 
     /// Says that a screen which changes has not been compared for a long time.
-    fn own_up(&mut self, desk: &mut Desk<'_>) {
+    /// Not while output waits that came before now.
+    fn own_up(&mut self, desk: &mut Desk<'_>, waits: &dyn Fn(Channel) -> bool) {
         let overdue = (desk.shared.compare_every * INTERVALS).max(OVERDUE);
         if self.touched
             && self.checked.elapsed() > overdue
             && self.told.elapsed() > overdue
             && self.lost.is_none()
-            && self.main.is_some()
+            && self.held.is_none()
+            && self.main.as_ref().is_some_and(|main| !waits(main.channel))
         {
             self.told = Instant::now();
             desk.count(|c| &c.unaudited);
@@ -236,11 +249,25 @@ impl Tracked {
             differed = differed.max(1);
         }
         // A full screen is not wrapped anew: its program draws it.
-        let is_moved = self.resized && full == [false; 2] && is_reflowed(&our_rows, &their_rows);
-        if differed > 0 && second.differs.is_none() {
+        let moved =
+            |ours: &[String], full: [bool; 2]| full == [false; 2] && is_reflowed(ours, &their_rows);
+        let is_moved = self.resized && moved(&our_rows, full);
+        // Or its program has painted over other rows than the core's.
+        let is_known = desk.core.is_some_and(|core| core.is_heard());
+        let mut is_moved = is_moved
+            || differed > 0 && full == [false; 2] && is_known && ours.has_shown(&their_rows);
+        // With the change of size at another place it may be the same screen. That
+        // does not come about by chance, so there is nothing to wait for.
+        let is_core = |screen: &mut Screen| {
+            let (rows, now) = (screen.rows(), [screen.is_full_screen(), full[1]]);
+            now[0] == now[1] && compare(&rows, &their_rows).1 == 0 || moved(&rows, now)
+        };
+        let is_late = differed > 0 && !is_moved && ours.in_other_order(is_core).is_some();
+        if differed > 0 && !is_late && second.differs.is_none() {
             second.differs = Some(Instant::now());
             return;
         }
+        is_moved |= is_late;
         let bytes = [&second.paint[..], &second.fresh].concat();
         // What differs later came after the core drew this.
         let drawn = allow(second.asked);
@@ -249,13 +276,16 @@ impl Tracked {
         let at = desk.at;
         if differed == 0 {
             self.put(desk, Event::Compared { rows, differed });
+            self.screen.iter_mut().for_each(Screen::settle);
+            self.turned = None;
             self.touched = false;
             self.verified = drawn;
             self.checked = Instant::now();
             return;
         }
         let reason = if is_moved {
-            // Rows move differently in the two emulators; the core's count.
+            // Rows move differently in the two emulators, or the size stands at a
+            // wrong place in the recording; the core's count.
             if !self.put(desk, Event::Compared { rows, differed: 0 }) {
                 return;
             }

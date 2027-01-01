@@ -47,6 +47,12 @@ fn exact<O: Observer>(tap: &mut Tap<O>, limit: usize) -> Option<Vec<u8>> {
 }
 
 impl<O: Observer> Tap<O> {
+    /// The whole state as bytes. Another tap of the same size and history that
+    /// [`Self::paint`]s them as a keyframe goes on from there as this one does.
+    pub fn keyframe(&mut self) -> Vec<u8> {
+        write(self)
+    }
+
     /// Draws the screen anew, from a recording's `Paint`. Only our own
     /// keyframes are searched for a patch: a program can write anything.
     ///

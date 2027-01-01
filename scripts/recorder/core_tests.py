@@ -95,6 +95,8 @@ def main() -> int:
     command = ["cargo", "test", "--locked", "--package", "yebisu-recorder"]
     for name in TESTS:
         command += ["--test", name]
+    # What they measured is worth reading when they pass, too: nobody has a Mac at hand.
+    command += ["--", "--show-output"]
     guard = [sys.executable, str(ROOT / "scripts/guarded.py")]
     return subprocess.run([*guard, *command], cwd=ROOT, check=False,
                           env={**os.environ, "YEBISU_HERDR_CORE_TEST_BINARY": str(program)}).returncode

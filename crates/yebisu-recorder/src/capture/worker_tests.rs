@@ -207,10 +207,16 @@ impl Play {
 
     /// Output of which nobody knows whether it was all.
     fn more(&mut self, at: u64, number: u32, bytes: &[u8]) {
+        self.bring(at, number, bytes, bytes.len());
+    }
+
+    /// Output, and how much of it stands where it belongs for certain.
+    fn bring(&mut self, at: u64, number: u32, bytes: &[u8], sure: usize) {
         self.worker.work(Item::Data {
             at: Moment(at),
             channel: self.on(number),
             bytes: bytes.to_vec(),
+            sure,
         });
     }
 
@@ -865,3 +871,5 @@ mod aside;
 mod heard;
 #[path = "losses_tests.rs"]
 mod losses;
+#[path = "turns_tests.rs"]
+mod turns;

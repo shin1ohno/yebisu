@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use serde::Deserialize;
+use std::path::Path;
 use yebisu_recall::model::Record;
 
 const MAX_FILE: u64 = 1 << 20;
@@ -74,7 +75,9 @@ impl Config {
             disk::read(&root.file("config.toml"), MAX_FILE).map_err(Error::io("config.toml"))?;
         let text = String::from_utf8(bytes.unwrap_or_default())
             .map_err(|_| Error::refused("config.toml is not UTF-8 text"))?;
-        Self::parse(&text)
+        let mut config = Self::parse(&text)?;
+        config.exclude.follow_links();
+        Ok(config)
     }
 
     pub fn parse(text: &str) -> Result<Self> {
@@ -125,6 +128,25 @@ pub struct Exclude {
 }
 
 impl Exclude {
+    /// A core often has the real path of a directory where its owner writes one with a
+    /// link in it, such as `/tmp` on a Mac. Then the rule is for both. Looked up once
+    /// at the start: a disk that does not answer must not hold up the recording.
+    fn follow_links(&mut self) {
+        let real = |rule: &String| {
+            let rule = at_home(rule);
+            let path = Path::new(&rule);
+            let is_plain = |above: &&Path| !above.to_string_lossy().contains('*');
+            let (above, real) = path
+                .ancestors()
+                .filter(is_plain)
+                .find_map(|above| Some((above, above.canonicalize().ok()?)))?;
+            let real = real.join(path.strip_prefix(above).ok()?);
+            (real != path).then(|| real.display().to_string())
+        };
+        let more: Vec<_> = self.directories.iter().filter_map(real).collect();
+        self.directories.extend(more);
+    }
+
     /// Whether a rule covers this terminal. `program` is the directory of the
     /// program in its foreground, empty when nobody knows it.
     pub fn applies(&self, record: &Record, program: &str) -> bool {
@@ -149,15 +171,9 @@ impl Exclude {
 /// Whether `path` is the directory of a rule, or in it.
 fn holds(rule: &str, path: &str) -> bool {
     let is_rooted = path.starts_with('/');
-    let home = root::home();
-    let rule = match rule.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            format!("{}{rest}", home.display())
-        }
-        _ => rule.to_owned(),
-    };
+    let rule = at_home(rule);
     // The same directory can be written in many ways. What a link leads to is not
-    // looked up: a record can be of a directory that is gone.
+    // looked up here: a record can be of a directory that is gone.
     let (rule, path) = (&*clean(&rule), &*clean(path));
     let ends = path
         .match_indices('/')
@@ -167,6 +183,16 @@ fn holds(rule: &str, path: &str) -> bool {
     !path.is_empty() && ends.into_iter().any(|end| fits(rule, &path[..end]))
         // The rule for everything.
         || (rule.is_empty() && is_rooted)
+}
+
+/// A rule with the owner's home in place of its `~`.
+fn at_home(rule: &str) -> String {
+    match rule.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            format!("{}{rest}", root::home().display())
+        }
+        _ => rule.to_owned(),
+    }
 }
 
 /// A path without `.`, `..`, empty parts and a slash at its end.

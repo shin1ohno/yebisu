@@ -56,6 +56,9 @@ impl Tracked {
     /// One fact that has changed.
     pub fn change(&mut self, desk: &mut Desk<'_>, change: Change) {
         self.hurry();
+        if !matches!(change, Change::Size { .. }) {
+            self.release(desk);
+        }
         match change {
             Change::Title(title) => self.title(desk, title),
             Change::Status(report) => self.status(desk, report.map(|report| report.status())),
@@ -72,7 +75,7 @@ impl Tracked {
                 self.led = Some(desk.at);
                 // A stream that carries its own sizes says when they happened.
                 if self.main.as_ref().is_none_or(|main| !main.sizes) {
-                    self.resize(desk, cols, rows);
+                    self.turned(desk, cols, rows);
                 }
                 if self.aside.is_some() {
                     self.open(desk);

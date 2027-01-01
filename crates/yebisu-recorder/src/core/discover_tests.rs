@@ -126,3 +126,20 @@ fn the_registry_counts_one_terminal_not_another_with_its_address() {
     write(home.path().join("terminals.json"), "{");
     assert!(counted(home.path(), "t1", Moment(5)).is_err());
 }
+
+#[test]
+fn every_host_says_when_it_started() {
+    let mac = "{ sec = 1767225600, usec = 120000 } Thu Jan  1 00:00:00 2026\n";
+    assert_eq!(started(mac, "{ sec = "), Some(Moment(1_767_225_600_000)));
+    let linux = "cpu 1 2\nbtime 1767225600\nprocesses 7\n";
+    assert_eq!(started(linux, "btime "), Some(Moment(1_767_225_600_000)));
+    for broken in ["", "btime", "btime x", "btime 99999999999999999999999"] {
+        assert_eq!(started(broken, "btime "), None);
+    }
+    let now = crate::control::now();
+    let booted = booted().unwrap_or_else(|| panic!("this host does not say when it started"));
+    assert!(
+        booted <= now && now.since(booted) < 10 * 365 * 86_400_000,
+        "{booted:?}"
+    );
+}

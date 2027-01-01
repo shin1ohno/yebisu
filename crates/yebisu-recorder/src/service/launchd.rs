@@ -21,6 +21,7 @@ pub fn text(places: &Places) -> String {
     let log = crate::store::root::home().join("Library/Logs/yebisu-recorder.log");
     // `Interactive` keeps the system from holding it back, and a recorder that
     // is held back loses output. It does next to nothing while nothing happens.
+    // Every open terminal is an open file, and without a word an agent gets 256.
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -44,6 +45,11 @@ pub fn text(places: &Places) -> String {
   <integer>3</integer>
   <key>ProcessType</key>
   <string>Interactive</string>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>4096</integer>
+  </dict>
   <key>Umask</key>
   <integer>63</integer>
   <key>LimitLoadToSessionType</key>

@@ -198,6 +198,18 @@ fn a_whole_night() {
     forgotten(&morning, &prints[0].address, &prints[0]);
 }
 
+/// What the recorder says is missing of a terminal.
+fn gaps(installed: &Installed, address: &str) -> Value {
+    let (_, said) = installed.call(&["terminals", "--json"]);
+    let all = said
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let one = all
+        .into_iter()
+        .find(|one| one["record"]["address"] == address);
+    one.map_or(Value::Null, |mut one| one["gaps"].take())
+}
+
 /// Every line that the programs printed is in the text, once, and its place shows
 /// it. Those of an interruption came back with the core's history.
 fn everything_is_found(morning: &Morning, prints: &[Print]) {
@@ -211,11 +223,17 @@ fn everything_is_found(morning: &Morning, prints: &[Print]) {
             now(),
         ));
         let copy = ok(fs::read_to_string(&print.copy));
-        let mut missing = 0;
-        for line in copy.lines() {
-            missing += u32::from(!lines.iter().any(|one| one.text.contains(line)));
-        }
-        assert_eq!(missing, 0, "of {LINES} lines of {}", print.address);
+        let is_found = |line: &&str| lines.iter().any(|one| one.text.contains(*line));
+        let missing: Vec<_> = copy.lines().filter(|line| !is_found(line)).collect();
+        assert_eq!(
+            missing.len(),
+            0,
+            "of {LINES} lines of {}, from {:?} to {:?}; gaps: {:?}",
+            print.address,
+            missing.first(),
+            missing.last(),
+            gaps(&morning.installed, &print.address),
+        );
         for line in copy.lines().step_by(400) {
             // As a person remembers it: a part of it, in small letters.
             let part = line[7..40].to_lowercase();

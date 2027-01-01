@@ -15,6 +15,7 @@ mod aside;
 mod ending;
 mod facts;
 mod heard;
+mod order;
 mod overlap;
 pub(crate) mod pace;
 mod screen;
