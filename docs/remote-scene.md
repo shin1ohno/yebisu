@@ -202,13 +202,24 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   `facts.steps` is ever cut, and a character that would not be seen stands there as `\u{…}`. If they do not fit into one
   message, the answer is `failed` and nothing can be approved. So a client shows all steps of an `approval`, and each of
   these texts to its end. `needs` names them in words, may be shortened, and is not enough to approve.
+- **The card of an update.** An update takes the installed version back first. So a change to a file of the person is
+  shown from that file as it is without the installed version. The `state` of a step is `done` only for this very
+  content: what the installed version has in the same place is another step, and the one on the card is `waiting`. Its
+  `why` says whether the installed version has the same there or something else, and its `difference` ends with how the
+  two differ: the file, the hook, or each file of a folder that is another one, is new or goes. Where that is no text or
+  too long, `why` says that it cannot be shown, and the step is done all the same, because nothing of the person is lost
+  there. One approval is enough. Another question comes only if a script changes one of the person's files in a way that
+  they did not allow before, or if such a file changed since the card.
 - **Steps.** Some entries need more than their files: packages, a build, their own install script, a file in the home
   folder, a hook in an agent's settings. Reading finds these. `facts.steps` shows each with the whole text that would
   run, the file that would come or change, or what would come into an agent's settings. What a script does that is run
   stands in its repository and not on the card. After the approval the host runs the commands once for each version, in
   order, each with a time limit and a log. They run in a folder of the entry with a copy of its repository, and `HOME`
-  leads to a folder there, so what they install for the user lies there. Programs they made come last in the `PATH` of
-  the window. A command whose program is on the host already is not run. What a command loads from the network is in no
+  leads to a folder there, so what they install for the user lies there. They find the person's programs in the `PATH`,
+  and Herdr's own (`herdr`, `herdr-app`, `herdr-core`, `hc`) where a shell of a host with Herdr has them, in the `PATH` and
+  in `~/.local/bin`; `herdr-app` is the window's program where the person has none. What stands in that folder are small
+  scripts that start the real ones, so writing over them changes nothing of the person's. Programs the steps made come
+  last in the `PATH` of the window. A command whose program is on the host already is not run. What a command loads from the network is in no
   hash, and the statement says so.
 - **Rights of a step.** They are those of the host's user. On Linux no program below a step can get more
   (`no_new_privs`), by whichever path `sudo` or its like is called; programs from snap do not start there for the same
@@ -228,7 +239,9 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   installed without that, and `install` then answers `approval` with the difference and the state `asks`. What is added
   is what the script added, to the file as it is then. Other files that it made in its home folder come into the
   person's without a question, because nobody can know them before. So `notes` of `done`, and those of `details` from
-  then on, name each of them, first those that run by themselves at a login or in every shell. Folders that others use
+  then on, name them, first those that run by themselves at a login or in every shell. If that takes more than 60 notes,
+  the last of these says how many more files there are, how many of them run by themselves, and which file of the host
+  has the whole list. Folders that others use
   too, such as `~/.config` or `~/.claude/skills`, are real ones, in which only what the entry brought is a link, so what
   the person puts there stays. Any other file that is there already stays as it is, whatever a script made, and `notes`
   name both.
@@ -256,15 +269,18 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **Before an entry is installed,** while its steps run or it waits for another one, `stop` and `remove` with its key
   call that off: the step ends, the approval is forgotten, nothing is installed, and the answer is `done` with a note.
   The `approve` that was under way is `failed`. After a `stop` without a key it is installed, but stopped.
-- **What `stop` ends** are all programs below the window or with its mark, and everything below a step. They have ended
-  when the answer comes. On Linux that holds for those that detached themselves, and for those that start themselves
+- **What `stop` ends** are all programs below the window or with its mark, and everything below a step or with the mark of
+  that. They have ended when the answer comes. On Linux that holds for those that detached themselves, and for those that start themselves
   anew when they are told to end. Not ended are the core and what runs in its terminals; a program that another service
   of the computer started for the entry (cron, systemd, launchd); and on macOS one that left the tree and the mark of
   the window, or the tree and the group of a step. Where the core runs below the window, as on a Linux without a user
   manager of systemd, a program that left its terminal is known by the name of a terminal in its environment. One that
-  forbids reading that, such as ssh-agent, stays, unless it was seen below the window. An approved entry has the rights
-  of the person, so one that means to go on can: in a terminal, by a service, or by passing itself off as one of these.
-  So a client says that no mod of the gallery runs, and not that nothing of it does.
+  forbids reading that, such as ssh-agent, stays, unless it was seen below the window. On Linux a small program of the
+  host, the keeper, holds together what is below the window or a step. Code of an entry can end it, because it runs as
+  the same user. Then the host ends at once what is in the group of the keeper, what has the mark in its environment, and
+  what is below that; a program that had left the group and dropped the mark goes on, and no `stop` finds it. An approved
+  entry has the rights of the person, so one that means to go on can: in a terminal, by a service, by passing itself off
+  as one of these, by ending its keeper as said, or by ending `serve` itself. So a client says that no mod of the gallery runs, and not that nothing of it does.
 - **`remove`** undoes everything the installation wrote, and forgets the approval. What the entry's mods saved in the
   app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
 - **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
@@ -395,14 +411,22 @@ What it decides:
   always works. Paths are made of the folder that was asked for and the name in the row; a name with a slash, `.` and `..`
   are no rows. A letter in a name that hides, or turns the ones around it, is shown as a mark. The word that the host wants
   on the button is shown as the host's word, not on the button. 20,000 entries of a folder are read, 1,000 chosen at most.
-  The sheet stays when the link breaks, and goes when the next link shows a picture without asking again.
+  The sheet stays when the link breaks, and goes when the next link shows a picture without asking again. After any
+  answer, a Cancel too, the next `pick` comes as a card first, which leaves "Close" free, until the person presses
+  something in the host's window: so a host that asks again and again does not keep them in there.
 - **A note of yebisu** with words of the host waits while a question is there, and a question under any note is not read.
 - **Showing files.** `open_file` is a question first, with the name and the whole place. Then a folder opens the same sheet,
   which answers nothing there, and asks with `browse` and the `id` 0, because no `pick` is open. A file opens in a sheet of
   its own. What it is, is told from its first bytes, never from its name: a text (its first MiB, every letter that hides
   shown as a mark), a PNG, JPEG, GIF or WebP up to 12 MiB, unpacked on a worker, one at a time in 192 MiB. A PDF and
-  everything else is only handed on: "Share" gives a copy, 32 MiB at most, to the system's share sheet. Nothing is run and
-  there is no web view. Questions of the host wait while the person looks at a file.
+  everything else is only handed on: "Share" gives a copy, 32 MiB at most, to the system's share sheet. The copy has the
+  name that the person saw, with the marks of letters that hide, so its type is the one that was read; a name that is too
+  long gets "…" before its own ending. Nothing is run and there is no web view. Questions of the host wait while the
+  person looks at a file.
+- **Limits for pictures,** those of the gallery too: at most 8,192 pixels each way, and 192 MiB for unpacking with all
+  that the decoder keeps meanwhile. That is reckoned before anything is unpacked. So a JPEG that comes in passes and a
+  WebP are refused above about 16.7 million pixels, and a WebP with more than about 390 KB that are packed without loss.
+  Of a moving picture the first one is shown.
 - **`clipboard_file`** is fetched, 12 MiB at most, and goes to the iPad's clipboard as a text or a picture, unless something
   newer was copied meanwhile or the link has ended.
 - **Sounds** are `done`, `blocked`, or a file of the host that is fetched, 3 MiB at most: WAV or MP3, anything else is the
@@ -454,8 +478,17 @@ nothing else is different. What it decides:
   the link ends before the answer, the person is told so, and the next list says what came of it.
 - **Approval.** The card says "runs with full power on" and yebisu's own name of the host, then everything the host said
   about it, uncut, and the sum of the files. Only its button sends `approve`, with that very `hash`, and not within
-  0.6 s after the card came up, so a second tap on "Install" approves nothing. No key does it. Other content than
-  approved comes back as a new card that says so.
+  0.6 s after the card came up, so a second tap on "Install" approves nothing. No key does it. Nor does the button work
+  before the end of the card was on the screen: a card that is longer says that there is more below, keeps its thumb, and
+  has a button "Read On" that scrolls. A name has a line of its own; above 40 letters it is shortened there and stands
+  whole in the text. When the app comes back to the screen, or a card that lay above this one goes, the 0.6 s begin anew.
+  Other content than approved comes back as a new card that says so.
+- **A second approval,** for what a script wants to change, says that it is another question than the first one and names
+  the steps that wait. First stands what it asks for (`asks`), then what the host still does, last what it has done, each
+  with its state.
+- **An address of an entry,** such as the one "Files from" leads to, is opened by no press on the card or the page. The
+  press brings up the card for links, which shows the whole address that would be opened, and only its button opens it,
+  after the same 0.6 s. The approval card below it is then read anew.
 - **Setting up.** What the host does once before an entry first opens (`steps`) stands on the approval card, because the
   answer is for it too, and on the page with what came of it: all of a command, the folder, the file it makes, and how a file
   of the person changes, line by line. A letter that hides is a mark there, and room that the rest could be hidden behind,
@@ -468,10 +501,13 @@ nothing else is different. What it decides:
 - **What the app may say.** After Stop All: no mod of the gallery runs; not that nothing of them does. On the card: the
   approval is for these files and commands, and not for what a command loads from the network; no step can become an
   administrator only where the host is a Linux. A step that is `failed` on the card is one that the host will not do, with
-  its `outcome` as the reason. The `notes` of `done` and `details` are shown whole: they alone tell what a script put into
+  its `outcome` as the reason, which the card shows too. The `notes` of `done` and `details` are shown whole: they alone tell what a script put into
   the home folder.
-- **Texts of the host** are plain text. Letters that hide or reorder others are shown as a
-  replacement character (U+FFFD).
+- **Texts of the host** are plain text. Letters that hide or reorder others are shown as a replacement character
+  (U+FFFD); so are, in a command, every space that a shell does not take for one, and one behind a `\` at the end of a
+  line. At most five letters without a width stand on one letter, further ones are marks. Commands, paths and names are
+  read from left to right, from the first letter to the last, whatever script they are in. One list of such letters
+  (`remote_scene/letters.rs`) serves the gallery, the files and the addresses.
 - **Look.** The sheet of Settings, list and entry side by side from 760 points on, one of them below that. Everything a
   finger presses is 44 points high. It has light colours too, unlike yebisu's other sheets, because the host's window
   follows the system's appearance as well.
