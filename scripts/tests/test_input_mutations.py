@@ -141,6 +141,13 @@ class InputMutationsTests(unittest.TestCase):
         # What the unchanged core shows as well is no sight.
         self.assertEqual(sights(set())[0], {})
 
+    def test_the_deepest_order_of_an_unfinished_search_is_no_fault(self):
+        head = "find keys Pad states 9 steps 20 depth 3 closed false in 0.1s\n"
+        deepest = "  deepest\n    Turn -> [] |\n    Turn -> [] |\n    Turn -> [] |\n    probe []\n  layers [1]\n"
+        self.assertEqual(module.shortest(head + deepest), {})
+        lost = "  lost x4\n    Press(Letter) -> [] |\n    Turn -> [Fault(Lost)] |\n    probe []\n"
+        self.assertEqual(module.shortest(head + lost + deepest), {"lost": 2})
+
     def test_the_command_line_checks_anchors_without_building(self):
         result = subprocess.run([sys.executable, str(path), "--check-anchors"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
