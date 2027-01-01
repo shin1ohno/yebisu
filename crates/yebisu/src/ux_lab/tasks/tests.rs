@@ -8,7 +8,7 @@ use crate::ux_lab::{
     agent::Agent,
     face::{columns, plain},
     fleet::{AgentSpec, Happened, Phase, Question},
-    goal::{Belief, Outcome},
+    goal::{Belief, Outcome, Report},
     world::{Entry, Shown, World, address},
 };
 
@@ -349,7 +349,8 @@ fn a_waiting_agent_is_missed_only_after_it_had_time_to_be_seen() {
     log.push(waits(15.0, &agents[10]));
     log.push(waits(35.0, &agents[11]));
     let ended = score(&setup, &facts(log.clone()), &sure());
-    assert!(ended.done);
+    // All thirteen have to be answered, whatever a design puts last.
+    assert!(!ended.done);
     // One had 25 seconds, the other five.
     assert_eq!(ended.missed, 1);
     let noticed = Outcome {
@@ -366,9 +367,14 @@ fn a_report_is_checked_by_name_and_state() {
     let setup = task("morning", 3);
     let truth = setup.truth.states.clone();
     assert!(truth.iter().filter(|(_, s)| *s == State::Waiting).count() == 7);
-    let run = |states| {
+    let run = |states: Vec<(String, State)>| {
+        let told = states.into_iter().map(|(name, state)| Report {
+            name,
+            place: None,
+            state,
+        });
         let belief = Belief {
-            states,
+            states: told.collect(),
             done: true,
             shown: None,
         };
@@ -398,6 +404,111 @@ fn a_report_is_checked_by_name_and_state() {
         .unwrap_or(0);
     cut[at].0 = format!("{}…", cut[at].0.chars().take(12).collect::<String>());
     assert_eq!(run(cut).missed, 0);
+}
+
+/// Few letters of a name are enough only where they fit one agent alone.
+#[test]
+fn a_cut_name_counts_when_it_tells_one_agent() {
+    let mut setup = task("morning", 3);
+    let place = setup.truth.agents[0].clone();
+    for (at, (title, _)) in setup.truth.states.iter_mut().enumerate() {
+        *title = format!("Agent {at}");
+    }
+    let mut spaces = Vec::new();
+    for host in &mut setup.fleet.hosts {
+        let host_name = host.name.clone();
+        for space in &mut host.spaces {
+            for agent in space.tabs.iter_mut().flatten() {
+                agent.title = "Something else".into();
+            }
+            spaces.push((host_name.clone(), space.name.clone()));
+        }
+    }
+    let name = |setup: &mut Setup, at: usize, title: &str| {
+        let (host, space) = &spaces[at];
+        let hosts = setup.fleet.hosts.iter_mut();
+        let of = hosts
+            .filter(|h| h.name == *host)
+            .flat_map(|h| &mut h.spaces);
+        let mut of = of.filter(|s| s.name == *space).flat_map(|s| &mut s.tabs);
+        if let Some(agent) = of.find_map(|tab| tab.iter_mut().find(|a| !a.app.is_empty())) {
+            agent.title = title.into();
+        }
+    };
+    setup.truth.states = vec![("Fix the login page".into(), State::Failed)];
+    setup.truth.agents = vec![place];
+    name(&mut setup, 0, "Fix the login page");
+    let missed = |setup: &Setup, place: Option<String>| {
+        let told = Report {
+            name: "Fix the…".into(),
+            place,
+            state: State::Failed,
+        };
+        let belief = Belief {
+            states: vec![told],
+            done: true,
+            shown: None,
+        };
+        let outcome = Outcome {
+            belief,
+            ..Outcome::default()
+        };
+        score(setup, &facts(Vec::new()), &outcome).missed
+    };
+    assert_eq!(missed(&setup, None), 0);
+    // Another one in another space: now the place has to tell them apart.
+    name(&mut setup, 1, "Fix the timezone");
+    let at = |at: usize| Some(format!("{} · {}", spaces[at].1, spaces[at].0));
+    assert_eq!(missed(&setup, None), 1);
+    assert_eq!(missed(&setup, at(0)), 0);
+}
+
+#[test]
+fn only_time_in_which_somebody_waits_counts() {
+    let setup = task("clear-ten", 3);
+    let agents = &setup.truth.agents;
+    let asks = |place: &Place| {
+        let all = terminals(&setup.fleet);
+        let agent = all.into_iter().find(|(at, _)| at == place);
+        let steps = agent
+            .map(|(_, agent)| agent.plan.clone())
+            .unwrap_or_default();
+        let step = steps.iter().position(|step| matches!(step, Step::Ask(_)));
+        let Some(Step::Ask(question)) = step.map(|at| steps[at].clone()) else {
+            panic!("{place:?} asks nothing");
+        };
+        (step.unwrap_or_default(), question)
+    };
+    let answered = |at: f64, place: &Place| {
+        let (step, _) = asks(place);
+        let (answer, right) = ("1".into(), true);
+        let what = Happened::Answered {
+            step,
+            answer,
+            right,
+        };
+        entry(at, place, what)
+    };
+    let log = vec![
+        waits(0.0, &agents[0]),
+        waits(0.0, &agents[3]),
+        answered(10.0, &agents[0]),
+        answered(18.0, &agents[3]),
+        waits(25.0, &agents[10]),
+        answered(28.0, &agents[10]),
+    ];
+    let touched = vec![1.0, 2.0, 5.0, 6.0, 7.0, 8.0, 21.0];
+    let outcome = Outcome { touched, ..sure() };
+    let ended = score(&setup, &facts(log), &outcome);
+    // Nobody waited from 18 to 25; after the last answer nothing is idle.
+    assert!((ended.idle_seconds - 7.0).abs() < 1e-9);
+    let costs = ended.answers.iter();
+    let costs: Vec<_> = costs.map(|c| (c.kind, c.seconds, c.touches)).collect();
+    assert_eq!(
+        costs,
+        [("allow", 4.0, 2), ("write", 8.0, 4), ("allow", 3.0, 1)]
+    );
+    assert_eq!(asks(&agents[3]).1.options.len(), 0);
 }
 
 fn view(at: f64, host: &str, terminals: &[&str]) -> Shown {

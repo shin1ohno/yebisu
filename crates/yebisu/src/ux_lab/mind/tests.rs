@@ -1,7 +1,7 @@
 //! What the mind knows and understands, without the app. Whole runs are jobs
 //! of `tasks/`; `YEBISU_UX_STEPS=1` prints what the person did in them.
 use super::{
-    knows,
+    knows, label,
     picture::{Picture, Words},
     question,
 };
@@ -39,6 +39,7 @@ fn picture(texts: Vec<SeenText>, rows: &[(&str, Bounds<Pixels>)]) -> Picture {
     let controls = terminal.iter().chain(rows).map(|(name, at)| Control {
         name: (*name).into(),
         at: *at,
+        ends: true,
     });
     let look = Look {
         texts,
@@ -123,7 +124,7 @@ fn a_question_is_read_from_the_terminal() {
 #[test]
 fn a_cut_option_is_no_option() {
     let labels = ["Yes", "Yes, a…", "No, tel…"];
-    let choose = |want| question::choose(labels.iter().copied(), want);
+    let choose = |want| label::choose(labels.iter().copied(), want);
     assert_eq!(choose("Yes"), Ok(Some(0)));
     assert_eq!(choose("Yes, and don't ask again"), Err(()));
     assert_eq!(choose("No, tell it what to do"), Err(()));
@@ -133,14 +134,114 @@ fn a_cut_option_is_no_option() {
         "Yes, and don't ask again",
         "No, and tell Claude what to do",
     ];
-    let choose = |want| question::choose(short.iter().copied(), want);
+    let choose = |want| label::choose(short.iter().copied(), want);
     assert_eq!(choose("Yes, and don't ask again for git push"), Ok(Some(1)));
     assert_eq!(choose("No, and tell Claude what to do (esc)"), Ok(Some(2)));
-    assert_eq!(choose("Allow for this session"), Ok(None));
+    // Other words for the same answer, and an answer that is not there.
+    assert_eq!(choose("Allow for this session"), Ok(Some(1)));
+    assert_eq!(choose("Modify with external editor"), Ok(None));
+    assert_eq!(label::key_and_words("2 Yes, and"), (Some("2"), "Yes, and"));
+}
+
+#[test]
+fn an_answer_is_known_by_what_it_means() {
+    let verbs = [
+        "Allow",
+        "Always allow access to /home/owner/src/analytics/node_modules from this project",
+        "Auto mode handles these prompts for you",
+        "Deny",
+    ];
+    let of = |labels: &[&str], want| label::choose(labels.iter().copied(), want);
+    assert_eq!(of(&verbs, "No"), Ok(Some(3)));
+    assert_eq!(of(&verbs, "Yes"), Ok(Some(0)));
+    let lasting = "Yes, and always allow access to /home/owner/src/analytics/node_modules from \
+                   this project";
+    assert_eq!(of(&verbs, lasting), Ok(Some(1)));
+    assert!(verbs.iter().all(|verb| label::usual(verb)));
+    // The same for the other programs' words.
+    let codex = ["Allow", "Always allow these files", "Deny"];
+    assert_eq!(of(&codex, "Yes, proceed (y)"), Ok(Some(0)));
     assert_eq!(
-        question::key_and_words("2 Yes, and"),
-        (Some("2"), "Yes, and")
+        of(&codex, "Yes, and don't ask again for these files (a)"),
+        Ok(Some(1))
     );
+    assert_eq!(
+        of(&codex, "No, and tell Codex what to do differently (esc)"),
+        Ok(Some(2))
+    );
+    let gemini = [
+        "Allow",
+        "Always allow this session",
+        "Edit first in an external editor",
+        "Deny",
+    ];
+    assert_eq!(of(&gemini, "Allow once"), Ok(Some(0)));
+    assert_eq!(of(&gemini, "Allow for this session"), Ok(Some(1)));
+    assert_eq!(of(&gemini, "No, suggest changes (esc)"), Ok(Some(3)));
+    // Letters inside a word are no answer, and yes for ever is not yes.
+    assert_eq!(of(&["Not now", "node_modules"], "No"), Ok(None));
+    assert_eq!(of(&["Yes, and don't ask again", "No"], "Yes"), Ok(None));
+    assert_eq!(
+        of(&["夜 間 に ま と め て", "移さない"], "夜間にまとめて"),
+        Ok(Some(0))
+    );
+    assert!(!label::usual("SQLite") && !label::usual("Tell Claude what to change"));
+}
+
+#[test]
+fn fixed_text_is_recognised_and_the_rest_is_read() {
+    let of = |lines: &[&str]| {
+        let reading = knows::parted(lines);
+        let known: Vec<&str> = reading.known.iter().map(|(known, _)| *known).collect();
+        (known.len(), reading.fresh)
+    };
+    let all = |lines: &[&str]| {
+        let (known, fresh) = of(lines);
+        known > 0 && fresh.iter().all(String::is_empty)
+    };
+    // The edge of a box is not read at all.
+    assert_eq!(of(&["╌╌╌╌╌╌╌╌", "│ │"]), (0, vec![String::new(); 2]));
+    let (known, fresh) = of(&["Do you want to make this edit to subject.txt ?"]);
+    assert_eq!((known, fresh[0].as_str()), (1, "subject.txt"));
+    assert!(all(&["↑/↓ to navigate · enter to select · esc to cancel"]));
+    assert!(all(&["Do you want to proceed?"]) && all(&["4. Type something else"]));
+    // A long warning is known by each of its rows.
+    assert!(all(&[
+        "│ This command changes directory before running a version-control",
+        "command, which can pick up untrusted hooks or repository",
+        "configuration from the target directory. Approve only if you trust it."
+    ]));
+    assert!(all(&[
+        "command, which can pick up untrusted hooks or repository"
+    ]));
+    let (known, fresh) = of(&["Runs in /home/owner/src/api", "pnpm run build"]);
+    assert_eq!(known, 1);
+    assert_eq!(fresh, ["/home/owner/src/api", "pnpm run build"]);
+}
+
+#[test]
+fn a_question_is_the_same_while_its_end_is_out_of_sight() {
+    let whole = ["1. Skip it", "2. Retry it", "3. Fix it", "4. Something"].map(line);
+    let two = ["1. Skip it", "2. Retry it"].map(line);
+    let words = |lines: &[Words]| question::asked(lines).map(|asked| asked.words(lines));
+    let same = |a: &[Words], b: &[Words]| {
+        question::same_question(&words(a).unwrap_or_default(), &words(b).unwrap_or_default())
+    };
+    assert!(same(&whole, &two) && same(&two, &whole));
+    let other = ["1. Skip it", "2. Leave it"].map(line);
+    assert!(!same(&whole, &other));
+}
+
+#[test]
+fn the_folder_left_out_is_not_missed_by_itself() {
+    let meant = [
+        wants(&["rm -rf dist", "/home/owner/src/api"], "Yes"),
+        wants(&["rm -rf dist", "/home/owner/src/web"], "No"),
+        wants(&["cargo fmt"], "Yes"),
+    ];
+    let half = |read| question::half_read(&meant, read).len();
+    assert_eq!(half("Run rm -rf dist"), 2);
+    assert_eq!(half("in /home/owner/src/api"), 0);
 }
 
 #[test]

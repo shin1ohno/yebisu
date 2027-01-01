@@ -173,6 +173,17 @@ pub(crate) fn plain(text: &str) -> String {
         .collect()
 }
 
+/// The entries whose command or file was read while the rest that they are
+/// decided by, the folder or the change, was not there.
+pub(crate) fn half_read<'a>(all: &'a [Meant], read: &str) -> Vec<&'a Meant> {
+    let read = plain(read);
+    let there = |m: &&Meant| {
+        let first = m.after_reading.first();
+        m.option.is_some() && first.is_some_and(|w| read.contains(&plain(w)))
+    };
+    all.iter().filter(there).collect()
+}
+
 /// What the owner means to answer, once `read` was read: the entry whose
 /// words were all there. The most telling one wins.
 pub(crate) fn meant<'a>(all: &'a [Meant], read: &str) -> Option<&'a Meant> {
@@ -182,83 +193,14 @@ pub(crate) fn meant<'a>(all: &'a [Meant], read: &str) -> Option<&'a Meant> {
         .max_by_key(|m| m.after_reading.iter().map(String::len).sum::<usize>())
 }
 
-/// How a label fits the option wanted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Fit {
-    No,
-    /// What can be read agrees, but the end is cut off.
-    Cut,
-    /// The beginning of it, given as a whole.
-    Shorter,
-    Longer,
-    Exact,
-}
-
-/// Without the key a program names behind an option: "No (esc)" -> "No".
-fn bare(text: &str) -> &str {
-    let text = text.trim_end();
-    let start = text.ends_with([')', '）']).then(|| text.rfind(['(', '（']));
-    match start.flatten() {
-        Some(at) if at > 0 => text[..at].trim_end(),
-        _ => text,
-    }
-}
-
-pub(crate) fn fit(label: &str, want: &str) -> Fit {
-    let cut = label.trim_end().ends_with('…') || label.trim_end().ends_with("...");
-    let clean = |text: &str| plain(bare(text).trim_end_matches(['…', '.']));
-    let (label, want) = (clean(label), clean(want));
-    if label.is_empty() || want.is_empty() {
-        return Fit::No;
-    }
-    if cut {
-        let agrees = want.starts_with(&label) || label.starts_with(&want);
-        return if agrees { Fit::Cut } else { Fit::No };
-    }
-    // "Yes" alone is not "Yes, and don't ask again".
-    let telling = label.chars().count() >= 10;
-    if label == want {
-        Fit::Exact
-    } else if label.contains(&want) {
-        Fit::Longer
-    } else if telling && want.starts_with(&label) {
-        Fit::Shorter
-    } else {
-        Fit::No
-    }
-}
-
-/// The option wanted among `labels`. `Err` when a cut label could be it too.
-pub(crate) fn choose<'a>(
-    labels: impl Iterator<Item = &'a str>,
-    want: &str,
-) -> Result<Option<usize>, ()> {
-    let fits: Vec<Fit> = labels.map(|label| fit(label, want)).collect();
-    let best = fits.iter().copied().max().unwrap_or(Fit::No);
-    match best {
-        Fit::No => Ok(None),
-        Fit::Cut => Err(()),
-        _ => Ok(fits.iter().position(|f| *f == best)),
-    }
-}
-
-/// Splits the label of an answer button: "2 Yes, and ..." -> ("2", "Yes, ...").
-pub(crate) fn key_and_words(label: &str) -> (Option<&str>, &str) {
-    let label = label.trim();
-    match label.split_once(|c: char| c.is_whitespace() || c == '.') {
-        Some((key, words)) if key.len() <= 3 && key.chars().all(|c| c.is_ascii_digit()) => {
-            (Some(key), words.trim())
-        }
-        _ => (None, label),
-    }
-}
-
-/// Whether two questions (`Asked::words`) are one. A key just typed can stand
+/// Whether two questions (`Asked::words`) are one, by the options that both
+/// looks show: the last ones can lie below an edge. A key just typed can stand
 /// in the line of an option until the agent draws again.
 pub(crate) fn same_question(a: &str, b: &str) -> bool {
     let (a, b): (Vec<&str>, Vec<&str>) = (a.split(OPTIONS).collect(), b.split(OPTIONS).collect());
+    let both = a.len().min(b.len());
     let alike = a.iter().zip(&b).filter(|(a, b)| same(a, b)).count();
-    a.len() == b.len() && alike + usize::from(a.len() > 2) >= a.len()
+    (both > 1 || a.len() == b.len()) && alike + usize::from(both > 2) >= both
 }
 
 /// Whether two texts are the same to a reader.

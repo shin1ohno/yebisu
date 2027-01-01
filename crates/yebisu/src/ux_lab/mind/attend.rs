@@ -529,38 +529,13 @@ impl Mind<'_> {
 
     /// The list that shows who waits, as far as it is visible.
     pub(super) fn list(&self) -> Option<Rect> {
-        self.list_of(&[Does::Card, Does::Agent, Does::Space, Does::Host, Does::Fold])
+        self.pic
+            .list_of(&[Does::Card, Does::Agent, Does::Space, Does::Host, Does::Fold])
     }
 
     /// The list of all agents: cards may stand in it, or somewhere else.
     pub(super) fn whole_list(&self) -> Option<Rect> {
-        self.list_of(&[Does::Agent, Does::Space, Does::Host, Does::Fold, Does::Card])
-    }
-
-    /// The list that holds things of the first of these kinds in sight. One
-    /// host alone, above its spaces, does not say how wide its list is.
-    fn list_of(&self, kinds: &[Does]) -> Option<Rect> {
-        kinds.iter().find_map(|does| {
-            let rows = self.pic.doing(*does).map(|t| t.at);
-            let widest = rows.max_by(|a, b| a.w.total_cmp(&b.w))?;
-            let inside = |t: &&Thing| {
-                let kind = matches!(
-                    t.does,
-                    Does::Card
-                        | Does::Agent
-                        | Does::Space
-                        | Does::Host
-                        | Does::Fold
-                        | Does::AnswerCard
-                );
-                kind && t.at.x >= widest.x - 2.0 && t.at.right() <= widest.right() + 2.0
-            };
-            let all = || self.pic.things.iter().filter(inside).map(|t| t.at);
-            let top = all().map(|r| r.y).fold(f32::MAX, f32::min);
-            let bottom = all().map(|r| r.bottom()).fold(0.0, f32::max);
-            let height = bottom - top;
-            (height > 80.0).then(|| Rect::new(widest.x, top, widest.w, height))
-        })
+        self.pic.whole_list()
     }
 }
 

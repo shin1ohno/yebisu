@@ -71,11 +71,21 @@ pub(crate) enum Goal {
     Recover { host: String, meant: Vec<Meant> },
 }
 
+/// One agent of a report, as the owner would tell of it.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Report {
+    /// The name as read.
+    pub(crate) name: String,
+    /// "space · host", when the name was not enough and that was read too.
+    pub(crate) place: Option<String>,
+    pub(crate) state: State,
+}
+
 /// What the owner believes at the end, for the parts the fleet cannot tell.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Belief {
-    /// Agent name as read, and the state the owner thinks it is in.
-    pub(crate) states: Vec<(String, State)>,
+    /// Agents and the states the owner thinks they are in.
+    pub(crate) states: Vec<Report>,
     /// The agent the owner thinks is on the screen.
     pub(crate) shown: Option<String>,
     /// The owner thinks the goal is reached.
@@ -100,6 +110,8 @@ pub(crate) struct Outcome {
     pub(crate) taps: usize,
     pub(crate) keys: usize,
     pub(crate) scrolls: usize,
+    /// When each of `taps` and `keys` was, seconds since the start.
+    pub(crate) touched: Vec<f64>,
     /// Touches that hit no control, and touches that hit another than meant.
     pub(crate) dead_taps: usize,
     pub(crate) wrong_taps: usize,

@@ -4,11 +4,12 @@
 use super::{
     super::{
         agent::says,
-        fleet::{Happened, Phase},
-        goal::{Goal, Outcome, State},
+        fleet::{FleetSpec, Happened, Phase},
+        goal::{Goal, Outcome, Report, State},
         world::{Entry, Shown},
     },
     Place, Setup,
+    costs::{Cost, costs, idle},
 };
 use std::collections::BTreeSet;
 
@@ -52,8 +53,8 @@ pub(crate) struct Score {
     /// too: `errors` tells it, not `done`.
     pub(crate) done: bool,
     pub(crate) seconds: f64,
-    /// The part of `seconds` in which no answer was possible yet: nobody had
-    /// asked, or the host was still away. No design can shorten it.
+    /// The part of `seconds` in which no answer was possible: nobody asked, or
+    /// the host was away. No design can shorten it.
     pub(crate) idle_seconds: f64,
     pub(crate) taps: usize,
     pub(crate) keys: usize,
@@ -65,11 +66,13 @@ pub(crate) struct Score {
     pub(crate) notice_seconds: Vec<f64>,
     /// From the question, or the start of the task, to each right answer.
     pub(crate) answer_seconds: Vec<f64>,
+    /// What each answer cost, in the order they were given.
+    pub(crate) answers: Vec<Cost>,
     pub(crate) steps: Vec<(&'static str, f64)>,
 }
 
 /// Milliseconds are enough, and records stay short.
-fn round(seconds: f64) -> f64 {
+pub(super) fn round(seconds: f64) -> f64 {
     (seconds * 1000.0).round() / 1000.0
 }
 
@@ -129,18 +132,44 @@ fn named(read: &str, title: &str) -> bool {
     let (read, title) = (clean(read), clean(title));
     let start = read.trim_end_matches(['…', '.']).trim_end();
     let namesake = crate::ux_lab::mind::bare(&read) == title;
-    read == title
-        || namesake
-        || (start.chars().count() >= 5 && start != read && title.starts_with(start))
+    read == title || namesake || (start != read && !start.is_empty() && title.starts_with(start))
 }
 
-/// Agents missing from the report, and entries of it that fit no agent.
-fn report_errors(truth: &[(String, State)], report: &[(String, State)]) -> usize {
+/// Whether an entry of the report says who is meant. A whole name does, as far
+/// as the owner gave it only once; what is left of a cut one must be enough
+/// to tell one agent of the fleet, with its place when that was read too.
+fn tells(entry: &Report, fleet: &FleetSpec) -> bool {
+    if !entry.name.trim_end().ends_with(['…', '.']) {
+        return true;
+    }
+    let spaces = fleet
+        .hosts
+        .iter()
+        .flat_map(|host| host.spaces.iter().map(move |space| (host, space)));
+    let there = spaces.filter(|(host, space)| {
+        let place = format!("{} · {}", space.name, host.name);
+        let read = entry.place.as_ref();
+        read.is_none_or(|read| crate::ux_lab::mind::agree(read, &place))
+    });
+    let agents = there.flat_map(|(_, space)| space.tabs.iter().flatten());
+    let mut titles: Vec<&str> = agents
+        .filter(|agent| !agent.app.is_empty() && named(&entry.name, &agent.title))
+        .map(|agent| agent.title.as_str())
+        .collect();
+    titles.sort_unstable();
+    titles.dedup();
+    titles.len() == 1
+}
+
+/// Agents missing from the report, and entries of it that fit no agent or
+/// more than one.
+fn report_errors(truth: &[(String, State)], report: &[Report], fleet: &FleetSpec) -> usize {
     let mut left: Vec<&(String, State)> = truth.iter().collect();
     let mut wrong = 0;
-    for (name, state) in report {
-        let same = |entry: &&(String, State)| entry.1 == *state && named(name, &entry.0);
-        match left.iter().position(same) {
+    for told in report {
+        let same = |entry: &&(String, State)| entry.1 == told.state && named(&told.name, &entry.0);
+        let found = left.iter().position(same);
+        match found.filter(|_| tells(told, fleet)) {
             Some(at) => drop(left.remove(at)),
             None => wrong += 1,
         }
@@ -226,7 +255,7 @@ pub(crate) fn score(setup: &Setup, facts: &Facts, outcome: &Outcome) -> Score {
             answered >= 1
         }
         (Goal::CatchUp { .. }, _) => {
-            missed = report_errors(&truth.states, &outcome.belief.states);
+            missed = report_errors(&truth.states, &outcome.belief.states, &setup.fleet);
             believes
         }
         (Goal::Find { back, .. }, [target]) => {
@@ -279,44 +308,13 @@ pub(crate) fn score(setup: &Setup, facts: &Facts, outcome: &Outcome) -> Score {
         missed,
         notice_seconds: outcome.noticed.iter().map(|at| round(*at)).collect(),
         answer_seconds,
+        answers: costs(setup, facts, &outcome.touched),
         steps: outcome
             .steps
             .iter()
             .map(|step| (step.what, round(step.seconds)))
             .collect(),
     }
-}
-
-/// Seconds of the task before the first question could be answered.
-fn idle(setup: &Setup, facts: &Facts) -> f64 {
-    if !matches!(setup.goal, Goal::Answer { .. } | Goal::Recover { .. }) {
-        return 0.0;
-    }
-    let open = |entry: &&Entry| {
-        matches!(
-            entry.what,
-            Happened::Phase {
-                phase: Phase::Waiting
-            }
-        )
-    };
-    let reachable = |entry: &Entry| {
-        let host = setup
-            .fleet
-            .hosts
-            .iter()
-            .find(|host| host.name == entry.host);
-        let down = host.into_iter().flat_map(|host| &host.down);
-        down.filter(|(from, until)| (*from..*until).contains(&entry.at))
-            .fold(entry.at, |at, (_, until)| at.max(*until))
-    };
-    let first = facts
-        .log
-        .iter()
-        .filter(open)
-        .map(reachable)
-        .fold(f64::INFINITY, f64::min);
-    (first.min(facts.end) - facts.start).max(0.0)
 }
 
 /// Questions that had time to be seen and were neither noticed nor answered.

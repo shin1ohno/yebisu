@@ -4,12 +4,12 @@ use super::{
     super::{
         choose,
         goal::Outcome,
-        mind::{self, Person},
+        mind::{self, Habits, Person},
         screen::{Device, Screen},
         trace::{Film, Reel, Trace},
         world::World,
     },
-    Place, Setup,
+    Place, Setup, practice,
     score::{Facts, Score, score},
 };
 use gpui::{ClipboardItem, Image, ImageFormat};
@@ -18,6 +18,16 @@ use std::{collections::BTreeMap, time::Duration};
 
 /// Keys on the way still reach their agent, and the answer the screen.
 const SETTLE: Duration = Duration::from_millis(500);
+
+/// The part of the warm-up that is left for what the owner does before the
+/// task, seconds.
+const SETTLE_IN: f64 = 2.0;
+
+/// Lets the fleet go on until its second `until`.
+fn wait_until(screen: &mut Screen, until: f64) {
+    let left = (until - screen.world.now()).max(0.0);
+    screen.hands.wait(Duration::from_secs_f64(left));
+}
 
 /// One line of the job file.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
@@ -177,7 +187,7 @@ fn picture(screen: &mut Screen, job: &Job, name: &str) -> crate::Result<()> {
 
 /// Waits until the threads of the closed app are gone (a call in flight ends
 /// with its timeout), so that the next run of this process has only its own.
-fn quiet() {
+pub(super) fn quiet() {
     let busy = || {
         let threads = std::fs::read_dir("/proc/self/task")
             .into_iter()
@@ -255,11 +265,18 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     let device = device(&job.device)?;
     let name = device.name.clone();
     let mut person = Person::named(&job.person, job.seed, job.person_file.as_deref())?;
+    let habits = if person.is_new() {
+        Habits::none()
+    } else {
+        practice::habits(&job.design, &device)?
+    };
     let mut screen = Screen::boot(&setup.fleet, device)?;
-    screen
-        .hands
-        .wait(Duration::from_secs_f64(setup.warm_up_seconds));
-    mind::settle_in(&mut screen, &setup.goal)?;
+    // The task begins at the same second of the fleet in every design,
+    // whatever there was to settle before it.
+    let warm_up = setup.warm_up_seconds;
+    wait_until(&mut screen, warm_up - SETTLE_IN);
+    let habits = mind::settle_in(&mut screen, &person, &setup.goal, habits)?;
+    wait_until(&mut screen, warm_up);
     picture(&mut screen, job, "start")?;
     let watch = Watch::start(&mut screen, &setup)?;
     let start = watch.start;
@@ -269,7 +286,8 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     if let Some(reel) = &job.film {
         screen.hands.film = Some(Film::new(reel, screen.world.clone())?);
     }
-    let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, setup.limit_seconds);
+    let limit = setup.limit_seconds;
+    let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, limit, habits);
     let score = watch.end(&mut screen, &setup, &outcome);
     screen.hands.film = None;
     let touches = screen.hands.trace.take().map(|trace| trace.told(start));
