@@ -4,6 +4,7 @@ mod input;
 mod keyboard_requests;
 mod lifecycle;
 mod model;
+mod night;
 mod retirement;
 pub(crate) mod support;
 mod view;

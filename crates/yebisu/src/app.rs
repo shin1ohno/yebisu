@@ -19,6 +19,8 @@ pub(crate) struct Smoke {
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
     pub(crate) forwards: crate::forwards::Forwards,
+    /// The hosts' recordings on this iPad; the screens are in shell/night.
+    pub(crate) recordings: crate::recordings::Recordings,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
     /// The iPad app on a Mac, where a minimised window stays connected
@@ -185,6 +187,8 @@ impl Smoke {
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
+                        this.poll_recordings();
+                        this.poll_night(cx);
                         this.collect_notifications(cx);
                         // After the polls, so it sees each host's latest status.
                         this.sync_keep_awake(cx);
@@ -201,6 +205,7 @@ impl Smoke {
             find_handoff: Default::default(),
             find_open_retry: None,
             forwards: crate::forwards::Forwards::new(on_mac),
+            recordings: crate::recordings::Recordings::new(),
             grace: Default::default(),
             on_mac,
             minimised: false,
@@ -299,7 +304,8 @@ impl Smoke {
                 } else {
                     this.host_entry_suspended = false;
                 }
-                this.lifecycle(phase, cx)
+                this.lifecycle(phase, cx);
+                this.night_lifecycle(phase);
             });
         }));
     }
@@ -314,6 +320,7 @@ impl Render for Smoke {
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
         self.install_text_scale_keys(window, cx);
+        self.install_night_keys(window, cx);
         self.install_settings_shortcut(window, cx);
         #[cfg(target_os = "ios")]
         self.bind_text_retirement(window, cx);
@@ -375,6 +382,8 @@ impl Render for Smoke {
             .text_points(root_text)
             .on_action(cx.listener(Self::native_command_action))
             .child(screen)
+            .capture_key_up(cx.listener(|this, _, _, _| this.shortcut_let_go()))
+            .child(self.watch_use())
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))
             .into_any_element();
@@ -428,6 +437,11 @@ impl Render for Smoke {
 }
 impl Smoke {
     fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // In the terminal's place, not over it: nothing measures its canvas
+        // then, and no host is sent a new size (shell/night.rs).
+        if let Some(night) = self.render_night(window, cx) {
+            return night;
+        }
         if self.terminal.open {
             return self.render_terminal(window, cx);
         }
@@ -672,6 +686,7 @@ fn open_main_window(cx: &mut App) {
             this.start_settings(cx);
             this.query_notification_permission();
             this.start_job(crate::setup::Job::Load, cx);
+            this.start_night_diary();
             #[cfg(target_abi = "sim")]
             this.start_launch_restore(cx);
             #[cfg(not(target_abi = "sim"))]

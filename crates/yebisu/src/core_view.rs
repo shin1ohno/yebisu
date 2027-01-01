@@ -425,6 +425,7 @@ impl TerminalView {
         let root = None;
         let host = target.host.clone();
         let name = target.name.clone();
+        let column = column.starting_at(self.measured);
         self.core = Some(crate::core::Session::start_named(
             target,
             generation,

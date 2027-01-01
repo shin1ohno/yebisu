@@ -23,6 +23,8 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    /// A night screen in the terminal's place (shell/night.rs).
+    Night,
 }
 
 impl Smoke {
@@ -35,6 +37,8 @@ impl Smoke {
             KeyOwner::ForwardSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
+        } else if self.night_open() {
+            KeyOwner::Night
         } else {
             KeyOwner::Terminal
         }
@@ -46,13 +50,14 @@ impl Smoke {
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, New space nor a
+    /// night screen covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.new_space_open()
+            && !self.night_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -79,6 +84,16 @@ impl Smoke {
         }
         self.take_terminal_input();
         field.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// A night screen took the terminal's place: the terminal's input goes
+    /// away, and the screen gives the focus to its list or its field.
+    pub(crate) fn hand_keys_to_night(&mut self, window: &Window) {
+        if self.key_owner() != KeyOwner::Night || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
         window.notify_text_input_changed(&self.terminal_focus);
     }
 

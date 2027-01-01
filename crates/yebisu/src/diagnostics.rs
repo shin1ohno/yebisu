@@ -134,6 +134,20 @@ const CODES: &[&str] = &[
     "key_dropped_no_destination",
     "key_dropped_size_hold",
     // keep-sorted end
+    // Recordings of the hosts' terminals (docs/night-replay.md): all of a host
+    // is here, its recorder is missing, what it sent or this iPad's disk
+    // refused, a stored file that did not read, and a store without its key or
+    // that did not open. Codes only: no host, terminal or text.
+    // keep-sorted start
+    "recordings_answer_refused",
+    "recordings_disk_refused",
+    "recordings_file_dropped",
+    "recordings_key_lost",
+    "recordings_not_installed",
+    "recordings_open_failed",
+    "recordings_report_slow",
+    "recordings_synced",
+    // keep-sorted end
     "panic",
 ];
 /// `herdr_uikit::DIAGNOSTIC_CODES`, repeated here because the host build of

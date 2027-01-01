@@ -32,7 +32,9 @@ fn overflow_menu_items_for_herdr1() {
             Find,
             CommandPalette,
             Reconnect,
-            CloseTab
+            CloseTab,
+            NightReport,
+            SearchEverything
         ]
     );
     // Copy only while there is a selection.
@@ -46,7 +48,9 @@ fn overflow_menu_items_for_herdr1() {
             Find,
             CommandPalette,
             Reconnect,
-            CloseTab
+            CloseTab,
+            NightReport,
+            SearchEverything
         ]
     );
     // Herdr 1 never offers Detach or a disabled New tab here.
@@ -65,6 +69,10 @@ fn overflow_menu_items_for_herdr1() {
             reason: Some(FIND_UNAVAILABLE)
         })
     );
+    // The recordings are on this iPad and need no host.
+    for item in [NightReport, SearchEverything] {
+        assert!(find(&offline, item).is_some_and(|entry| entry.enabled));
+    }
     // Every disabled entry says why.
     for entry in offline.iter().chain(&idle) {
         assert_eq!(entry.enabled, entry.reason.is_none(), "{entry:?}");
@@ -93,7 +101,9 @@ fn overflow_menu_items_for_herdr2() {
             NextPane,
             ZoomPane,
             ClosePane,
-            ResizePanes
+            ResizePanes,
+            NightReport,
+            SearchEverything
         ]
     );
     assert_eq!(

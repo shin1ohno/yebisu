@@ -506,6 +506,9 @@ impl Smoke {
         let index = self.notifications.posted.iter().position(|p| p.tag == tag);
         let posted = index.and_then(|i| self.notifications.posted.remove(i));
         self.notifications.toast = None;
+        // A night screen has nothing to lose, and who taps a notice wants to
+        // see the terminal.
+        self.leave_night(cx);
         if self.input_modal() {
             self.notifications.fail(Failure::Busy);
             cx.notify();

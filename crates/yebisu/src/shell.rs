@@ -23,6 +23,7 @@ pub(crate) mod hosts_sheet;
 pub(crate) mod key_band;
 pub(crate) mod mod_dock;
 pub(crate) mod mods;
+pub(crate) mod night;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
@@ -165,4 +166,6 @@ pub(crate) struct ShellState {
     pub(crate) indicators: scroll_indicator::Indicators,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
+    /// The night screens (docs/night-replay.md), in the terminal's place.
+    pub(crate) night: night::NightState,
 }

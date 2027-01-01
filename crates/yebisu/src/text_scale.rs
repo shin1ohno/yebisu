@@ -312,7 +312,7 @@ impl Smoke {
 
     /// "Command: Ctrl" with "Shortcut priority: Terminal" gives every ⌘ key to
     /// the terminal while it has the keys.
-    fn terminal_claims_command_keys(&mut self, window: &Window) -> bool {
+    pub(crate) fn terminal_claims_command_keys(&mut self, window: &Window) -> bool {
         // A host just selected may still hold a new view's defaults.
         self.sync_input_settings();
         crate::actions::command_priority_masked(&self.terminal, &self.actions)

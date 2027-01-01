@@ -83,6 +83,8 @@ impl Smoke {
     pub(crate) fn check_held_links(&mut self, reopen: bool, cx: &mut Context<Self>) {
         if reopen && !mutated(Mutant::LateKeepsForwards) {
             self.forwards.reopen();
+            // Recordings connect anew for the same reason.
+            self.recordings.redial();
         }
         let mut asked = Vec::new();
         asked.extend(ask(&mut self.terminal));

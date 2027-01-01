@@ -15,6 +15,7 @@ use crate::{
     setup::Job,
     shell::{
         add_host::{AddHostStep, SHEET_WIDTH, SheetMode, sheet_height, sheet_width},
+        night::Screen,
         style::{color, metric, radius, shadow, text, tint, weight},
     },
 };
@@ -245,6 +246,8 @@ impl Smoke {
                             }),
                         ),
                     )
+                    .child(self.night_button(Screen::Report, cx))
+                    .child(self.night_button(Screen::Search, cx))
                     .child(self.settings_button(cx)),
             );
         Some(

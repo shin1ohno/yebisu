@@ -2,7 +2,10 @@
 
 The owner chose the Spotlight-style option A for Herdr 1 and Herdr 2. The
 catalog supplies command IDs, translated labels, key labels, availability and
-execution; the palette does not add a second command registry. The selected
+execution; the palette does not add a second command registry. Night Report and
+Search Everything are the exception: the pinned catalog cannot grow, so
+`actions::LOCAL` puts them on two of its commands that yebisu does not have.
+They run without a terminal, as the zoom rows do. The selected
 D1 behavior routes the status Shortcuts control and Command-/ to this same
 palette. D2 adds the shortcut style and host keybinding source plus a link to
 Settings › Input.

@@ -472,6 +472,9 @@ fn command_mark(command: Command, label: String) -> Option<AnyElement> {
         Command::IncreaseFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_IN, label),
         Command::DecreaseFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_OUT, label),
         Command::ResetFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_RESET, label),
+        // `actions::LOCAL`.
+        Command::DevicesOverview => qa_ax::mark(ids::PALETTE_ROW_NIGHT_REPORT, label),
+        Command::NotificationHistory => qa_ax::mark(ids::PALETTE_ROW_SEARCH_EVERYTHING, label),
         _ => None,
     }
 }

@@ -37,18 +37,24 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+# Recordings of the hosts' terminals (recordings/, docs/night-replay.md).
+yebisu-recall = { path = "../yebisu-recall", features = ["seal"] }
+# How much room the disk has for them (recordings/store/disk.rs); std cannot say.
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true
 # Named only to match the SDK's typed device-key errors in key_ops/provider.rs.
 sheprd-credentials.workspace = true
+# The type its Keychain functions take and give (recordings/store/vault.rs).
+secrecy = "0.10.3"
 herdr-uikit.workspace = true
 # Polls herdr-uikit's NativeSearchEvents (a futures::Stream) in shell/search.rs;
 # the same version and features herdr-uikit already builds.
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSError", "NSString", "NSDictionary", "NSURL", "NSValue", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
@@ -68,6 +74,8 @@ sheprd-terminal.workspace = true
 # A software P-256 key for the P15 reader's tests and receiving fixtures; the
 # version and features herdr-ssh's own tests build.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+# Builds the segments that the tests of recordings/ sync, play and search.
+yebisu-recall = { path = "../yebisu-recall", features = ["seal", "write"] }
 
 [target.'cfg(target_os = "ios")'.dev-dependencies]
 herdr-uikit = { workspace = true, features = ["test-support"] }

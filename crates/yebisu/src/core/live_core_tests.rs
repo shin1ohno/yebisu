@@ -592,3 +592,82 @@ fn live_core_pane_ended_in_a_hidden_tab_goes_on_return(cx: &mut TestAppContext) 
         this.terminal.core.take();
     });
 }
+
+/// The app comes back while a night screen stands in the terminal's place: no
+/// terminal gets a size that nobody measured.
+#[gpui::test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn a_return_with_a_night_screen_open_resizes_nothing_on_the_host(cx: &mut TestAppContext) {
+    use crate::shell::night::{Screen as NightScreen, fake::Fake};
+    use gpui::AppLifecyclePhase as Phase;
+    cx.executor().allow_parking();
+    let mut sandbox = Sandbox::start();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    let (first, second) = (sandbox.bridge(), sandbox.bridge());
+    view.update(cx, |this, cx| {
+        this.use_fake_night(Fake::night_of_twenty());
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(first));
+    });
+    cx.update(|window, _| window.activate_window());
+    let run = |cx: &mut gpui::VisualTestContext, ms: u64| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.poll_night(cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    run(cx, 3000);
+    // The newest one: off the iPad no layout is kept, so each connection starts
+    // a terminal of its own. One that nobody shows goes back to the host's size.
+    let newest = |sandbox: &Sandbox| {
+        let listed = sandbox.list();
+        let small = listed.iter().filter(|t| (t.cols, t.rows) == (80, 24));
+        assert_eq!(small.count(), 0, "nobody asked for 80 by 24");
+        let newest = listed.iter().max_by_key(|t| t.address.clone());
+        newest.map(|t| (t.cols, t.rows))
+    };
+    let shown = newest(&sandbox);
+    let unseen = Some((200, 120));
+    assert!(shown.is_some() && shown != unseen);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(this.open_night(NightScreen::Report, window, cx));
+        });
+    });
+    // Once with the size that was measured last, and once as after a launch.
+    for (backend, forgets) in [(second, false), (sandbox.bridge(), true)] {
+        view.update(cx, |this, cx| {
+            this.terminal.core_test_backend = Some(backend);
+            for phase in [Phase::Inactive, Phase::Background, Phase::Disconnected] {
+                this.lifecycle(phase, cx);
+            }
+            if forgets {
+                this.terminal.measured = None;
+            }
+        });
+        run(cx, 500);
+        view.update(cx, |this, cx| {
+            for phase in [Phase::Foreground, Phase::Active] {
+                this.lifecycle(phase, cx);
+                this.night_lifecycle(phase);
+            }
+        });
+        run(cx, 1500);
+        let expected = if forgets { unseen } else { shown };
+        assert_eq!(newest(&sandbox), expected, "{}", seen(&view, cx));
+        view.update(cx, |this, _| assert!(this.terminal.live.connected));
+    }
+    cx.update(|window, cx| view.update(cx, |this, cx| this.close_night(window, cx)));
+    run(cx, 1500);
+    assert_eq!(newest(&sandbox), shown, "{}", seen(&view, cx));
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}

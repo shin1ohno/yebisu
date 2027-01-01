@@ -128,6 +128,7 @@ impl Smoke {
             || self.settings_modal
             || self.hosts_sheet_modal()
             || self.new_space_open()
+            || self.night_open()
             || !self.setup.hosts.contains(&host)
         {
             return;

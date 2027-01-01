@@ -1,6 +1,6 @@
 //! Shared shortcut presentation for the menu, Settings, and palette.
 use super::{Action, Actions, availability::UnavailableReason};
-use crate::{terminal_view::TerminalView, text_scale::Step};
+use crate::{shell::night::Screen, terminal_view::TerminalView, text_scale::Step};
 use sheprd_commands::Command;
 
 /// Window-level eligibility, shared by every command presentation.
@@ -56,6 +56,8 @@ pub(crate) fn shortcut_labels(
         vec!["⌘⇧P".into()]
     } else if let Some(step) = Step::for_command(row.info.command) {
         step.key_labels()
+    } else if let Some(screen) = Screen::for_command(row.info.command) {
+        vec![screen.keys().into()]
     } else if state.herdr_prefix {
         state.host_shortcut_labels(terminal, row.info.command)
     } else {

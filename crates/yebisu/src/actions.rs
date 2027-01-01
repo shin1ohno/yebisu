@@ -149,6 +149,21 @@ pub(crate) fn supported(command: Command) -> bool {
             | ResetFontSize
     )
 }
+/// The night screens as palette rows. The catalog's enum is the pinned
+/// crate's, so they stand on two of its commands that yebisu does not have,
+/// under names of their own (`Screen::for_command`).
+pub(crate) static LOCAL: [CommandInfo; 2] = [
+    CommandInfo {
+        command: Command::DevicesOverview,
+        name: "night_report",
+        message: "commands-night-report",
+    },
+    CommandInfo {
+        command: Command::NotificationHistory,
+        name: "search_everything",
+        message: "commands-search-everything",
+    },
+];
 fn rename(command: Command) -> bool {
     matches!(
         command,
@@ -175,6 +190,7 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
     sheprd_commands::COMMANDS
         .iter()
         .filter(|i| supported(i.command))
+        .chain(&LOCAL)
         .map(|info| {
             let label = crate::i18n::command(info);
             let outcome = availability::evaluate(terminal, info.command, core.as_ref());

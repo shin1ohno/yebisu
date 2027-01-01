@@ -129,9 +129,9 @@ class WorkflowSelectionTests(unittest.TestCase):
 
         linux, check = body("check-linux", "check-ios"), body("check-ios", "check")
         mac_tests = body("check-mac-tests", "p12-mutations")
-        self.assertEqual(commands(linux), ["just check", "just test"])
+        self.assertEqual(commands(linux), ["just check", "just test", "just test-recorder-core"])
         self.assertEqual(commands(check), ["just lint-ios", "just test-mac-only", "python3 scripts/ios/qa-ax-ids-check.py"])
-        self.assertEqual(commands(mac_tests), ["just test"])
+        self.assertEqual(commands(mac_tests), ["just test-recorder-core", "just test-recorder-install", "just test"])
         # Without `needs: changes` the condition is always false, and a skipped job looks like a passed one.
         for name, text, condition, runner in (
                 ("check-linux", linux, "", "ubuntu-24.04"), ("check-ios", check, "", "xcode-27"),
@@ -139,7 +139,9 @@ class WorkflowSelectionTests(unittest.TestCase):
             self.assertTrue(text.startswith(
                 f"    needs: changes\n    if: {condition}needs.changes.outputs.{name} == 'true'\n    runs-on: {runner}\n"), name)
         caches = ["if: github.event_name != 'pull_request'", "if: github.event_name == 'pull_request'"]
-        for text, conditions in ((linux, []), (check, caches), (mac_tests, caches)):
+        # One failure does not hide what comes after it; the job fails all the same.
+        rest = ["if: ${{ !cancelled() }}"] * 2
+        for text, conditions in ((linux, []), (check, caches), (mac_tests, caches + rest)):
             self.assertEqual([line.strip() for line in text.splitlines() if re.match(r"      (- |  )if:", line)], conditions)
             self.assertEqual(text.count("          ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"), 1)
         for job in (linux, check, mac_tests):

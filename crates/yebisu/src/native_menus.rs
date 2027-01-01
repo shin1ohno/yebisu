@@ -79,11 +79,13 @@ impl NativeCommand {
 /// Shared Settings/menu presentation API. No platform keymap is modified.
 /// Search opens from its shortcut and the palette; the keyless OS menu keeps
 /// its pre-search command set. Rename Space is the Space menu's item. The app
-/// zoom has its keys, the palette and the Display page.
+/// zoom has its keys, the palette and the Display page; the night screens have
+/// their keys, the palette and the … menu.
 pub(crate) fn in_os_menu(row: &actions::Action) -> bool {
     row.info.command != Command::Find
         && row.info.command != Command::RenameWorkspace
         && crate::text_scale::Step::for_command(row.info.command).is_none()
+        && crate::shell::night::Screen::for_command(row.info.command).is_none()
 }
 
 /// The menu items' subtitles: on Herdr 2 the disabled Rename items say why

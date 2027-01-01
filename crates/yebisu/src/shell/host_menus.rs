@@ -446,7 +446,8 @@ impl Smoke {
             herdr2_document: self.terminal.core_mode && self.doc_names().is_some(),
             sheet_open: self.settings_modal
                 || self.hosts_sheet_modal()
-                || self.forward_sheet_open(),
+                || self.forward_sheet_open()
+                || self.night_open(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
             ..ChromeState::default()
         }

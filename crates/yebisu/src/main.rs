@@ -92,6 +92,10 @@ mod launch_restore;
 mod forwards;
 
 #[cfg(any(target_os = "ios", test))]
+#[allow(dead_code)]
+mod recordings;
+
+#[cfg(any(target_os = "ios", test))]
 mod keep_awake;
 
 #[cfg(any(target_os = "ios", test))]

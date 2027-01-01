@@ -760,6 +760,9 @@ jobs:
         run: just check
       - name: Test
         run: just test
+      # Without a real herdr-core these tests skip themselves in `just test`.
+      - name: Recorder against a real herdr-core
+        run: just test-recorder-core
   # What needs Xcode or macOS: clippy for iOS, and the Python tests that skip elsewhere.
   check-ios:
     needs: changes
@@ -933,7 +936,15 @@ jobs:
         run: brew install just
       - name: Fetch
         run: just guarded cargo fetch --locked
+      # Without a real herdr-core these tests skip themselves in `just test`. A run on
+      # a Mac waits for hours, so one failure does not hide what comes after it.
+      - name: Recorder against a real herdr-core
+        run: just test-recorder-core
+      - name: Recorder installed with launchd
+        if: ${{ !cancelled() }}
+        run: just test-recorder-install
       - name: Test
+        if: ${{ !cancelled() }}
         run: just test
   p12-mutations:
     needs: changes

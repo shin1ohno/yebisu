@@ -271,6 +271,8 @@ UNRELATED = {
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",
+    "recordings": "outside the checks: the hosts' recordings on this iPad (docs/night-replay.md), polled from app.rs and stopped "
+                  "from reconnect.rs; a Simulator launch with any YEBISU_ variable connects to no recorder (launch_restore::qa_launch)",
     "settings_spike": "referenced only by settings_pages/INTEGRATION.md",
     "setup": "outside the checks: pairing setup, called from app.rs",
     "split_keyboard_qa": "#277 Simulator QA, called from app.rs: splits the keyboard only with YEBISU_QA_SPLIT_INSET, "
