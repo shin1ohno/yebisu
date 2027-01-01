@@ -4,7 +4,7 @@
 use super::{
     Go, Mind,
     knows::{self, Does},
-    picture::{Picture, Thing, Who, Words},
+    picture::{Picture, THIN, Thing, Who, Words},
     question,
 };
 use crate::ux_lab::{
@@ -13,8 +13,13 @@ use crate::ux_lab::{
 };
 use std::collections::HashMap;
 
+/// What the ears caught, among the cues.
+const SOUND: &str = "a sound";
 /// How often the person takes in what changed at the edge of sight.
 const TICK: f64 = 0.25;
+/// A page that gets this much lower at once carries its lines away from the
+/// eyes that read them, points.
+const PUSHED: f32 = 20.0;
 /// An answered agent may look unanswered this long: the host reports each
 /// second, and a practised user knows it.
 pub(super) const STALE: f64 = 3.0;
@@ -24,16 +29,14 @@ pub(super) const STALE: f64 = 3.0;
 pub(super) struct Cue {
     /// What it says and where it belongs, to know it again.
     pub(super) key: String,
-    pub(super) who: Option<Who>,
     at: Rect,
     contrast: f32,
     coloured: bool,
 }
 
-fn cue(key: String, who: Option<Who>, words: &Words, at: Rect) -> Cue {
+fn cue(key: String, words: &Words, at: Rect) -> Cue {
     Cue {
         key,
-        who,
         at,
         contrast: words.contrast,
         coloured: words.tint.is_some(),
@@ -88,14 +91,16 @@ impl Mind<'_> {
             .any(|h| h.who.is(who) && now - h.at < STALE)
     }
 
+    /// How many were answered so lately that a count may still hold them.
+    fn recent(&self) -> usize {
+        let now = self.now();
+        self.handled.iter().filter(|h| now - h.at < STALE).count()
+    }
+
     /// Everything on the screen that says that somebody waits, without those
     /// just answered.
     pub(super) fn cues(&self, pic: &Picture) -> Vec<Cue> {
-        let recent = self
-            .handled
-            .iter()
-            .filter(|h| self.now() - h.at < STALE)
-            .count();
+        let recent = self.recent();
         let old_count = |text: &str| number(text).is_some_and(|n| n <= recent);
         let mut cues = Vec::new();
         for thing in &pic.things {
@@ -114,7 +119,7 @@ impl Mind<'_> {
                     } else {
                         filled(words)
                     };
-                    cues.push(cue(format!("{:?} {who}", thing.does), Some(who), words, at));
+                    cues.push(cue(format!("{:?} {who}", thing.does), words, at));
                 }
                 Does::Next | Does::ShowWaiting | Does::List | Does::Tab | Does::Fold => {
                     let text = thing.text();
@@ -129,14 +134,14 @@ impl Mind<'_> {
                     } else {
                         words.at
                     };
-                    cues.push(cue(format!("{:?} {text}", thing.does), None, words, at));
+                    cues.push(cue(format!("{:?} {text}", thing.does), words, at));
                 }
                 _ => {}
             }
         }
         for words in &pic.loose {
             if knows::calls(&words.text) && !old_count(&words.text) {
-                cues.push(cue(words.text.clone(), None, words, words.at));
+                cues.push(cue(words.text.clone(), words, words.at));
             }
         }
         cues
@@ -157,10 +162,36 @@ impl Mind<'_> {
         }
     }
 
+    /// What appeared in one moment, as the edge of sight takes it: as large as
+    /// the largest part, coloured when any part is; and its loudest part.
+    fn event(&self, fresh: &[(Cue, bool)]) -> Option<(Change, String)> {
+        let changes = fresh
+            .iter()
+            .map(|(cue, moving)| (self.change(cue, *moving), &cue.key));
+        let changes: Vec<(Change, &String)> = changes.collect();
+        let missed = |c: &Change| self.person.chance_missed(c);
+        let (loudest, key) = changes
+            .iter()
+            .min_by(|a, b| missed(&a.0).total_cmp(&missed(&b.0)))?;
+        let mut whole = *loudest;
+        for (part, _) in &changes {
+            if part.width * part.height > whole.width * whole.height {
+                (whole.width, whole.height) = (part.width, part.height);
+            }
+            whole.coloured |= part.coloured;
+            whole.contrast = whole.contrast.max(part.contrast);
+            whole.degrees = whole.degrees.min(part.degrees);
+        }
+        Some((whole, (*key).clone()))
+    }
+
     /// Reads on until the person knows that somebody waits: because a change
     /// caught the eye, because it happened where the eyes were, or because
     /// the person looked the app over.
     pub(super) fn attend(&mut self, reading: Option<&str>) -> Go {
+        if reading.is_some() {
+            self.make_room()?;
+        }
         let mut start = self.now();
         self.look()?;
         // Nothing to read: the person looks for it.
@@ -172,15 +203,21 @@ impl Mind<'_> {
         let mut caught: Option<(f64, String)> = None;
         let mut check = self.now() + self.next_check(reading);
         let mut checks = 0;
-        let mut lost_place = false;
+        let mut lost_place = f64::NEG_INFINITY;
         loop {
             self.move_gaze(self.now() - start);
             self.wait(TICK)?;
-            let covered = self.pic.terminal.is_some();
+            let page = self.pic.terminal.map(|at| at.h);
             self.look()?;
             let now = self.now();
-            if covered && self.pic.terminal.is_none() {
-                lost_place = true;
+            // Something lay down over the text being read, or pushed it away.
+            let lost = match (page, self.pic.terminal) {
+                (Some(before), Some(at)) => (before - at.h).abs() > PUSHED,
+                (_, None) => reading.is_some(),
+                _ => false,
+            };
+            if lost {
+                lost_place = now;
             }
             let mut fresh: Vec<(Cue, bool)> = Vec::new();
             let cues = self.cues(&self.pic);
@@ -202,15 +239,8 @@ impl Mind<'_> {
                     fresh.push((cue, moving));
                 }
             }
-            // Several cues of one moment are one event: the loudest decides.
-            let loudest = fresh
-                .into_iter()
-                .map(|(cue, moving)| (self.change(&cue, moving), cue.key))
-                .min_by(|a, b| {
-                    let missed = |c: &Change| self.person.chance_missed(c);
-                    missed(&a.0).total_cmp(&missed(&b.0))
-                });
-            if let Some((change, key)) = loudest {
+            // Several cues of one moment are one event.
+            if let Some((change, key)) = self.event(&fresh) {
                 match self.person.notices(&change) {
                     Some(delay) if caught.as_ref().is_none_or(|(at, _)| now + delay < *at) => {
                         caught = Some((now + delay, key));
@@ -219,10 +249,15 @@ impl Mind<'_> {
                     None => self.note("missed", key),
                 }
             }
-            // The question came up in the very text being read, or something
-            // lay down over it.
+            if let Some(delay) = self.hears() {
+                known.entry(SOUND.into()).or_insert(Seen::first(now));
+                if caught.as_ref().is_none_or(|(at, _)| now + delay < *at) {
+                    caught = Some((now + delay, SOUND.into()));
+                }
+            }
+            // The question came up in the very text being read.
             let asked = question::asked(&self.pic.lines).is_some() && !self.shown_is_handled();
-            if asked || (lost_place && !known.is_empty()) {
+            if asked || (now - lost_place < 2.0 && !known.is_empty()) {
                 let seconds = self.person.react();
                 self.wait(seconds)?;
                 let key = known.keys().next().cloned().unwrap_or("terminal".into());
@@ -281,6 +316,43 @@ impl Mind<'_> {
         }
         let first = known.get(&key).map_or(now, |seen| seen.first);
         self.takes_note(self.now() - first);
+        if key == SOUND && !self.remembers_waiting() {
+            self.one_more(self.now() - first);
+        }
+        Ok(())
+    }
+
+    /// Whether the app called since the last time, and in how many seconds the
+    /// person turns to it. Only a request calls; what else sounds, such as the
+    /// tone of a finished agent, is known and left alone.
+    fn hears(&mut self) -> Option<f64> {
+        let calls = |sound: &&'static str| sound.contains("request");
+        let called = crate::ux_lab::take_sounds().iter().any(calls);
+        called.then(|| self.person.hears()).flatten()
+    }
+
+    /// Between two acts: a call tells that one more waits than is known.
+    pub(super) fn listen(&mut self) {
+        let known = self.waiting.len();
+        if self.hears().is_some() && self.heard_of == known {
+            self.one_more(0.0);
+        }
+        self.heard_of = self.waiting.len();
+    }
+
+    /// Somebody waits; who it is has not been seen yet.
+    fn one_more(&mut self, after: f64) {
+        self.out.noticed.push(after);
+        self.note("notice", "one more".into());
+        self.waiting.push((Who::default(), true));
+    }
+
+    /// The software keyboard lies over half of the app: most people who want
+    /// to read for a while, or to go through a list, put it away first.
+    pub(super) fn make_room(&mut self) -> Go {
+        if self.person.hides_keyboard && self.screen.hands.keyboard.is_up() {
+            self.hide_keyboard()?;
+        }
         Ok(())
     }
 
@@ -288,31 +360,46 @@ impl Mind<'_> {
     /// on. `after` is how long the news had been on the screen. A count tells
     /// that others wait whose names are not in sight.
     pub(super) fn takes_note(&mut self, after: f64) {
-        let asks: Vec<Who> = self
+        let asks: Vec<(Does, Who)> = self
             .pic
             .things
             .iter()
             .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space | Does::Next))
             .filter(|t| t.asks() || t.words.iter().any(|w| knows::calls(&w.text)))
-            .map(Thing::who)
-            .filter(|who| !who.name.is_empty() && !self.just_handled(who))
+            .map(|t| (t.does, t.who()))
+            .filter(|(_, who)| !who.name.is_empty() && !self.just_handled(who))
             .collect();
-        for who in asks {
-            if self.waiting.iter().any(|(known, _)| known.is(&who)) {
+        // Two rows of one list are two agents, even if their names were cut
+        // alike; a row and a card can be one.
+        let mut met: Vec<(Does, usize)> = Vec::new();
+        for (does, who) in asks {
+            let waits = |(at, (known, open)): (usize, &(Who, bool))| {
+                (*open && known.is(&who) && !met.contains(&(does, at))).then_some(at)
+            };
+            if let Some(at) = self.waiting.iter().enumerate().find_map(waits) {
+                met.push((does, at));
+                continue;
+            }
+            // One of those known by their count or by a sound gets a name.
+            let unnamed = |(w, open): &(Who, bool)| *open && w.name.is_empty();
+            if let Some(at) = self.waiting.iter().position(unnamed) {
+                self.waiting[at].0 = who;
+                met.push((does, at));
                 continue;
             }
             self.out.noticed.push(after);
             self.note("notice", who.to_string());
+            met.push((does, self.waiting.len()));
             self.waiting.push((who, true));
         }
         let told = |w: &Words| knows::calls(&w.text).then(|| number(&w.text)).flatten();
         let words = self.pic.things.iter().filter(|t| t.does != Does::Card);
         let all = words.flat_map(|t| t.words.iter()).chain(&self.pic.loose);
         let count = all.filter_map(told).max().unwrap_or(0);
+        // The count may still hold those answered a moment ago.
+        let count = count.saturating_sub(self.recent());
         while self.waiting.iter().filter(|(_, open)| *open).count() < count {
-            self.out.noticed.push(after);
-            self.note("notice", "one more".into());
-            self.waiting.push((Who::default(), true));
+            self.one_more(after);
         }
     }
 
@@ -333,14 +420,26 @@ impl Mind<'_> {
         if !thorough {
             return Ok(false);
         }
-        for way in [1.0, -1.0] {
-            while let Some(list) = self.list() {
-                if !self.flick(list, 0.8 * way)? {
-                    break;
-                }
-                if self.find_cue()? {
-                    return Ok(true);
-                }
+        let mut away = false;
+        while let Some(list) = self.list() {
+            let page = self.page_of(list);
+            if self.past_waiting() || !self.flick(list, page)? {
+                break;
+            }
+            away = true;
+            if self.find_cue()? {
+                return Ok(true);
+            }
+        }
+        // Back to the top, where some designs show who waits; the eyes follow
+        // the list on its way.
+        for _ in 0..6 {
+            let Some(list) = self.list().filter(|_| away) else {
+                break;
+            };
+            away = self.flick(list, -2.5)?;
+            if !self.cues(&self.pic).is_empty() && self.find_cue()? {
+                return Ok(true);
             }
         }
         // Twice through the whole list for nothing: it does not say who waits.
@@ -349,6 +448,24 @@ impl Mind<'_> {
             return Ok(false);
         }
         self.patrol()
+    }
+
+    /// The list of agents puts those that wait first, and a daily user knows
+    /// it: once a row is in sight that does not wait, none does.
+    pub(super) fn past_waiting(&self) -> bool {
+        let whole = |t: &&Thing| t.aim.h > THIN && !t.asks() && !self.just_handled(&t.who());
+        self.pic.doing(Does::Agent).any(|t| whole(&t))
+    }
+
+    /// Rows with a coloured word: the eye must tell them from a waiting one.
+    pub(super) fn tinted_rows(&self) -> usize {
+        let rows = self
+            .pic
+            .things
+            .iter()
+            .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space));
+        rows.filter(|t| t.words.iter().any(|w| w.tint.is_some()))
+            .count()
     }
 
     /// One look over what is on the screen now.
@@ -361,7 +478,7 @@ impl Mind<'_> {
             .count();
         let cues = self.cues(&self.pic);
         let Some(first) = cues.first() else {
-            let seconds = self.person.absence(rows);
+            let seconds = self.person.no_mark(rows, self.tinted_rows());
             self.spend(seconds, "look", "nobody waits here")?;
             return Ok(false);
         };
@@ -410,34 +527,53 @@ impl Mind<'_> {
         Ok(false)
     }
 
-    /// The list that holds the agents, as far as it is visible.
+    /// The list that shows who waits, as far as it is visible.
     pub(super) fn list(&self) -> Option<Rect> {
-        let rows = |does: Does| self.pic.doing(does).map(|t| t.at).collect::<Vec<_>>();
-        let found = [Does::Card, Does::Agent, Does::Space, Does::Fold]
-            .into_iter()
-            .map(rows)
-            .find(|rows| !rows.is_empty())?;
-        let widest = found.iter().copied().max_by(|a, b| a.w.total_cmp(&b.w))?;
-        let mut area = Rect::new(widest.x, f32::MAX, widest.w, 0.0);
-        let inside = |t: &&Thing| t.at.x >= area.x - 2.0 && t.at.right() <= area.right() + 2.0;
-        let all: Vec<Rect> = self
-            .pic
-            .things
-            .iter()
-            .filter(|t| {
-                matches!(
+        self.list_of(&[Does::Card, Does::Agent, Does::Space, Does::Host, Does::Fold])
+    }
+
+    /// The list of all agents: cards may stand in it, or somewhere else.
+    pub(super) fn whole_list(&self) -> Option<Rect> {
+        self.list_of(&[Does::Agent, Does::Space, Does::Host, Does::Fold, Does::Card])
+    }
+
+    /// The list that holds things of the first of these kinds in sight. One
+    /// host alone, above its spaces, does not say how wide its list is.
+    fn list_of(&self, kinds: &[Does]) -> Option<Rect> {
+        kinds.iter().find_map(|does| {
+            let rows = self.pic.doing(*does).map(|t| t.at);
+            let widest = rows.max_by(|a, b| a.w.total_cmp(&b.w))?;
+            let inside = |t: &&Thing| {
+                let kind = matches!(
                     t.does,
-                    Does::Card | Does::Agent | Does::Space | Does::Fold | Does::AnswerCard
-                )
-            })
-            .filter(inside)
-            .map(|t| t.at)
-            .collect();
-        let top = all.iter().map(|r| r.y).fold(f32::MAX, f32::min);
-        let bottom = all.iter().map(Rect::bottom).fold(0.0, f32::max);
-        area.y = top;
-        area.h = bottom - top;
-        (area.h > 80.0).then_some(area)
+                    Does::Card
+                        | Does::Agent
+                        | Does::Space
+                        | Does::Host
+                        | Does::Fold
+                        | Does::AnswerCard
+                );
+                kind && t.at.x >= widest.x - 2.0 && t.at.right() <= widest.right() + 2.0
+            };
+            let all = || self.pic.things.iter().filter(inside).map(|t| t.at);
+            let top = all().map(|r| r.y).fold(f32::MAX, f32::min);
+            let bottom = all().map(|r| r.bottom()).fold(0.0, f32::max);
+            let height = bottom - top;
+            (height > 80.0).then(|| Rect::new(widest.x, top, widest.w, height))
+        })
+    }
+}
+
+impl Seen {
+    /// Something without a place on the screen.
+    fn first(now: f64) -> Self {
+        Self {
+            first: now,
+            at: Rect::default(),
+            changes: 0,
+            told: true,
+            told_moving: true,
+        }
     }
 }
 

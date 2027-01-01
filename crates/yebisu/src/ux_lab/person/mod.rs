@@ -127,6 +127,7 @@ struct Luck {
     notice: Rng,
     slips: Rng,
     away: Rng,
+    hearing: Rng,
 }
 
 #[derive(Clone, Debug)]
@@ -136,6 +137,10 @@ pub(crate) struct Person {
     shared: Shared,
     seed: u64,
     luck: Luck,
+    /// The iPad makes no sound in this run.
+    muted: bool,
+    /// Puts the software keyboard away before reading for a while.
+    pub(crate) hides_keyboard: bool,
     /// How often each line was read before.
     read: HashMap<u64, u32>,
     /// How often each text was typed, so that one text meets one luck.
@@ -179,7 +184,6 @@ impl Person {
         let mut person = Self {
             kind: kind.into(),
             traits,
-            shared,
             seed,
             luck: Luck {
                 motor: stream("motor"),
@@ -188,13 +192,17 @@ impl Person {
                 notice: stream("notice"),
                 slips: stream("slips"),
                 away: stream("away"),
+                hearing: stream("hearing"),
             },
+            muted: stream("muted").chance(of.p_muted.value),
+            hides_keyboard: stream("keyboard").chance(shared.hides_keyboard.value),
             read: HashMap::new(),
             typed: HashMap::new(),
             window: (1376.0, 1032.0),
             thumbs: [None, None],
             until_away: f64::INFINITY,
             just_back: false,
+            shared,
         };
         if kind == "interrupted" {
             person.until_away = person.next_away();

@@ -68,6 +68,7 @@ static uint64_t order;
 static uint64_t random_state = 0x9e3779b97f4a7c15ull;
 static uint64_t receive_timeout[MAX_FDS];  // ns, 0 for none
 static int enabled;
+static int touched = 1;  // somebody used a descriptor since they were looked at
 static __thread int self = -1;  // index in `threads`; -1 is unmanaged
 static __thread int bypass;
 
@@ -131,13 +132,30 @@ static void report_stall(void) {
   abort();
 }
 
-// Marks waiting threads whose descriptors have something for them.
+// Marks waiting threads whose descriptors have something for them: with one
+// call for all, and only after somebody touched a descriptor. Whoever waits
+// looked just before and found nothing.
 static void check_descriptors(void) {
+  static struct pollfd all[MAX_FDS];
+  if (!touched) return;
+  touched = 0;
+  nfds_t count = 0;
   for (int i = 0; i < thread_count; i++) {
     struct thread *t = &threads[i];
     if (t->state != WAIT || t->nfds == 0) continue;
-    if (raw(SYS_poll, (long)t->fds, (long)t->nfds, 0, 0, 0, 0) > 0)
-      make_ready(t, 0);
+    if (count + t->nfds > MAX_FDS) report_stall();
+    memcpy(&all[count], t->fds, t->nfds * sizeof *all);
+    count += t->nfds;
+  }
+  if (!count || raw(SYS_poll, (long)all, (long)count, 0, 0, 0, 0) <= 0) return;
+  struct pollfd *next = all;
+  for (int i = 0; i < thread_count; i++) {
+    struct thread *t = &threads[i];
+    if (t->state != WAIT || t->nfds == 0) continue;
+    int found = 0;
+    for (nfds_t fd = 0; fd < t->nfds; fd++) found |= next[fd].revents;
+    next += t->nfds;
+    if (found) make_ready(t, 0);
   }
 }
 
@@ -165,6 +183,7 @@ static struct thread *next_thread(void) {
     }
     // Only something outside the simulation can still wake a descriptor.
     if (++stalls > 5000) report_stall();
+    touched = 1;
     struct timespec real = {0, 1000000};
     raw(SYS_nanosleep, (long)&real, 0, 0, 0, 0, 0);
   }
@@ -372,6 +391,7 @@ long syscall(long number, ...) {
     fill_random((unsigned char *)a[0], (size_t)a[1]);
     return a[1];
   }
+  touched = 1;
   return checked(raw(number, a[0], a[1], a[2], a[3], a[4], a[5]));
 }
 
@@ -487,6 +507,12 @@ static int wait_for(int fd, short events) {
   return 0;
 }
 
+// A system call on a descriptor: afterwards another one may be ready.
+static long used(long result) {
+  touched = 1;
+  return checked(result);
+}
+
 #define BEFORE_READ(fd)                                                \
   if (managed() && waits_for_data(fd) && wait_for(fd, POLLIN)) return -1
 #define BEFORE_WRITE(fd)                                               \
@@ -494,40 +520,54 @@ static int wait_for(int fd, short events) {
 
 ssize_t read(int fd, void *out, size_t length) {
   BEFORE_READ(fd);
-  return checked(raw(SYS_read, fd, (long)out, (long)length, 0, 0, 0));
+  return used(raw(SYS_read, fd, (long)out, (long)length, 0, 0, 0));
 }
 ssize_t readv(int fd, const struct iovec *parts, int count) {
   BEFORE_READ(fd);
-  return checked(raw(SYS_readv, fd, (long)parts, count, 0, 0, 0));
+  return used(raw(SYS_readv, fd, (long)parts, count, 0, 0, 0));
 }
 ssize_t recvfrom(int fd, void *restrict out, size_t length, int flags,
                  struct sockaddr *restrict from, socklen_t *restrict size) {
   if (!(flags & MSG_DONTWAIT)) BEFORE_READ(fd);
-  return checked(raw(SYS_recvfrom, fd, (long)out, (long)length, flags, (long)from,
-                     (long)size));
+  return used(raw(SYS_recvfrom, fd, (long)out, (long)length, flags, (long)from,
+                  (long)size));
 }
 ssize_t recv(int fd, void *out, size_t length, int flags) {
   return recvfrom(fd, out, length, flags, NULL, NULL);
 }
 ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
   if (!(flags & MSG_DONTWAIT)) BEFORE_READ(fd);
-  return checked(raw(SYS_recvmsg, fd, (long)message, flags, 0, 0, 0));
+  return used(raw(SYS_recvmsg, fd, (long)message, flags, 0, 0, 0));
 }
 ssize_t write(int fd, const void *data, size_t length) {
   BEFORE_WRITE(fd);
-  return checked(raw(SYS_write, fd, (long)data, (long)length, 0, 0, 0));
+  return used(raw(SYS_write, fd, (long)data, (long)length, 0, 0, 0));
 }
 ssize_t writev(int fd, const struct iovec *parts, int count) {
   BEFORE_WRITE(fd);
-  return checked(raw(SYS_writev, fd, (long)parts, count, 0, 0, 0));
+  return used(raw(SYS_writev, fd, (long)parts, count, 0, 0, 0));
 }
 ssize_t sendto(int fd, const void *data, size_t length, int flags,
                const struct sockaddr *to, socklen_t size) {
   if (!(flags & MSG_DONTWAIT)) BEFORE_WRITE(fd);
-  return checked(raw(SYS_sendto, fd, (long)data, (long)length, flags, (long)to, size));
+  return used(raw(SYS_sendto, fd, (long)data, (long)length, flags, (long)to, size));
 }
 ssize_t send(int fd, const void *data, size_t length, int flags) {
   return sendto(fd, data, length, flags, NULL, 0);
+}
+ssize_t sendmsg(int fd, const struct msghdr *message, int flags) {
+  if (!(flags & MSG_DONTWAIT)) BEFORE_WRITE(fd);
+  return used(raw(SYS_sendmsg, fd, (long)message, flags, 0, 0, 0));
+}
+int shutdown(int fd, int how) {
+  return (int)used(raw(SYS_shutdown, fd, how, 0, 0, 0, 0));
+}
+int close(int fd) { return (int)used(raw(SYS_close, fd, 0, 0, 0, 0, 0)); }
+int connect(int fd, const struct sockaddr *to, socklen_t size) {
+  return (int)used(raw(SYS_connect, fd, (long)to, size, 0, 0, 0));
+}
+int epoll_ctl(int epoll, int act, int fd, struct epoll_event *event) {
+  return (int)used(raw(SYS_epoll_ctl, epoll, act, fd, (long)event, 0, 0));
 }
 
 static int virtual_poll(struct pollfd *fds, nfds_t count, uint64_t deadline) {

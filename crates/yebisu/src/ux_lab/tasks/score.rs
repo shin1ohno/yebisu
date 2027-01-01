@@ -122,12 +122,16 @@ fn alone(shown: &Shown, place: &Place) -> bool {
     holds(shown, place) && shown.terminals.len() == 1
 }
 
-/// The name as far as it could be read: rows cut long names with "…".
+/// The name as far as it could be read: rows cut long names with "…", and add
+/// the tab to those of namesakes.
 fn named(read: &str, title: &str) -> bool {
     let clean = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let (read, title) = (clean(read), clean(title));
     let start = read.trim_end_matches(['…', '.']).trim_end();
-    read == title || (start.chars().count() >= 5 && start != read && title.starts_with(start))
+    let namesake = crate::ux_lab::mind::bare(&read) == title;
+    read == title
+        || namesake
+        || (start.chars().count() >= 5 && start != read && title.starts_with(start))
 }
 
 /// Agents missing from the report, and entries of it that fit no agent.

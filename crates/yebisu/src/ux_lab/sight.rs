@@ -209,7 +209,7 @@ pub struct SeenGlyph {
     pub order: u32,
 }
 
-/// Neighbouring glyphs of one baseline, size and colour.
+/// Neighbouring glyphs of one baseline, size and colour, on one ground.
 #[derive(Clone, Debug)]
 pub struct SeenText {
     pub text: String,
@@ -403,6 +403,13 @@ pub fn glyphs(
                 (fg, bg, best) = (ink, under, through);
             }
         }
+        // A line cut by an edge is cut for all its letters: without this, only
+        // the tall ones would go, and "Reason" would read "eason".
+        let size = f32::from(params.font_size) * scale;
+        let (top, height) = (origin.y.0 - 0.66 * size, 0.76 * size);
+        let above = (mask.bounds.top().0 - top).max(0.0);
+        let below = (top + height - mask.bounds.bottom().0).max(0.0);
+        visible = f32::min(visible, 1.0 - (above + below) / height);
         let advance = text
             .inner
             .advance(params.font_id, params.glyph_id)
@@ -442,10 +449,16 @@ pub fn runs(mut glyphs: Vec<SeenGlyph>, least_visible: f32) -> Vec<SeenText> {
         let contrast = contrast(glyph.fg, glyph.bg);
         if let Some((run, baseline, end)) = runs.last_mut() {
             let gap = glyph.pen.x - *end;
+            let ground = |a: f32, b: f32| (a - b).abs() < 0.02;
             let same = (glyph.pen.y - *baseline).abs() < 0.6
                 && (glyph.font_size - run.font_size).abs() < 0.01
-                && glyph.fg == run.fg;
-            if same && gap > -0.3 * glyph.font_size && gap < 1.2 * glyph.font_size {
+                && glyph.fg == run.fg
+                && ground(glyph.bg.r, run.bg.r)
+                && ground(glyph.bg.g, run.bg.g)
+                && ground(glyph.bg.b, run.bg.b);
+            // One space is up to 0.6 of the size, in a terminal; what stands
+            // farther off, such as the sign that closes a tab, is a word apart.
+            if same && gap > -0.3 * glyph.font_size && gap < 0.8 * glyph.font_size {
                 if gap > 0.15 * glyph.font_size {
                     run.text.push(' ');
                 }

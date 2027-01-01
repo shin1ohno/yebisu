@@ -99,6 +99,17 @@ impl Reader {
     }
 }
 
+/// Everything a block depends on, besides what never changes.
+#[derive(Debug, PartialEq)]
+struct Parts {
+    step: usize,
+    entered: f64,
+    seconds: u64,
+    picked: usize,
+    typed: String,
+    cols: u16,
+}
+
 pub(crate) struct Agent {
     pub(crate) spec: AgentSpec,
     folder: String,
@@ -118,6 +129,8 @@ pub(crate) struct Agent {
     fresh: Vec<String>,
     /// What the viewers' screens end with.
     drawn: Option<Block>,
+    /// What it was made of: hosts ask a hundred times a second.
+    made_of: Option<Parts>,
     output: String,
 }
 
@@ -189,6 +202,7 @@ impl Agent {
             watched: false,
             fresh: Vec::new(),
             drawn: None,
+            made_of: None,
             output: String::new(),
             spec,
         };
@@ -319,6 +333,31 @@ impl Agent {
         self.transcript.push_back(line);
     }
 
+    fn seconds(&self) -> u64 {
+        (self.now - self.entered).max(0.0) as u64
+    }
+
+    /// Whether the block drawn last was made of the same parts.
+    fn unchanged(&self) -> bool {
+        let same = |parts: &Parts| {
+            (parts.step, parts.entered) == (self.step, self.entered)
+                && (parts.seconds, parts.picked) == (self.seconds(), self.picked)
+                && (&parts.typed, parts.cols) == (&self.typed, self.size.0)
+        };
+        self.drawn.is_some() && self.made_of.as_ref().is_some_and(same)
+    }
+
+    fn parts(&self) -> Parts {
+        Parts {
+            step: self.step,
+            entered: self.entered,
+            seconds: self.seconds(),
+            picked: self.picked,
+            typed: self.typed.clone(),
+            cols: self.size.0,
+        }
+    }
+
     fn block(&self) -> Block {
         let phase = self.phase();
         Face {
@@ -327,7 +366,7 @@ impl Agent {
             question: self.question(),
             picked: self.picked,
             typed: &self.typed,
-            seconds: (self.now - self.entered).max(0.0) as u64,
+            seconds: self.seconds(),
             folder: &self.folder,
             cols: usize::from(self.size.0),
         }
@@ -343,10 +382,11 @@ impl Agent {
 
     /// Sends the viewers what changed since the last flush.
     fn flush(&mut self) {
-        if !self.watched {
+        if !self.watched || (self.fresh.is_empty() && self.unchanged()) {
             return;
         }
         let block = self.block();
+        self.made_of = Some(self.parts());
         if self.fresh.is_empty() && self.drawn.as_ref() == Some(&block) {
             return;
         }

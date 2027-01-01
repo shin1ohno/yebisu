@@ -255,6 +255,7 @@ fn find_back(seed: u64) -> Setup {
     let goal = Goal::Find {
         hint: hint(&fleet, at).unwrap_or_default(),
         back: true,
+        from: Some(fleet.seats[0].title.clone()),
     };
     let truth = Truth {
         agents: vec![fleet.seats[at].place()],
@@ -380,7 +381,8 @@ fn prompt_ja(seed: u64) -> Setup {
         text,
         ..Truth::default()
     };
-    setup(fleet, goal, 240.0, truth)
+    // Slow fingers with two interruptions type for four minutes.
+    setup(fleet, goal, 420.0, truth)
 }
 
 /// Gives a finished agent a command with its output as the last thing on its

@@ -9,6 +9,9 @@ use crate::ux_lab::{
 };
 use gpui::{Bounds, Pixels, Rgba};
 
+/// A row of which less is in sight, points, lies under the edge of its list.
+pub(super) const THIN: f32 = 13.0;
+
 /// Colours people name; greys have none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tint {
@@ -65,14 +68,8 @@ pub(crate) struct Words {
     pub(crate) ground: f32,
     /// How well it can be read (`Person::ease`); above 0 always.
     pub(crate) ease: f64,
-}
-
-impl Words {
-    /// The app cut the words here.
-    pub(crate) fn cut(&self) -> bool {
-        let text = self.text.trim_end();
-        text.ends_with('…') || text.ends_with("...")
-    }
+    /// No part of it is cut away, as at the edge of a list.
+    pub(crate) whole: bool,
 }
 
 /// A control with what is written on it.
@@ -99,14 +96,20 @@ impl Thing {
     }
 
     /// Whose it is, as far as it says so: the name, and "space · host".
+    /// Nobody when the name is half cut away.
     pub(crate) fn who(&self) -> Who {
+        let named = |w: &&Words| knows::state_word(&w.text).is_none();
+        if self.words.iter().find(named).is_some_and(|w| !w.whole) || self.headless() {
+            return Who::default();
+        }
         let name = self.label().to_owned();
         let place = self
             .words
             .iter()
             .rev()
-            .find(|w| w.text.contains(" · ") && w.text.trim() != name);
-        let place = place.map(|w| w.text.trim().to_owned());
+            .find(|w| w.whole && w.text.contains(" · ") && w.text.trim() != name);
+        // A title says "Shown now" in the same print before the place.
+        let place = place.map(|w| w.text.trim().trim_start_matches("Shown now ").to_owned());
         match (self.does, place) {
             // A space says "agent · state · branch" about its first agent.
             (Does::Space, Some(detail)) => {
@@ -116,19 +119,45 @@ impl Thing {
                     place: None,
                 }
             }
+            // That line is cut away: the name is the space's own.
+            (Does::Space, None) => Who::default(),
             (Does::Next, _) => Who {
                 name: self.next_name(),
                 place: None,
             },
-            (_, place) => Who { name, place },
+            // A search adds the folder: "space · host · /home/me/src".
+            (_, place) => {
+                let end = place.as_deref().and_then(|p| p.match_indices(" · ").nth(1));
+                let end = end.map(|(at, _)| at);
+                Who {
+                    name,
+                    place: place.map(|p| p[..end.unwrap_or(p.len())].to_owned()),
+                }
+            }
         }
     }
 
-    /// Of "3 waiting · Fix the login page · Next": the name.
+    /// A card whose first line lies above the edge of its list: that line ends
+    /// with how long the agent has waited, or how far the answer got.
+    fn headless(&self) -> bool {
+        let time = |text: &str| match last_word(text) {
+            Some("now" | "Sent" | "Sending…") => true,
+            Some("min" | "h") => {
+                let count = text.split_whitespace().rev().nth(1);
+                count.is_some_and(|count| count.parse::<u32>().is_ok())
+            }
+            _ => false,
+        };
+        self.name.starts_with("attention-card-") && !self.words.iter().any(|w| time(&w.text))
+    }
+
+    /// Of "3 waiting · Fix the login page · Next" or "3 left · Fix ..": the
+    /// name.
     fn next_name(&self) -> String {
         let other = |w: &&Words| {
             let text = w.text.to_lowercase();
-            !knows::calls(&text) && !text.starts_with("next") && !text.contains(" · ")
+            let place = text.contains(" · ") || text.trim().ends_with(" left");
+            !knows::calls(&text) && !text.starts_with("next") && !place
         };
         let name = self.words.iter().find(other);
         name.map(|w| w.text.trim().to_owned()).unwrap_or_default()
@@ -150,8 +179,32 @@ pub(crate) struct Who {
     pub(crate) place: Option<String>,
 }
 
+fn last_word(text: &str) -> Option<&str> {
+    text.split_whitespace().next_back()
+}
+
+/// A name without the place that the app adds to tell namesakes of one space
+/// apart, " · tab 3 · pane p2", however much of it is left before the "…".
+pub(crate) fn bare(name: &str) -> &str {
+    let added = |rest: &str| {
+        let rest = rest.trim_start_matches(" ·").trim_end_matches('…').trim();
+        ["tab ", "pane "]
+            .iter()
+            .any(|word| word.starts_with(rest) || rest.starts_with(word))
+    };
+    let mut places = name.match_indices(" ·").map(|(at, _)| at);
+    let end = places.find(|at| added(&name[*at..]));
+    end.map_or(name, |at| &name[..at])
+}
+
 /// Whether two texts can be the same one, cut at different places.
 pub(crate) fn agree(a: &str, b: &str) -> bool {
+    // Namesakes with their places are told apart by them.
+    let one_with_place = (bare(a) == a) != (bare(b) == b);
+    alike(a, b) || (one_with_place && alike(bare(a), bare(b)))
+}
+
+fn alike(a: &str, b: &str) -> bool {
     let short = |t: &str| t.trim_end_matches(['…', '.']).trim_end().to_owned();
     let (cut_a, cut_b) = (a.ends_with('…'), b.ends_with('…'));
     let (a, b) = (short(a), short(b));
@@ -186,10 +239,71 @@ pub(crate) struct Picture {
     pub(crate) things: Vec<Thing>,
     /// Readable words on no control: headings, the status bar.
     pub(crate) loose: Vec<Words>,
-    /// Where the terminal is open to the eye and the finger.
+    /// Where the terminal is open to the eye and the finger: the pane that
+    /// takes the keys.
     pub(crate) terminal: Option<Rect>,
     /// Its lines from top to bottom.
     pub(crate) lines: Vec<Words>,
+    /// The lines of every pane drawn, from left to right.
+    pub(crate) pages: Vec<Vec<Words>>,
+    /// Its words that stand on another ground than the rest: a selection.
+    pub(crate) marked: Vec<Words>,
+}
+
+/// "Pane 2" on the frame of a pane, for those not renamed.
+fn pane_name(text: &str) -> bool {
+    let number = text.trim().strip_prefix("Pane ");
+    number.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The panes of a split tab, and whether each takes the keys: the frame of
+/// that one is coloured, and so is its name. None for a terminal alone.
+fn frames(words: &[Words], terminal: Rect) -> Vec<(Rect, bool)> {
+    let names: Vec<&Words> = words.iter().filter(|w| pane_name(&w.text)).collect();
+    if names.len() < 2 {
+        return Vec::new();
+    }
+    let frame = |name: &&Words| {
+        let (x, y) = (name.at.x, name.at.y);
+        // The names stand at the left end of the upper edge of their frames.
+        let beside = names.iter().filter(|o| o.at.x > x + 60.0).map(|o| o.at.x);
+        let below = names.iter().filter(|o| o.at.y > y + 60.0);
+        let below = below.filter(|o| (o.at.x - x).abs() < 60.0).map(|o| o.at.y);
+        let edge = name.size * 1.5;
+        let right = beside.fold(terminal.right() + edge, f32::min) - edge;
+        let bottom = below.fold(terminal.bottom(), f32::min);
+        let left = (x - edge).max(terminal.x);
+        let top = name.at.bottom();
+        let at = Rect::new(left, top, right - left, bottom - top);
+        (at, name.tint.is_some())
+    };
+    let mut frames: Vec<(Rect, bool)> = names.iter().map(frame).collect();
+    frames.sort_by(|a, b| {
+        (a.0.x, a.0.y)
+            .partial_cmp(&(b.0.x, b.0.y))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    frames
+}
+
+/// The words of the terminal on another ground than most of it.
+fn marked(words: &[Words]) -> Vec<Words> {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.02;
+    let room = |ground: f32| {
+        let same = words.iter().filter(|w| near(w.ground, ground));
+        same.map(|w| w.at.w).sum::<f32>()
+    };
+    let usual = words
+        .iter()
+        .map(|w| (w.ground, room(w.ground)))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((usual, _)) = usual else {
+        return Vec::new();
+    };
+    let mut marked: Vec<Words> = words.to_vec();
+    marked.retain(|w| !near(w.ground, usual));
+    in_reading_order(&mut marked);
+    marked
 }
 
 fn holds(outer: &Rect, inner: &Rect) -> bool {
@@ -205,7 +319,7 @@ fn heading_above(words: &[Words], at: Rect) -> Option<State> {
         |w: &&Words| w.at.bottom() <= at.y + 2.0 && w.at.x >= at.x - 4.0 && w.at.x < at.x + 60.0;
     let heads = words.iter().filter(above).filter(|w| {
         let letters = w.text.chars().filter(|c| c.is_alphabetic());
-        letters.clone().count() > 2 && letters.clone().all(|c| !c.is_lowercase())
+        letters.clone().count() > 2 && letters.clone().all(char::is_uppercase)
     });
     let nearest = heads.max_by(|a, b| a.at.y.total_cmp(&b.at.y))?;
     knows::state_in(&nearest.text)
@@ -260,6 +374,7 @@ impl Picture {
                     filled: behind.is_some(),
                     ground: (seen.bg.r + seen.bg.g + seen.bg.b) / 3.0,
                     ease,
+                    whole: seen.visible > 0.95,
                 })
             })
             .collect();
@@ -273,6 +388,9 @@ impl Picture {
             .iter()
             .map(|c| (rect(&c.at), c.name.as_str(), knows::does(&c.name).0))
             .filter(|(at, _, does)| *does != Does::Terminal && at.w > 8.0 && at.h > 8.0)
+            // What lies behind the open terminal takes presses for the app's
+            // own use; to the eye it is the window.
+            .filter(|(at, _, _)| !terminal.is_some_and(|terminal| holds(at, &terminal)))
             .collect();
         // Small controls first: words belong to the innermost one.
         controls.sort_by(|a, b| (a.0.w * a.0.h).total_cmp(&(b.0.w * b.0.h)));
@@ -293,7 +411,9 @@ impl Picture {
             in_reading_order(&mut mine);
             let mine = rejoin(mine);
             let mut state = mine.iter().find_map(|w| knows::state_word(&w.text));
-            if matches!(does, Does::Card | Does::Next) {
+            // A card answered a moment ago can keep its place and say "Sent".
+            let sent = |w: &Words| matches!(last_word(&w.text), Some("Sent" | "Sending…"));
+            if *does == Does::Next || (*does == Does::Card && !mine.iter().any(sent)) {
                 state = Some(State::Waiting);
             }
             if state.is_none() && *does == Does::Agent {
@@ -343,11 +463,39 @@ impl Picture {
         let (inside, loose): (Vec<_>, Vec<_>) = words
             .into_iter()
             .partition(|w| terminal.is_some_and(|t| t.holds(w.at.centre())));
+        let frames = terminal.map_or(Vec::new(), |at| frames(&inside, at));
+        let page = |at: Rect| {
+            let on = inside.iter().filter(|w| at.holds(w.at.centre()));
+            on.cloned().collect::<Vec<Words>>()
+        };
+        let keys = frames.iter().position(|(_, keys)| *keys).unwrap_or(0);
+        let shown = frames.get(keys).map(|(at, _)| *at).or(terminal);
+        let words = shown.map_or(Vec::new(), page);
+        // The terminal is a control as well: a tap gives it the keyboard.
+        things.extend(shown.map(|at| Thing {
+            name: "terminal-input".into(),
+            does: Does::Terminal,
+            at,
+            aim: at,
+            words: Vec::new(),
+            state: None,
+        }));
+        let marked = marked(&words);
+        let lines = lines(words);
+        let mut pages: Vec<Vec<Words>> = frames
+            .iter()
+            .map(|(at, _)| self::lines(page(*at)))
+            .collect();
+        if pages.is_empty() {
+            pages.push(lines.clone());
+        }
         Self {
             things,
             loose,
-            terminal,
-            lines: lines(inside),
+            terminal: shown,
+            lines,
+            pages,
+            marked,
         }
     }
 
@@ -386,6 +534,90 @@ impl Picture {
         join(self.lines.iter())
     }
 
+    /// The terminal shows another page than `before`: most of its lines are
+    /// gone. A clock or a spinner that goes on is no new page.
+    pub(crate) fn turned(&self, before: &Self) -> bool {
+        if self.terminal.is_none() || self.lines.is_empty() {
+            return false;
+        }
+        let now: Vec<String> = self.lines.iter().map(|l| plain(&l.text)).collect();
+        let stayed = |l: &&Words| now.contains(&plain(&l.text));
+        let old = before.lines.len();
+        old == 0 || before.lines.iter().filter(stayed).count() * 2 < old
+    }
+
+    /// The farthest any row of the lists has moved since this look.
+    pub(crate) fn list_moved(&self, now: &Self) -> f32 {
+        now.things
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.does,
+                    Does::Agent | Does::Card | Does::Space | Does::Fold | Does::MenuItem
+                )
+            })
+            .filter_map(|t| Some((t.at.bottom() - self.find(&t.name)?.at.bottom()).abs()))
+            .fold(0.0, f32::max)
+    }
+
+    /// How far the terminal's page has moved since this look: by the line
+    /// with the most words that both show.
+    pub(crate) fn page_moved(&self, now: &Self) -> f32 {
+        let same = |line: &Words| {
+            let text = plain(&line.text);
+            let alike = |l: &&Words| plain(&l.text) == text;
+            let mut there = self.lines.iter().filter(alike);
+            let (first, more) = (there.next()?, there.next());
+            more.is_none()
+                .then(|| (text.len(), (first.at.y - line.at.y).abs()))
+        };
+        let longest = now
+            .lines
+            .iter()
+            .filter_map(same)
+            .max_by_key(|(len, _)| *len);
+        longest.map_or(0.0, |(_, way)| way)
+    }
+
+    /// How many panes are drawn beside or below each other.
+    pub(crate) fn panes(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// The screen says that the tab has more panes than are drawn.
+    pub(crate) fn hides_panes(&self) -> bool {
+        let says = |text: &str| {
+            let numbers = text.trim().strip_prefix("Pane ")?.split_once(" of ");
+            numbers.map(|(_, of)| of.trim() != "1")
+        };
+        self.panes() == 1 && self.loose.iter().any(|w| says(&w.text) == Some(true))
+    }
+
+    /// Whether the list begins with the hosts, when it shows its rows.
+    pub(crate) fn hosts_first(&self) -> Option<bool> {
+        self.things.iter().find_map(|t| match t.does {
+            Does::Host | Does::Space => Some(true),
+            Does::Fold if t.name.starts_with("sidebar-hosts-line") => Some(true),
+            Does::Agent | Does::Fold => Some(false),
+            _ => None,
+        })
+    }
+
+    /// "space · host" of a space in the list: two hosts may have spaces of
+    /// one name, and the name of the host stands above them.
+    pub(crate) fn place_of(&self, space: &Thing) -> String {
+        let above = |t: &&Thing| t.at.y < space.at.y && t.at.x < space.at.right();
+        let hosts = self.doing(Does::Host).filter(above);
+        let host = hosts.max_by(|a, b| a.at.y.total_cmp(&b.at.y));
+        format!("{} · {}", space.label(), host.map_or("", Thing::label))
+    }
+
+    /// Every word on the screen, to tell whether anything appeared.
+    pub(crate) fn all_words(&self) -> String {
+        let on_things = self.things.iter().flat_map(|t| &t.words);
+        join(self.lines.iter().chain(&self.loose).chain(on_things))
+    }
+
     /// The answers lying on a card.
     pub(crate) fn answers_on(&self, card: &Thing) -> Vec<&Thing> {
         self.doing(Does::AnswerCard)
@@ -405,6 +637,10 @@ impl Picture {
         let ((_, usual), (lightest, light)) = (all.first()?, all.last()?);
         (light - usual > 0.02).then_some(*lightest)
     }
+}
+
+fn plain(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 /// Lines from top to bottom, words of one line from left to right.
@@ -441,6 +677,7 @@ fn rejoin(words: Vec<Words>) -> Vec<Words> {
                 }
                 last.text.push_str(&next.text);
                 last.at.w = next.at.right() - last.at.x;
+                last.whole &= next.whole;
                 continue;
             }
         }
@@ -468,6 +705,7 @@ fn lines(mut words: Vec<Words>) -> Vec<Words> {
                 line.at.w = right - line.at.x;
                 line.at.h = bottom - line.at.y;
                 line.ease = line.ease.min(next.ease);
+                line.whole &= next.whole;
                 line.tint = line.tint.or(next.tint);
                 continue;
             }
