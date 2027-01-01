@@ -55,6 +55,42 @@ struct WatchRelayTests {
         #expect(try await ask(session) == .refused(.notEnrolled))
     }
 
+    /// Two requests over two connections: the hub answered the first one before the
+    /// removal, and its bytes come last.
+    @Test func aStateFromBeforeTheRemovalThatComesLateChangesNothing() async throws {
+        let (session, tap) = try await scene([enrolled])
+        #expect(count(try await ask(session)) == 7)
+        let feed = await session.feed
+        tap.state.withLock { $0.late = .seconds(3) }
+        let polls = tap.count("/v1/state")
+        let late = Task { await feed.look(within: .seconds(5)) }
+        // Until its bytes are made, and only then.
+        while tap.count("/v1/state") == polls { try await Task.sleep(for: .milliseconds(5)) }
+        tap.state.withLock { ($0.late, $0.watches) = (.zero, []) }
+        #expect(try await ask(session) == .refused(.notEnrolled))
+        try await time.run { [time] in try await time.sleep(.seconds(4)) }
+        await late.value
+        tap.state.withLock { $0.failure = .notConnected }
+        #expect(try await ask(session) == .refused(.notEnrolled))
+    }
+
+    /// The same for the phone itself: its list was emptied, and stays so.
+    @Test func aLateStateDoesNotFillTheListOfARemovedPhone() async throws {
+        let (session, tap) = try await scene([enrolled])
+        #expect(count(try await ask(session)) == 7)
+        let feed = await session.feed
+        tap.state.withLock { $0.late = .seconds(3) }
+        let polls = tap.count("/v1/state")
+        let late = Task { await feed.look(within: .seconds(5)) }
+        while tap.count("/v1/state") == polls { try await Task.sleep(for: .milliseconds(5)) }
+        tap.state.withLock { ($0.late, $0.isRemoved) = (.zero, true) }
+        #expect(try await ask(session) == .refused(.notPaired))
+        try await time.run { [time] in try await time.sleep(.seconds(4)) }
+        await late.value
+        let now = await session.snapshot
+        #expect(now.status == .notPaired && now.inbox.open.isEmpty)
+    }
+
     @Test func aRemovedPhoneHasNothingForItsWatch() async throws {
         let (session, tap) = try await scene([enrolled])
         #expect(count(try await ask(session)) == 7)

@@ -17,7 +17,10 @@ enum AnswerService {
             await updateActivity(report, press.card.question)
             // Behind a closed app this is the last chance for days. A person who
             // looks at the screen waits for the result, not for this.
-            if press.surface != .app { await sendReceipts() }
+            if press.surface != .app {
+                await lookForRemoval(after: report)
+                await sendReceipts()
+            }
             return report
         }
     }
@@ -34,6 +37,7 @@ enum AnswerService {
         await BackgroundTime.during("watch answer") {
             let report = await onHub { await $0.answers.carry(envelope) }
             await updateActivity(report, envelope.question)
+            await lookForRemoval(after: report)
             return report
         }
     }
@@ -67,6 +71,14 @@ enum AnswerService {
     private static func updateActivity(_ report: AnswerReport, _ question: QuestionId) async {
         guard case let .decided(outcome) = report.end, outcome.endsQuestion != nil else { return }
         await ActivityKeeper.remove(question)
+    }
+
+    /// An answer that nobody accepts may mean that this device was removed. Behind a
+    /// closed app nothing else would ask the hub, and its questions would stay here.
+    /// The word alone deletes nothing: another host says it also of a device that it
+    /// has not accepted yet.
+    private static func lookForRemoval(after report: AnswerReport) async {
+        if report.end == .decided(.unauthorized) { await Bell.shared.lookForRemoval() }
     }
 
     private static func sendReceipts() async {

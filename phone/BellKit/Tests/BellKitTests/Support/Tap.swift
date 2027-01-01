@@ -9,6 +9,8 @@ final class Tap: HubTransport {
         var paths: [String] = []
         var answers: [Data] = []
         var hold: Duration = .zero
+        /// A state that the hub has made stays this long on its way.
+        var late: Duration = .zero
         var failure: TransportFailure?
         /// What breaks never comes to the hub. Without it only the reply is lost.
         var losesRequests = false
@@ -41,7 +43,10 @@ final class Tap: HubTransport {
             return HubReply(status: 401, body: Data(#"{"v":1,"error":"unauthorized"}"#.utf8))
         }
         let whole = try #require(reply)
-        guard request.path.hasPrefix("/v1/state"), let watches = state.withLock({ $0.watches }) else { return whole }
+        guard request.path.hasPrefix("/v1/state") else { return whole }
+        let made = now.late > .zero ? now.watches : state.withLock { $0.watches }
+        try await time.sleep(now.late)
+        guard let watches = made else { return whole }
         var body = try #require(try JSONSerialization.jsonObject(with: whole.body) as? [String: Any])
         body["watches"] = watches.map { watch -> [String: Any] in
             ["device": watch.device.hex, "keys": ["everyday": Base64URL.encode(watch.everyday.x963Representation)]]

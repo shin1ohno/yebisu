@@ -44,6 +44,9 @@ public actor HubFeed {
     private var clock: ClockSample?
     /// What the hub said last about this phone's watches, and when.
     private var told: (watches: [EnrolledWatch], at: Duration)?
+    /// The number of the request that brought it. What an older request brings later
+    /// may still name a watch that was removed meanwhile.
+    private var toldAsked: UInt64 = 0
 
     public init(client: HubClient, inbox: QuestionInbox = QuestionInbox(), pace: Pace = .system) {
         self.client = client
@@ -94,9 +97,10 @@ public actor HubFeed {
             group.cancelAll()
             return first
         }
-        guard let state else { return }
+        // Removed meanwhile: what was on its way then must not fill the list again.
+        guard let state, status != .notPaired else { return }
         inbox.take(state, askedAt: number)
-        note(state)
+        note(state, askedAt: number)
         clock = await client.clock
         show()
     }
@@ -114,10 +118,13 @@ public actor HubFeed {
     func enrolled(_ watch: EnrolledWatch) {
         let others = (watches ?? []).filter { $0.device != watch.device }
         told = (others + [watch], pace.elapsed())
+        toldAsked = inbox.ask()
         current?.cancel()
     }
 
-    private func note(_ state: HubState) {
+    private func note(_ state: HubState, askedAt number: UInt64) {
+        guard number > toldAsked else { return }
+        toldAsked = number
         told = state.watches.map { ($0, pace.elapsed()) }
     }
 
@@ -155,7 +162,7 @@ public actor HubFeed {
             do {
                 guard let state = try await poll.value, !Task.isCancelled else { return }
                 inbox.take(state, askedAt: number)
-                note(state)
+                note(state, askedAt: number)
                 failures = 0
                 let took = pace.elapsed() - started
                 // A hub that answers at once without news does not hold polls.
@@ -169,7 +176,7 @@ public actor HubFeed {
                 // `start` may be tried again, for example after a new pairing.
                 runner = nil
                 status = .notPaired
-                told = nil
+                (told, toldAsked) = (nil, 0)
                 // The owner removed this device. Its questions are for nobody who holds
                 // it now, and the empty list takes the place of the one on disk.
                 inbox = QuestionInbox()

@@ -237,6 +237,14 @@ actor Bell {
         await ActivityKeeper.shared.endAll()
     }
 
+    /// Asks the hub whether this device is still paired, and deletes what
+    /// `wasRemoved` names if it is not. Returns when that is done.
+    func lookForRemoval() async {
+        guard let session = hub?.session else { return }
+        let seen = await session.look(within: .seconds(4))
+        if seen.status == .notPaired { await wasRemoved(session) }
+    }
+
     /// Ends the session. Whoever asks from now on finds no hub, so nobody opens a
     /// second session on the same files.
     private func leave() async {
