@@ -50,6 +50,12 @@ impl Reporting {
         self.after.is_none_or(|after| after <= Instant::now())
     }
 
+    /// How long that is from now; `None` when it may be asked.
+    pub(crate) fn waits(&self) -> Option<Duration> {
+        let left = self.after?.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then_some(left)
+    }
+
     /// The owner wants to see one now, whatever was given up before.
     pub(crate) fn hurry(&mut self) {
         self.after = None;

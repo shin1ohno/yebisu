@@ -1,7 +1,11 @@
 //! A recording as text: what a terminal showed, line by line, or an imported
 //! session record, which has no screens. It opens around a place, with the
 //! words marked.
-use super::{cover::Area, feed::Book, parts, status, words};
+use super::{
+    cover::{self, Area, Way},
+    feed::Book,
+    parts, status, words,
+};
 use crate::{
     app::Smoke,
     qa_ax::{self, ids},
@@ -19,6 +23,8 @@ use std::{ops::Range, sync::Arc};
 use yebisu_recall::model::Origin;
 
 const TIME: f32 = 64.;
+/// Points that an arrow key scrolls.
+const LINES: i16 = 60;
 /// Lines above the one that was looked for.
 const LEAD: usize = 6;
 /// Characters of one line at most. An imported record has whole answers in one.
@@ -216,6 +222,40 @@ impl Smoke {
             );
         }
         list.child(text_view.scroll.thumb()).into_any_element()
+    }
+
+    /// Keys on a recording as text. Past the end of a page comes the next one.
+    pub(super) fn text_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(super::Above::Text(view)) = &mut self.shell.night.above else {
+            return;
+        };
+        let way = match key {
+            "up" => Way::By(-LINES),
+            "down" => Way::By(LINES),
+            key => match Way::of(key) {
+                Some(way) => way,
+                None => return,
+            },
+        };
+        let (first, last) = view
+            .page
+            .as_ref()
+            .map_or((true, true), |p| (p.first, p.last));
+        let moved = cover::scroll_by(view.scroll.handle(), way);
+        let turn = match way {
+            Way::Home if !first => Some(Turn::Start),
+            Way::End if !last => Some(Turn::End),
+            Way::PageUp if !moved && !first => Some(Turn::Before),
+            Way::PageDown if !moved && !last => Some(Turn::After),
+            Way::By(points) if !moved && points < 0 && !first => Some(Turn::Before),
+            Way::By(points) if !moved && points > 0 && !last => Some(Turn::After),
+            _ => None,
+        };
+        // A key that is held down asks once: the page is on its way.
+        if let Some(turn) = turn.filter(|_| view.turn.is_none()) {
+            view.turn_to(turn);
+        }
+        cx.notify();
     }
 
     fn turn_page(&mut self, turn: Turn, cx: &mut Context<Self>) {

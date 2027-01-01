@@ -1,9 +1,10 @@
 //! The night of every terminal, one lane each over the same hours. A touch on
 //! a lane opens that terminal at the moment touched.
 use super::{
+    names::Name,
     report_view::{card, section},
     scrub::Track,
-    words::{self, Zone},
+    words::Zone,
 };
 use crate::{
     app::Smoke,
@@ -96,13 +97,13 @@ fn hours(track: Track, zone: Zone, width: f32) -> Vec<Moment> {
 }
 
 /// The night in words, for VoiceOver: the last three stretches.
-fn spoken(lane: &Lane, zone: Zone) -> String {
+fn spoken(lane: &Lane, name: &str, zone: Zone) -> String {
     let from = lane.spans.len().saturating_sub(3);
     let last: Vec<String> = lane.spans[from..]
         .iter()
         .map(|span| format!("{} from {}", said(span.0), zone.clock(span.1)))
         .collect();
-    format!("{}: {}", words::clean(&lane.terminal), last.join(", "))
+    format!("{name}: {}", last.join(", "))
 }
 
 impl Smoke {
@@ -127,7 +128,8 @@ impl Smoke {
                 ),
         );
         for (index, lane) in report.lanes.iter().take(MAX_LANES).enumerate() {
-            list = list.child(lane_row(index, lane, track, zone, cx));
+            let name = self.shell.night.report.names.get(lane.uid);
+            list = list.child(lane_row(index, lane, name, track, zone, cx));
         }
         let mut legend = div()
             .px(px(metric::SMALL_INSET))
@@ -178,6 +180,7 @@ impl Smoke {
 fn lane_row(
     index: usize,
     lane: &Lane,
+    name: Name,
     track: Track,
     zone: Zone,
     cx: &mut Context<Smoke>,
@@ -190,7 +193,7 @@ fn lane_row(
         .id(("night-lane", index))
         .debug_selector(move || format!("night-lane-{index}"))
         .role(Role::Button)
-        .aria_label(spoken(lane, zone))
+        .aria_label(spoken(lane, &name.clone().whole(), zone))
         .relative()
         .h(px(metric::TOUCH))
         .px(px(metric::SMALL_INSET))
@@ -207,8 +210,15 @@ fn lane_row(
                     div()
                         .truncate()
                         .text_points(text::SECONDARY)
-                        .child(words::clean(&lane.terminal)),
-                ),
+                        .child(name.name),
+                )
+                .children(name.more.map(|more| {
+                    div()
+                        .truncate()
+                        .text_points(text::SMALL)
+                        .text_color(rgb(color::MUTED))
+                        .child(more)
+                })),
         )
         .child(
             canvas(

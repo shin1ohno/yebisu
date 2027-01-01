@@ -218,7 +218,7 @@ fn the_selected_host_does_not_wait_for_the_reports_of_others() {
         })
         .collect();
     for host in &hosts[..2] {
-        *lock(&host.report_takes) = Duration::from_secs(9);
+        *lock(&host.report_takes) = Duration::from_secs(15);
     }
     let mut pad = Pad::new(&[("a", &hosts[0]), ("b", &hosts[1]), ("c", &hosts[2])]);
     pad.patience = [
@@ -246,31 +246,36 @@ fn the_selected_host_does_not_wait_for_the_reports_of_others() {
         "{:?}",
         began.elapsed()
     );
+}
 
-    // The other worker is stuck at a host that says nothing for a while.
-    *lock(&hosts[2].twist) = Some(Box::new(|ask, answer| {
-        if matches!(ask, Ask::Hello { .. }) {
-            std::thread::sleep(Duration::from_secs(8));
-        }
+#[test]
+fn a_late_report_gives_way_when_the_other_worker_is_stuck() {
+    let slow = slow(Duration::from_secs(40));
+    let silent = Host::new(HostId([2; 16]), NOW);
+    *lock(&silent.twist) = Some(Box::new(|_, answer| {
+        std::thread::sleep(Duration::from_secs(40));
         Some(answer)
     }));
-    recordings.retry("c");
-    let extra = Host::new(HostId([4; 16]), NOW);
-    lock(&pad.net.hosts).insert("d".into(), Ok(Arc::clone(&extra)));
-    let all = ["a", "b", "c", "d"];
-    recordings.redial();
-    until("the stuck one has a worker", || dialled("c") == 2);
-    until("the other one waits for a report", || {
-        recordings.shared.plan(|plan| plan.late.is_some())
+    let other = Host::new(HostId([3; 16]), NOW);
+    let mut pad = Pad::new(&[("slow", &slow), ("silent", &silent), ("other", &other)]);
+    pad.patience = [
+        Duration::from_millis(200),
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+    ];
+    let mut recordings = pad.start();
+    recordings.reconcile(&saved(&["slow", "silent"]), Some("slow"), Run::On);
+    let dialled = |target: &str| lock(&pad.net.dials).iter().any(|one| one == target);
+    until("both workers wait", || {
+        let late = recordings.shared.plan(|plan| plan.late.clone());
+        late.as_deref() == Some("slow") && dialled("silent")
     });
     let began = Instant::now();
-    recordings.reconcile(&saved(&all), Some("d"), Run::On);
-    until("the selected one is dialled", || dialled("d") == 1);
-    assert!(
-        began.elapsed() < Duration::from_secs(6),
-        "{:?}",
-        began.elapsed()
-    );
+    let all = saved(&["slow", "silent", "other"]);
+    recordings.reconcile(&all, Some("other"), Run::On);
+    until("the selected one is dialled", || dialled("other"));
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(8), "{took:?}");
 }
 
 #[test]
@@ -361,7 +366,8 @@ fn a_terminal_in_use_has_most_of_a_slow_line() {
     std::thread::sleep(Duration::from_millis(1000));
     let (busy, longest) = measured(true);
     println!("the line is busy for {busy}% of the time, {longest} ms at once");
-    assert!((2..=30).contains(&busy), "{busy}% busy");
+    // A fifth of the time. A pause of fixed length would leave it a third.
+    assert!((2..=25).contains(&busy), "{busy}% busy");
     assert!(longest <= 60, "what is typed waits {longest} ms");
     std::thread::sleep(Duration::from_millis(1600));
     let (busy, _) = measured(false);

@@ -13,6 +13,7 @@ pub(crate) mod fake;
 mod feed;
 pub(crate) mod field;
 mod lanes;
+mod names;
 mod parts;
 pub(crate) mod period;
 mod player;
@@ -475,6 +476,8 @@ impl Smoke {
 }
 
 // The host it plays with is a host-test seam (recordings/test_support.rs).
+#[cfg(test)]
+mod choice_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod real_tests;
 #[cfg(all(test, not(target_os = "ios")))]

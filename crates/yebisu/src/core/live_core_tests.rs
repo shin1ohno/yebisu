@@ -593,8 +593,8 @@ fn live_core_pane_ended_in_a_hidden_tab_goes_on_return(cx: &mut TestAppContext) 
     });
 }
 
-/// The app comes back while a night screen stands in the terminal's place: the
-/// owner's terminals keep their size on the host.
+/// The app comes back while a night screen stands in the terminal's place: no
+/// terminal gets a size that nobody measured.
 #[gpui::test]
 #[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
 fn a_return_with_a_night_screen_open_resizes_nothing_on_the_host(cx: &mut TestAppContext) {
@@ -624,11 +624,18 @@ fn a_return_with_a_night_screen_open_resizes_nothing_on_the_host(cx: &mut TestAp
         }
     };
     run(cx, 3000);
-    let sizes = |sandbox: &Sandbox| -> Vec<(u16, u16)> {
-        sandbox.list().iter().map(|t| (t.cols, t.rows)).collect()
+    // The newest one: off the iPad no layout is kept, so each connection starts
+    // a terminal of its own. One that nobody shows goes back to the host's size.
+    let newest = |sandbox: &Sandbox| {
+        let listed = sandbox.list();
+        let small = listed.iter().filter(|t| (t.cols, t.rows) == (80, 24));
+        assert_eq!(small.count(), 0, "nobody asked for 80 by 24");
+        let newest = listed.iter().max_by_key(|t| t.address.clone());
+        newest.map(|t| (t.cols, t.rows))
     };
-    let before = sizes(&sandbox);
-    assert!(!before.is_empty() && before.iter().all(|size| *size != (80, 24)));
+    let shown = newest(&sandbox);
+    let unseen = Some((200, 120));
+    assert!(shown.is_some() && shown != unseen);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             assert!(this.open_night(NightScreen::Report, window, cx));
@@ -645,19 +652,21 @@ fn a_return_with_a_night_screen_open_resizes_nothing_on_the_host(cx: &mut TestAp
                 this.terminal.measured = None;
             }
         });
-        run(cx, 1000);
+        run(cx, 500);
         view.update(cx, |this, cx| {
             for phase in [Phase::Foreground, Phase::Active] {
                 this.lifecycle(phase, cx);
                 this.night_lifecycle(phase);
             }
         });
-        for _ in 0..4 {
-            run(cx, 700);
-            assert_eq!(sizes(&sandbox), before, "{}", seen(&view, cx));
-        }
+        run(cx, 1500);
+        let expected = if forgets { unseen } else { shown };
+        assert_eq!(newest(&sandbox), expected, "{}", seen(&view, cx));
         view.update(cx, |this, _| assert!(this.terminal.live.connected));
     }
+    cx.update(|window, cx| view.update(cx, |this, cx| this.close_night(window, cx)));
+    run(cx, 1500);
+    assert_eq!(newest(&sandbox), shown, "{}", seen(&view, cx));
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });

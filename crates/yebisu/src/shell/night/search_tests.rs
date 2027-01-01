@@ -377,21 +377,26 @@ fn the_state_of_the_search_is_said(cx: &mut TestAppContext) {
         settle(view, cx);
         view.read_with(cx, |this, _| this.search_state())
     };
+    // The second host was reached last before the night.
+    const LACKS: &str = " · dev-box: text up to 24 Dec 22:10 is here";
     cx.simulate_input("cargo");
     assert_eq!(said(&view, cx), "Searching…");
     let (_, generation) = asked(&fake).unwrap_or_else(|| panic!("nothing was asked"));
     let mut found = fake::found("cargo", generation, 12, false);
     fake.set_found(found.clone());
-    assert_eq!(said(&view, cx), "12 places · searching older text…");
+    assert_eq!(
+        said(&view, cx),
+        format!("12 places · searching older text…{LACKS}")
+    );
     found.complete = true;
     fake.set_found(found.clone());
-    assert_eq!(said(&view, cx), "12 places · 38 ms");
+    assert_eq!(said(&view, cx), format!("12 places · 38 ms{LACKS}"));
     found.more = true;
     found.damaged = 2;
     fake.set_found(found.clone());
     assert_eq!(
         said(&view, cx),
-        "The newest 12 places; there are more · 38 ms · 2 files did not read and are fetched again"
+        format!("The newest 12 places; there are more · 38 ms · 2 files did not read{LACKS}")
     );
     // Another choice narrows at once what is there, and asks.
     tap(cx, "night-host-1");
@@ -412,7 +417,7 @@ fn the_state_of_the_search_is_said(cx: &mut TestAppContext) {
     none.generation = view.read_with(cx, |this, _| this.night_generation());
     none.took = Duration::from_millis(4);
     fake.set_found(none);
-    assert_eq!(said(&view, cx), "0 places · 4 ms");
+    assert_eq!(said(&view, cx), format!("0 places · 4 ms{LACKS}"));
     assert!(cx.debug_bounds("night-no-hits").is_some());
 }
 

@@ -166,14 +166,11 @@ pub(super) fn run(
     }
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
-    let mut active = if is_sized {
-        Active::attach(&backend, &mut workspace, size, column.latest())?
-    } else {
-        Active::attach_as_is(&backend, &mut workspace, size, column.latest())?
-    };
+    let attach = Active::attaching(is_sized);
+    let mut active = attach(&backend, &mut workspace, size, column.latest())?;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
         workspace.tabs.push(spawn_tab(&backend)?);
-        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+        active = attach(&backend, &mut workspace, size, column.latest())?;
     }
     let mut size = size;
     let mut epoch = 0;
@@ -223,11 +220,7 @@ pub(super) fn run(
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
-                    let attach = if is_sized {
-                        Active::attach
-                    } else {
-                        Active::attach_as_is
-                    };
+                    let attach = Active::attaching(is_sized);
                     active = attach(&backend, &mut workspace, size, column.latest())?;
                     epoch += 1;
                     changed = true;

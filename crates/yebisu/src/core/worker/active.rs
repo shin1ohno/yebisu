@@ -21,6 +21,14 @@ pub(in crate::core) struct Active {
     census: Option<(usize, crate::core::history_device::PagedCensus)>,
 }
 
+/// [`Active::attach`], or what stands in for it.
+type Attach = fn(
+    &CoreBackend,
+    &mut Workspace,
+    Size,
+    Option<crate::shell::single_pane::ColumnMetrics>,
+) -> crate::Result<Active>;
+
 impl Active {
     /// Attaches the tab in use. A terminal whose program already finished
     /// cannot be attached (herdr-core refuses with `finished`): its pane
@@ -37,6 +45,15 @@ impl Active {
         #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
         let fixed_columns = None;
         Self::attach_fixed(backend, workspace, size, column, fixed_columns)
+    }
+
+    /// How to attach, once the view has measured its size and before.
+    pub(super) fn attaching(is_sized: bool) -> Attach {
+        if is_sized {
+            Self::attach
+        } else {
+            Self::attach_as_is
+        }
     }
 
     /// The same before the view has measured anything: each terminal keeps the

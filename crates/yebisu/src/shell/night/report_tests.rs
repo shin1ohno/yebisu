@@ -9,9 +9,13 @@ use super::{
 use crate::shell::style::metric;
 use gpui::{Modifiers, TestAppContext, point, px};
 
+fn names() -> Names {
+    Names::of(&fake::night(), words::Zone::Fixed(0))
+}
+
 #[test]
 fn the_headline_has_the_usual_numbers_also_at_zero() {
-    let lines = headline(&fake::report());
+    let lines = headline(&fake::report(), &names());
     let numbers: Vec<_> = lines
         .iter()
         .map(|line| (line.outcome, line.count))
@@ -36,7 +40,7 @@ fn the_headline_has_the_usual_numbers_also_at_zero() {
         ..Default::default()
     };
     rare.rows.clear();
-    let lines = headline(&rare);
+    let lines = headline(&rare, &names());
     assert_eq!(lines.len(), 8);
     assert!(lines.iter().all(|line| line.names.is_empty()));
 }

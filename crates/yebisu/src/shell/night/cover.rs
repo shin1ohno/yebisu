@@ -16,10 +16,10 @@ use crate::{
 };
 use gpui::{
     AnyElement, Bounds, Context, Div, KeyDownEvent, KeyUpEvent, MouseDownEvent, Pixels, Role,
-    ScrollEvent, SharedString, TouchDragEvent, Window, canvas, div, point, prelude::*, px, rgb,
-    size,
+    ScrollEvent, ScrollHandle, SharedString, TouchDragEvent, Window, canvas, div, point,
+    prelude::*, px, rgb, size,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 const TERMINAL: &str = "Terminal";
 /// From this width on a screen has a second column.
@@ -28,6 +28,74 @@ const TWO_COLUMNS: f32 = 1000.;
 /// stands one below the other. The terminal's own compact layout begins much
 /// narrower, for it needs no room for words (`layout::compact_window`).
 const COMPACT: f32 = 600.;
+
+/// How far a key scrolls what a screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// By so many points.
+    By(i16),
+}
+
+impl Way {
+    pub(super) fn of(key: &str) -> Option<Self> {
+        Some(match key {
+            "home" => Self::Home,
+            "end" => Self::End,
+            "pageup" => Self::PageUp,
+            "pagedown" | "space" => Self::PageDown,
+            _ => return None,
+        })
+    }
+}
+
+/// Scrolls a column. False when it was at that end already.
+pub(super) fn scroll_by(handle: &ScrollHandle, way: Way) -> bool {
+    let (offset, most) = (handle.offset(), handle.max_offset().y.abs());
+    // What was at the edge stays in sight.
+    let page = handle.bounds().size.height * 0.85;
+    let y = match way {
+        Way::Home => px(0.),
+        Way::End => -most,
+        Way::PageUp => offset.y + page,
+        Way::PageDown => offset.y - page,
+        Way::By(points) => offset.y - px(f32::from(points)),
+    };
+    let y = y.clamp(-most, px(0.));
+    handle.set_offset(point(offset.x, y));
+    y != offset.y
+}
+
+/// Lies in a row that was chosen with a key, and brings it into view once.
+pub(super) fn in_view(handle: ScrollHandle, reveal: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            if !reveal.take() {
+                return;
+            }
+            let (view, offset) = (handle.bounds(), handle.offset());
+            let edge = px(metric::TOUCH);
+            let above = view.top() + edge - bounds.top();
+            let below = bounds.bottom() + edge - view.bottom();
+            let y = if above > px(0.) {
+                offset.y + above
+            } else if below > px(0.) {
+                offset.y - below
+            } else {
+                return;
+            };
+            let most = handle.max_offset().y.abs();
+            handle.set_offset(point(offset.x, y.clamp(-most, px(0.))));
+            window.request_animation_frame();
+        },
+        |_, (), _, _| (),
+    )
+    .absolute()
+    .size_full()
+}
 
 /// Where a screen draws in this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,7 +261,12 @@ impl Smoke {
                 self.night_back(window, cx);
             }
         } else if !modifiers.control && !modifiers.alt {
-            self.player_key(key, event.is_held, cx);
+            match (&self.shell.night.above, self.shell.night.open) {
+                (Some(Above::Player(_)), _) => self.player_key(key, event.is_held, cx),
+                (Some(Above::Text(_)), _) => self.text_key(key, cx),
+                (None, Some(Screen::Report)) => self.report_key(key, window, cx),
+                (None, _) => {}
+            }
         }
     }
 

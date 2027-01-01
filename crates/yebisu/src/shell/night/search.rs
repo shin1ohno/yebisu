@@ -1,6 +1,9 @@
 //! What Search Everything shows: the query as it is typed, the answers as
 //! they come, and the hosts and the time they are narrowed to.
-use super::field::{QueryEvent, QueryField};
+use super::{
+    field::{QueryEvent, QueryField},
+    search_view::ROW,
+};
 use crate::{
     app::Smoke,
     recordings::{
@@ -10,12 +13,18 @@ use crate::{
     },
 };
 use gpui::{
-    AppContext as _, Context, Entity, ScrollStrategy, Subscription, UniformListScrollHandle, Window,
+    AppContext as _, Context, Entity, Pixels, Point, ScrollStrategy, Subscription,
+    UniformListScrollHandle, Window, point, px,
 };
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use yebisu_recall::model::Moment;
 
 const DAY_MS: u64 = 86_400_000;
+/// The list does not change under a finger for so long.
+const PRESS: Duration = Duration::from_secs(1);
 
 /// How far back a hit may be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,8 +75,13 @@ pub(crate) struct SearchView {
     /// The saved host the list is narrowed to.
     pub(super) host: Option<Arc<str>>,
     pub(super) since: Since,
-    /// The row that Return opens.
+    /// The row that Return opens,
     pub(super) chosen: usize,
+    /// and its hit, once the owner chose one: newer hits that come later stand
+    /// above it.
+    kept: Option<Hit>,
+    /// The hit that a finger or the pointer went down on, and when.
+    pressed: Option<(Hit, Instant)>,
     pub(super) list: UniformListScrollHandle,
 }
 
@@ -101,6 +115,48 @@ impl SearchView {
             target: self.host.clone(),
             from: (self.since != Since::Ever).then(|| self.since.from(now)),
         }
+    }
+
+    /// Where a hit is in the list now. Its words can have lost their frame.
+    fn row_of(&self, hit: &Hit) -> Option<usize> {
+        let place = |one: &Hit| one.place() == hit.place();
+        let rows = || (0..self.rows.len()).filter_map(|row| Some((row, self.hit(row)?)));
+        let same = rows().find(|(_, one)| place(one) && one.text == hit.text);
+        let words = |one: &Hit| one.text.contains(&*hit.text) || hit.text.contains(&*one.text);
+        let same = same.or_else(|| rows().find(|(_, one)| place(one) && words(one)));
+        same.map(|(row, _)| row)
+    }
+
+    /// Takes a newer answer to the same query. What the owner looks at stays
+    /// where it is, unless he looks at the newest hits.
+    fn take(&mut self, found: Arc<Found>, now: Moment) {
+        let handle = self.list.0.borrow().base_handle.clone();
+        let offset = handle.offset();
+        let scrolled = f32::from(-offset.y).max(0.);
+        let top = (scrolled / ROW) as usize;
+        let anchor = self.hit(top).cloned();
+        let anchor = anchor.filter(|_| scrolled > 0. || self.kept.is_some());
+        self.found = Some(found);
+        self.list_hits(now);
+        if let Some(row) = self.kept.as_ref().and_then(|hit| self.row_of(hit)) {
+            self.chosen = row;
+        }
+        if let Some(row) = anchor.and_then(|hit| self.row_of(&hit)) {
+            let down = scrolled - top as f32 * ROW + row as f32 * ROW;
+            handle.set_offset(point(offset.x, px(-down)));
+            let waits = self.list.0.borrow().deferred_scroll_to_item.is_some();
+            if waits {
+                // It was to be brought into view in the next frame.
+                self.list
+                    .scroll_to_item(self.chosen, ScrollStrategy::Nearest);
+            }
+        }
+    }
+
+    /// The list is another one: nothing in it is chosen.
+    fn forget_choice(&mut self) {
+        (self.chosen, self.kept, self.pressed) = (0, None, None);
+        self.list.scroll_to_item(0, ScrollStrategy::Top);
     }
 
     /// Lists the hits again after an answer or another choice. The answer is
@@ -166,12 +222,11 @@ impl Smoke {
         };
         if query != search.query {
             search.query = query;
-            search.chosen = 0;
             if search.query.is_empty() {
                 search.found = None;
                 search.rows = Arc::default();
             }
-            search.list.scroll_to_item(0, ScrollStrategy::Top);
+            search.forget_choice();
             self.search_again();
         }
         cx.notify();
@@ -236,10 +291,45 @@ impl Smoke {
         {
             return false;
         }
-        search.found = Some(found);
+        // What a finger is on stays under it until it opens.
+        let held = search.pressed.as_ref();
+        if held.is_some_and(|(_, since)| since.elapsed() < PRESS) {
+            return false;
+        }
         let now = night.now();
-        night.search.list_hits(now);
+        night.search.take(found, now);
         true
+    }
+
+    /// A finger or the pointer came down somewhere in the window.
+    pub(super) fn press_hit_at(&mut self, at: Point<Pixels>) {
+        let search = &mut self.shell.night.search;
+        let handle = search.list.0.borrow().base_handle.clone();
+        let bounds = handle.bounds();
+        let down = f32::from(at.y - bounds.top() - handle.offset().y);
+        let hit = search.hit((down.max(0.) / ROW) as usize);
+        let hit = hit.filter(|_| bounds.contains(&at));
+        search.pressed = hit.map(|hit| (hit.clone(), Instant::now()));
+    }
+
+    /// The finger went up elsewhere, or moves the list.
+    pub(super) fn release_hit(&mut self) {
+        self.shell.night.search.pressed = None;
+    }
+
+    /// A press on a row opens what stood there when it began.
+    pub(super) fn open_pressed(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let search = &mut self.shell.night.search;
+        let pressed = search.pressed.take();
+        // Nobody holds a finger down for longer and means a tap.
+        let pressed = pressed.filter(|(_, since)| since.elapsed() < PRESS * 5);
+        match pressed
+            .map(|(hit, _)| hit)
+            .or_else(|| search.hit(row).cloned())
+        {
+            Some(hit) => self.open_found(hit, window, cx),
+            None => cx.notify(),
+        }
     }
 
     fn choose_hit(&mut self, down: bool, cx: &mut Context<Self>) {
@@ -250,6 +340,7 @@ impl Smoke {
         } else {
             search.chosen.saturating_sub(1)
         };
+        search.kept = search.hit(search.chosen).cloned();
         search
             .list
             .scroll_to_item(search.chosen, ScrollStrategy::Nearest);
@@ -269,9 +360,8 @@ impl Smoke {
     fn narrowed(&mut self, cx: &mut Context<Self>) {
         let now = self.shell.night.now();
         let search = &mut self.shell.night.search;
-        search.chosen = 0;
+        search.forget_choice();
         search.list_hits(now);
-        search.list.scroll_to_item(0, ScrollStrategy::Top);
         if !search.query.is_empty() {
             self.search_again();
         }
@@ -285,15 +375,21 @@ impl Smoke {
         self.focus_night(window, cx);
     }
 
+    pub(super) fn open_hit(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hit) = self.shell.night.search.hit(row).cloned() {
+            self.open_found(hit, window, cx);
+        }
+    }
+
     /// Opens the place of a hit: its screen, or its text when no terminal
     /// showed it.
-    pub(super) fn open_hit(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_found(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
         self.settle_query(cx);
         let night = &mut self.shell.night;
-        let Some(hit) = night.search.hit(row).cloned() else {
-            return;
-        };
-        night.search.chosen = row;
+        if let Some(row) = night.search.row_of(&hit) {
+            night.search.chosen = row;
+        }
+        night.search.kept = Some(hit.clone());
         night.feed.remember(&self.recordings, &night.search.query);
         let quote = hit
             .text

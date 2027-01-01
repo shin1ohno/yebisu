@@ -2,7 +2,7 @@
 //! task whose every sentence opens its evidence, and beside or below them the
 //! night of each terminal, what was not recorded and how fresh the copy is.
 use super::{
-    cover::Area,
+    cover::{self, Area},
     parts::{self, Glyph},
     period::Period,
     report::{Group, Headline, groups, headline},
@@ -14,12 +14,14 @@ use crate::{
     qa_ax::{self, ids},
     recordings::{Night, state::Shelf},
     shell::{
-        style::{color, metric, radius, text, weight},
+        style::{color, metric, radius, text, tint, weight},
         text_size::TextPoints as _,
     },
 };
-use gpui::{AnyElement, Context, Div, ElementId, Role, SharedString, div, prelude::*, px, rgb};
-use std::sync::Arc;
+use gpui::{
+    AnyElement, Context, Div, ElementId, Rgba, Role, SharedString, div, prelude::*, px, rgb,
+};
+use std::{rc::Rc, sync::Arc};
 use yebisu_recall::{
     model::{Moment, TerminalUid},
     report::{Outcome, Report, Row, Statement},
@@ -203,7 +205,8 @@ impl Smoke {
     fn report_numbers(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
         let groups = groups(report);
         let mut card = card("night-numbers").debug_selector(|| "night-numbers".into());
-        for (index, line) in headline(report).into_iter().enumerate() {
+        let names = &self.shell.night.report.names;
+        for (index, line) in headline(report, names).into_iter().enumerate() {
             let target = groups
                 .iter()
                 .position(|group| group.outcome == line.outcome && group.unknown == line.unknown);
@@ -275,18 +278,16 @@ impl Smoke {
     ) -> AnyElement {
         let zone = self.shell.night.zone;
         let ink = parts::outcome_ink(row.outcome, row.is_unknown());
+        let names = &self.shell.night.report.names;
         let mut whose = Vec::new();
         if row.terminal != row.task {
-            whose.push(words::clean(&row.terminal));
+            whose.push(names.whole(row.uid));
         }
         if !row.program.is_empty() && row.program != row.task {
             whose.push(words::clean(&row.program));
         }
         if let Some(under) = row.under {
-            whose.push(format!(
-                "under {}",
-                words::terminal_name(&night.joined, under)
-            ));
+            whose.push(format!("under {}", names.whole(under)));
         }
         if night.hosts.len() > 1
             && let Some(host) = night.host_of(row.uid)
@@ -341,14 +342,16 @@ impl Smoke {
                     ),
             );
         for (number, statement) in row.facts.iter().enumerate() {
-            block = block.child(fact_row(
-                (index, number),
-                row,
-                statement,
-                zone,
-                area.compact,
-                cx,
-            ));
+            let id = (index, number);
+            let mut line = fact_row(id, row, statement, zone, area.compact, cx);
+            if self.shell.night.report.chosen == Some(id) {
+                let view = &self.shell.night.report;
+                let reveal = Rc::clone(&view.reveal);
+                line = line
+                    .bg::<Rgba>(tint::CURRENT_ROW.into())
+                    .child(cover::in_view(view.main.handle().clone(), reveal));
+            }
+            block = block.child(line);
         }
         block.pb(px(metric::TIGHT_GAP / 2.)).into_any_element()
     }
@@ -359,9 +362,10 @@ impl Smoke {
         if report.missing.is_empty() {
             return div().into_any_element();
         }
+        let names = &self.shell.night.report.names;
         let mut list = card("night-missing").py(px(metric::TIGHT_GAP));
         for one in &report.missing {
-            let (what, whose) = words::missing(one, report, zone);
+            let (what, whose) = words::missing(one, &|uid| names.whole(uid), zone);
             list = list.child(
                 div()
                     .px(px(metric::INSET))
@@ -628,16 +632,14 @@ fn fact_row(
     zone: Zone,
     compact: bool,
     cx: &mut Context<Smoke>,
-) -> AnyElement {
-    let said = words::sentence(&words::clean(&words::fact(&statement.fact, zone)));
+) -> gpui::Stateful<Div> {
+    let said = words::said(&statement.fact, zone);
     let proof = words::proof(&said, &statement.evidence);
     let at = zone.clock(statement.evidence.place.at);
     let spoken = format!(
         "{}: {said}, at {at}. Opens the recording",
         words::clean(&row.task)
     );
-    let evidence = statement.evidence.clone();
-    let shown = said.clone();
     let (task, number) = id;
     parts::control(
         ElementId::Name(format!("night-fact-{task}-{number}").into()),
@@ -681,15 +683,12 @@ fn fact_row(
             .child(at),
     )
     .child(Glyph::Open.draw(color::MUTED))
-    .on_click(cx.listener(move |this, _, window, cx| {
-        this.open_evidence(&evidence, shown.clone(), window, cx);
-    }))
+    .on_click(cx.listener(move |this, _, window, cx| this.open_fact(id, window, cx)))
     .children(
         (id == (0, 0))
             .then(|| qa_ax::mark(ids::NIGHT_FACT_FIRST, "First fact"))
             .flatten(),
     )
-    .into_any_element()
 }
 
 /// What is not listed, so that the reader knows it exists.

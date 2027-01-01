@@ -244,7 +244,7 @@ fn gaps_are_worded_as_in_the_plain_report() {
             missing: vec![one.clone()],
             ..Report::default()
         };
-        let (what, whose) = missing(&one, &report, ZONE);
+        let (what, whose) = missing(&one, &|uid| uid.to_string(), ZONE);
         let plain = plain::render(&report, 540);
         assert!(plain.contains(why_missing(cause)), "{plain}");
         assert!(plain.contains(&whose), "{whose:?}\n{plain}");

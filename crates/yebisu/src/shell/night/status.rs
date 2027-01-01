@@ -208,7 +208,13 @@ pub(crate) fn text_lack(host: &HostState, now: Moment, zone: Zone) -> Option<Str
     let absent = host.absent;
     let lack = match (&host.sync, host.last_synced) {
         // The other name says it.
-        (Sync::Waiting { why, .. }, _) if matches!(why, Why::SameAs(_)) => return None,
+        (
+            Sync::Waiting {
+                why: Why::SameAs(_),
+                ..
+            },
+            _,
+        ) => return None,
         (Sync::NotInstalled, _) => "no recorder on this host".to_owned(),
         (_, None) => "no text of it is here yet".into(),
         _ if absent.bytes > 0 => format!("{} of its text is not here", words::bytes(absent.bytes)),

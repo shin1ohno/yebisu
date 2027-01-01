@@ -17,8 +17,9 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, Rgba, Role, ScrollSource, SharedString,
-    StyledText, Window, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, DispatchPhase, Entity, FontWeight, HighlightStyle, MouseButton,
+    MouseDownEvent, Rgba, Role, ScrollEvent, ScrollSource, SharedString, StyledText,
+    TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*, px, rgb, uniform_list,
 };
 use std::{ops::Range, sync::Arc};
 
@@ -29,6 +30,33 @@ const BEFORE: usize = 28;
 const BEFORE_COMPACT: usize = 10;
 /// Characters of one row at most.
 const SHOWN: usize = 240;
+
+/// Tells the search of every press when it begins. A tap becomes a click only
+/// when the finger goes up, and by then another hit can stand there.
+fn watch_presses(search: Entity<Smoke>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let touched = search.clone();
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.phase == TouchPhase::Started {
+                    let at = event.start_position;
+                    touched.update(cx, |this, _| this.press_hit_at(at));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                // The one that a tap is made of comes too late.
+                let counts = event.button == MouseButton::Left && !window.last_input_was_touch();
+                if phase == DispatchPhase::Capture && counts {
+                    let at = event.position;
+                    search.update(cx, |this, _| this.press_hit_at(at));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
 
 /// A line cut around its match: what is drawn, and where the match is in it.
 pub(super) fn cut(text: &str, range: Range<usize>, before: usize) -> (String, Range<usize>) {
@@ -287,13 +315,19 @@ impl Smoke {
                 .size_full()
                 .track_scroll(&search.list),
             )
+            .child(watch_presses(cx.entity()))
             // Who reads the list wants to see it: a finger on it puts the
             // software keyboard away, and the field keeps the keys.
-            .on_scroll(|event, window, _| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, _| {
+                this.release_hit();
                 if event.source == ScrollSource::Touch {
                     window.dismiss_virtual_keyboard();
                 }
-            })
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.release_hit()),
+            )
             .into_any_element()
     }
 
@@ -352,7 +386,7 @@ impl Smoke {
                     .child(div().flex_1().min_w_0().truncate().child(whose))
                     .child(div().flex_shrink_0().font_weight(weight::MEDIUM).child(at)),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.open_hit(row, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_pressed(row, window, cx)))
             .children(
                 (row == 0)
                     .then(|| crate::qa_ax::mark(ids::SEARCH_HIT_FIRST, "First hit"))

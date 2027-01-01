@@ -37,11 +37,11 @@ fn the_axis_has_full_hours_that_do_not_touch() {
 fn voiceover_hears_how_a_night_ended() {
     let report = fake::report();
     assert_eq!(
-        spoken(&report.lanes[1], ZONE),
+        spoken(&report.lanes[1], "api-tests", ZONE),
         "api-tests: working from 23:42, waits for you from 02:14"
     );
     assert_eq!(
-        spoken(&report.lanes[18], ZONE),
+        spoken(&report.lanes[18], "bench-week", ZONE),
         "bench-week: working from 23:33, not recorded from 02:50, working from 03:05"
     );
 }

@@ -4,7 +4,7 @@
 //! drift apart. No GPUI in here.
 use chrono::{DateTime, FixedOffset, Local, Offset as _, Utc};
 use yebisu_recall::{
-    model::{GapCause, Moment},
+    model::{GapCause, Moment, TerminalUid},
     report::{By, Evidence, Fact, Missing, Outcome, Report, Row, Silence},
 };
 
@@ -346,7 +346,12 @@ pub(crate) fn why_missing(cause: GapCause) -> &'static str {
 }
 
 /// A stretch that was not recorded: when, why, whose, and how much is lost.
-pub(crate) fn missing(one: &Missing, report: &Report, zone: Zone) -> (String, String) {
+/// `name` says what a terminal is called.
+pub(crate) fn missing(
+    one: &Missing,
+    name: &dyn Fn(TerminalUid) -> String,
+    zone: Zone,
+) -> (String, String) {
     let long = if one.stretches > 1 {
         format!(
             "{} of {} in all",
@@ -358,7 +363,7 @@ pub(crate) fn missing(one: &Missing, report: &Report, zone: Zone) -> (String, St
     };
     let whose = match one.uids.as_slice() {
         [] => "the whole host".to_owned(),
-        [uid] => terminal_name(report, *uid),
+        [uid] => name(*uid),
         uids => format!("{} terminals", uids.len()),
     };
     let lost = match one.lines {
@@ -376,12 +381,9 @@ pub(crate) fn missing(one: &Missing, report: &Report, zone: Zone) -> (String, St
     )
 }
 
-pub(crate) fn terminal_name(report: &Report, uid: yebisu_recall::model::TerminalUid) -> String {
-    report
-        .lanes
-        .iter()
-        .find(|lane| lane.uid == uid)
-        .map_or_else(|| uid.to_string(), |lane| clean(&lane.terminal))
+/// A fact as one sentence, as the report lists it.
+pub(crate) fn said(stated: &Fact, zone: Zone) -> String {
+    sentence(&clean(&fact(stated, zone)))
 }
 
 /// All gaps of the night in one line; `None` when there is none.

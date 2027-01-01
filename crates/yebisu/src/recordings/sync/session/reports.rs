@@ -25,7 +25,7 @@ const NIGHT_MS: u64 = 16 * 3600 * 1000;
 const GRACE: Duration = Duration::from_secs(3);
 
 impl Session<'_> {
-    fn reporting(&self) -> Reporting {
+    pub(super) fn reporting(&self) -> Reporting {
         self.shared
             .plan(|plan| plan.host(self.target).map(|one| one.reporting))
             .unwrap_or_default()

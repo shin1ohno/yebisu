@@ -1,7 +1,7 @@
 use super::*;
 use crate::recordings::{
     store::{LIMIT, Listed, PIECE, Progress, disk::System, vault::Vault},
-    test_support::{Folder, HOST, Memory, Small, ok, some, uid},
+    test_support::{Folder, HOST, Memory, Small, ok, some},
 };
 use std::sync::{Arc, atomic::Ordering};
 use yebisu_recall::{
@@ -96,6 +96,21 @@ fn a_host_with_dates_ahead_takes_nothing_of_what_another_one_needs() {
     // What the first one has of today is as new as anything.
     assert!(put(&store, HOST, &text(3), &[4; 300], NOW.plus(5)));
     assert!(store.holds(HOST, &text(3)) && !store.holds(HOST, &text(2)));
+}
+
+#[test]
+fn a_host_keeps_its_share_however_old_it_is() {
+    let folder = Folder::new();
+    let store = open(&folder, 1000);
+    for id in 1..=2 {
+        assert!(put(&store, HOST, &text(id), &[1; 300], Moment(id)));
+    }
+    for id in 1..=5 {
+        put(&store, OTHER, &text(id), &[3; 300], Moment(100 + id));
+    }
+    // One of two was more than its half.
+    let kept: Vec<bool> = (1..=2).map(|id| store.holds(HOST, &text(id))).collect();
+    assert_eq!(kept, [false, true]);
 }
 
 #[test]
@@ -256,5 +271,5 @@ fn a_list_of_many_files_is_read_and_thinned_out_in_one_pass() {
         read.as_secs() < 20 && made.as_secs() < 3,
         "{read:?} {made:?}"
     );
-    assert!(ok(store.forget(HOST, uid(0)).map(|()| true)));
+    ok(store.forget(HOST, TerminalUid([0; 16])));
 }

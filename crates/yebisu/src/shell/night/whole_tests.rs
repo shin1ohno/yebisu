@@ -320,3 +320,76 @@ fn a_night_is_read_found_and_forgotten(cx: &mut TestAppContext) {
     });
     assert!(empty(&rig) && !reported(&rig, uid(1)) && reported(&rig, uid(2)));
 }
+
+#[gpui::test]
+fn a_line_that_ran_past_in_one_piece_is_shown_where_it_stood(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let quiet = |what: &str, count| -> Vec<_> {
+        let lines = lines(what, count);
+        lines.iter().map(|line| output(1000, line)).collect()
+    };
+    let burst: String = (0..200)
+        .map(|n| format!("burst item {n:03} end\r\n"))
+        .collect();
+    let mut busy = quiet("始める", 5);
+    busy.push((1000, Event::Output(burst.into_bytes())));
+    busy.extend(quiet("その後", 20));
+    let made = record_events(Origin::Core, HOST, uid(1), START, &[busy]);
+    let host = Host::new(HOST, NOW);
+    host.add_segments(uid(1), &made);
+    host.index(&[text_of(&made)], &[]);
+    let mut rig = rig_on(cx, Pad::new(&[(TARGET, &host)]), NOW);
+    open(&mut rig, Screen::Search);
+    rig.cx.simulate_input("burst item 057");
+    searched(&mut rig);
+    rig.wait("a hit", |this| !this.shell.night.search.rows.is_empty());
+    tap(rig.cx, "night-hit-0");
+    rig.wait("the words are marked", |this| {
+        picture(this).is_some_and(|picture| !picture.marks.is_empty())
+    });
+    rig.view.read_with(rig.cx, |this, _| {
+        let picture = some(picture(this));
+        let rows: Vec<String> = marked(&picture).into_iter().map(|(_, row)| row).collect();
+        assert!(
+            rows.len() == 1 && rows[0].contains("burst item 057"),
+            "{rows:?}"
+        );
+        assert!(!picture.missed);
+    });
+}
+
+#[gpui::test]
+fn a_search_says_what_text_is_not_here(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (first, second) = night();
+    let host = Host::new(HOST, NOW);
+    host.add_segments(uid(1), &first);
+    host.add_segments(uid(2), &second);
+    host.index(&[text_of(&first), text_of(&second)], &[]);
+    // Its list arrives, and then the line breaks each time.
+    *lock(&host.twist) = Some(Box::new(|ask, bytes| {
+        (!matches!(ask, yebisu_recall::sync::Ask::Get { .. })).then_some(bytes)
+    }));
+    let mut rig = rig_on(cx, Pad::new(&[(TARGET, &host)]), NOW);
+    let view = rig.view.clone();
+    rig.cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(this.open_night(Screen::Search, window, cx));
+        });
+    });
+    rig.wait("the list is here", |this| {
+        let hosts = &this.shell.night.state.hosts;
+        hosts.iter().any(|host| host.last_synced.is_some())
+    });
+    rig.cx.simulate_input("41 passed");
+    searched(&mut rig);
+    let said = rig.view.read_with(rig.cx, |this, _| this.search_state());
+    assert!(said.contains("of its text is not here"), "{said}");
+    // And then it comes.
+    *lock(&host.twist) = None;
+    rig.view
+        .update(rig.cx, |this, _| this.recordings.retry(TARGET));
+    rig.wait("nothing is missing", |this| {
+        !this.search_state().contains("not here")
+    });
+}

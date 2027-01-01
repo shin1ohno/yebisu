@@ -295,6 +295,9 @@ impl<'a> Session<'a> {
 
     /// Waits for something to do.
     fn rest(&self, longest: Duration) {
+        // A report that was given up may be asked for again before that.
+        let pause = self.reporting().waits();
+        let longest = pause.map_or(longest, |pause| longest.min(pause));
         let until = Instant::now() + longest;
         let revision = self.store.with(self.id, |shelf| shelf.revision);
         while Instant::now() < until && !(self.stop)() && self.wish().is_none() {
