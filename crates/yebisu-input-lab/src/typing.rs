@@ -738,9 +738,12 @@ impl<M: Machine> Sim<M> {
         } else if self.app.tongue == Tongue::Pinyin {
             self.accept(events, faults);
         } else {
+            // It says so three times (F87).
             self.uikit.whole = true;
-            let out = self.input.mark(&self.app, &self.says());
-            self.take(out, events, faults);
+            for _ in 0..3 {
+                let out = self.input.mark(&self.app, &self.says());
+                self.take(out, events, faults);
+            }
         }
     }
 

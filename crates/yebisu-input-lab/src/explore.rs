@@ -205,6 +205,8 @@ pub struct Found {
     pub faults: HashMap<Fault, Vec<Step>>,
     /// States in which the fault was seen.
     pub counts: HashMap<Fault, usize>,
+    /// An order to one of the last states, if the search did not end.
+    pub deepest: Vec<Step>,
     /// New states per depth.
     pub layers: Vec<usize>,
 }
@@ -338,6 +340,8 @@ pub fn explore<M: Machine + Sync>(scope: &Scope, threads: usize) -> Found {
         found.states = from.len();
         layer = next;
         if found.states >= scope.limit {
+            // Where a search does not end, this says what grows.
+            found.deepest = path(&from, from.len() - 1, None);
             return found;
         }
     }

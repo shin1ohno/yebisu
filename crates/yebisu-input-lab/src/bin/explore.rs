@@ -75,5 +75,9 @@ fn main() {
         println!("  {} x{}", fault.name(), found.counts[fault]);
         show(&scope, path);
     }
+    if !found.closed {
+        println!("  deepest");
+        show(&scope, &found.deepest);
+    }
     println!("  layers {:?}", found.layers);
 }

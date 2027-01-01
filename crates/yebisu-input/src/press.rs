@@ -267,7 +267,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.done.clear();
         self.took.clear();
         self.busy = true;
-        self.coming.push_back(Coming::Text);
+        self.awaits_one_more();
         self.ask(&mut out);
         (self.late.is_empty(), out)
     }
@@ -672,7 +672,7 @@ impl<T: Clone + PartialEq> Core<T> {
                     if stroke.key == "backspace" {
                         self.coming.push_back(Coming::Delete);
                     } else if stroke.plain_text(false).is_some() {
-                        self.coming.push_back(Coming::Text);
+                        self.awaits_one_more();
                     }
                     return Answer::Pass;
                 }

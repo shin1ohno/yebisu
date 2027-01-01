@@ -223,11 +223,6 @@ impl<M: Machine> Sim<M> {
         }
         self.uikit.moved |= !stays(before);
         let says = self.says();
-        if says.is_empty() {
-            self.uikit.renewed_early = false;
-        } else if step == Step::Remark {
-            self.uikit.renewed_early |= self.uikit.types();
-        }
         if says.is_empty() || step == Step::Remark {
             self.uikit.renews = false;
         } else if says != said {

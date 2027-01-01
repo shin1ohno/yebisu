@@ -174,16 +174,17 @@
       "about": "Space takes the first candidate.",
       "language": "zh-pinyin",
       "surface": "terminal",
-      "steps": ["type:nihao", "key:space", "key:return"],
+      "steps": ["type:nihao", "wait:500", "key:space", "key:return"],
       "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
     },
     {
       "id": "zh-pinyin.terminal.fast",
       "about": "A candidate and Return at full speed.",
+      "note": "The pause is for UIKit: it drops a Space that comes while letters are on their way, in its own field as well (F86)",
       "language": "zh-pinyin",
       "surface": "terminal",
       "pace": "fast",
-      "steps": ["type:nihao", "key:space", "key:return"],
+      "steps": ["type:nihao", "wait:500", "key:space", "key:return"],
       "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
     },
     {
