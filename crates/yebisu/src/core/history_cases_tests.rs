@@ -56,6 +56,15 @@ fn case(panes: usize, cols: u16) -> crate::Result<Result<(), String>> {
     let mut views = Vec::new();
     for id in &ids {
         views.push(View::attach(&backend, id, cols)?);
+        let begun = (
+            host.history().attaches(id).len(),
+            views.last().map(View::history),
+        );
+        if begun != (1, Some(0)) {
+            return Ok(Err(format!(
+                "scroll/run.13: pane {id} begins with {begun:?}"
+            )));
+        }
     }
     // Another length for each pane, so that a row of one is none of another.
     let printed = |pane: usize| KEPT + u64::from(ROWS) + 100 * (pane as u64 + 1);
@@ -73,7 +82,7 @@ fn case(panes: usize, cols: u16) -> crate::Result<Result<(), String>> {
     for (pane, id) in ids.iter().enumerate() {
         let first = printed(pane) - KEPT - u64::from(ROWS);
         if let Err(wrong) = keeps_all(&mut views[pane], id, first) {
-            return Ok(Err(format!("filled: {wrong}")));
+            return Ok(Err(format!("scroll/run.9, filled: {wrong}")));
         }
     }
     drop(views);
@@ -83,10 +92,12 @@ fn case(panes: usize, cols: u16) -> crate::Result<Result<(), String>> {
         view.settle(id, printed(pane) - 1);
         let first = printed(pane) - REPLAYED - u64::from(ROWS);
         if let Err(wrong) = holds(&mut view, id, first, printed(pane)) {
-            return Ok(Err(format!("after the return: {wrong}")));
+            return Ok(Err(format!("scroll/run.9, after the return: {wrong}")));
         }
         if host.history().attaches(id).len() != 2 {
-            return Ok(Err(format!("pane {id} was not attached twice")));
+            return Ok(Err(format!(
+                "scroll/run.13: pane {id} was not attached twice"
+            )));
         }
     }
     Ok(Ok(()))
@@ -110,9 +121,5 @@ fn the_five_lighter_cases_keep_every_pane_its_rows() {
             })
             .collect()
     });
-    assert!(
-        wrong.is_empty(),
-        "scroll/run.9 scroll/run.13\n{}",
-        wrong.join("\n")
-    );
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }

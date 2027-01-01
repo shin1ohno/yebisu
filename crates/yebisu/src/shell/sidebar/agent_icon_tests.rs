@@ -449,6 +449,21 @@ fn every_agent_of_both_hosts_has_the_icon_of_its_kind(cx: &mut TestAppContext) {
             );
         }
     }
+    // No word tells an unknown kind: with the same title, status and space
+    // every row has the same words and leaves its name the same room.
+    let lines = view.update(cx, |this, _| this.sidebar_rows("").agents);
+    let listed: usize = hosts.iter().map(|(_, kinds)| kinds.len()).sum();
+    assert_eq!(lines.len(), listed);
+    let mut rows = lines.iter().map(|line| {
+        let id = &line.row.identity;
+        let name = bounds(cx, &format!("sidebar-agent-{}-{}-name", id.host, id.pane));
+        let shown = line.shown.trim_end_matches(&id.pane).to_owned();
+        (shown, line.row.status, line.space.clone(), name.size)
+    });
+    let first = rows.next().unwrap_or_else(|| panic!("no row"));
+    for (row, line) in rows.zip(&lines[1..]) {
+        assert_eq!(row, first, "dc-p5p6/p6-4.3: the words of {:?}", line.row);
+    }
     // An icon of its own: no two kinds are drawn alike.
     let pictures: std::collections::BTreeSet<_> =
         AgentIcon::ALL.iter().map(|icon| icon.bytes()).collect();

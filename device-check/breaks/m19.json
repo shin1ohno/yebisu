@@ -83,12 +83,36 @@
   ]
  },
  {
+  "id": "m19-size-request-hides-the-version",
+  "file": "crates/yebisu/src/terminal_view.rs",
+  "old": "                if core.send(crate::core::Command::Resize(size)).is_ok() {\n                    self.size = Some(options);\n                }\n",
+  "new": "                match core.send(crate::core::Command::Resize(size)) {\n                    Ok(()) => self.size = Some(options),\n                    Err(error) => self.live.status = error.to_string(),\n                }\n",
+  "tests": [
+   "reason::tests::orders::a_herdr2_version_that_does_not_fit_stays_the_reason"
+  ],
+  "items": [
+   "dc-r5r6/r5-4.4"
+  ]
+ },
+ {
   "id": "m19-hidden-row-loses-the-short-words",
   "file": "crates/yebisu/src/shell/sidebar/model.rs",
   "old": "            Self::VersionMismatch => \"Version mismatch\",\n",
   "new": "            Self::VersionMismatch => \"Not connected\",\n",
   "tests": [
    "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown"
+  ],
+  "items": [
+   "dc-r5r6/r5-4.4"
+  ]
+ },
+ {
+  "id": "m19-herdr2-row-says-not-connected",
+  "file": "crates/yebisu/src/core.rs",
+  "old": "                            live.status = format!(\"Version mismatch: {error}\");\n",
+  "new": "",
+  "tests": [
+   "reason::tests::orders::a_herdr2_version_that_does_not_fit_stays_the_reason"
   ],
   "items": [
    "dc-r5r6/r5-4.4"
@@ -156,6 +180,18 @@
   ]
  },
  {
+  "id": "m19-unknown-kind-is-told-in-words",
+  "file": "crates/yebisu/src/shell/sidebar/model.rs",
+  "old": "            name: agent_name(agent, snapshot),\n",
+  "new": "            name: if AgentIcon::of_agent(agent) == AgentIcon::Generic {\n                format!(\"Unknown harness: {}\", agent_name(agent, snapshot))\n            } else {\n                agent_name(agent, snapshot)\n            },\n",
+  "tests": [
+   "shell::sidebar::agent_icon::tests::every_agent_of_both_hosts_has_the_icon_of_its_kind"
+  ],
+  "items": [
+   "dc-p5p6/p6-4.3"
+  ]
+ },
+ {
   "id": "m19-every-row-has-the-first-agents-icon",
   "file": "crates/yebisu/src/shell/sidebar/model.rs",
   "old": "            icon: AgentIcon::of_agent(agent),\n",
@@ -188,8 +224,29 @@
    "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows"
   ],
   "items": [
-   "scroll/run.9",
+   "scroll/run.9"
+  ]
+ },
+ {
+  "id": "m19-cases-share-one-host",
+  "file": "crates/yebisu/src/core/history_cases_tests.rs",
+  "old": "    let host = host();\n",
+  "new": "    static ONE: std::sync::OnceLock<Host> = std::sync::OnceLock::new();\n    let host = ONE.get_or_init(host).clone();\n",
+  "tests": [
+   "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows"
+  ],
+  "items": [
    "scroll/run.13"
   ]
+ },
+ {
+  "id": "m19-typing-in-find-keeps-the-reason",
+  "file": "crates/yebisu/src/find_view.rs",
+  "old": "            this.terminal.end_reason();\n            match event {\n",
+  "new": "            match event {\n",
+  "tests": [
+   "reason::tests::orders::typing_into_find_ends_a_reason"
+  ],
+  "items": []
  }
 ]

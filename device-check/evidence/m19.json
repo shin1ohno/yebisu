@@ -32,12 +32,19 @@
      "kind": "host-test",
      "name": "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown",
      "shows": "Host b speaks another protocol and is hidden behind the compatible host a. Its row is painted as `SSH · Herdr 1 · Version mismatch`, without a word from the host, and host a shows neither a panel nor a mark. When b is shown, by a tap on its row and again by the app's own host switch, the panel draws exactly the reason the client reported, with the host's version, by itself. A tap closes it and the mark stays; Reconnect dials nothing and draws the reason again; back on host a nothing is drawn."
+    },
+    {
+     "kind": "host-test",
+     "name": "reason::tests::orders::a_herdr2_version_that_does_not_fit_stays_the_reason",
+     "shows": "The same for host b on Herdr 2, whose connection ends with the version: the panel draws the exact reason by itself, a tap closes it and the mark keeps the same text although every paint asks the ended connection for a size, and the return to the front and the way back from host a draw it again. Its hidden row is painted as `SSH · Herdr 2 · Version mismatch`."
     }
    ],
    "breaks": [
     "m19-reason-waits-for-a-tap",
     "m19-shown-host-keeps-its-version-quiet",
-    "m19-hidden-row-loses-the-short-words"
+    "m19-hidden-row-loses-the-short-words",
+    "m19-size-request-hides-the-version",
+    "m19-herdr2-row-says-not-connected"
    ],
    "break_result": {
     "killed": true
@@ -288,11 +295,12 @@
     {
      "kind": "host-test",
      "name": "shell::sidebar::agent_icon::tests::every_agent_of_both_hosts_has_the_icon_of_its_kind",
-     "shows": "The sidebar draws agents of every kind Herdr names and four of an unknown one: a strange name, `omo`, an empty name and none. Each unknown one has the generic icon and no other; each known one has its own and never the generic one."
+     "shows": "The sidebar draws agents of every kind Herdr names and four of an unknown one: a strange name, `omo`, an empty name and none. Each unknown one has the generic icon and no other; each known one has its own and never the generic one. No word tells it: with the same title, status and space the rows of all kinds have the same words, and the name has the same room in each."
     }
    ],
    "breaks": [
-    "m19-unknown-kind-borrows-an-icon"
+    "m19-unknown-kind-borrows-an-icon",
+    "m19-unknown-kind-is-told-in-words"
    ],
    "break_result": {
     "killed": true
@@ -338,11 +346,11 @@
     {
      "kind": "host-test",
      "name": "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows",
-     "shows": "Each of the five cases begins with a host, a connection and views of its own, and prints another number of rows in each pane, so no row of an earlier view can stand for one of its rows; the return uses a new connection and new views as well, and each pane was attached exactly twice."
+     "shows": "Each of the five cases starts a host, a connection and views of its own: every pane is attached for the first time on its host and begins with no row. The return uses a new connection and new views as well, and each pane was attached exactly twice then."
     }
    ],
    "breaks": [
-    "m19-a-fresh-view-gets-no-rows"
+    "m19-cases-share-one-host"
    ],
    "break_result": {
     "killed": true
@@ -371,6 +379,20 @@
    "what_the_user_saw": "On Herdr 1 the text of a rejected move stayed behind the mark until the connection ended, also after moves that worked.",
    "fix": "feat(status): say why an act had no effect without a tap",
    "test": "reason::tests::hosts::a_rejected_move_says_why_by_itself"
+  },
+  {
+   "id": "m19-herdr2-version-replaced",
+   "real": true,
+   "what_the_user_saw": "On a Herdr 2 host of another version the reason was right only until the first tap. Every paint asked the ended connection for a size, and that error took the place of the version: the mark, and the panel each time the host was shown or the app came back, said `Herdr 2 input queue is full or disconnected`. Its hidden row said `Not connected`. The same error hid why any other Herdr 2 connection had ended.",
+   "fix": "fix(status): keep why a Herdr 2 host of another version does not fit",
+   "test": "reason::tests::orders::a_herdr2_version_that_does_not_fit_stays_the_reason"
+  },
+  {
+   "id": "m19-find-keeps-the-reason",
+   "real": true,
+   "what_the_user_saw": "With Find open, typing and Return left the panel over the terminal's last rows, where a match can be.",
+   "fix": "fix(find): let what is typed into Find end a reason",
+   "test": "reason::tests::orders::typing_into_find_ends_a_reason"
   }
  ]
 }
