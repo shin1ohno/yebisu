@@ -33,6 +33,15 @@ fn label(answer: &Thing) -> String {
 }
 
 impl Mind<'_> {
+    /// What tells this card from the one that takes its place: a card for
+    /// several goes, and one of its agents can ask alone where it stood.
+    pub(super) fn known_as(&self, card: &Thing) -> String {
+        match self.is_shared(card) {
+            true => format!("{} for several", card.name),
+            false => card.name.clone(),
+        }
+    }
+
     pub(super) fn is_shared(&self, card: &Thing) -> bool {
         card.does == Does::Card && !members(&self.pic, card).is_empty()
     }
@@ -128,10 +137,11 @@ impl Mind<'_> {
         }
         let seconds = (self.now() - self.since) / given.len().max(1) as f64;
         self.habits.took(seconds, true);
+        let name = self.known_as(&card);
         for member in given {
             let text = format!("{} {read}", member.text());
             self.keep(&text, &member.who(), meant);
-            self.handled(member.who(), text, Some(card.name.clone()));
+            self.handled(member.who(), text, Some(name.clone()));
         }
         Ok(())
     }

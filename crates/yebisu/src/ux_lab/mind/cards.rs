@@ -15,8 +15,9 @@ impl Mind<'_> {
     /// The card on which the last answers were given; its name can be hidden.
     pub(super) fn just_answered(&self, card: &Thing) -> bool {
         let now = self.now();
+        let name = self.known_as(card);
         let mut last = self.handled.iter().filter(|h| now - h.at < STALE);
-        last.any(|h| h.card.as_ref() == Some(&card.name))
+        last.any(|h| h.card.as_ref() == Some(&name))
     }
 
     /// A card goes on under the software keyboard, which is of no use for it.
