@@ -9,7 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::Value;
-use yebisu_bell_trial::evidence::{Evidence, Finding, Line, Severity, Skipped, Span};
+use yebisu_bell_trial::evidence::{Attempt, Evidence, Finding, Line, Severity, Skipped, Span};
 use yebisu_bell_trial::oracle::judge;
 use yebisu_bell_trial::wire::answer::Verdict;
 
@@ -290,4 +290,41 @@ fn a_question_that_came_and_went_during_a_cut_has_no_card() {
     assert_eq!(without_a_card(cut, None, false), Severity::Fault);
     // There was a card, but it fits others as well.
     assert_eq!(without_a_card(late, None, true), Severity::Note);
+}
+
+/// A request with a part too many is signed and well-formed. Whether its device
+/// counts on the linked host is asked first (step 3), and both records have it.
+#[test]
+fn a_host_that_does_not_count_the_device_yet_says_so_first() {
+    let judged = |counts: bool| {
+        let mut evidence = recorded("vouched");
+        let named = |line: &&Line, attempt: &Attempt| {
+            line.text("request") == attempt.envelope.request && line.event() == "answer_decided"
+        };
+        // A press that the linked host refused because nobody had vouched yet.
+        let hub = evidence.record.clone();
+        let refused = evidence.attempts.iter().position(|attempt| {
+            let linked = evidence.linked.as_ref().unwrap();
+            let word = attempt.verdict.as_ref().map(|verdict| &*verdict.result);
+            attempt.envelope.host == linked.id
+                && word == Some("unauthorized")
+                && hub.iter().any(|line| named(&line, attempt))
+        });
+        let attempt = &mut evidence.attempts[refused.unwrap()];
+        attempt.broken = Some("extra_part".to_owned());
+        let id = attempt.envelope.device.clone();
+        let mut devices = evidence.devices.iter_mut();
+        let device = devices.find(|device| device.id == id).unwrap();
+        if counts {
+            device.there = Some(device.paired);
+        }
+        let findings = judge(&evidence).findings;
+        let codes = findings.into_iter().map(|finding| finding.code);
+        codes.collect::<Vec<_>>()
+    };
+    let has = |codes: &[String], wanted: &str| codes.iter().any(|code| code == wanted);
+    let early = judged(false);
+    assert!(!has(&early, "wrong_reason") && !has(&early, "record_invented"));
+    // A device that counts must not hear this.
+    assert!(has(&judged(true), "wrong_reason"));
 }

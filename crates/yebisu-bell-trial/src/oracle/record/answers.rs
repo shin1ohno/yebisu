@@ -29,8 +29,12 @@ impl<'a> Book<'a> {
             .attempts
             .iter()
             // A request with the wrong number of parts is signed and well-formed.
-            // Whoever answers `not_offered` or `closed` has decided about it.
-            .filter(|a| a.broken.is_none() || matches!(result(a), "not_offered" | "closed"))
+            // Whoever answers `not_offered` or `closed` has decided about it, and so
+            // has a linked host that does not count the device yet.
+            .filter(|a| {
+                let decided = ["not_offered", "closed", "unauthorized"];
+                a.broken.is_none() || decided.contains(&result(a))
+            })
             .filter(|a| !matches!(authorised(evidence, a), Right::No(_)))
             .collect();
         for (index, attempt) in genuine.iter().enumerate() {

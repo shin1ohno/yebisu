@@ -169,6 +169,10 @@ fn broken(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<Finding>) {
         && !(word == "closed"
             && allowed.contains(&"not_offered")
             && may_be_closed(evidence, attempt))
+        // And before both, whether the device counts on this host.
+        && !(word == "unauthorized"
+            && allowed.contains(&"not_offered")
+            && authorised(evidence, attempt) != Right::Yes)
     {
         findings.push(Finding::fault(
             "wrong_reason",
