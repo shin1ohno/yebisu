@@ -110,15 +110,17 @@ fn a_paste_under_the_sheet_reaches_its_own_terminal_only(cx: &mut TestAppContext
             _ => {}
         }
         refuses_everything(&mut desk);
+        desk.update(|this, _, _| this.actions.key_status = None);
         control.release();
         desk.until("the end of the paste", |this| {
             this.input_port.pastes.running == 0
         });
         close(&mut desk);
-        let queued = desk.update(|this, _, _| this.terminal.live.status == "Paste queued");
-        if change != "host" {
-            assert_eq!(queued, matches!(change, "none" | "pane"), "{change}");
-        }
+        // Not by `live.status`: the next frame writes its own there.
+        let refused = desk.update(|this, _, _| this.actions.key_status.take());
+        let refused = refused.map(|status| status.text);
+        let gone = matches!(change, "connection" | "boot");
+        assert_eq!(refused.is_some(), gone, "{change}: {refused:?}");
         if change != "boot" {
             desk.insert("fresh");
             let expected: &[_] = match change {
