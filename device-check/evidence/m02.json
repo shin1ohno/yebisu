@@ -12,7 +12,14 @@
    ],
    "breaks": [
     "m02-previous-tab-with-one-tab"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the test reads the two rows painted by the open palette on a live in-process Herdr 2 host with one tab (one pane, and two panes in the herdr-app layout), and the whole set of grey rows must match. The break lets only Previous Tab run with one tab, which no older test asks."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.2",
@@ -25,7 +32,14 @@
    ],
    "breaks": [
     "m02-zoom-with-one-pane"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: with one pane, in tab counts of one, two and three, exactly the twelve rows that need a second pane are painted as unavailable. The break frees Toggle Pane Zoom alone."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.3",
@@ -38,7 +52,14 @@
    ],
    "breaks": [
     "m02-tab-moves-need-nine-tabs"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: two and three tabs made by the app's own New Tab, each position current; both rows must be painted as available. The break keeps one tab right and fails only with several."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.4",
@@ -51,7 +72,14 @@
    ],
    "breaks": [
     "m02-pane-moves-never"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: two and three panes, side by side and stacked, each pane focused; the three rows must be painted as available, also while zoomed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.5",
@@ -64,7 +92,14 @@
    ],
    "breaks": [
     "m02-up-and-down-beside"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: real Split Right, two and three panes, each pane focused; the four Focus rows must match the neighbours in every state. The break touches only tabs split side by side."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.6",
@@ -77,7 +112,14 @@
    ],
    "breaks": [
     "m02-left-and-right-stacked"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: real Split Down, upper and lower pane focused; the four Focus rows must match. The break touches only stacked panes."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.7",
@@ -90,7 +132,14 @@
    ],
    "breaks": [
     "m02-judged-by-the-first-pane"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the focus moves on the host between two openings, by the palette's own row and by a tap on a pane in the menu, and the rows of the next opening follow. The break judges the first pane whatever is focused. Two panes are covered by 5.5 and 5.6."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.9",
@@ -103,7 +152,14 @@
    ],
    "breaks": [
     "m02-find-on-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: Find and New Space are all that Herdr 2 lacks beside Rename Pane (5.10), and both are painted as unavailable in every one of the 22 states. The break lets them through."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.10",
@@ -117,7 +173,14 @@
    "breaks": [
     "m02-rename-without-a-layout",
     "m02-rename-pane-on-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: Rename Pane never, Rename Tab and Rename Space exactly when a readable herdr-app layout holds them; without, with an unreadable and with a readable one. One break for each half."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.11",
@@ -134,7 +197,14 @@
     "m02-layout-blames-the-host",
     "m02-priority-is-not-named",
     "m02-failed-dial-still-waits"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: in 22 states each grey row must paint the sentence that names its cause, written out in the test and not taken from the app. I compared the states with every reason the code can give on a Herdr 2 host; what is left out cannot be reached with an open palette there or reads the same; an incompatible server reads Host disconnected, which is true but not the root cause. Five breaks, one for each kind of wrong reason."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.8",
@@ -147,7 +217,14 @@
    ],
    "breaks": [
     "m02-missing-tabs-unfolded"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: with one, three and (added in review) eight tabs no missing number has a row, and one folded row is painted and is one stop for the arrows. Both ends of fewer than nine are in."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.24",
@@ -160,7 +237,14 @@
    ],
    "breaks": [
     "m02-missing-tabs-wrong-count"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the text is read as painted with one, three and eight tabs, and no other count may be painted. The break changes the count on the Herdr 2 path."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.12",
@@ -175,7 +259,14 @@
     "m02-option-drawn-as-shift",
     "m02-command-drawn-as-control",
     "m02-prefix-left-out-of-the-keycap"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim, after a change in review: on Linux the test pressed the Linux chords, so the iPad's own keycaps were first seen in a macOS job that does not run on pull requests. It now uses the iPad's key table on every system, and all of them passed. A keycap is read as painted and pressed; that UIKit delivers the chord in this form is not part of this item and is not shown. New break: the command glyph drawn as control."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.13",
@@ -188,7 +279,14 @@
    ],
    "breaks": [
     "m02-disabled-row-runs"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: read on the host's side, up to a text typed afterwards, so nothing can be on its way. New Tab, Close Tab and Split Right under Terminal priority are the rows the host could really serve, so only the palette's check stands in between; the break removes that check."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.14",
@@ -202,7 +300,14 @@
    "breaks": [
     "m02-disabled-row-runs",
     "m02-tap-skips-the-check"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim with a tap on the painted row, same states and the same reading on the host's side. The second break lets the tap run the command past the check."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p7/4.5",
@@ -215,7 +320,14 @@
    ],
    "breaks": [
     "m02-tap-runs-nothing"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: a tap on the painted row of a pane, a tab and a local command closes the palette and has that command's effect once, read at the Herdr 1 host and on the screen. All rows share one tap handler."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p7/4.6",
@@ -228,7 +340,14 @@
    ],
    "breaks": [
     "m02-disabled-rows-look-ready"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the painted strike-through takes the text colour of its row and must be the muted grey in three rows that cannot run, and absent in one that can. The name and the reason have no colour of their own in the code and take the row's; the test text system paints no glyphs, so that part is read and not measured."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.9",
@@ -244,7 +363,14 @@
     "m02-backdrop-beside-the-sidebar-herdr1",
     "m02-tap-goes-on-behind-herdr1",
     "m02-tap-selects-in-the-terminal-herdr1"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: tab, other space and terminal cell on Herdr 1. In review: the state behind is now also compared right after the tap, a tap on the same cell without the palette must mark it, and two breaks close the palette and still let the tap through, which the older two did not do."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.22",
@@ -260,7 +386,14 @@
     "m02-backdrop-beside-the-sidebar-herdr2",
     "m02-tap-goes-on-behind-herdr2",
     "m02-tap-selects-in-the-terminal-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2, with the same changes as 4.9 and breaks of its own."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/8.2",
@@ -275,7 +408,14 @@
     "m02-footer-hides-the-defaults",
     "m02-footer-always-names-the-host",
     "m02-footer-never-names-the-host"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the footer is read as painted in seven states on both hosts, and no text of another state may be painted. I compared the texts with the code that routes the keys: each names the source that is used there. Added a break that never names the host. The reading of the file over SSH is set by the test."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/1.2",
@@ -288,7 +428,14 @@
    ],
    "breaks": [
     "m02-chip-says-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: after the app's handler of the menu command on Herdr 1 the chip painted in the panel reads Herdr 1. That iPadOS delivers the menu choice is 1.1."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/1.8",
@@ -301,7 +448,14 @@
    ],
    "breaks": [
     "m02-chip-says-herdr1"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2, with a break that only Herdr 2 shows. That iPadOS delivers the menu choice is 1.7."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/1.3",
@@ -314,7 +468,14 @@
    ],
    "breaks": [
     "m02-no-rows-on-herdr1"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: every command row is painted in order and 44 pt or higher, the first inside the visible list; in review also its name inside the row, since a blank row would have passed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/1.9",
@@ -327,7 +488,14 @@
    ],
    "breaks": [
     "m02-no-rows-on-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2, with the same addition and a break of its own."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.22",
@@ -342,7 +510,14 @@
     "m02-held-request-blocks-herdr1",
     "m02-local-needs-herdr1",
     "m02-no-focus-without-a-host"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the peer has taken the request and leaves it unanswered on both hosts, which is checked again after the toggles; the painted sidebar is read, not the flag. Each host has its own break. Repaired in review: under load the test outlived the 10 s after which the client gives a request up, and failed once in ten runs."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.23",
@@ -358,7 +533,14 @@
     "m02-local-needs-herdr1",
     "m02-palette-needs-the-host",
     "m02-no-focus-without-a-host"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: with the same held request the palette is painted with a focused field that takes a query, from the menu and by its key, on both hosts. Each host has its own break. Repaired in review as 5.22."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.20",
@@ -373,7 +555,14 @@
     "m02-session-before-local",
     "m02-no-focus-without-a-host",
     "m02-keys-lost-after-a-close"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the host hangs up, and Toggle Sidebar by key, OS menu and palette changes the painted sidebar before the redial, while it is on its way and after it failed, on both hosts. A link that Wi-Fi loss leaves silent is at first a held request, which is 5.22. UIKit's part, retiring the old text client, is answered by the test under the app's own conditions. Outside the wording, found in review and not fixed: once Settings was opened and closed while the host is away, the terminal is not focused (end_settings_modal), and Command-B, Command-Shift-P and the menu's Command palette are refused until the next redial or a tap on the terminal."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.21",
@@ -388,7 +577,14 @@
     "m02-session-before-local",
     "m02-no-focus-without-a-host",
     "m02-keys-lost-after-a-close"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: in the same three moments the palette opens from the menu and by its key, painted, with a field that takes a query, also after an earlier close. Same limits as 5.20."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.1",
@@ -401,7 +597,14 @@
    ],
    "breaks": [
     "m02-overflow-opens-nothing"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: clicks on the painted menu button and on its painted entry must paint a panel of real size on Herdr 1, whose half of the test the break fails first."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.14",
@@ -415,7 +618,14 @@
    "breaks": [
     "m02-overflow-opens-nothing",
     "m02-overflow-without-the-row-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2; the second break takes the entry out of the Herdr 2 menu only."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.2",
@@ -428,7 +638,14 @@
    ],
    "breaks": [
     "m02-status-opens-nothing"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: a click on the painted Shortcuts button with no software keyboard up must paint the panel on Herdr 1."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.15",
@@ -442,7 +659,14 @@
    "breaks": [
     "m02-status-opens-nothing",
     "m02-status-opens-nothing-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2, with a break of its own."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.5",
@@ -455,7 +679,14 @@
    ],
    "breaks": [
     "m02-close-button-dead"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: a click on the painted close control leaves no panel painted and no session open on Herdr 1."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.18",
@@ -469,7 +700,14 @@
    "breaks": [
     "m02-close-button-dead",
     "m02-close-button-dead-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2, with a break of its own; this is the break that had been left in the code and that the test reports."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.6",
@@ -482,7 +720,14 @@
    ],
    "breaks": [
     "m02-outside-tap-dead"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: the point is checked to be on the terminal and outside the panel, and the click leaves no panel painted on Herdr 1. What lies behind is 4.9."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.19",
@@ -496,7 +741,14 @@
    "breaks": [
     "m02-outside-tap-dead",
     "m02-outside-tap-dead-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim on Herdr 2, with a break of its own."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/5.15",
@@ -514,7 +766,14 @@
    ],
    "breaks": [
     "m02-command-leaves-the-palette-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: Return on Toggle Sidebar changes the sidebar and leaves no palette painted, on Herdr 2. The break had failed on the Herdr 1 half of the test; it now touches Herdr 2 only and both tests still fail."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p9p10/p9r-1.1",
@@ -537,7 +796,14 @@
    ],
    "breaks": [
     "m02-hidden-palette-on-herdr2"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same claim: with App priority on Herdr 2 an open palette session must be the painted one with the focused field, and the text typed next is in that field and not at the host; the break opens one that is never painted. If the chord did not arrive nothing would open."
+   },
+   "break_result": {
+    "killed": true
+   }
   }
  ],
  "left_out": [],
