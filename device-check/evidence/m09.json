@@ -12,7 +12,14 @@
    ],
    "breaks": [
     "m09-old-revision-is-shown"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Same state: p1's marker is painted from a snapshot and a surface of revision 7, and it is p1 that takes input. Checked before each of the moves."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.2",
@@ -25,7 +32,14 @@
    ],
    "breaks": [
     "m09-answer-ends-a-move"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The step types once while the frames are held; the test types before the answer, after it and after the first frame, through the window's key and text callbacks, and compares the host's whole input. A letter at p1 fails it. The break lets the answer alone end the move, which is how the letter would get there."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.3",
@@ -38,7 +52,14 @@
    ],
    "breaks": [
     "m09-early-text-is-kept"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The step types once while the frames are held; the test types before the answer, after it and after the first frame, through the window's key and text callbacks, and compares the host's whole input. The end mark goes out behind a letter typed at p2, so a replay at any pane up to then is in the list. The break keeps the early letters and sends them with the next one."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.4",
@@ -51,7 +72,14 @@
    ],
    "breaks": [
     "m09-text-goes-twice"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "`b` is typed after p2 is painted, without another click, and must be in the host's input exactly once and at p2; lost, doubled and misdirected all fail."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.5",
@@ -64,7 +92,14 @@
    ],
    "breaks": [
     "m09-answer-ends-a-move"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The step types once while the frames are held; the test types before the answer, after it and after the first frame, through the window's key and text callbacks, and compares the host's whole input. The surface comes first in this row. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.6",
@@ -77,7 +112,14 @@
    ],
    "breaks": [
     "m09-early-text-is-kept"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As r5-2.3 with the surface first: the host's whole input has no early letter at any pane. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.7",
@@ -90,7 +132,14 @@
    ],
    "breaks": [
     "m09-text-goes-twice"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As r5-2.4 with the surface first. Checked that this row fails under the break by itself, not only the row before it. The record named a break that drops the early surface: it survives, because the client library already holds such a surface back, so it is out."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-2.8",
@@ -103,7 +152,14 @@
    ],
    "breaks": [
     "m09-answer-is-not-seen"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The setup is checked and not assumed: after a write with the answer alone the app has the answer, the move waits and the board still shows p1 at revision 7."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-3.1",
@@ -116,7 +172,14 @@
    ],
    "breaks": [
     "m09-short-stay-is-forgotten"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The burst of the step arrives in one write and the app polls once, in the written order and with the answer first. What counts is `b` at p3, once. The break forgets the short stay at p2."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-3.2",
@@ -129,7 +192,14 @@
    ],
    "breaks": [
     "m09-short-stay-is-forgotten"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "After the same burst a click on another row must send exactly one more request, show its pane and take typing there, so a move that is refused or only painted fails."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-3.3",
@@ -142,7 +212,14 @@
    ],
    "breaks": [
     "m09-no-op-answer-is-ignored"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The row of the focused p1 is clicked and only the answer comes, no frame. A letter typed after it must reach p1 once. The break waits for a newer frame, which never comes."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r5r6/r5-3.5",
@@ -155,7 +232,14 @@
    ],
    "breaks": [
     "m09-refusal-keeps-the-pause"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The host answers with an API error, the terminal is clicked as the fresh gesture, and `b` must reach p1 once. Without the failed request as an end the pause stays, which is the break."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r3r4/r4-2.2",
@@ -168,7 +252,14 @@
    ],
    "breaks": [
     "m09-later-focus-is-ignored"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "What is painted decides: p3's surface, and only p3's space row has the current fill. Both rows of p2 are tapped, with p2 published or merged away, and with the merged frame before or after the answer."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r3r4/r4-2.3",
@@ -181,7 +272,14 @@
    ],
    "breaks": [
     "m09-short-stay-is-forgotten"
-   ]
+   ],
+   "review": {
+    "agree": false,
+    "note": "The test and its break are right for two orders, but the step names no order and in a third one the claim is false in the app. The refused order: the host merges both changes into one frame and sends it before the answer. I ran it: p3 is painted, `Navigating` stays, and a letter typed at p3 reaches no pane until the host publishes again. The fix of d02 looks only at snapshots that come after the answer (live.rs, observe_navigation). Needed: end the move when its answer finds a newer snapshot on another pane than the one it left, then this order as a row with a letter and a second move."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r3r4/r4-2.4",
@@ -194,7 +292,14 @@
    ],
    "breaks": [
     "m09-merged-focus-never-ends"
-   ]
+   ],
+   "review": {
+    "agree": false,
+    "note": "Right for two orders, false in the app for a third one that the step does not exclude. The refused order: the host merges both changes into one frame and sends it before the answer. I ran it: p3 is painted, `Navigating` stays, and a click on p1's row sends no request until the host publishes again. Same cause and same repair as r4-2.3."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p7/7.3",
@@ -207,7 +312,14 @@
    ],
    "breaks": [
     "m09-pending-size-counts-as-sent"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The window turns while the command waits, and the last size the host got must be the drawn grid of the turned window, and the shown surface must have it. I added the answer before the frame, because a command waits for its frame too since d03. The break counts the size as sent while the command waits."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p7/7.5",
@@ -220,7 +332,14 @@
    ],
    "breaks": [
     "m09-old-reader-keeps-the-mailbox"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Host, tabs, focus, surface, status and the pending command of the shown host are compared before and after the late answer and frame, which are put where the old reader puts them; a connection the host closes is the second case. The break lets the old reader write into the new mailbox."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p7/7.6",
@@ -233,7 +352,14 @@
    ],
    "breaks": [
     "m09-switch-swaps-the-links"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The other host's row is clicked while the command waits; the late answer and frame really arrive, which the hidden view shows, and nothing of the shown host changes. Typing reaches the shown host only."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-menu-inactive/155-6.11",
@@ -246,7 +372,14 @@
    ],
    "breaks": [
     "m09-inactive-ends-hidden-sessions"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The hidden Herdr 2 host keeps worker, mailbox, generation and channel over Inactive and Active, a spare connection is not taken, and the text is at the host once. Both return policies. The break ends hidden sessions at Inactive."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-menu-inactive/155-6.12",
@@ -259,7 +392,14 @@
    ],
    "breaks": [
     "m09-inactive-ends-hidden-sessions"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Output from the inactive time and output after it are in the surface on the same connection. I added that the window painted that very surface, asked for by the app's own poll."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.1",
@@ -272,7 +412,14 @@
    ],
    "breaks": [
     "m09-fresh-key-keeps-select"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Select without a range, a fresh Ctrl-A: Select is off and the key arrives once. Run with and without a discarded composition; the step has none."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.2",
@@ -285,7 +432,14 @@
    ],
    "breaks": [
     "m09-only-control-keys-resume"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same with Left. The break lets only Control keys end Select."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.3",
@@ -298,7 +452,14 @@
    ],
    "breaks": [
     "m09-fresh-key-keeps-select"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Select with a dragged range, a fresh Ctrl-A: Select is off and the key arrives once. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.4",
@@ -311,7 +472,14 @@
    ],
    "breaks": [
     "m09-only-control-keys-resume"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same with Left. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.5",
@@ -324,7 +492,14 @@
    ],
    "breaks": [
     "m09-fresh-key-keeps-the-range"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "A plain drag never turns Select on, so the test also asks what the owner would notice: nothing selected, typing not blocked, the key at the host once. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.6",
@@ -337,7 +512,14 @@
    ],
    "breaks": [
     "m09-only-control-keys-resume"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same with Left. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.13",
@@ -351,7 +533,14 @@
    "breaks": [
     "m09-fresh-key-keeps-the-range",
     "m09-key-leaves-the-old-picture"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The claim is about the picture. The test polled and repainted by itself before it counted the highlight, so a key that changes the state and draws nothing passed. It now counts in the picture the key asks for, and a second break without that repaint fails it, for Ctrl-A and for Left."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.15",
@@ -365,7 +554,14 @@
    "breaks": [
     "m09-fresh-key-keeps-the-range",
     "m09-key-leaves-the-old-picture"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As hw-7.13 for a plain drag. Checked that this row fails under the break by itself, not only the row before it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.17",
@@ -378,7 +574,14 @@
    ],
    "breaks": [
     "m09-repeat-ends-the-selection"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The key goes down before the selection starts, without a composition that would take the repeats first. Select, range and painted highlight stay over three repeats and the release, for Ctrl-A, Left and a letter."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.18",
@@ -391,7 +594,14 @@
    ],
    "breaks": [
     "m09-copy-ends-the-selection"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Command-C goes through the window's key route, copies once, and Select, range and painted highlight stay, for a range and for a plain drag; both fail under the break. The native Edit route ends in the same copy_selection."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.19",
@@ -405,7 +615,14 @@
    "breaks": [
     "m09-select-survives-a-change",
     "m09-range-survives-a-change"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "`next` is committed without a KeyDown, because a key would end an old selection by itself. It arrives once at the new pane, after a tap and after another client's change, for all three starts."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.20",
@@ -418,7 +635,14 @@
    ],
    "breaks": [
     "m09-select-survives-a-change"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same after a click on another host's row; the old host gets nothing. The Select and range rows fail under the break by themselves; a plain drag is also cleared by the switch itself."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.21",
@@ -431,7 +655,14 @@
    ],
    "breaks": [
     "m09-select-survives-a-change"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The connection is closed by the host and Reconnect is clicked; `next` arrives once on the new one. The Select and range rows fail under the break by themselves. The range break was named here too, but it does not fail this row, so it is out."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.22",
@@ -444,7 +675,14 @@
    ],
    "breaks": [
     "m09-select-survives-a-change"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Detach from the menu and Reconnect on Herdr 2; `next` arrives once on the new connection, nothing on the old. The range break does not fail this test, so it is out."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-7.30",
@@ -462,7 +700,14 @@
    ],
    "breaks": [
     "m09-report-all-never-ends"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Report-all is on, then the host ends it: a key pressed after that, and one pressed before and let go after, give no release. I added Herdr 2, where the program's output sets the mode."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-10.1",
@@ -475,7 +720,14 @@
    ],
    "breaks": [
     "m09-key-cancels-the-paste"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The host's whole input up to the end mark is the paste once and then the key. The break cancels the paste when the key comes. Herdr 2 prepares nothing for a text paste, so Herdr 1 is where the wording applies."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-10.2",
@@ -488,7 +740,14 @@
    ],
    "breaks": [
     "m09-key-behind-a-paste-is-lost"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same list holds the key once, on the pane of the paste; input to another pane panics. The step allows Ctrl-A or Left; what waits behind a paste does not depend on the key."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-10.3",
@@ -501,7 +760,14 @@
    ],
    "breaks": [
     "m09-key-overtakes-the-paste"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same list is compared in order. The break sends the paste after the held key."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-10.4",
@@ -520,7 +786,14 @@
    "breaks": [
     "m09-cancelled-paste-goes-to-the-new-pane",
     "m09-core-input-is-kept-for-later"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The paste ends before and after p2 is shown, the second being the one that could leak, and p2 gets only `fresh`. On Herdr 2 the paste waits in the worker instead. Each protocol has a break that delivers the old paste."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-10.5",
@@ -539,7 +812,14 @@
    "breaks": [
     "m09-held-key-goes-to-the-new-pane",
     "m09-core-input-is-kept-for-later"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Ctrl-A is seen waiting behind the paste before the switch and arrives at no pane, on both protocols. Each has a break that delivers it late."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/d1-3.1",
@@ -563,7 +843,14 @@
    "breaks": [
     "m09-early-text-is-kept",
     "m09-core-input-is-kept-for-later"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Six commands on Herdr 1, with the answer before and after the frame, and three on Herdr 2: nothing typed while they wait is in the host's whole input, and the text after it arrives once. A key still held when the new pane appears goes on there as a repeat (see d01); the step types and lets go."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/hw-5.1",
@@ -587,7 +874,14 @@
    "breaks": [
     "m09-early-text-is-kept",
     "m09-core-input-is-kept-for-later"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The reply is held back and the host's whole input has only what was typed after the command was done. Herdr 2 was missing and is in now. A key held through the wait is a remark at d01, not this step."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "s156/mx-3.4",
@@ -600,7 +894,14 @@
    ],
    "breaks": [
     "m09-detach-keeps-the-connection"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Read at the peer: its socket is open before the Detach in the menu and at its end within 5 s after it, before a second connection exists. The break keeps the session and the socket stays open."
+   },
+   "break_result": {
+    "killed": true
+   }
   }
  ],
  "left_out": [],
@@ -610,21 +911,33 @@
    "real": true,
    "what_the_user_saw": "Ctrl-C was held down in one pane while another client moved the focus, a popup opened or the owner showed another host: the key went on repeating in the pane that came up and interrupted the program there; with report-all its release arrived there too.",
    "fix": "fix(input): stop a held key when the focus moves to another pane",
-   "test": "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change"
+   "test": "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change",
+   "review": {
+    "sound": false,
+    "note": "Right for a key pressed in a pane: surrounding tests pass and a repeat in its own pane goes on. Missed: a key pressed while nothing takes input (a move or a command waits) has no known press, so when it is still held its repeats go to the pane that comes up; Ctrl-C during `Navigating` arrived at p2 as a repeat. Remember that press as one without a pane."
+   }
   },
   {
    "id": "d02",
    "real": true,
    "what_the_user_saw": "A row was tapped and another client moved the focus on before the host published it: the new pane was shown, but the status stayed at `Navigating… · input paused`, typing went nowhere and every further tap was refused until a reconnect. Whether a real daemon merges two focus changes like that is not known.",
    "fix": "fix(state): end a move that the host merged with a later one",
-   "test": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+   "test": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins",
+   "review": {
+    "sound": false,
+    "note": "Right when the answer comes before the merged frame. Missed: the merged frame before the answer, where the app stays at `Navigating` as before (dc-r3r4/r4-2.3 and r4-2.4 are refused for it). It also rests on the host never sending, after its answer, a snapshot it took before the move; typing would then go to the old pane. Nothing here shows that."
+   }
   },
   {
    "id": "d03",
    "real": true,
    "what_the_user_saw": "After New tab, Split, Next pane, an arrow or a tap on a tab, letters typed at once could go to the old pane, because the host's answer came before the new pane was shown.",
    "fix": "fix(actions): hold typing until the pane a command opens is shown",
-   "test": "navigation_order_tests::a_command_answered_before_its_frame_sends_nothing_to_the_old_pane"
+   "test": "navigation_order_tests::a_command_answered_before_its_frame_sends_nothing_to_the_old_pane",
+   "review": {
+    "sound": true,
+    "note": "The command waits for the first newer frame after its answer, only when it moves the focus; zoom, an arrow at the edge and a tap on the shown tab still end with the answer, which the test covers, and a close does by the same rule. New tab, split and new space ask the host for the focus, so the frame comes. Surrounding tests pass."
+   }
   }
  ]
 }
