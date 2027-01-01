@@ -199,6 +199,13 @@ fn a_hand_that_rolls_loses_no_press() {
             }),
             ("just let go", Pending, rolled_only()),
             (
+                "the same letter again after yebisu dropped it",
+                Pass,
+                mark_at(mark_at(start(), 100, "あ").up("a").discard(), 300, "あ")
+                    .up("a")
+                    .wait(600),
+            ),
+            (
                 // Live conversion marks the text once more by itself.
                 "a second picture of the first press hides no lost one",
                 Fail,
@@ -283,6 +290,35 @@ fn a_field_that_shows_its_text_later_hides_no_lost_press() {
                 "Return runs the row",
                 Pass,
                 field(two().wait(300), "enter").up("enter").wait(600),
+            ),
+            (
+                // That the palette opened is no text, and stands for no press.
+                "the first letter after it opened is lost",
+                Fail,
+                field(
+                    start()
+                        .types("ab")
+                        .wait(300)
+                        .key_event("cmd-k", KeyPhase::Down, Outcome::Command("palette".into()))
+                        .wait(35)
+                        .screen("palette.query", json!(""))
+                        .up("cmd-k")
+                        .wait(300),
+                    "c",
+                )
+                .up("c")
+                .wait(600),
+            ),
+            (
+                "the first letter after it closed is lost",
+                Fail,
+                field(two().wait(300), "enter")
+                    .wait(35)
+                    .screen("palette.query", Value::Null)
+                    .up("enter")
+                    .wait(300)
+                    .up("c")
+                    .wait(600),
             ),
         ],
     )]);

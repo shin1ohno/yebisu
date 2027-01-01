@@ -102,9 +102,12 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
                 continue; // UIKit said the same once more: no press did that.
             }
             if let Some(value) = held(&event.event) {
-                let same = field.replace(value) == Some(value);
-                if std::mem::take(&mut untold) || same {
-                    continue; // The same press, a frame later.
+                let old = field.replace(value);
+                // A field that opened or closed shows no text.
+                let empty = |held: Option<&Value>| held.is_none_or(|v| v.is_null() || v == "");
+                let none = value.is_null() || old == Some(value) || (empty(old) && value == "");
+                if std::mem::take(&mut untold) || none {
+                    continue; // Or it is the same press, a frame later.
                 }
             }
             let handed = matches!(event.event, Event::Mark { .. } | Event::Commit { .. });
@@ -120,6 +123,9 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
                 text = Some(&event.event);
             }
             continue;
+        }
+        if let Event::Discard { .. } = event.event {
+            text = None; // The same mark after it is a new one.
         }
         let Event::Key {
             phase,
