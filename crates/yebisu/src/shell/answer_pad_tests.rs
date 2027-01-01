@@ -54,10 +54,7 @@ fn a_choice_that_goes_on_below_is_read_whole() {
             ("3", "No, and tell Claude what to do differently (esc)")
         ]
     );
-    assert_eq!(
-        question.lines.last().map(String::as_str),
-        Some("Do you want to proceed?")
-    );
+    assert_eq!(question.words.last(), Some("Do you want to proceed?"));
 }
 
 #[test]
@@ -129,8 +126,8 @@ fn questions_that_end_alike_are_two() {
     assert!(!screen(first).same(&screen(&second)));
     // At another width it is the same question.
     let narrow = first.replace("command, which", "command,\n │ which");
-    assert_ne!(screen(first), screen(&narrow));
-    assert!(screen(first).same(&screen(&narrow)));
+    let rows: Vec<String> = narrow.lines().map(str::to_owned).collect();
+    assert!(screen(first).same(&of(&rows, 50)));
 }
 
 #[test]

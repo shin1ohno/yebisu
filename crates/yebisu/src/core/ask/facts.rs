@@ -9,8 +9,10 @@
 //! in one of the parts, so that nothing goes without a word.
 use super::{
     dialog::{self, Layout},
-    parse::{Ask, squashed},
+    parse::{Ask, plain},
+    rows::{close, ended, mended, squashed},
 };
+use std::ops::Range;
 
 /// What an agent asks to be allowed.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -23,13 +25,60 @@ pub(crate) struct Facts {
     pub(crate) place: Option<String>,
     /// Every other line, in the order of the terminal.
     pub(crate) notes: Vec<Note>,
+    /// The subject in a line, with a sign for the end of each row: there a
+    /// command may end, and a comment does.
+    line: String,
+    /// A row of the subject may go on in the next one: nobody can tell from
+    /// the rows whether a command, a word or nothing ended there.
+    pub(crate) broken: bool,
 }
 
 impl Facts {
-    /// The command, the files or the address in a line, with a sign where a
-    /// row ended by itself: there a command ends too.
-    pub(crate) fn in_a_line(&self) -> String {
-        super::shell::join(&self.subject, " ", " ↵ ")
+    pub(crate) fn new(verb: &'static str, subject: Vec<String>) -> Self {
+        Self {
+            verb,
+            subject,
+            place: None,
+            notes: Vec::new(),
+            line: String::new(),
+            broken: false,
+        }
+    }
+
+    /// The command, the files or the address in a line.
+    pub(crate) fn in_a_line(&self) -> &str {
+        &self.line
+    }
+
+    /// Notes what the rows of the subject tell of where it ends, in a terminal
+    /// `width` columns wide. With `set_in` its program sets what goes on in by
+    /// a space.
+    fn join(&mut self, width: usize, set_in: bool) {
+        let mut line = self.subject.first().cloned().unwrap_or_default();
+        for pair in self.subject.windows(2) {
+            let goes_on = pair[1].starts_with(' ');
+            let whole = ended(&pair[0], &pair[1], width) || set_in && !goes_on;
+            self.broken |= !whole;
+            match !whole && set_in {
+                true => line.push_str(&pair[1]),
+                false => {
+                    line.push_str(" ↵ ");
+                    line.push_str(&pair[1]);
+                }
+            }
+        }
+        self.line = line;
+    }
+
+    /// For the screen: gaps that no row has room for are told in words.
+    fn closed(mut self) -> Self {
+        self.subject.iter_mut().for_each(|row| *row = close(row));
+        self.line = close(&self.line);
+        for note in &mut self.notes {
+            let (Note::Why(words) | Note::Change(words) | Note::Told(words)) = note;
+            *words = close(words);
+        }
+        self
     }
 }
 
@@ -49,19 +98,6 @@ fn is(lines: &[String], words: &str) -> bool {
     squashed(lines.iter().map(String::as_str)) == squashed([words])
 }
 
-/// Prose that the terminal broke into rows, as one text.
-fn joined(lines: &[String]) -> String {
-    let mut text = String::new();
-    for line in lines {
-        let wide = |c: Option<char>| c.is_some_and(|c| c >= '\u{2e80}');
-        if !text.is_empty() && !(wide(text.chars().next_back()) && wide(line.chars().next())) {
-            text.push(' ');
-        }
-        text.push_str(line);
-    }
-    text
-}
-
 /// The lines before a known ending of the question.
 fn before<'a>(lines: &'a [String], ending: &str) -> Option<&'a [String]> {
     (0..lines.len())
@@ -70,23 +106,17 @@ fn before<'a>(lines: &'a [String], ending: &str) -> Option<&'a [String]> {
         .map(|at| &lines[..at])
 }
 
-fn told(lines: &[String]) -> Option<Note> {
-    (!lines.is_empty()).then(|| Note::Told(joined(lines)))
-}
-
-fn why(lines: &[String]) -> Option<Note> {
-    (!lines.is_empty()).then(|| Note::Why(joined(lines)))
-}
-
-fn changes(lines: &[String]) -> impl Iterator<Item = Note> {
-    lines.iter().cloned().map(Note::Change)
+fn changes(rows: Vec<String>) -> impl Iterator<Item = Note> {
+    rows.into_iter().map(Note::Change)
 }
 
 /// The lines of a dialog, and which of them stand under an empty row.
 struct Question<'a> {
+    of: &'a Ask,
+    /// The first line of the question among those of `of`.
+    start: usize,
     lines: &'a [String],
     gaps: Vec<usize>,
-    closed: bool,
 }
 
 impl Question<'_> {
@@ -94,6 +124,21 @@ impl Question<'_> {
     fn end_of(&self, at: usize) -> usize {
         let next = self.gaps.iter().find(|gap| **gap > at);
         next.copied().unwrap_or(self.lines.len())
+    }
+
+    /// Lines as the terminal has them: the spaces before them and the empty
+    /// rows among them decide what a command or a change does.
+    fn rows(&self, range: Range<usize>) -> Vec<String> {
+        self.of
+            .rows(self.start + range.start..self.start + range.end)
+    }
+
+    fn told(&self, lines: &[String]) -> Option<Note> {
+        (!lines.is_empty()).then(|| Note::Told(mended(lines, self.of.columns)))
+    }
+
+    fn why(&self, lines: &[String]) -> Option<Note> {
+        (!lines.is_empty()).then(|| Note::Why(mended(lines, self.of.columns)))
     }
 }
 
@@ -105,18 +150,12 @@ const LOW: &str = "The terminal is low and may leave out the folder";
 fn claude(ask: &Question, (from, to): (usize, usize)) -> Option<Facts> {
     let lines = ask.lines;
     let (head, body, tail) = (&lines[1..from], &lines[from..to], &lines[to..]);
-    let facts = |verb, subject| Facts {
-        verb,
-        subject,
-        place: None,
-        notes: Vec::new(),
-    };
     let title = lines.first()?.as_str();
     match title {
         "Bash command" | "PowerShell command" => {
             let mut tail = before(tail, "Do you want to proceed?")?;
-            let mut facts = facts("Run", body.to_vec());
-            facts.notes.extend(why(head));
+            let mut facts = Facts::new("Run", ask.rows(from..to));
+            facts.notes.extend(ask.why(head));
             if tail
                 .first()
                 .is_some_and(|line| line.starts_with("Runs in "))
@@ -128,10 +167,10 @@ fn claude(ask: &Question, (from, to): (usize, usize)) -> Option<Facts> {
                 }
                 facts.place = tail[0].strip_prefix("Runs in ").map(str::to_owned);
                 tail = &tail[1..];
-            } else if ask.closed {
+            } else if ask.of.closed {
                 facts.notes.push(Note::Told(LOW.to_owned()));
             }
-            facts.notes.extend(told(tail));
+            facts.notes.extend(ask.told(tail));
             Some(facts)
         }
         "Edit file" | "Create file" | "Overwrite file" => {
@@ -143,16 +182,18 @@ fn claude(ask: &Question, (from, to): (usize, usize)) -> Option<Facts> {
                 _ => ("Overwrite", "Do you want to overwrite "),
             };
             let tail = before(tail, &format!("{asks}{name}?"))?;
-            let mut facts = facts(verb, head.to_vec());
-            facts.notes.extend(changes(body).chain(told(tail)));
+            let mut facts = Facts::new(verb, head.to_vec());
+            let rows = changes(ask.rows(from..to));
+            facts.notes.extend(rows.chain(ask.told(tail)));
             Some(facts)
         }
         "Read file" => {
             let tail = before(tail, "Do you want to proceed?")?;
             let file = body.concat();
             let file = file.strip_prefix("Read(")?.strip_suffix(')')?;
-            let mut facts = facts("Read", vec![file.to_owned()]);
-            facts.notes.extend(why(head).into_iter().chain(told(tail)));
+            let mut facts = Facts::new("Read", vec![file.to_owned()]);
+            let why = ask.why(head).into_iter();
+            facts.notes.extend(why.chain(ask.told(tail)));
             Some(facts)
         }
         "Fetch" => {
@@ -163,12 +204,12 @@ fn claude(ask: &Question, (from, to): (usize, usize)) -> Option<Facts> {
             let address = address.strip_prefix("url:")?.trim_start();
             let host = address.split("//").nth(1)?.split('/').next()?;
             let says = format!("Claude wants to fetch content from {host}");
-            let mut facts = facts("Fetch", vec![address.to_owned()]);
-            let head = why(head).filter(|_| !is(head, &says));
-            let asks = why(&body[prompt..]);
+            let mut facts = Facts::new("Fetch", vec![address.to_owned()]);
+            let head = ask.why(head).filter(|_| !is(head, &says));
+            let asks = ask.why(&body[prompt..]);
             facts
                 .notes
-                .extend(head.into_iter().chain(asks).chain(told(tail)));
+                .extend(head.into_iter().chain(asks).chain(ask.told(tail)));
             Some(facts)
         }
         _ => None,
@@ -181,7 +222,7 @@ const HERE: &str = "Environment: local";
 /// The lines Codex names, each with the rows it goes on in. The reason needs
 /// no name: it is what stands there for every program. `None` when one has no
 /// name.
-fn named(lines: &[String]) -> Option<Vec<Note>> {
+fn named(lines: &[String], width: usize) -> Option<Vec<Note>> {
     const NAMES: [&str; 5] = [
         "Environment: ",
         "Input: ",
@@ -197,7 +238,7 @@ fn named(lines: &[String]) -> Option<Vec<Note>> {
             told.last_mut()?.push(line.clone());
         }
     }
-    let words = told.iter().map(|lines| joined(lines));
+    let words = told.iter().map(|lines| mended(lines, width));
     let notes = words.map(|words| Note::Why(words.trim_start_matches("Reason: ").to_owned()));
     Some(notes.collect())
 }
@@ -205,6 +246,7 @@ fn named(lines: &[String]) -> Option<Vec<Note>> {
 /// The question first, then lines with a name each; a command comes last.
 fn codex(ask: &Question) -> Option<Facts> {
     let title = ask.lines.first()?;
+    let width = ask.of.columns;
     // A command, or words of the agent above, can hold a title as well.
     if ask.lines[1..].iter().any(|line| dialog::is_title(line)) {
         return None;
@@ -212,19 +254,14 @@ fn codex(ask: &Question) -> Option<Facts> {
     let here = ask.lines.get(1).is_some_and(|line| line == HERE) && ask.end_of(1) == 2;
     let from = 1 + usize::from(here);
     let rest = &ask.lines[from..];
-    let mut facts = Facts {
-        verb: "Run",
-        subject: Vec::new(),
-        place: None,
-        notes: Vec::new(),
-    };
+    let mut facts = Facts::new("Run", Vec::new());
     match title.as_str() {
         "Would you like to run the following command?" => {
             // It stands apart: a reason may have a row that begins with `$`.
             let begins = |at: &&usize| ask.lines[**at].starts_with("$ ");
             let at = *ask.gaps.iter().find(begins)?;
-            facts.notes = named(ask.lines.get(from..at)?)?;
-            facts.subject = ask.lines[at..].to_vec();
+            facts.notes = named(ask.lines.get(from..at)?, width)?;
+            facts.subject = ask.rows(at..ask.lines.len());
             let command = facts.subject.first_mut()?;
             command.drain(.."$ ".len());
         }
@@ -249,7 +286,7 @@ fn codex(ask: &Question) -> Option<Facts> {
             let host = title.strip_prefix(dialog::NETWORK)?;
             facts.verb = "Connect to";
             facts.subject.push(host.strip_suffix("\"?")?.to_owned());
-            facts.notes = named(rest)?;
+            facts.notes = named(rest, width)?;
         }
     }
     (!facts.subject.is_empty()).then_some(facts)
@@ -275,7 +312,8 @@ fn repeats(text: &str, whole: &[String]) -> bool {
 }
 
 /// A line with the tool and its subject, a box, and the question.
-fn gemini(lines: &[String], (from, to): (usize, usize)) -> Option<Facts> {
+fn gemini(ask: &Question, (from, to): (usize, usize)) -> Option<Facts> {
+    let lines = ask.lines;
     let (head, body, tail) = (&lines[..from], &lines[from..to], &lines[to..]);
     let [head] = head else { return None };
     let (tool, head) = head.strip_prefix("? ")?.split_once("  ")?;
@@ -290,8 +328,12 @@ fn gemini(lines: &[String], (from, to): (usize, usize)) -> Option<Facts> {
             if !repeats(head, body) {
                 notes.push(Note::Why(head.to_owned()));
             }
-            notes.extend(told(&tail[..at]).into_iter().chain(told(&tail[at + 1..])));
-            (verb, subject) = ("Run", body.to_vec());
+            notes.extend(
+                [ask.told(&tail[..at]), ask.told(&tail[at + 1..])]
+                    .into_iter()
+                    .flatten(),
+            );
+            (verb, subject) = ("Run", ask.rows(from..to));
         }
         "Edit" | "WriteFile" => {
             let tail = before(tail, "Apply this change?")?;
@@ -312,17 +354,15 @@ fn gemini(lines: &[String], (from, to): (usize, usize)) -> Option<Facts> {
             if file.ends_with('…') {
                 return None;
             }
-            notes.extend(changes(body).chain(told(tail)));
+            notes.extend(changes(ask.rows(from..to)).chain(ask.told(tail)));
             subject = vec![file.to_owned()];
         }
         _ => return None,
     }
     notes.extend(count.map(|count| Note::Told(count.to_owned())));
     Some(Facts {
-        verb,
-        subject,
-        place: None,
         notes,
+        ..Facts::new(verb, subject)
     })
 }
 
@@ -333,6 +373,7 @@ impl Ask {
         let mut ask = self.clone();
         if let Some(input) = self.input.filter(|input| *input > 0) {
             ask.lines.truncate(input);
+            ask.indents.truncate(input);
         }
         ask
     }
@@ -349,46 +390,67 @@ impl Ask {
     /// What decides this question, when it is a permission prompt of a known
     /// program and every part of it was recognised.
     pub(crate) fn facts(&self) -> Option<Facts> {
+        self.found().map(Facts::closed)
+    }
+
+    /// The same with every space.
+    fn found(&self) -> Option<Facts> {
         if self.hidden || !self.asks_to_be_allowed() {
             return None;
         }
         let start = self.range().start;
         let inside = |at: &usize| at.checked_sub(start);
         let ask = Question {
+            of: self,
+            start,
             lines: self.question(),
             gaps: self.gaps.iter().filter_map(inside).collect(),
-            closed: self.closed,
         };
         let parts: Vec<usize> = self.parts.iter().filter_map(inside).collect();
         let both = match parts[..] {
             [from, to] if (1..to).contains(&from) && to < ask.lines.len() => Some((from, to)),
             _ => None,
         };
-        let facts = match self.layout? {
+        let layout = self.layout?;
+        let mut facts = match layout {
             Layout::Ruled => claude(&ask, both?),
-            Layout::Boxed => gemini(ask.lines, both?),
+            Layout::Boxed => gemini(&ask, both?),
             Layout::Titled => codex(&ask),
-        };
-        facts.filter(|facts| facts.subject.iter().any(|line| !line.is_empty()))
+        }?;
+        // Claude Code sets the rest of a row it broke in by a space.
+        let set_in = layout == Layout::Ruled && facts.verb == "Run";
+        facts.join(self.columns, set_in);
+        let says = facts.subject.iter().any(|row| !row.is_empty());
+        says.then_some(facts)
     }
 
     /// What the command may do that cannot be taken back. A change to a file
     /// is shown itself, and a repository keeps the old one. A prompt of which
     /// not every part is known may hold a command anywhere.
     pub(super) fn find_risk(&self) -> Option<super::Risk> {
-        match self.facts() {
-            Some(facts) if facts.verb == "Run" => super::risk::of_rows(&facts.subject),
+        let title = self.question().first()?;
+        let powershell = plain(title) == "PowerShell command";
+        let of = |rows: &[String]| super::risk::of_rows(rows, self.columns, powershell);
+        match self.found() {
+            Some(facts) if facts.verb == "Run" => of(&facts.subject),
             Some(_) => None,
             None => {
-                let title = self.question().first()?;
                 let runs = match self.layout {
                     Some(Layout::Ruled) => title.ends_with(" command"),
                     Some(Layout::Boxed) => title.starts_with("? Shell"),
                     Some(Layout::Titled) => title.contains(" run "),
                     None => true,
                 };
-                let known = runs && self.asks_to_be_allowed();
-                known.then(|| super::risk::of_rows(self.question()))?
+                // `[y/N]`: a yes and a no by themselves.
+                let line = |choice: &super::Choice| choice.press == super::Press::Line;
+                let line = !self.choices.is_empty() && self.choices.iter().all(line);
+                let known = runs && (line || self.asks_to_be_allowed());
+                let rows = self.question().iter().map(|row| match self.layout {
+                    Some(_) => row.clone(),
+                    // The mark of a message is no word of a command.
+                    None => plain(row).to_owned(),
+                });
+                known.then(|| of(&rows.collect::<Vec<_>>()))?
             }
         }
     }

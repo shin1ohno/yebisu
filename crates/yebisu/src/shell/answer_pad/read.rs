@@ -3,7 +3,7 @@
 //! Terminal text is untrusted (`core/ask.rs`): a choice is only ever sent as
 //! the digit its own line names.
 use crate::{
-    core::ask::{self, Choice, Facts, Press, Risk},
+    core::ask::{self, Choice, Facts, Press, Risk, Written},
     terminal_links::SOFT_WRAP,
 };
 use sheprd_client::{
@@ -23,9 +23,11 @@ const BORDERS: &str = "│┃║|";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Question {
     /// All that can belong to it: two questions may end with the same words.
-    pub(super) lines: Vec<String>,
-    /// Empty when the screen names no choices.
+    pub(super) words: Written,
+    /// Empty when the screen names no choices that a digit takes.
     pub(crate) choices: Vec<Choice>,
+    /// It names answers, of whatever kind: `[y/N]` too.
+    pub(crate) asks: bool,
     /// What decides it, when it is a permission prompt of a known program.
     pub(crate) facts: Option<Facts>,
     pub(crate) risk: Option<Risk>,
@@ -43,12 +45,7 @@ impl Question {
     /// Whether an answer to the one is an answer to the other, at any width.
     /// While nothing can be answered only the text goes on.
     pub(super) fn same(&self, other: &Self) -> bool {
-        let words = |lines: &[String]| {
-            let all = lines.iter().flat_map(|line| line.chars());
-            all.filter(|c| !c.is_whitespace()).collect::<String>()
-        };
-        self.choices == other.choices
-            && (self.choices.is_empty() || words(&self.lines) == words(&other.lines))
+        self.choices == other.choices && (self.choices.is_empty() || self.words.same(&other.words))
     }
 }
 
@@ -121,13 +118,15 @@ fn numbered(row: &str) -> bool {
 /// plain keys.
 pub(super) fn of(rows: &[String], columns: usize) -> Question {
     let mut ask = ask::parse_screen(rows, columns);
+    let asks = !ask.choices.is_empty();
     if ask.choices.iter().any(|choice| choice.press != Press::Key) {
         ask.choices.clear();
     }
     Question {
         facts: ask.facts(),
         risk: ask.risk,
-        lines: ask.nearest().to_vec(),
+        words: ask.nearest_rows(),
         choices: ask.choices,
+        asks,
     }
 }

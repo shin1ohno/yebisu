@@ -368,6 +368,7 @@ impl Smoke {
             .h_full()
             .w(px(geometry.tab_row.width))
             .min_w_0();
+        let room = geometry.terminal.map_or(0., |rect| rect.height);
         for slot in COLUMN_ORDER {
             column = match slot {
                 ColumnSlot::TabRow => column
@@ -378,7 +379,7 @@ impl Smoke {
                         cx,
                     ))
                     .child(rule())
-                    .children(self.render_pane_title(geometry.tab_row.width, cx)),
+                    .children(self.render_pane_title((geometry.tab_row.width, room), cx)),
                 ColumnSlot::FindBar => column.children(self.render_find_bar(cx)),
                 // The edit bar is absolute (edit_bar.rs): placed inside the
                 // relative terminal slot it floats over the terminal's top
@@ -400,23 +401,15 @@ impl Smoke {
                         .children(self.render_waiting_list(geometry.tab_row.width, cx)),
                 ),
                 ColumnSlot::EditBar => {
-                    let room = geometry.terminal.map_or(0., |rect| rect.height);
                     column.children(self.render_answer_pad(geometry.tab_row.width, room, cx))
                 }
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
-                ColumnSlot::StatusBar => {
-                    let room = geometry.terminal.map_or(0., |rect| rect.height);
-                    column
-                        .children(self.render_waiting_dock(
-                            (geometry.tab_row.width, room),
-                            window,
-                            cx,
-                        ))
-                        .children(self.render_next_bar(cx))
-                        .children(self.render_digest_next(cx))
-                        .child(rule())
-                        .children(self.render_status_bar(window, cx))
-                }
+                ColumnSlot::StatusBar => column
+                    .children(self.render_waiting_dock((geometry.tab_row.width, room), window, cx))
+                    .children(self.render_next_bar(cx))
+                    .children(self.render_digest_next(cx))
+                    .child(rule())
+                    .children(self.render_status_bar(window, cx)),
             };
         }
         let column = column

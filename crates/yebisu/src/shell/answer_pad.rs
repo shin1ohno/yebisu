@@ -173,9 +173,9 @@ fn stroke(key: &str) -> KeyDownEvent {
 const CHANGED: crate::Error = crate::Error::Answer("The question changed; read it again");
 
 impl Smoke {
-    /// What the pad of this frame shows; `None` while the terminal's agent
-    /// does not wait or its screen is not there yet.
-    pub(super) fn pad_shows(&mut self, agent: &AgentIdentity) -> Option<Shown> {
+    /// What the shown terminal asks, where an answer to it goes, and whether
+    /// the terminal is scrolled back: then these are old lines.
+    pub(super) fn pad_reads(&mut self) -> Option<(Destination, Question, bool)> {
         let live = &self.terminal.live;
         let destination = crate::terminal_input::destination(live, self.terminal.link.generation)?;
         let crate::terminal::InputTarget::Pane(pane) = &destination.target else {
@@ -183,6 +183,13 @@ impl Smoke {
         };
         let surface = live.surface.clone()?;
         let (question, scrolled) = self.shell.pad.read(&surface, pane)?;
+        Some((destination, question, scrolled))
+    }
+
+    /// What the pad of this frame shows; `None` while the terminal's agent
+    /// does not wait or its screen is not there yet.
+    pub(super) fn pad_shows(&mut self, agent: &AgentIdentity) -> Option<Shown> {
+        let (destination, question, scrolled) = self.pad_reads()?;
         // Scrolled back, the lines are old ones: the question stays the last
         // one read at the bottom.
         let last = self.shell.pad.shown.as_ref();

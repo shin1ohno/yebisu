@@ -6,7 +6,10 @@
 //! shapes real prompts have, at the bottom of the screen, and only when
 //! nothing about it is ambiguous. Everything else has no choices, and the
 //! card opens the agent instead.
-use super::dialog::{self, Dialog, Layout, Lines};
+use super::{
+    dialog::{Dialog, Layout, Lines, find},
+    rows::{self, Written, columns, mend, squashed},
+};
 use std::ops::Range;
 
 /// Lines of the screen kept above the choices: more than any terminal has.
@@ -69,8 +72,11 @@ impl Choice {
 /// A question as its terminal shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ask {
-    /// The lines above the choices, without blank ones and frames.
+    /// The lines above the choices, without blank ones and frames, and without
+    /// the spaces around them: what they are known by.
     pub(crate) lines: Vec<String>,
+    /// The spaces before each of them.
+    pub(super) indents: Vec<usize>,
     /// Where in `lines` the question seems to begin.
     pub(crate) start: Option<usize>,
     /// Nothing above `start` can belong to the question.
@@ -78,7 +84,7 @@ pub(crate) struct Ask {
     pub(super) layout: Option<Layout>,
     /// The lines right under an edge around what the question is about.
     pub(super) parts: Vec<usize>,
-    /// The lines right under an empty row.
+    /// For every empty row of a dialog, the line under it.
     pub(super) gaps: Vec<usize>,
     pub(crate) choices: Vec<Choice>,
     /// The program says that some lines did not fit its terminal.
@@ -92,6 +98,8 @@ pub(crate) struct Ask {
     pub(super) input: Option<usize>,
     /// What its command may do that cannot be taken back.
     pub(crate) risk: Option<super::Risk>,
+    /// The width of its terminal.
+    pub(crate) columns: usize,
 }
 
 /// What a card of some height shows of a question.
@@ -111,22 +119,13 @@ impl Shown {
     }
 }
 
-/// Text without white space: the same words at any terminal width.
-pub(super) fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    parts
-        .into_iter()
-        .flat_map(str::chars)
-        .filter(|c| !c.is_whitespace())
-        .collect()
-}
-
 /// The marks that begin a message in the terminals of known agents.
 fn bullet(c: char) -> bool {
     matches!(c, '●' | '⏺' | '•' | '◦' | '✻' | '✳' | '◆' | '■' | '⚠')
 }
 
 /// A line without the mark that begins it.
-fn plain(line: &str) -> &str {
+pub(super) fn plain(line: &str) -> &str {
     let words = line.trim_start_matches(bullet).trim_start();
     if words.is_empty() { line } else { words }
 }
@@ -196,15 +195,70 @@ impl Ask {
         self.start.filter(|_| self.sure).unwrap_or(0)..self.lines.len()
     }
 
+    /// The lines that say what it asks about: between two edges, or from the
+    /// prompt of a command on.
+    pub(super) fn about(&self) -> Range<usize> {
+        let command = |at: &&usize| self.lines[**at].starts_with("$ ");
+        match (self.layout, &self.parts[..]) {
+            (Some(Layout::Titled), _) => {
+                let first = self.gaps.iter().find(command);
+                first.map_or(0..0, |first| *first..self.lines.len())
+            }
+            (Some(_), [from, to]) => *from..*to,
+            _ => 0..0,
+        }
+    }
+
+    /// Some of its lines as the terminal has them, with the spaces before them
+    /// and the empty rows among those it asks about.
+    pub(super) fn rows(&self, range: Range<usize>) -> Vec<String> {
+        // Of an unknown program the margin is what all of its lines have, but
+        // for the one with the mark of a message.
+        let margin = match self.layout {
+            Some(_) => 0,
+            None => range
+                .clone()
+                .filter(|at| !self.lines[*at].starts_with(bullet))
+                .filter_map(|at| self.indents.get(at).copied())
+                .min()
+                .unwrap_or_default(),
+        };
+        let indents = self
+            .indents
+            .iter()
+            .map(|indent| indent.saturating_sub(margin));
+        let indents: Vec<usize> = indents.collect();
+        rows::write(&self.lines, &indents, (range, &self.about(), &self.gaps))
+    }
+
+    fn written(&self, from: usize) -> Written {
+        Written {
+            rows: self.rows(from..self.lines.len()),
+            width: self.columns,
+            exact: self.layout.is_some(),
+        }
+    }
+
+    /// The rows from where the question seems to begin.
+    pub(crate) fn nearest_rows(&self) -> Written {
+        self.written(self.lines.len() - self.nearest().len())
+    }
+
     /// Whether `now` asks the same thing, wrapped at any width. The text
     /// above a question may have moved on when it is certain where it begins.
     pub(crate) fn same(&self, now: &Self) -> bool {
-        let words = |ask: &Self| squashed(ask.question().iter().map(String::as_str));
-        let keys = |ask: &Self| -> Vec<_> {
+        let words = |ask: &Self| -> Vec<_> {
             let of = |c: &Choice| (c.key.clone(), c.press, squashed([&*c.label, &*c.detail]));
             ask.choices.iter().map(of).collect()
         };
-        keys(self) == keys(now) && words(self) == words(now)
+        let choices = match self.columns == now.columns {
+            true => self.choices == now.choices,
+            false => words(self) == words(now),
+        };
+        choices
+            && self
+                .written(self.range().start)
+                .same(&now.written(now.range().start))
     }
 
     /// The part of the question a card of `room` lines shows; 0 is as much as
@@ -241,31 +295,44 @@ impl Ask {
         }
     }
 
-    /// The lines from `from` on, without the program's own words around them
-    /// that say no more than the answer buttons.
+    /// Whether the terminal itself may not show all of the question: nobody
+    /// can read it whole from here.
+    pub(crate) fn is_partial(&self) -> bool {
+        self.hidden || self.all().above
+    }
+
+    /// Whether it asks for a tap and its terminal is too low for it.
+    pub(crate) fn outgrows(&self) -> bool {
+        self.hidden || !self.choices.is_empty() && self.is_partial()
+    }
+
+    /// The rows from line `from` on, without the program's own words around
+    /// them that say no more than the answer buttons.
     fn told(&self, from: usize) -> Vec<String> {
-        let mut told = self.lines[from..].to_vec();
+        let mut range = from..self.lines.len();
         // Codex asks first, the others last. Between there is what they ask
         // about, and there a "continue" is a part of a command.
         let asks = |line: &String| line.ends_with(['?', ':']) && says_nothing(line);
         let first = matches!(self.layout, None | Some(Layout::Titled));
         let last = self.layout != Some(Layout::Titled);
         if last
-            && let Some((last, above)) = told.split_last()
+            && let Some((last, above)) = self.lines[range.clone()].split_last()
             && !above.is_empty()
             && (repeats(last, above) || asks(last))
         {
-            told.pop();
+            range.end -= 1;
         }
-        if first && told.len() > 1 && asks(&told[0]) {
-            told.remove(0);
+        if first && range.len() > 1 && asks(&self.lines[range.start]) {
+            range.start += 1;
         }
+        let begins = range.start;
+        let mut told = self.rows(range);
         if self.layout.is_none()
             && let Some(first) = told.first_mut()
         {
-            *first = plain(first).to_owned();
+            *first = plain(&self.lines[begins]).to_owned();
         }
-        told
+        told.iter().map(|row| rows::close(row)).collect()
     }
 }
 
@@ -314,23 +381,9 @@ impl Row {
                 "" => edge(raw),
                 _ => Edge::None,
             },
-            text: dialog::close(text),
+            text: text.to_owned(),
         }
     }
-}
-
-/// The columns `text` takes in a terminal.
-pub(super) fn columns(text: &str) -> usize {
-    text.chars().map(cells).sum()
-}
-
-/// Columns of a character: East Asian wide and emoji take two.
-fn cells(c: char) -> usize {
-    let wide = matches!(c, '\u{1100}'..='\u{115f}' | '\u{2e80}'..='\u{a4cf}'
-        | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe6f}'
-        | '\u{ff00}'..='\u{ff60}' | '\u{ffe0}'..='\u{ffe6}' | '\u{1f300}'..='\u{1faff}'
-        | '\u{20000}'..='\u{3fffd}');
-    1 + usize::from(wide)
 }
 
 /// The mark of a text prompt, and of the selected option in most menus.
@@ -396,7 +449,7 @@ fn hides(row: &Row) -> bool {
 
 /// The one menu of the screen: options in one column around the only
 /// pointer, nothing but a few hints below. Returns its first row too.
-fn menu(rows: &[Row], columns: usize, letters: bool) -> Option<(usize, Vec<Choice>)> {
+fn menu(rows: &[Row], width: usize, letters: bool) -> Option<(usize, Vec<Choice>)> {
     let entries: Vec<Option<Entry>> = rows.iter().map(|row| entry(row, letters)).collect();
     let mut pointed = (0..rows.len()).filter(|i| entries[*i].as_ref().is_some_and(|e| e.pointed));
     let (at, None) = (pointed.next()?, pointed.next()) else {
@@ -446,15 +499,15 @@ fn menu(rows: &[Row], columns: usize, letters: bool) -> Option<(usize, Vec<Choic
             let choice = choices.last_mut()?;
             // A word that did not fit went to the next row: one label.
             let word = row.text.split(' ').next().unwrap_or_default();
-            let needed = rows[last].width + 1 + self::columns(word);
-            let wrapped = choice.detail.is_empty() && needed + FRAME_SLACK > columns;
+            let needed = rows[last].width + 1 + columns(word);
+            let wrapped = choice.detail.is_empty() && needed + FRAME_SLACK > width;
             let to = if wrapped {
                 &mut choice.label
             } else {
                 &mut choice.detail
             };
             if !to.is_empty() {
-                to.push(' ');
+                to.push_str(mend(&rows[last].text, &row.text, width));
             }
             to.push_str(&row.text);
         } else {
@@ -608,7 +661,7 @@ fn above(rows: &[Row], screen: &[String], end: usize, menu: bool) -> Ask {
     let mut edges = Edges::default();
     // The row each line stands in.
     let mut at = Vec::new();
-    let dialog = menu.then(|| dialog::find(&screen[..end])).flatten();
+    let dialog = menu.then(|| find(&screen[..end])).flatten();
     let top = dialog.as_ref().map_or(end, |dialog| dialog.top);
     let input = input_line(rows).filter(|_| !menu);
     let below_input = |row: usize| input.is_some_and(|input| row >= input);
@@ -633,6 +686,7 @@ fn above(rows: &[Row], screen: &[String], end: usize, menu: bool) -> Ask {
                     ask.input = Some(ask.lines.len());
                 }
                 ask.lines.push(row.text.clone());
+                ask.indents.push(row.indent);
                 at.push(index);
             }
         }
@@ -647,12 +701,14 @@ fn above(rows: &[Row], screen: &[String], end: usize, menu: bool) -> Ask {
     {
         let Lines {
             words,
+            indents,
             gaps,
             parts,
             closed,
         } = lines;
         let below = |at: usize| at + before;
         ask.lines.extend(words);
+        ask.indents.extend(indents);
         ask.gaps = gaps.into_iter().map(below).collect();
         ask.parts = parts.into_iter().map(below).collect();
         (ask.start, ask.sure) = (Some(before), true);
@@ -684,6 +740,7 @@ impl Ask {
             return;
         };
         self.lines.drain(..gone);
+        self.indents.drain(..gone);
         self.start = self.start.and_then(|start| start.checked_sub(gone));
         self.sure &= self.start.is_some();
         self.more = true;
@@ -710,13 +767,13 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
         }
         let line = last.and_then(|row| yes_no(&row.text));
         let choices = line.or_else(|| press_enter(&rows)).unwrap_or_default();
-        return Ask {
-            choices,
-            ..above(&rows, screen, rows.len(), false)
-        };
+        let mut ask = above(&rows, screen, rows.len(), false);
+        (ask.choices, ask.columns) = (choices, columns);
+        ask.risk = ask.find_risk();
+        return ask;
     };
     let mut ask = above(&rows, screen, end, true);
-    ask.choices = choices;
+    (ask.choices, ask.columns) = (choices, columns);
     ask.hidden |= rows[end..].iter().any(hides);
     ask.risk = ask.find_risk();
     ask

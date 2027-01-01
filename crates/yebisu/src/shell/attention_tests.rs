@@ -214,11 +214,10 @@ fn one_word_stands_for_the_same_answer_everywhere() {
 
 #[test]
 fn a_card_counts_what_it_leaves_out_and_shows_it_on_demand() {
-    let facts = |rows: &[String], notes: usize| Facts {
-        verb: "Run",
-        subject: rows.to_vec(),
-        place: None,
-        notes: vec![Note::Change("1 + a".into()); notes],
+    let facts = |rows: &[String], notes: usize| {
+        let mut facts = Facts::new("Run", rows.to_vec());
+        facts.notes = vec![Note::Change("1 + a".into()); notes];
+        facts
     };
     let design = design::Design {
         question_lines: 4,
@@ -247,6 +246,9 @@ fn a_button_knows_whether_its_words_fit() {
     assert_eq!(label::rows("Yes", 13., 60.), 1);
     assert!(label::rows("Yes, and don't ask again", 13., 60.) > 2);
     assert_eq!(label::rows("Unbreakable-word", 13., 60.), usize::MAX);
+    // A line of its own where the terminal broke a word.
+    assert_eq!(label::rows("run /\nsrv", 13., 300.), 2);
+    assert_eq!(label::rows("run\nUnbreakable-word", 13., 60.), usize::MAX);
     let words = ["Yes", "Yes, and don't ask again…", "No"].map(|w| (w.to_owned(), 30.));
     let widths = |room, first| label::widths(&words, 13., (room, 3), first);
     let even = widths(246., false).unwrap_or_default();

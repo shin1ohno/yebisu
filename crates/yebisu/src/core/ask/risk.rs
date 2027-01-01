@@ -3,7 +3,13 @@
 //!
 //! The list errs on the side of marking: a mark too many costs a second look,
 //! a mark too few costs the data. No mark never means that a command is safe.
-use super::shell::{self, Simple, commands};
+use super::{
+    rows,
+    shell::{Simple, commands},
+};
+
+mod tables;
+use tables::*;
 
 /// What a command may do that cannot be taken back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,274 +39,6 @@ impl Risk {
     }
 }
 
-/// A program and words that follow it, in this order; `|` parts alternatives.
-/// `-f` also stands in a group such as `-xfd`; `=` or `*` at the end of a
-/// word is any ending; `--name=value` counts as two words.
-#[rustfmt::skip]
-const COMMANDS: &[(&str, Risk)] = &[
-    // keep-sorted start
-    ("ansible-playbook", Deploys),
-    ("aws delete-*|terminate-*", Deletes),
-    ("aws s3 rm|rb", Deletes),
-    ("aws s3 sync --delete", Deletes),
-    ("az delete|purge", Deletes),
-    ("bq rm", Deletes),
-    ("cap deploy", Deploys),
-    ("cargo publish|yank", Publishes),
-    ("cargo xtask deploy|publish|release", Deploys),
-    ("cdk deploy|destroy", Deploys),
-    ("curl -XDELETE", Deletes),
-    ("curl -X|--request DELETE|delete", Deletes),
-    ("dd of=", Deletes),
-    ("diskutil erasedisk|erasevolume|partitiondisk", Deletes),
-    ("docker build|buildx --push", Publishes),
-    ("docker compose down -v|--volumes", Deletes),
-    ("docker container|image|network|volume rm|prune", Deletes),
-    ("docker push", Publishes),
-    ("docker rm|rmi", Deletes),
-    ("docker system prune", Deletes),
-    ("docker-compose down -v|--volumes", Deletes),
-    ("dropdb", Deletes),
-    ("eas submit|update", Publishes),
-    ("fastlane", Publishes),
-    ("find -delete", Deletes),
-    ("firebase deploy", Deploys),
-    ("fly deploy|destroy", Deploys),
-    ("flyctl deploy|destroy", Deploys),
-    ("gcloud delete", Deletes),
-    ("gcloud deploy", Deploys),
-    ("gem push|yank", Publishes),
-    ("gh api -XDELETE", Deletes),
-    ("gh api -X|--method delete|DELETE", Deletes),
-    ("gh gist create", Publishes),
-    ("gh pr merge", Publishes),
-    ("gh release create|upload|edit", Publishes),
-    ("gh release|repo|issue|run|secret|variable|cache delete", Deletes),
-    ("gh repo create --public", Publishes),
-    ("gh repo edit --visibility", Publishes),
-    ("gh workflow run", Deploys),
-    ("git branch -D|--delete|-d", Deletes),
-    ("git checkout --|.", Deletes),
-    ("git checkout -f|--force", Deletes),
-    ("git clean", Deletes),
-    ("git filter-branch|filter-repo", Rewrites),
-    ("git push --delete|-d|--mirror|--prune", Deletes),
-    ("git push --force|-f|--force-with-lease", Rewrites),
-    ("git push --tags|--follow-tags", Publishes),
-    ("git rebase", Rewrites),
-    ("git reflog expire|delete", Deletes),
-    ("git reset --hard", Deletes),
-    ("git restore", Deletes),
-    ("git stash drop|clear", Deletes),
-    ("git switch --discard-changes|-f|--force", Deletes),
-    ("git tag -d|--delete", Deletes),
-    ("git update-ref -d", Deletes),
-    ("git worktree remove", Deletes),
-    ("gsutil rm|rb", Deletes),
-    ("helm install|upgrade|rollback", Deploys),
-    ("helm uninstall|delete", Deletes),
-    ("heroku apps:destroy|pg:reset", Deletes),
-    ("heroku container:release", Deploys),
-    ("kubectl apply|create|replace|patch|scale|set|edit", Deploys),
-    ("kubectl delete|drain", Deletes),
-    ("kubectl rollout restart|undo", Deploys),
-    ("mkfs", Deletes),
-    ("mkfs.ext4", Deletes),
-    ("mongo --eval", Deletes),
-    ("mysqladmin drop", Deletes),
-    ("netlify deploy", Deploys),
-    ("npm publish|unpublish|deprecate|dist-tag", Publishes),
-    ("oc apply|rollout", Deploys),
-    ("oc delete", Deletes),
-    ("podman build --push", Publishes),
-    ("podman push", Publishes),
-    ("podman rm|rmi|prune", Deletes),
-    ("prisma migrate reset", Deletes),
-    ("pulumi destroy", Deletes),
-    ("pulumi up", Deploys),
-    ("rails db:drop|db:reset|db:schema:load", Deletes),
-    ("rake db:drop|db:reset|db:schema:load", Deletes),
-    ("redis-cli flushall|flushdb|FLUSHALL|FLUSHDB|del|DEL", Deletes),
-    ("rm", Deletes),
-    ("rmdir", Deletes),
-    ("rsync --delete|--delete-after|--delete-before|--del|--remove-source-files", Deletes),
-    ("sam deploy", Deploys),
-    ("serverless deploy|remove", Deploys),
-    ("shred", Deletes),
-    ("srm", Deletes),
-    ("supabase db reset", Deletes),
-    ("systemctl stop|disable|mask|restart", Deploys),
-    ("terraform apply|import", Deploys),
-    ("terraform destroy", Deletes),
-    ("terraform state rm", Deletes),
-    ("tofu apply", Deploys),
-    ("tofu destroy", Deletes),
-    ("truncate", Deletes),
-    ("twine upload", Publishes),
-    ("unlink", Deletes),
-    ("uv publish", Publishes),
-    ("vercel --prod|deploy", Deploys),
-    ("wipefs", Deletes),
-    ("wrangler deploy|publish", Deploys),
-    // keep-sorted end
-];
-
-/// Calls that delete files or data, in the code of any language.
-const CALLS: &[&str] = &[
-    // keep-sorted start
-    "delete from ",
-    "dropdatabase(",
-    "os.remove(",
-    "removedirs(",
-    "rmdir(",
-    "rmsync(",
-    "rmtree(",
-    "truncate table ",
-    "unlink(",
-    "unlinksync(",
-    // keep-sorted end
-];
-/// What a database can drop.
-const DROPPED: &[&str] = &[
-    // keep-sorted start
-    "collection",
-    "column",
-    "constraint",
-    "database",
-    "domain",
-    "extension",
-    "function",
-    "index",
-    "keyspace",
-    "materialized",
-    "owned",
-    "policy",
-    "procedure",
-    "publication",
-    "role",
-    "schema",
-    "sequence",
-    "server",
-    "subscription",
-    "table",
-    "tablespace",
-    "trigger",
-    "type",
-    "user",
-    "view",
-    // keep-sorted end
-];
-
-/// Programs that only print or look for the words behind them.
-const TALKERS: &[&str] = &[
-    // keep-sorted start
-    "ack", "ag", "cat", "echo", "egrep", "fgrep", "grep", "head", "less", "man", "more", "printf",
-    "rg", "tail", "tee", "type", "which",
-    // keep-sorted end
-];
-/// Programs that run what they are given.
-const SHELLS: &[&str] = &["bash", "dash", "fish", "ksh", "sh", "zsh"];
-/// The same with a language of its own, in which commands stand in quotes.
-const LANGUAGES: &[&str] = &[
-    "bun",
-    "deno",
-    "node",
-    "osascript",
-    "perl",
-    "php",
-    "pwsh",
-    "python",
-    "python3",
-    "ruby",
-];
-/// Words of a shell that run a file or a text in the shell itself.
-const RUNS_HERE: &[&str] = &[".", "eval", "source"];
-const DATABASES: &[&str] = &[
-    // keep-sorted start
-    "clickhouse-client",
-    "cockroach",
-    "duckdb",
-    "mariadb",
-    "mongosh",
-    "mysql",
-    "psql",
-    "snowsql",
-    "sqlcmd",
-    "sqlite3",
-    // keep-sorted end
-];
-/// Programs that run a task by the name a project gave it.
-const RUNNERS: &[&str] = &[
-    // keep-sorted start
-    "bun",
-    "bundle",
-    "bunx",
-    "changeset",
-    "composer",
-    "deno",
-    "flit",
-    "goreleaser",
-    "gradle",
-    "gradlew",
-    "hatch",
-    "invoke",
-    "just",
-    "lerna",
-    "make",
-    "mise",
-    "mvn",
-    "mvnw",
-    "npm",
-    "npx",
-    "nx",
-    "pdm",
-    "pnpm",
-    "pnpx",
-    "poe",
-    "poetry",
-    "rake",
-    "sbt",
-    "task",
-    "tox",
-    "turbo",
-    "uv",
-    "uvx",
-    "yarn",
-    // keep-sorted end
-];
-/// What those do with the name of a package and not of a task.
-const NOT_TASKS: &[&str] = &[
-    // keep-sorted start
-    "add",
-    "ci",
-    "explain",
-    "i",
-    "info",
-    "install",
-    "link",
-    "list",
-    "ls",
-    "outdated",
-    "pip",
-    "remove",
-    "show",
-    "test",
-    "uninstall",
-    "up",
-    "update",
-    "upgrade",
-    "view",
-    "why",
-    // keep-sorted end
-];
-/// Words in front of a program.
-const WRAPPERS: &[&str] = &[
-    // keep-sorted start
-    "!", "command", "do", "doas", "else", "env", "exec", "if", "nice", "nohup", "setsid", "sudo",
-    "then", "time", "timeout", "while", "xargs",
-    // keep-sorted end
-];
-
 /// The name of a program without its folder.
 fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
@@ -324,12 +62,13 @@ fn stands(wanted: &str, word: &str) -> bool {
 
 /// Whether `words` hold those of `pattern` in its order, from a word that
 /// can be a program on: behind `sudo` or `xargs` it is not the first one.
-fn matches(pattern: &str, words: &[&str]) -> bool {
+/// `names` are the words without their folders.
+fn matches(pattern: &str, words: &[&str], names: &[&str]) -> bool {
     let mut wanted = pattern.split(' ');
     let Some(name) = wanted.next() else {
         return false;
     };
-    let Some(at) = words.iter().position(|word| program(word) == name) else {
+    let Some(at) = names.iter().position(|word| *word == name) else {
         return false;
     };
     let mut rest = words[at + 1..].iter();
@@ -356,15 +95,27 @@ fn pushes(words: &[&str]) -> Option<Risk> {
     names.filter_map(of).max()
 }
 
+/// No program and no task has a longer name: what is longer is a text, and a
+/// screen can hold thousands of them in each other.
+const NAME: usize = 200;
+
 /// What the name of a script or a task tells: `deploy-prod.sh`, `db:reset`.
 fn told_by_name(name: &str) -> Option<Risk> {
-    let name = program(name).to_lowercase();
+    let name = program(name);
+    if name.len() > NAME {
+        return None;
+    }
+    let name = name.to_lowercase();
     let parts: Vec<&str> = name.split([':', '-', '_', '.']).collect();
     let has = |words: &[&str]| parts.iter().any(|part| words.contains(part));
     let starts = |start: &str| parts.iter().any(|part| part.starts_with(start));
-    if has(&[
-        "check", "diff", "dry", "lint", "logs", "plan", "status", "test", "tests",
-    ]) {
+    // `deploy-status` only looks; `check-and-deploy` does both, and so may
+    // whatever else has a test in its name but the file of a test.
+    let looks = has(&["check", "diff", "dry", "lint", "logs", "plan", "status"]);
+    let tests = [".test.", ".spec.", "_test."]
+        .iter()
+        .any(|part| name.contains(part));
+    if looks && !has(&["and", "then"]) || tests || name.starts_with("test_") {
         return None;
     }
     let data = has(&["data", "database", "db"]);
@@ -381,6 +132,30 @@ fn told_by_name(name: &str) -> Option<Risk> {
     }
 }
 
+/// Whether `text` holds one of these calls, and not the end of another name:
+/// `confirm(` is no `rm(`.
+fn calls(text: &str, list: &[&str]) -> bool {
+    let whole = |before: &str, call: &str| {
+        let named = call.starts_with(char::is_alphanumeric);
+        !named || !before.ends_with(char::is_alphanumeric)
+    };
+    // A text may have thousands of brackets and no call: each is looked at
+    // once.
+    let bracket = |(at, _): (usize, &str)| {
+        let call = list.iter().find_map(|call| {
+            let before = text[..=at].strip_suffix(call)?;
+            whole(before, call).then_some(())
+        });
+        call.is_some()
+    };
+    let words = list.iter().filter(|call| !call.ends_with('('));
+    text.match_indices('(').any(bracket)
+        || words.into_iter().any(|call| {
+            let mut found = text.match_indices(call);
+            found.any(|(at, _)| whole(&text[..at], call))
+        })
+}
+
 /// Whether a text for a database, or code, deletes data.
 fn deletes_data(text: &str, database: bool) -> bool {
     let line = text.to_lowercase();
@@ -391,20 +166,47 @@ fn deletes_data(text: &str, database: bool) -> bool {
         pair[0] == "drop" && DROPPED.contains(&pair[1]) || database && pair[0] == "truncate"
     };
     let alters = words.windows(2).position(|pair| pair == ["alter", "table"]);
-    CALLS.iter().any(|call| line.contains(call))
+    calls(&line, CALLS)
+        || database && calls(&line, DATA_CALLS)
         || words.windows(2).any(drops)
         || alters.is_some_and(|at| words[at..].contains(&"drop"))
 }
 
 /// The worst that the command of these rows may do. A row ends where the
-/// command does, or where the terminal had no room for the next word: all
-/// that can be meant is looked at.
-pub(super) fn of_rows(rows: &[String]) -> Option<Risk> {
-    let read = |broken: &str| of(&shell::join(rows, broken, "\n"), 0);
+/// command does, or where the terminal, `width` columns wide, had no room for
+/// the next word: all that can be meant is looked at.
+pub(super) fn of_rows(rows: &[String], width: usize, powershell: bool) -> Option<Risk> {
+    let read = |broken: &str| {
+        let text = rows::join(rows, broken, width);
+        match powershell {
+            true => of_powershell(&text, 0),
+            false => of(&text, 0),
+        }
+    };
     [read("\n"), read(" "), read("")]
         .into_iter()
         .max()
         .flatten()
+}
+
+/// The same of a command for PowerShell. What decides there what a command is
+/// differs from other shells in the sign that goes on below, and in braces.
+fn of_powershell(text: &str, depth: usize) -> Option<Risk> {
+    let text = text.replace("`\n", " ").replace('`', "");
+    let flow = Flow {
+        powershell: true,
+        ..Flow::default()
+    };
+    of_all(&text.replace(['{', '}'], ";"), flow, depth)
+}
+
+/// `irm https://… | iex`, and whatever else fetches a text and runs it.
+fn runs_fetched(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let sign = |c: char| !(c.is_alphanumeric() || c == '-');
+    let words: Vec<&str> = text.split(sign).collect();
+    let has = |any: &[&str]| words.iter().any(|word| any.contains(word));
+    has(FETCHES) && has(RUNS_TEXT)
 }
 
 /// What the commands before a command hand on to it.
@@ -416,20 +218,48 @@ struct Flow {
     said: String,
     /// The files that downloads were written to.
     files: Vec<String>,
+    powershell: bool,
 }
 
 /// How often a command in quotes may hold another one that is looked at.
 const DEPTH: usize = 3;
 
-/// The worst that `command` may do, by the lists above. It stands in the
-/// quotes of `depth` others.
+/// The worst that `command` may do, by the lists. It stands in the quotes of
+/// `depth` others.
 fn of(command: &str, depth: usize) -> Option<Risk> {
-    let mut flow = Flow::default();
-    let commands = commands(command);
+    of_all(command, Flow::default(), depth)
+}
+
+fn of_all(text: &str, mut flow: Flow, depth: usize) -> Option<Risk> {
+    let commands = commands(text);
     let risks = commands
         .iter()
         .map(|command| of_one(command, &mut flow, depth));
-    risks.max().flatten()
+    let found = risks.max().flatten();
+    // Once for all that is nested in it.
+    let fetched = (depth == 0 && runs_fetched(text)).then_some(RunsDownload);
+    found.max(fetched)
+}
+
+/// A cmdlet where a program stands; in PowerShell also behind a `=`, and by
+/// its short name.
+fn cmdlet(words: &[&str], powershell: bool) -> Option<Risk> {
+    let named = |word: &str, list: &[(&str, Risk)]| {
+        let word = program(word);
+        if word.len() > NAME {
+            return None;
+        }
+        let word = word.to_lowercase();
+        let named = list.iter().filter(|(name, _)| stands(name, &word));
+        named.map(|(_, risk)| *risk).max()
+    };
+    let head = words.first()?;
+    let found = named(head, CMDLETS);
+    if !powershell {
+        return found;
+    }
+    let others = words.iter().filter_map(|word| named(word, CMDLETS)).max();
+    found.max(others).max(named(head, ALIASES))
 }
 
 fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
@@ -459,6 +289,7 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
     if empties(&given[at..]) {
         found.push(Deletes);
     }
+    found.extend(cmdlet(&given[at..], flow.powershell));
     if TALKERS.contains(&head) {
         if piped {
             flow.said = format!("{said}\n{}\n{}", given[at + 1..].join(" "), command.fed);
@@ -474,9 +305,18 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
             None => words.push(word),
         }
     }
-    let listed = COMMANDS
+    let first = given
         .iter()
-        .filter(|(pattern, _)| matches(pattern, &words));
+        .skip(at + 1)
+        .find(|word| !word.starts_with('-'));
+    let packages = first.is_some_and(|word| NOT_TASKS.contains(word));
+    // `npm install rimraf` deletes nothing.
+    let installs = packages && (RUNNERS.contains(&head) || INSTALLERS.contains(&head));
+    let programs: Vec<&str> = words.iter().map(|word| program(word)).collect();
+    let listed = COMMANDS.iter().filter(|(pattern, _)| {
+        let own = pattern.split(' ').next() == Some(head);
+        (own || !installs) && matches(pattern, &words, &programs)
+    });
     found.extend(listed.map(|(_, risk)| *risk));
     found.extend(pushes(&given));
 
@@ -486,11 +326,7 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
     // The words behind a program that runs scripts or tasks, and what stands
     // where a program does.
     let mut names: Vec<&str> = given.get(at).copied().into_iter().collect();
-    let first = given
-        .iter()
-        .skip(at + 1)
-        .find(|word| !word.starts_with('-'));
-    let tasks = has(RUNNERS) && !first.is_some_and(|word| NOT_TASKS.contains(word));
+    let tasks = has(MANY) || has(RUNNERS) && !packages;
     if tasks || runs || head == "ssh" || RUNS_HERE.contains(&head) {
         let plain = command
             .words
@@ -514,7 +350,16 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
             .any(|start| word.contains(start))
     };
     let known = |word: &&str| flow.files.iter().any(|file| program(word) == file);
-    if here && (fetched || given.iter().any(inside)) || names.iter().any(known) {
+    // `deno run https://…`
+    let from = given
+        .iter()
+        .position(|word| LANGUAGES.contains(&program(word)));
+    let script = given
+        .iter()
+        .skip(from.map_or(given.len(), |at| at + 1))
+        .find(|word| !word.starts_with('-') && !matches!(**word, "install" | "run"));
+    let far = script.is_some_and(|word| word.starts_with("http") && word.contains("://"));
+    if here && (fetched || given.iter().any(inside)) || names.iter().any(known) || far {
         found.push(RunsDownload);
     }
     if fetches {
@@ -522,7 +367,12 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
     }
 
     // A command or code in quotes: `sh -c 'npm ci && npm publish'`.
-    let of = |text: &str| (depth < DEPTH).then(|| of(text, depth + 1)).flatten();
+    let powershell = has(&["powershell", "powershell.exe", "pwsh", "pwsh.exe"]);
+    let of = |text: &str| match powershell {
+        _ if depth >= DEPTH => None,
+        true => of_powershell(text, depth + 1),
+        false => of(text, depth + 1),
+    };
     if here || matches!(head, "doas" | "ssh" | "su") || has(&["ssh", "su"]) {
         for word in command.words.iter().filter(|word| word.phrase) {
             found.extend(of(&word.text));
@@ -531,6 +381,7 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
                 let words = code.iter().flat_map(|command| &command.words);
                 let quoted = words.filter(|word| word.phrase);
                 found.extend(quoted.filter_map(|word| of(&word.text)));
+                found.extend(of_calls(&word.text));
             }
         }
     }
@@ -539,6 +390,9 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
         true => of(&received),
         false => of_text(&command.fed),
     });
+    if has(LANGUAGES) {
+        found.extend(of_calls(&received));
+    }
     // What a commit or a pull request is called deletes nothing.
     let message = head == "gh" || head == "git" && has(&["commit", "tag"]);
     let text = format!("{}\n{received}", given.join(" "));
@@ -546,6 +400,17 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
         found.push(Deletes);
     }
     found.into_iter().max()
+}
+
+/// Code that starts programs: `run(['rm', '-rf', dir])` has the words of a
+/// command one by one, each call on a row of its own.
+fn of_calls(code: &str) -> Option<Risk> {
+    let plain = |c: char| match c {
+        '\'' | '"' | ',' | '[' | ']' | ')' => ' ',
+        '(' | '=' | '{' | ';' => '\n',
+        c => c,
+    };
+    of_text(&code.chars().map(plain).collect::<String>())
 }
 
 /// Text that is written somewhere: only what stands at the beginning of a
@@ -564,8 +429,9 @@ fn of_text(text: &str) -> Option<Risk> {
             .take_while(|word| WRAPPERS.contains(word))
             .count();
         let name = program(words.get(at)?);
+        let programs: Vec<&str> = words.iter().map(|word| program(word)).collect();
         let mine = |(pattern, _): &&(&str, Risk)| {
-            pattern.split(' ').next() == Some(name) && matches(pattern, &words)
+            pattern.split(' ').next() == Some(name) && matches(pattern, &words, &programs)
         };
         let found = COMMANDS.iter().filter(mine).map(|(_, risk)| *risk).max();
         found.max(pushes(&words))
@@ -573,7 +439,8 @@ fn of_text(text: &str) -> Option<Risk> {
     text.lines().filter_map(leads).max()
 }
 
-/// `> file` with nothing to write there, `cat /dev/null > file`.
+/// `> file` with nothing to write there, `cat /dev/null > file`, and what is
+/// moved to where nothing stays.
 fn empties(words: &[&str]) -> bool {
     let into = |word: &str| {
         let word = word.trim_start_matches(':');
@@ -582,7 +449,14 @@ fn empties(words: &[&str]) -> bool {
     let thrown = words.last().is_some_and(|word| word.ends_with("/dev/null"));
     match words {
         ["cp", "/dev/null", ..] => true,
+        ["mv", .., before, "/dev/null"] => !before.ends_with('>'),
         [first, ..] if into(first) => !thrown,
+        // An empty text has no word here.
+        ["echo" | "printf", "-n", rest @ ..] | ["echo" | "printf", rest @ ..]
+            if rest.first().is_some_and(|word| into(word)) =>
+        {
+            !thrown
+        }
         [":" | "true", rest @ ..] | ["cat", "/dev/null", rest @ ..] => {
             !thrown && rest.iter().any(|word| into(word))
         }

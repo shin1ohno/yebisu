@@ -1,12 +1,14 @@
 //! The buttons of a card: every answer its terminal offers, and what stands
 //! in their place when there is none, too little room or an answer to undo.
 use super::{
-    CardOf, Phase, Waiting, facts, label, verbs,
+    CardOf, Phase, Waiting, facts,
+    fitting::{Below, Hidden, Look},
+    label, verbs,
     view::{control, question, whole},
 };
 use crate::{
     app::Smoke,
-    core::ask::{Choice, Shown, names_a_tool},
+    core::ask::{Ask, Choice, Shown, names_a_tool},
     shell::{
         design::{self, Card, Design, Labels, QuestionForm},
         measure::{self, Face},
@@ -24,6 +26,10 @@ use std::time::{Duration, Instant};
 /// The most rows of text on a button beside others; longer words go below
 /// each other.
 const BUTTON_ROWS: usize = 3;
+/// On a card whose terminal does not show all of its question.
+const PARTIAL: &str = "This may not be all of it";
+/// On a docked card whose question and answers have no room beside each other.
+const NO_ROOM: &str = "No room here for all of it";
 /// The least room a one-line card leaves its name and subject.
 const WORDS: f32 = 96.;
 /// The least width of a button beside others.
@@ -70,9 +76,15 @@ fn inline(
 }
 
 /// The question in the two rows a dense card has for it, and whether part of
-/// it is missing there.
+/// it is missing there. Where its terminal may have broken a row, a line does
+/// not tell what the command is: its rows do. What an answer means in the
+/// words under it has no room there either.
 pub(super) fn dense(to: &Waiting, size: f32, room: f32) -> (String, bool) {
-    let shown = match facts::of(to) {
+    let facts = facts::of(to);
+    let told = |ask: &Ask| ask.choices.iter().any(|choice| !choice.detail.is_empty());
+    let less =
+        facts.as_ref().is_some_and(|facts| facts.broken) || to.ask.as_ref().is_some_and(told);
+    let shown = match facts {
         Some(facts) => Shown {
             lines: facts::told(&facts),
             ..Shown::default()
@@ -87,7 +99,7 @@ pub(super) fn dense(to: &Waiting, size: f32, room: f32) -> (String, bool) {
     };
     let all = lines.join(" · ");
     if fits(&all) {
-        return (all, shown.is_cut());
+        return (all, less || shown.is_cut());
     }
     let fewer = (1..lines.len())
         .rev()
@@ -96,12 +108,58 @@ pub(super) fn dense(to: &Waiting, size: f32, room: f32) -> (String, bool) {
     (most.unwrap_or_else(|| lines[0].clone()), true)
 }
 
+/// Whether all of a question is in its terminal alone. One that wants words
+/// can be read here as far as it goes before its terminal is opened.
+fn goes_on_elsewhere(to: &Waiting, expanded: bool) -> bool {
+    let partial =
+        |ask: &Ask| ask.hidden || ask.is_partial() && (expanded || !ask.choices.is_empty());
+    to.ask.as_ref().is_some_and(partial)
+}
+
+/// Whether the card leaves out lines of its question by itself, in `room`
+/// points.
+pub(super) fn left_out(to: &Waiting, design: &Design, room: f32, expanded: bool) -> bool {
+    let full = expanded || design.card == Card::Full;
+    match facts::Form::of(to, design, room, expanded) {
+        Some(form) if full => form.shown().is_cut(),
+        None if expanded => whole(to).is_cut(),
+        None if full => question(to, design.question_lines).is_cut(),
+        _ => dense(to, design.question_size, room).1,
+    }
+}
+
 impl Smoke {
-    /// "3 more lines": what the card leaves out, and the tap that shows it.
-    pub(super) fn more(
+    /// What the card says of a question that it does not show whole: that the
+    /// rest is elsewhere, or "3 more lines" and the tap that shows them.
+    pub(super) fn rest(
         &self,
         card: &CardOf,
         shown: &Shown,
+        look: Look,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let why = match look.below {
+            _ if goes_on_elsewhere(&card.to, look.expanded) => Some(PARTIAL),
+            Below::Terminal => Some(NO_ROOM),
+            _ => None,
+        };
+        if let Some(why) = why.filter(|_| design::current().answer_on_card) {
+            let note = div()
+                .debug_selector(|| "attention-partial".into())
+                .text_points(text::SECONDARY)
+                .text_color(rgb(color::YELLOW))
+                .child(why);
+            return Some(note.into_any_element());
+        }
+        self.more(card, shown, look, cx)
+            .map(Stateful::into_any_element)
+    }
+
+    fn more(
+        &self,
+        card: &CardOf,
+        shown: &Shown,
+        look: Look,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let words = match (shown.left, shown.above) {
@@ -115,9 +173,8 @@ impl Smoke {
         let ask = card.to.ask.as_ref();
         let answers = ask.is_some_and(|ask| !ask.choices.is_empty())
             && design.answer_on_card
-            && !design.cut_answers
-            && !whole(&card.to).is_cut();
-        if self.shell.attention.expanded.contains(card.id()) || answers && shown.is_cut() {
+            && !design.cut_answers;
+        if look.expanded || answers {
             return None;
         }
         Some(self.more_button(card, words, cx))
@@ -161,7 +218,7 @@ impl Smoke {
         &self,
         card: &CardOf,
         design: &Design,
-        room: f32,
+        (room, look): (f32, Look),
         cx: &mut Context<Self>,
     ) -> (f32, Vec<AnyElement>) {
         let choices = card.to.ask.as_ref().map(|ask| ask.choices.as_slice());
@@ -170,7 +227,7 @@ impl Smoke {
             return (room, Vec::new());
         }
         // Why an answer did not arrive stands where the question would.
-        let covered = card.refused.is_some();
+        let covered = card.refused.is_some() || look.below != Below::Answers;
         let beside = room - 2. * metric::TOUCH;
         if choices.is_empty() {
             let reply = self.reply(card, design, "Open", cx);
@@ -193,7 +250,8 @@ impl Smoke {
             indexes
                 .iter()
                 .map(|index| {
-                    let button = self.answer(card, *index, &labels[*index], design, cx);
+                    let words = labels[*index].as_str();
+                    let button = self.answer(card, (*index, words), (design, look), cx);
                     button
                         .flex_none()
                         .justify_center()
@@ -220,6 +278,7 @@ impl Smoke {
                 let words = format!("{} answers", choices.len());
                 let more = self.more_button(card, words, cx);
                 let more = more
+                    .h(px(super::inbox::line_height(design)))
                     .rounded(px(radius::CONTROL))
                     .bg(Hsla::from(tint::SELECTED));
                 (beside, vec![more.into_any_element()])
@@ -233,7 +292,7 @@ impl Smoke {
         &self,
         card: &CardOf,
         design: &Design,
-        room: f32,
+        space: (f32, Look),
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // A finger that misses an answer by a little opens nothing instead.
@@ -244,15 +303,15 @@ impl Smoke {
             .pb(px(metric::ROW_GAP))
             .mb(px(-metric::ROW_GAP))
             .on_click(|_, _, cx| cx.stop_propagation());
-        let row = self.answer_row(card, design, room, cx)?;
+        let row = self.answer_row(card, design, space, cx)?;
         Some(around.child(row).into_any_element())
     }
 
-    fn answer_row(
+    pub(super) fn answer_row(
         &self,
         card: &CardOf,
         design: &Design,
-        room: f32,
+        (room, look): (f32, Look),
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !design.answer_on_card {
@@ -273,29 +332,18 @@ impl Smoke {
                 );
             }
         };
-        let attention = &self.shell.attention;
-        let expanded = attention.expanded.contains(card.id());
-        let full = expanded || design.card == Card::Full;
-        let cut = match facts::Form::of(&card.to, design, room, expanded) {
-            Some(form) if full => form.shown().is_cut(),
-            None if expanded => whole(&card.to).is_cut(),
-            None if full => question(&card.to, design.question_lines).is_cut(),
-            _ => dense(&card.to, design.question_size, room).1,
-        };
-        // All of it does not fit the dock at once, or its end is still below.
-        let docked = design.inbox == design::Inbox::Dock && !self.inbox_covers_terminal();
-        let below = docked && full && attention.reading.is_long && attention.reads_on(card.id());
+        let expanded = look.expanded;
+        let cut = left_out(&card.to, design, room, expanded);
         if design.cut_answers {
             // Only to measure what it costs.
-        } else if whole(&card.to).is_cut()
-            || expanded && (cut || below && !attention.reading.has_room())
-        {
+        } else if whole(&card.to).is_cut() || expanded && cut || look.below == Below::Terminal {
             // Its terminal alone has all of it, or room for it.
             let reply = self.reply(card, design, "Open to reply", cx);
             return Some(reply.w_full().into_any_element());
-        } else if below && expanded {
-            return Some(self.turn(card, design, room, cx));
-        } else if cut || below {
+        } else if let Below::Turn(height) = look.below {
+            let hidden = look.hidden.unwrap_or_default();
+            return Some(self.turn(card, design, (room, height, hidden), cx));
+        } else if cut || look.below == Below::Rest {
             let all = self.more_button(card, "Show all to answer".into(), cx);
             let fill = Hsla::from(tint::SELECTED);
             return Some(
@@ -327,7 +375,8 @@ impl Smoke {
         };
         let words: Vec<_> = choices.iter().zip(&labels).map(around).collect();
         let described = choices.iter().any(|choice| !choice.detail.is_empty());
-        let beside = !design.stacked_buttons && !(described && design.card == Card::Full);
+        let full = look.expanded || design.card == Card::Full;
+        let beside = !design.stacked_buttons && !(described && full);
         let widths = beside
             .then(|| {
                 let room = (room - gaps, BUTTON_ROWS);
@@ -343,7 +392,7 @@ impl Smoke {
             });
         let stacked = widths.is_none() && !pairs;
         let buttons = (0..choices.len()).map(|index| {
-            let button = self.answer(card, index, &labels[index], design, cx);
+            let button = self.answer(card, (index, &labels[index]), (design, look), cx);
             match &widths {
                 Some(widths) => button.w(px(widths[index])).justify_center(),
                 None if pairs => button.w(px(half)),
@@ -366,19 +415,17 @@ impl Smoke {
         Some(row.children(undo).into_any_element())
     }
 
-    /// The way to the rest of a question that is longer than the dock. It
-    /// stands where the last answer will, which refuses: a tap too many on it
-    /// allows nothing.
+    /// The way to the rest of a question that is longer than the dock, in the
+    /// room its answers will have. It stands where the last one will, which
+    /// refuses: a tap too many on it allows nothing.
     fn turn(
         &self,
         card: &CardOf,
         design: &Design,
-        room: f32,
+        (room, height, hidden): (f32, f32, Hidden),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let below = self.shell.attention.reading.below();
-        let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
-        let words = match (below / line).ceil() as usize {
+        let words = match (hidden.below / facts::row(&card.to, design)).ceil() as usize {
             0 | 1 => "1 more line".to_owned(),
             lines => format!("{lines} more lines"),
         };
@@ -390,6 +437,7 @@ impl Smoke {
             .role(Role::Button)
             .aria_label(format!("Read on: {words}"))
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
             .w(px(room / 2.))
@@ -405,24 +453,33 @@ impl Smoke {
                 this.shell.attention.reading.turn();
                 cx.notify();
             }));
-        let row = div().flex().w_full().justify_end().child(button);
-        row.into_any_element()
+        let why = div()
+            .flex_1()
+            .min_w_0()
+            .text_points(text::SECONDARY)
+            .text_color(rgb(color::MUTED))
+            .child("The answers come at its end");
+        let row = div()
+            .flex()
+            .items_end()
+            .w_full()
+            .gap(px(metric::INLINE_GAP));
+        let row = row.h(px(height.max(design.button_height)));
+        row.child(why).child(button).into_any_element()
     }
 
     fn answer(
         &self,
         card: &CardOf,
-        index: usize,
-        words: &str,
-        design: &Design,
+        (index, words): (usize, &str),
+        (design, look): (&Design, Look),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let choice = &card.to.ask.as_ref().map_or(&[][..], |ask| &ask.choices)[index];
         let (button, lit) = self.answer_button(card, index, design, cx);
-        let expanded = self.shell.attention.expanded.contains(card.id());
         // A finger needs no key; its number is one word more to read.
         let numbered = design.question_form == QuestionForm::Whole
-            && (design.card != Card::OneLine || expanded);
+            && (design.card != Card::OneLine || look.expanded);
         button
             .children(label::key(choice).filter(|_| numbered).map(|key| {
                 div()
@@ -436,7 +493,7 @@ impl Smoke {
                     .child(key.to_owned())
             }))
             .child(div().min_w_0().child(words.to_owned()).when(
-                !choice.detail.is_empty() && design.card == Card::Full,
+                !choice.detail.is_empty() && (look.expanded || design.card == Card::Full),
                 |words| {
                     words.child(
                         div()
@@ -560,7 +617,7 @@ impl Smoke {
         let selector = name.clone();
         let choices = card.to.ask.iter().flat_map(|ask| &ask.choices);
         let chosen = choices.filter(|choice| choice.key == key);
-        let words = chosen.map(|choice| choice.label.clone()).next();
+        let words = chosen.map(|choice| choice.label.replace('\n', " ")).next();
         let words = words.unwrap_or_default();
         let id = card.id().clone();
         div()

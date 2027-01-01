@@ -21,6 +21,7 @@ mod alert;
 mod bar;
 mod buttons;
 pub(in crate::shell) mod facts;
+mod fitting;
 mod inbox;
 mod label;
 mod state;
@@ -42,6 +43,16 @@ pub(crate) struct Waiting {
     /// The words of the status report, until the terminal was read.
     pub(crate) report: String,
     pub(crate) sent: Option<Sent>,
+}
+
+impl Waiting {
+    /// Whether this agent waits for words and not for a tap. In the facts form
+    /// these are two kinds: only for the one the keyboard is of use.
+    pub(super) fn wants_keys(&self) -> bool {
+        let words = |ask: &Ask| ask.choices.is_empty() && !ask.hidden;
+        design::current().question_form == design::QuestionForm::Facts
+            && self.ask.as_ref().is_some_and(words)
+    }
 }
 
 /// What a card does now.

@@ -5,6 +5,7 @@ use super::{
     face::EDGE,
     fleet::{AgentSpec, FleetSpec, Happened, HostSpec, Phase, Question, SpaceSpec, Step},
     screen::{Device, Screen},
+    whole::read_on,
 };
 use crate::shell::design::{Alert, Design, Inbox, Labels, QuestionForm, choose};
 use std::time::Duration;
@@ -86,27 +87,23 @@ fn a_question_of_another_shape_is_shown_whole() {
 #[test]
 #[ignore = "UX lab"]
 fn a_long_command_is_shown_whole_or_not_answered() {
-    let long = "docker run --rm -v /srv/www:/work -w /work node:22 sh -c 'npm ci && npm test' ";
     for times in [2, 6, 12] {
-        let command = format!(
-            "{}&& npm publish",
-            long.repeat(times).replace("' ", "' && ")
-        );
-        let command = command.replace("&& &&", "&&");
-        let ask = run(&command, None);
+        let test = |n: usize| {
+            format!(
+                "docker run --rm -v /srv/www:/work -w /work node:22 sh -c 'npm ci && npm test {n}' && "
+            )
+        };
+        let tests: String = (0..times).map(test).collect();
+        let ask = run(&format!("{tests}npm publish"), None);
         let mut screen = at_work(dock(), vec![vec![ask]]);
-        let answers = !names(&mut screen, "attention-answer").is_empty();
-        assert!(!answers || says(&mut screen, "npm publish"), "{times}");
-        if !answers {
-            press(&mut screen, "attention-more-studio-t2", 1.0);
-            for _ in 0..9 {
-                if says(&mut screen, "npm publish") {
-                    break;
-                }
-                press(&mut screen, "attention-turn-studio-t2", 1.0);
-            }
-            assert!(says(&mut screen, "npm publish"), "{times}: on demand");
+        // The terminal and the card may both break it anywhere.
+        let seen = read_on(&mut screen, "PUBLISHES");
+        for n in 0..times {
+            assert!(seen.contains(&format!("npmtest{n}'&&")), "{times}: {n}");
         }
+        assert!(seen.contains("&&npmpublish"), "{times}: {seen}");
+        press(&mut screen, "attention-answer-studio-t2-1", 1.5);
+        assert_eq!(reached(&screen), ["t2 1"]);
     }
 }
 
@@ -138,6 +135,143 @@ fn allow_and_deny_keep_their_places() {
     assert_eq!(reached(&screen), ["t2 1", "t3 1", "t4 1"]);
 }
 
+/// Where a control is now.
+fn place(screen: &mut Screen, name: &str) -> gpui::Bounds<gpui::Pixels> {
+    let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
+    let mut found = look.controls.iter().filter(|c| c.name == name);
+    found.next().unwrap_or_else(|| panic!("no {name}")).at
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn an_ordinary_question_moves_neither_the_dock_nor_its_answers() {
+    let access = || {
+        let mut ask = run("rm -rf node_modules", Some("rm"));
+        ask.options[1] = "Yes, and always allow access to \
+                          /home/owner/src/auth-service/node_modules from this project"
+            .into();
+        ask
+    };
+    for labels in [Labels::Whole, Labels::Verb] {
+        for device in ["pro13", "mini", "mini-portrait"] {
+            choose(Design { labels, ..dock() });
+            let asks = three().into_iter().chain([vec![access()]]).collect();
+            let device = Device {
+                hardware_keyboard: true,
+                ..Device::named(device).unwrap_or_default()
+            };
+            let screen = Screen::boot(&super::cards::asking(asks), device);
+            let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+            screen.hands.wait(Duration::from_secs(4));
+            let mut places = Vec::new();
+            for (agent, last) in [("t2", 4), ("t3", 3), ("t4", 4), ("t5", 4)] {
+                let name = |key: usize| format!("attention-answer-studio-{agent}-{key}");
+                let card = format!("attention-card-studio-{agent}");
+                let all = [&card, &name(1), &name(last)];
+                places.push(all.map(|name| place(&mut screen, name)));
+                press(&mut screen, &name(1), 1.0);
+            }
+            assert!(places.iter().all(|now| *now == places[0]), "{places:#?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_dock_covers_no_line_that_somebody_writes_in() {
+    choose(dock());
+    // Nobody is asked yet; then a question comes that is longer than the dock.
+    let long = (1..=10)
+        .map(|n| format!("echo step {n}"))
+        .collect::<Vec<_>>();
+    let fleet = later(vec![
+        (900., run("cargo test", None)),
+        (5., run(&long.join("\n"), None)),
+    ]);
+    let device = Device {
+        hardware_keyboard: true,
+        ..Device::default()
+    };
+    let mut screen = Screen::boot(&fleet, device).unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(4));
+    for _ in 0..8 {
+        screen.hands.chord("x");
+        screen.hands.wait(Duration::from_millis(500));
+    }
+    let bottom = |screen: &mut Screen| place(screen, "terminal-input").bottom();
+    let top = |screen: &mut Screen| place(screen, "attention-card-mini-t1").top();
+    assert!(
+        bottom(&mut screen) <= top(&mut screen),
+        "its line is in sight"
+    );
+    let low = top(&mut screen);
+    screen.hands.wait(Duration::from_secs(2));
+    assert!(top(&mut screen) < low, "then the question has its room");
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_dock_gives_its_room_to_a_terminal_that_asks_much() {
+    let rows = |count: usize| {
+        (1..=count)
+            .map(|n| format!("echo step {n}"))
+            .collect::<Vec<_>>()
+    };
+    for (count, docked) in [(1, true), (4, true), (12, false), (40, false)] {
+        choose(dock());
+        let ask = run(&rows(count).join("\n"), None);
+        let others = vec![(1., ask), (1., run("cargo test", None))];
+        let device = Device {
+            hardware_keyboard: true,
+            ..Device::named("mini").unwrap_or_default()
+        };
+        let mut screen = Screen::boot(&later(others), device).unwrap_or_else(|e| panic!("{e}"));
+        screen.hands.wait(Duration::from_secs(4));
+        // Every three seconds its question is read anew, and nothing changes.
+        for _ in 0..12 {
+            let cards = names(&mut screen, "attention-card");
+            let here = vec!["attention-card-studio-t1".to_owned()];
+            assert_eq!(cards, if docked { here } else { Vec::new() }, "{count}");
+            screen.hands.wait(Duration::from_secs(1));
+        }
+        if docked {
+            press(&mut screen, "attention-answer-studio-t1-1", 1.5);
+        } else {
+            screen.hands.chord("1");
+            screen.hands.wait(Duration::from_millis(1500));
+        }
+        assert_eq!(reached(&screen), ["t1 1"], "{count}");
+        let next = vec!["attention-card-mini-t1".to_owned()];
+        assert_eq!(names(&mut screen, "attention-card"), next, "{count}");
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_software_keyboard_comes_only_with_a_question_that_takes_words() {
+    choose(Design {
+        quiet_keyboard: true,
+        ..dock()
+    });
+    let words = Question {
+        options: Vec::new(),
+        screen: vec![String::new(), "● Which Node version should CI use?".into()],
+        text: Some("22".into()),
+        ..run("", None)
+    };
+    let asks = vec![vec![run("cargo test", Some("cargo test"))], vec![words]];
+    let device = Device::named("mini").unwrap_or_default();
+    let screen = Screen::boot(&super::cards::asking(asks), device);
+    let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(4));
+    assert!(screen.hands.keyboard.is_up());
+    press(&mut screen, "sidebar-core-agent-studio-t2", 1.5);
+    assert!(!screen.hands.keyboard.is_up());
+    assert!(says(&mut screen, "Do you want to proceed?"), "its terminal");
+    press(&mut screen, "sidebar-core-agent-studio-t3", 1.5);
+    assert!(screen.hands.keyboard.is_up());
+}
+
 #[test]
 #[ignore = "UX lab"]
 fn the_dock_steps_aside_while_its_owner_writes() {
@@ -155,7 +289,7 @@ fn the_dock_steps_aside_while_its_owner_writes() {
     screen.hands.wait(Duration::from_secs(4));
     // The first agent is on the screen and the keyboard is up.
     assert!(screen.hands.keyboard.is_up());
-    assert!(names(&mut screen, "attention-dock").is_empty());
+    assert!(names(&mut screen, "attention-card").is_empty());
     screen.hands.insert("22");
     screen.hands.wait(Duration::from_millis(300));
     screen.hands.return_key();

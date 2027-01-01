@@ -41,7 +41,7 @@ pub(super) fn risk(to: &Waiting) -> Option<Risk> {
 
 /// What the facts say as lines of text, the most telling first.
 pub(super) fn told(facts: &Facts) -> Vec<String> {
-    let mut lines = vec![facts.in_a_line()];
+    let mut lines = vec![facts.in_a_line().to_owned()];
     lines.extend(facts.place.iter().map(|folder| format!("in {folder}")));
     lines.extend(facts.notes.iter().map(|note| {
         let (Note::Why(words) | Note::Change(words) | Note::Told(words)) = note;
@@ -50,11 +50,25 @@ pub(super) fn told(facts: &Facts) -> Vec<String> {
     lines
 }
 
-/// What a name, a line of reasons, the verb and two rows of a command need.
-pub(super) fn height(design: &Design) -> f32 {
+/// What a name, the verb, a line of reasons and a row of a command need; on a
+/// narrow card the place and the folder have lines of their own.
+pub(super) fn height(design: &Design, wide: bool) -> f32 {
     let line = std::f32::consts::GOLDEN_RATIO;
-    let sizes = text::NAME + small(design) + design.question_size + 2. * design.subject_size;
-    sizes * line + 2. * metric::TIGHT_GAP
+    let sizes = text::NAME + design.question_size + small(design) + design.subject_size;
+    let (more, gaps) = match wide {
+        true => (0., 3.),
+        false => (text::SECONDARY + design.question_size, 4.),
+    };
+    (sizes + more) * line + gaps * metric::TIGHT_GAP + 2. * metric::LINE
+}
+
+/// About how high a row of what a question is about is.
+pub(super) fn row(to: &Waiting, design: &Design) -> f32 {
+    let size = match of(to) {
+        Some(_) => design.subject_size,
+        None => design.question_size,
+    };
+    size * std::f32::consts::GOLDEN_RATIO
 }
 
 /// The face of a command, and of the words around it.
@@ -208,7 +222,8 @@ impl Form {
         notes
             .map(|note| match note {
                 Note::Change(row) => {
-                    let sign = row.trim_start_matches(|c: char| c.is_ascii_digit());
+                    let sign = row.trim_start();
+                    let sign = sign.trim_start_matches(|c: char| c.is_ascii_digit());
                     let sign = sign.trim_start().chars().next();
                     mono(small(design), row).text_color(rgb(match sign {
                         Some('+') => color::GREEN,
@@ -229,9 +244,9 @@ impl Form {
             .collect()
     }
 
-    /// The words of the question. `head` stands among them, right above the
-    /// command, unless they scroll: then it stands still above all of them.
-    pub(super) fn draw(&self, design: &Design, head: Option<Div>) -> Div {
+    /// The words under the head, which stands still while these scroll: what is
+    /// said of the command first, so that the command is next to the answers.
+    pub(super) fn draw(&self, design: &Design) -> Div {
         let line = |line: &String| mono(design.subject_size, line).font_weight(weight::SEMIBOLD);
         let lines = self.facts.subject[..self.lines].iter().map(line);
         // Of a line that is too long itself its beginning, and it is counted
@@ -254,7 +269,6 @@ impl Form {
             .flex_col()
             .w_full()
             .children(self.notes(design, false))
-            .children(head)
             .child(subject)
             .children(self.notes(design, true))
     }
@@ -263,10 +277,14 @@ impl Form {
 /// The room beside a command that has a red line in front of it.
 const MARKED: f32 = metric::INLINE_GAP + metric::CURRENT_LINE;
 
+/// A row of a terminal; an empty one keeps its height.
 fn mono(size: f32, words: &str) -> Div {
     div()
         .w_full()
         .font_family(TERMINAL_FAMILY)
         .text_points(size)
-        .child(words.to_owned())
+        .child(match words {
+            "" => "\u{a0}".to_owned(),
+            words => words.to_owned(),
+        })
 }

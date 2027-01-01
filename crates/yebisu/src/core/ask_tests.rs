@@ -209,6 +209,19 @@ fn the_same_question_is_known_at_any_width() {
 }
 
 #[test]
+fn a_space_more_is_another_command() {
+    let ask = |command: &str, columns: usize| {
+        let screen = format!("● Bash({command})\n  Do you want to proceed?\n❯ 1. Yes\n  2. No");
+        parse(&rows(&screen), columns)
+    };
+    let one = ask("rm -rf ./build", 80);
+    assert!(one.same(&ask("rm -rf ./build", 80)));
+    assert!(!one.same(&ask("rm -rf ./ build", 80)));
+    // At another width a row may end anywhere, and only the words are left.
+    assert!(one.same(&ask("rm -rf\n  ./build", 40)));
+}
+
+#[test]
 fn where_a_question_may_begin_above_its_mark_nothing_is_left_out() {
     // A command printed at the left edge can hold every mark itself.
     let menu = "\n❯ 1. Yes\n  2. No";
@@ -347,7 +360,9 @@ fn an_input_line_is_no_part_of_a_question() {
 #[test]
 fn gaps_cannot_push_a_command_out_of_sight() {
     let text = format!("● Bash(ls{}; rm -r /)\n❯ 1. Yes\n  2. No", " ".repeat(300));
-    assert_eq!(read(&text).lines, ["● Bash(ls  ; rm -r /)"]);
+    assert_eq!(read(&text).all().lines, ["Bash(ls ‹300 spaces› ; rm -r /)"]);
+    let more = text.replacen("  ;", "   ;", 1);
+    assert!(!read(&text).same(&read(&more)));
 }
 
 fn frame(width: u16, lines: &[(&str, bool)]) -> FrameData {

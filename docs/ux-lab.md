@@ -456,7 +456,7 @@ fields of `shell/design.rs`; the others are described there.
 | `guard_ms`, `undo_ms`, `linger_ms`, `leave_at_once` | when a tap counts, when it is typed, when its card goes |
 | `question_form`, `subject_size` | `whole`, or `facts`: what a permission prompt of Claude Code, Codex or Gemini CLI wants to do, the command or file large, the folder, and every line that is not a known fixed one (`core/ask/facts.rs`) |
 | `labels`: `verb` | "Allow", "Always allow" with its scope, "Deny" for the answers of those prompts, always at the same places (`core/ask/short.rs`) |
-| `risk_mark` | a command that destroys, publishes or runs a download says so in words on red (`core/ask/risk.rs`, which reads it as a shell does: `core/ask/shell.rs`) |
+| `risk_mark` | a command that destroys, publishes or runs a download says so in words on red (`core/ask/risk.rs`, which reads it as a shell or PowerShell does: `core/ask/shell.rs`) |
 | `alert`, `status_events` | the request sound, and a flash, when an agent of Herdr 2 begins to wait; its status as soon as the host tells of it |
 | `whole_tab` | an agent opened from a list comes with the other panes of its tab |
 | `agents_first`, `oldest_first`, `by_need`, `host_list`, `ask_on_row` | the sidebar and the rail |
@@ -469,13 +469,25 @@ says so on its button. `cut_answers` alone switches a rule off, to measure what
 it costs: answers stand only beside a question that was shown whole.
 
 - What a card leaves out it counts, and it offers "Show all to answer". Then a
-  card in a list has every line; in the dock the name, the verb and the mark
-  stand still, the words scroll, and the answers come when their end was on the
-  screen (`Reading` in `attention/state.rs`: what the last frame showed, not an
-  estimate).
-- A question of which the terminal hides a part has "Open to reply" and no
-  answers, and so has one of which nobody can tell where it begins on a full
-  screen.
+  card in a list has every line. In the dock the name, the verb and the mark
+  stand still and the words scroll: it says how many lines are above and below,
+  and the answers come when its reader has gone to its end, into room that was
+  kept for them, so that no line moves.
+- Whether the docked card has room for all of its question beside all of its
+  answers is not estimated: it is laid out with both before it is drawn
+  (`attention/fitting.rs`). Where even five lines of the question have no room
+  beside the answers, it says "No room here for all of it" and has one way,
+  "Open to reply"; the card of the shown agent goes.
+- A question of which the terminal hides a part, or of which nobody can tell where
+  it begins on a full screen, says "This may not be all of it" and has one way,
+  "Open to reply", and no answers.
+- The spaces before and in a row and the empty rows of a command or a change are
+  those of the terminal, and a difference in them is another question. A gap of
+  more than 24 columns is told in words: "‹40 spaces›".
+- A terminal does not tell why a row ended (`core/ask/rows.rs`). On one line a
+  `↵` stands at the end of every row, and a command of which a row may have gone
+  on below has no answers there. A label or a sentence that was broken where a
+  word may go on keeps that break: `-v /` and `srv/www` may be one path or two.
 - Whether words fit is measured with the text system that draws them
   (`shell/measure.rs`).
 - The mark of `risk_mark` stands on every card and pad, also where the command
@@ -497,14 +509,29 @@ instead: `face.rs` says why.)
 
 With the facts form the dock asks first what takes a tap and then what takes
 words, but always what the terminal above it asks. While its owner writes there
-it steps aside, and puts the keyboard away afterwards. It keeps 160 points of the
-terminal free above the software keyboard: it takes one line there, and a tap on
-it puts the keyboard away.
+it steps aside, and puts the keyboard away afterwards. It has the height of an
+ordinary permission prompt with two lasting answers, whatever it asks, so that
+neither the terminal nor the answers move from one agent to the next; a longer
+question rises over the terminal as far as it needs, but never while somebody
+types. While somebody reads back in the terminal, the dock keeps the room it had,
+because another height takes a terminal to its last row: what comes lies over
+the terminal, and what goes leaves its place empty. It keeps 160
+points of the terminal free above the software keyboard, by taking one line
+there (a tap on it puts the keyboard away) and by leaving out the title. With
+`quiet_keyboard` an agent opens without the software keyboard only when it waits
+for a tap.
+
+`designs/facts-at-one-place.json` has the hosts as a line each (`host_list`), so
+that the waiting agents stand in sight below them, and a title with one tap back
+(`agent_back`). `whole_tab` is not in it: the card of a link goes with every
+change of the tab's picture (`terminal_links/touch.rs`), so that no link could be
+opened while the other agent of the tab worked.
 
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs`, `ux_lab/facts.rs` and
-`ux_lab/whole.rs` test the cards against hosts; `ux_lab::whole::pictures` draws
-one command on a card.
+`ux_lab/whole.rs` test the cards against hosts, `ux_lab/docked.rs` the design of
+`facts-at-one-place.json` as it is; `ux_lab::whole::pictures` draws one command
+on a card.
 
 ## In a browser
 

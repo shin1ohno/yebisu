@@ -4,33 +4,6 @@
 //! would refuse is read as if its quotes were letters, so that nothing
 //! behind an apostrophe goes unread.
 
-use super::parse::columns;
-
-/// The rows of a command as one text: `ended` between two of which the first
-/// may have ended there, and `broken` where the next word had no room.
-pub(super) fn join(rows: &[String], broken: &str, ended: &str) -> String {
-    let room = rows
-        .iter()
-        .map(|row| columns(row))
-        .max()
-        .unwrap_or_default();
-    let mut text = rows.first().cloned().unwrap_or_default();
-    for pair in rows.windows(2) {
-        // A program puts a word into the next row only when it does not fit.
-        let word = pair[1].split_whitespace().next().unwrap_or_default();
-        let fits = columns(&pair[0]) + 1 + columns(word) <= room;
-        // No command begins with these.
-        let goes_on = pair[1].starts_with(['>', '<', '|', '&']);
-        text.push_str(match fits {
-            true => ended,
-            false if goes_on => " ",
-            false => broken,
-        });
-        text.push_str(&pair[1]);
-    }
-    text
-}
-
 /// A word, and whether quotes held more than one word together.
 #[derive(Debug, PartialEq)]
 pub(super) struct Word {
@@ -119,6 +92,13 @@ impl Reader {
                 None => self.word.push(c),
             },
             ('"', _) => self.double(),
+            // `$'it\'s'`, and a text in another language.
+            ('$', Some('\'')) if let Some((text, end)) = self.escaped(self.at) => {
+                self.quoted = true;
+                self.word.push_str(&text);
+                self.at = end;
+            }
+            ('$', Some('"')) => {}
             ('`', _) => match self.find('`') {
                 Some(end) => self.inner(end),
                 None => self.end_command(c),
@@ -163,6 +143,45 @@ impl Reader {
         (self.at..self.text.len()).find(|at| self.text[*at] == wanted)
     }
 
+    /// The text of the quotes at `open` in which a backslash writes a sign,
+    /// and the place behind them.
+    fn escaped(&self, open: usize) -> Option<(String, usize)> {
+        let mut text = String::new();
+        let mut at = open + 1;
+        loop {
+            let c = *self.text.get(at)?;
+            at += 1;
+            match c {
+                '\'' => return Some((text, at)),
+                '\\' => {
+                    let next = *self.text.get(at)?;
+                    at += 1;
+                    let (radix, most) = match next {
+                        'x' => (16, 2),
+                        'u' => (16, 4),
+                        'U' => (16, 8),
+                        '0'..='7' => (8, 3),
+                        _ => {
+                            text.push(match next {
+                                'n' | 'r' => '\n',
+                                't' => '\t',
+                                next => next,
+                            });
+                            continue;
+                        }
+                    };
+                    let from = if radix == 8 { at - 1 } else { at };
+                    let digits = self.text[from..].iter().take(most);
+                    let digits: String = digits.take_while(|c| c.is_digit(radix)).collect();
+                    at = from + digits.len();
+                    let sign = u32::from_str_radix(&digits, radix).ok();
+                    text.extend(sign.and_then(char::from_u32));
+                }
+                c => text.push(c),
+            }
+        }
+    }
+
     /// The bracket that closes the one at `open`.
     fn closing(&mut self, open: usize) -> Option<usize> {
         if self.unclosed {
@@ -174,6 +193,9 @@ impl Reader {
         while let Some(c) = self.text.get(at) {
             match (quote, c) {
                 (Some('"') | None, '\\') => at += 1,
+                (None, '$') if self.text.get(at + 1) == Some(&'\'') => {
+                    at = self.escaped(at + 1).map_or(at, |(_, end)| end - 1);
+                }
                 (Some(mark), c) if mark == *c => quote = None,
                 (Some(_), _) => {}
                 (None, '\'' | '"') => quote = Some(*c),

@@ -106,6 +106,8 @@ pub(crate) struct AdvanceState {
     /// Every agent that waits, longest first, and those the user can go to.
     everyone: Vec<Waiting>,
     waiting: Vec<AgentIdentity>,
+    /// Those of them whose question is clear of the software keyboard.
+    quiet: Vec<AgentIdentity>,
     others: Vec<Waiting>,
     history: History,
     /// The agent a tap or key asked for, until it is shown.
@@ -392,9 +394,12 @@ impl Smoke {
             .asked
             .take_if(|(id, at)| agent.as_ref() == Some(id) || lost(*at));
         state.coming = find(state.asked.as_ref().map(|(id, _)| id));
-        state.waiting = waiting
+        let of = |to: &Waiting| to.line.row.identity.clone();
+        state.waiting = waiting.iter().map(of).collect();
+        state.quiet = waiting
             .iter()
-            .map(|to| to.line.row.identity.clone())
+            .filter(|to| !to.wants_keys())
+            .map(of)
             .collect();
         state.left = state
             .left
@@ -424,7 +429,7 @@ impl Smoke {
         }
         state.line = line;
         state.waits = waits;
-        if design.quiet_keyboard && changed && waits && opened.is_none() && !passing {
+        if changed && opened.is_none() && !passing && self.opens_quietly() {
             self.keep_keyboard_down(window);
         }
         let seen = Now {
@@ -567,10 +572,9 @@ impl Smoke {
             return false;
         }
         let state = &self.shell.advance;
-        match &state.asked {
-            Some((id, _)) => state.waiting.contains(id),
-            None => state.waits,
-        }
+        let shown = state.line.as_ref().map(|line| &line.row.identity);
+        let opens = state.asked.as_ref().map(|(id, _)| id).or(shown);
+        opens.is_some_and(|id| state.quiet.contains(id))
     }
 
     /// Leaves the software keyboard down; one the user has up stays there

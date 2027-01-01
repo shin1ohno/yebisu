@@ -42,12 +42,11 @@ fn width_of(label: &str) -> f32 {
 /// The lines `label` takes in `width`. A word that moves to the next line
 /// leaves some of the first one free.
 fn lines_of(label: &str, width: f32) -> f32 {
-    let lines = width_of(label) / width.max(1.);
-    if lines <= 1. {
-        1.
-    } else {
-        (lines + 0.2).ceil().min(LINES)
-    }
+    let of = |line: &str| match width_of(line) / width.max(1.) {
+        lines if lines <= 1. => 1.,
+        lines => (lines + 0.2).ceil(),
+    };
+    label.split('\n').map(of).sum::<f32>().min(LINES)
 }
 
 /// Whether every label fits its button side by side.
