@@ -7,6 +7,8 @@ Builds yebisu-recorder alone, in a workspace of its own under
 target/recorder: the app's dependencies (GPUI and its forks) are neither
 fetched nor built. The versions are those of Cargo.lock. Running it again
 brings a new version in; keys, settings and recordings stay.
+
+Runs on Python 3.9, which a Mac has of itself: so nothing here reads TOML.
 """
 
 from __future__ import annotations
@@ -17,7 +19,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -53,8 +54,19 @@ def manifest(text: str) -> str:
 
 
 def packages(lock: str) -> set[tuple[str, str, str]]:
-    listed = tomllib.loads(lock).get("package", [])
-    return {(one["name"], one["version"], one.get("source", "")) for one in listed}
+    """Name, version and source of each package; cargo writes one of them to a line."""
+    found = set()
+    for block in re.split(r"(?m)^\[\[package\]\]$", lock)[1:]:
+        said = dict(re.findall(r'(?m)^(name|version|source) = "(.*)"$', block))
+        found.add((said["name"], said["version"], said.get("source", "")))
+    return found
+
+
+def channel(toolchain: str) -> str:
+    found = re.findall(r'(?m)^channel = "([^"]+)"$', toolchain)
+    if len(found) != 1:
+        raise Refused("rust-toolchain.toml has no line `channel = ...`")
+    return found[0]
 
 
 def unknown(before: str, after: str) -> list[str]:
@@ -78,9 +90,9 @@ def lay_out(work: Path) -> None:
                 file.unlink()
     put(work / "Cargo.toml", manifest((ROOT / "Cargo.toml").read_text("utf-8")).encode())
     put(work / "Cargo.lock", (ROOT / "Cargo.lock").read_bytes())
-    channel = tomllib.loads((ROOT / "rust-toolchain.toml").read_text("utf-8"))["toolchain"]["channel"]
+    pinned = channel((ROOT / "rust-toolchain.toml").read_text("utf-8"))
     # Without the targets and components that only the app needs.
-    text = f'[toolchain]\nchannel = "{channel}"\nprofile = "minimal"\n'
+    text = f'[toolchain]\nchannel = "{pinned}"\nprofile = "minimal"\n'
     put(work / "rust-toolchain.toml", text.encode())
 
 

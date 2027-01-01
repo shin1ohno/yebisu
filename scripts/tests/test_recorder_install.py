@@ -43,6 +43,13 @@ class Lock(unittest.TestCase):
     ONE = '[[package]]\nname = "a"\nversion = "1.0.0"\nsource = "registry"\n'
     TWO = '[[package]]\nname = "b"\nversion = "2.0.0"\n'
 
+    def test_the_lock_is_read_as_toml_reads_it(self):
+        lock = (install.ROOT / "Cargo.lock").read_text("utf-8")
+        listed = tomllib.loads(lock)["package"]
+        self.assertEqual(install.packages(lock), {(one["name"], one["version"], one.get("source", "")) for one in listed})
+        pinned = (install.ROOT / "rust-toolchain.toml").read_text("utf-8")
+        self.assertEqual(install.channel(pinned), tomllib.loads(pinned)["toolchain"]["channel"])
+
     def test_fewer_packages_are_fine_and_others_are_not(self):
         self.assertEqual(install.unknown(self.ONE + self.TWO, self.ONE), [])
         newer = self.ONE.replace("1.0.0", "1.0.1")

@@ -25,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core_tests
 
 HERE = Path(__file__).resolve().parent
+# The one that a Mac has of itself, and an owner therefore runs.
+PYTHON = "/usr/bin/python3" if platform.system() == "Darwin" else sys.executable
 PROGRAM = Path.home() / ".local/bin/yebisu-recorder"
 LABEL = "com.shin1ohno.yebisu-recorder"
 # Shown before the kill, and after it.
@@ -99,7 +101,7 @@ def say(core: Path, name: str, words: str) -> None:
 
 def trial(core: Path) -> None:
     begun = time.monotonic()
-    said = run(sys.executable, HERE / "install.py")
+    said = run(PYTHON, HERE / "install.py")
     print(said[-900:], flush=True)
     named = [line.split(maxsplit=1)[1] for line in said.splitlines() if line.startswith("recordings ")]
     if len(named) != 1 or not Path(named[0]).is_dir():
@@ -124,7 +126,7 @@ def trial(core: Path) -> None:
     if "recorder_down" not in causes:
         raise Failed("the time without a recorder is not declared")
 
-    print(run(sys.executable, HERE / "install.py")[-300:], flush=True)
+    print(run(PYTHON, HERE / "install.py")[-300:], flush=True)
     third = another("the recorder after the update", second)
     until("the words after the update", 30, lambda: is_found(WORDS[1]))
     print(f"updated: {second}, then {third}", flush=True)
