@@ -394,7 +394,11 @@ impl RemoteSurface {
             return Some(("There is no room for the host's window here.".into(), false));
         }
         let again = matches!(self.status, Status::Waiting { .. } | Status::Failed(_));
+        let is_memory = self.screen.windows().is_empty() && !self.screen.layers().is_empty();
         let words = match self.status {
+            Status::Online | Status::Stalled { .. } if is_memory => {
+                "The host has no window now. This is its last picture.".into()
+            }
             Status::Online | Status::Stalled { .. } => {
                 "Waiting for the host's first picture.".into()
             }

@@ -344,6 +344,10 @@ What it decides:
 - **Questions of the host** are cards above the picture, which takes no input meanwhile: `open_url` (https only, the
   address is shown, and one with characters that hide or reorder others is refused), `clipboard_read`. Four may wait; more
   are answered with no. `clipboard_write` goes to the iPad's clipboard, `notify` to yebisu's own notice.
+- **A window that is `closed`** while no other is open leaves its last picture on the screen, dimmed and without input,
+  with words that say so. So a host that shows a kept picture while its window starts again sends `closed` for that window
+  once the picture is acknowledged, and ends the link when the new window is there. An `error` is no word for it: where it
+  is the last one before the link ends, yebisu waits for the person instead of dialling again.
 - **An `error` on a link that stays open** means that the window has stopped. The picture is dimmed and the host's words
   are shown with it until a newer picture comes. "Try Again" dials anew, which makes the host start its window again.
 - **Choosing files.** A `pick` brings up a sheet of yebisu's own over the host's files, once no finger is down: folders

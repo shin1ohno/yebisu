@@ -359,6 +359,41 @@ fn the_words_of_a_host_that_ends_are_shown() -> Outcome {
     Ok(())
 }
 
+/// The host's window starts again. A client that has just come gets the last picture
+/// of the one before, and then hears that this window is closed: so the picture
+/// stays and does not look live, and the next link is dialled without a tap.
+#[test]
+fn a_picture_of_a_closed_window_stays_dimmed_until_the_next_link() -> Outcome {
+    let mut app = app();
+    let around = Around {
+        hardware_keyboard: true,
+        ..Around::default()
+    };
+    let mut stage = Stage::with(&mut app, around, support::quick())?;
+    stage.host.stream.shutdown(std::net::Shutdown::Both)?;
+    stage.until("the loss", |this| !this.screen.is_live())?;
+    stage.host = support::arrival(&stage.hosts)?;
+    stage.host.greet()?;
+    stage.show(1, 7, Notes::default())?;
+    assert!(!dimmed(&mut stage));
+    stage.host.say(&HostControl::Closed { win: 1 })?;
+    stage.until("the end of the window", |this| !this.screen.is_live())?;
+    assert!(dimmed(&mut stage));
+    assert_eq!(stage.read(|this| this.screen.layers().len()), 1);
+    let last = "The host has no window now. This is its last picture.";
+    assert_eq!(words(&mut stage).as_deref(), Some(last));
+    // Nobody hears what is done to it.
+    stage.tap(10.0, 10.0);
+
+    stage.host.stream.shutdown(std::net::Shutdown::Both)?;
+    stage.host = support::arrival(&stage.hosts)?;
+    stage.host.greet()?;
+    stage.show(1, 8, Notes::default())?;
+    assert!(!dimmed(&mut stage));
+    assert_eq!(words(&mut stage), None);
+    stage.silence()
+}
+
 /// The host's window ended too often: the link stays open for other things, and
 /// no picture comes until a new client does.
 #[test]
