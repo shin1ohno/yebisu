@@ -105,6 +105,37 @@ class State(unittest.TestCase):
             self.assertEqual([one["build"]["environment"] for one in status.sessions(Path(folder))], ["device"])
 
 
+class Evidence(unittest.TestCase):
+    BREAK = {"id": "k", "file": "f", "old": "o", "new": "n", "tests": ["t"], "items": ["a"]}
+    RECORD = {"item": "a", "evidence": [{"name": "t", "shows": "s"}], "breaks": ["k"],
+              "review": AGREED, "break_result": {"killed": True}}
+
+    def joined(self, record=None, broken=None, route="machine_new"):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "breaks").mkdir()
+            (Path(folder) / "breaks" / "m.json").write_text(json.dumps([{**self.BREAK, **(broken or {})}]), encoding="utf-8")
+            (Path(folder) / "m.json").write_text(json.dumps({"records": [{**self.RECORD, **(record or {})}]}), encoding="utf-8")
+            found = status.evidence(Path(folder), Path(folder) / "breaks")
+        return status.state("a", status.join({"a": {"item": "a", "route": route}}, found), {}, {})[0]
+
+    def test_reviewed_evidence_with_its_break_proves_an_item(self):
+        self.assertEqual(self.joined(), "proven")
+
+    def test_without_the_review_or_the_failed_break_it_is_still_to_prove(self):
+        for missing in ({"review": {}}, {"review": {"agree": False}}, {"break_result": {}}, {"break_result": {"killed": False}}):
+            self.assertEqual(self.joined(missing), "to_prove", missing)
+
+    def test_a_break_about_something_else_is_refused(self):
+        for record, broken in (({"breaks": []}, {}), ({"breaks": ["x"]}, {}), ({}, {"items": ["b"]}), ({}, {"tests": ["u"]})):
+            with self.assertRaises(status.StatusError, msg=(record, broken)):
+                self.joined(record, broken)
+
+    def test_no_machine_evidence_for_what_needs_a_hand(self):
+        for route in ("hand", "eye", "device_auto", "real_host", "decision"):
+            with self.assertRaises(status.StatusError, msg=route):
+                self.joined(route=route)
+
+
 class Page(unittest.TestCase):
     def test_names_are_replaced(self):
         text = "cd /Users/someone/ManagedProjects/x/tools/just; ssh me@box.home.local; 100.1.2.3; me@100.1.2.3; 127.0.0.1; チームAL9567565Uを、ホストpro-devへ、端末01234567-89AB-CDEF-0123-456789ABCDEFの"

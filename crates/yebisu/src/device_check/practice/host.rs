@@ -61,8 +61,11 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub(super) fn new(id: LinkId, stream: UnixStream) -> Self {
-        Self { id, stream }
+    /// No link without the limit: macOS keeps only 8 KiB for a reader, so a
+    /// write to an app that does not read would never return.
+    pub(super) fn new(id: LinkId, stream: UnixStream) -> io::Result<Self> {
+        stream.set_write_timeout(Some(WRITE_LIMIT))?;
+        Ok(Self { id, stream })
     }
     pub(super) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.stream.write_all(bytes)
@@ -201,10 +204,9 @@ impl<D: Daemon> Desk<D> {
     }
 
     fn dialed(&mut self, stream: UnixStream) -> io::Result<bool> {
-        stream.set_write_timeout(Some(WRITE_LIMIT))?;
         let id = self.next;
         let reading = stream.try_clone()?;
-        if !self.daemon.dialed(Link::new(id, stream)) {
+        if !self.daemon.dialed(Link::new(id, stream)?) {
             return Ok(false);
         }
         self.next += 1;
