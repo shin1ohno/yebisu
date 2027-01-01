@@ -240,8 +240,8 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   is what the script added, to the file as it is then. Other files that it made in its home folder come into the
   person's without a question, because nobody can know them before. So `notes` of `done`, and those of `details` from
   then on, name them, first those that run by themselves at a login or in every shell. If that takes more than 60 notes,
-  the last of these says how many more files there are, how many of them run by themselves, and which file of the host
-  has the whole list. Folders that others use
+  the last of these says how many more files there are, how many of them run by themselves if not all of those are
+  named, and which file of the host has the whole list. Folders that others use
   too, such as `~/.config` or `~/.claude/skills`, are real ones, in which only what the entry brought is a link, so what
   the person puts there stays. Any other file that is there already stays as it is, whatever a script made, and `notes`
   name both.
