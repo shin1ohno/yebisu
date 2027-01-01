@@ -9,6 +9,9 @@ use crate::device_check::{
 use gpui::TestAppContext;
 use std::{path::Path, time::Duration};
 
+/// The files of a session by their names, as they were at one moment.
+type Files = Vec<(std::ffi::OsString, Vec<u8>)>;
+
 fn kept(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
@@ -76,7 +79,7 @@ fn an_end_before_the_state_is_gone_leaves_nothing_to_do(cx: &mut TestAppContext)
 fn no_end_of_the_process_takes_a_result_back(cx: &mut TestAppContext) {
     let bench = Bench::new("kill-steps");
     let second = cx.clone();
-    let mut moments: Vec<(String, Vec<(std::ffi::OsString, Vec<u8>)>)> = Vec::new();
+    let mut moments: Vec<(String, Files)> = Vec::new();
     let name;
     {
         let (view, cx) = bench.launch(words(), cx);

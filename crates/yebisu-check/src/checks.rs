@@ -304,8 +304,8 @@ pub enum Check {
         checks: Vec<Check>,
     },
     /// Whatever `what` was once `given` had happened and the quiet time was
-    /// over goes into the result. It proves only that somebody looked, so it is
-    /// for inventory items of the kind `record` alone.
+    /// over goes into the result. It proves only that somebody looked: without
+    /// another check it settles inventory items of the kind `record` alone.
     Noted {
         name: String,
         what: What,

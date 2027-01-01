@@ -260,6 +260,27 @@ fn a_second_tap_on_the_card_does_nothing_more(cx: &mut TestAppContext) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A key that hangs, or a program that prints: what the card says is wrong grows all
+/// the time. The buttons stay where they are, so the owner can still get out.
+#[gpui::test]
+fn a_reason_that_keeps_growing_does_not_lock_the_card(cx: &mut TestAppContext) {
+    let bench = Bench::new("tired-growing");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    first_turn(&view, cx);
+    draw(&view, cx);
+    for _ in 0..8 {
+        received("x");
+        draw(&view, cx);
+        cx.executor().advance_clock(read::READING / 5);
+    }
+    assert_eq!(stand(&view, cx).turn, Some(Turn::Failed));
+    let at = bounds(cx, "device-check-pause").center();
+    touch(cx, TouchPhase::Started, at);
+    touch(cx, TouchPhase::Ended, at);
+    cx.run_until_parked();
+    page_ready(&view, cx);
+}
+
 /// The cursor's row, as a program that prints moves it.
 fn cursor_to(view: &Entity<Smoke>, cx: &mut VisualTestContext, share: f32) {
     view.update(cx, |this, _| {

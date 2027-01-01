@@ -1,7 +1,7 @@
 //! A tap counts only for what its owner has seen. Where a tap changed the card,
 //! another button may lie under the finger already, and the second tap of a tired
 //! hand would give a reason, an answer or a result that nobody meant.
-use super::{Card, Edge, Placed, place::Side, qa_ax};
+use super::{Card, Edge, Placed, State, place::Side, qa_ax};
 use crate::app::Smoke;
 use gpui::{App, ClickEvent, Context, Window};
 use std::time::{Duration, Instant};
@@ -45,10 +45,20 @@ pub(super) fn drawn(app: &mut Smoke, placed: Option<Placed>, cx: &mut Context<Sm
     let now = cx.background_executor().now();
     let check = &mut app.device_check;
     let mut card = check.card.clone();
-    // A button that begins to work stays where it was.
     match &mut card {
+        // A button that begins to work stays where it was.
         Some(Card::Start(start)) => start.ready = false,
         Some(Card::Summary(summary)) => summary.ready = false,
+        // While a key hangs or a program prints, the reason of a failure grows all
+        // the time. That must not take the buttons away.
+        Some(Card::Step(step)) => {
+            for claim in &mut step.claims {
+                if let State::Wrong(why) = &mut claim.state {
+                    why.clear();
+                }
+                claim.notes = claim.notes.take().map(|_| String::new());
+            }
+        }
         _ => {}
     }
     let face = Face {
