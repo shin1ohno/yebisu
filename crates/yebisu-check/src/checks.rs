@@ -307,7 +307,7 @@ pub enum Check {
     /// Every confirmation was the text that was marked at that moment.
     ConfirmedAsMarked { field: Field },
     /// A selected clause of the marked text was deleted or replaced, and the
-    /// rest stayed marked as it was.
+    /// rest stayed marked as it was. A replaced one counts only with text behind it.
     #[serde(alias = "clause_deleted")]
     ClauseEdited {
         field: Field,
