@@ -182,7 +182,7 @@ fn an_arrangement_is_a_document_of_running_terminals() {
     app.wait("the end of the link", |app| app.lost);
     let core = dial();
     assert_eq!(core.terminals().map(|list| list.len()).ok(), Some(2));
-    assert_eq!(core_doc(&core).1, 1);
+    assert_eq!(core_doc(&core).1, version + 1);
     // The next one finds it as it starts, and the link stays.
     open(&rig);
     assert!(!crate::device_check::practice::starts_again("h2"));
@@ -256,4 +256,57 @@ fn a_block_is_told_where_the_app_lays_its_pane_out() {
     assert_eq!(spot, Some(wanted));
     lower.wait("the block", |app| app.lines()[5].starts_with("日本語 ABC"));
     assert!(requests(&rig.events(), "h2").contains(&("terminal.attach", "p3")));
+}
+
+/// An agent of the gesture before would stand in the sidebar of the next one.
+#[test]
+fn an_agent_ends_with_its_gesture() {
+    let rig = Rig::start();
+    drop(dial());
+    rig.act(r#"{"do":"agent","host":"h2","pane":"p1","state":"working"}"#);
+    rig.wait_did("h2", "agent p1 working");
+    open(&rig);
+    rig.wait_did("h2", "open");
+    let listed = dial().terminals().unwrap_or_else(|e| panic!("{e}"));
+    let agents: Vec<AgentStatus> = listed.iter().map(|one| one.agent).collect();
+    assert_eq!(agents, [AgentStatus::Unknown, AgentStatus::Unknown]);
+}
+
+/// A command that still waits for a delay would change the terminals of the
+/// next gesture, so that one gets a new core.
+#[test]
+fn a_command_that_still_waits_ends_with_its_gesture() {
+    let rig = Rig::start();
+    let core = dial();
+    rig.act(r#"{"do":"delay","host":"h2","ms":60000}"#);
+    rig.wait_did("h2", "delay 60000");
+    std::thread::scope(|scope| {
+        let waits = scope.spawn(|| core.spawn(&Spawn::default()).is_err());
+        rig.wait("the command", |events| {
+            requests(events, "h2")
+                .iter()
+                .any(|(method, _)| *method == "terminal.run")
+        });
+        open(&rig);
+        assert!(crate::device_check::practice::starts_again("h2"));
+        rig.wait_did("h2", "open");
+        let core = dial();
+        assert!(core.spawn(&Spawn::default()).is_ok(), "it waits no more");
+        assert_eq!(core.terminals().map(|all| all.len()).ok(), Some(3));
+        assert!(waits.join().is_ok_and(|refused| refused));
+    });
+}
+
+/// The session takes the app's picture for the new one by the document's
+/// version, so a core that starts again must not count from one.
+#[test]
+fn a_document_is_newer_than_all_before_it() {
+    let rig = Rig::start();
+    rig.act(r#"{"do":"arrange","host":"h2","tabs":3}"#);
+    rig.wait_did("h2", "arrange");
+    let before = core_doc(&dial()).1;
+    open(&rig);
+    rig.wait_did("h2", "open");
+    let after = core_doc(&dial()).1;
+    assert!(after > before, "{after} is not after {before}");
 }

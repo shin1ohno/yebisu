@@ -105,6 +105,10 @@ impl<C> Orders<C> {
         let ready = self.due().is_some_and(|due| due <= now);
         ready.then(|| self.waiting.pop_front())?.map(|(_, c)| c)
     }
+    /// The oldest command that waits, though its time has not come.
+    pub(super) fn next_early(&mut self) -> Option<C> {
+        self.waiting.pop_front().map(|(_, command)| command)
+    }
     /// The commands of a link that ended are never answered.
     pub(super) fn forget(&mut self, keep: impl Fn(&C) -> bool) {
         self.waiting.retain(|(_, command)| keep(command));

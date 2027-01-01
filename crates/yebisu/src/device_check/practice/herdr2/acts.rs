@@ -124,6 +124,10 @@ impl Herdr2 {
         if self.shared.changed() {
             return self.restart();
         }
+        // A view that still waits for its terminal.
+        while let Some(Command { link, request }) = self.orders.next_early() {
+            self.answer(link, &request, true);
+        }
         let host = self.orders.host;
         for address in FIRST {
             if let Ok(terminal) = self.live(address) {
@@ -141,8 +145,12 @@ impl Herdr2 {
         let host = self.orders.host;
         let orders = std::mem::replace(&mut self.orders, Orders::new(host));
         let seats = std::mem::take(&mut self.seats);
+        // No version comes twice: by it the session knows that the app shows
+        // this document and not one of the gesture before.
+        let version = self.docs.version() + 1;
         *self = Self::new(host, self.shared.clone());
         (self.orders, self.seats) = (orders, seats);
+        self.docs = Docs::new(&FIRST, version);
     }
 
     /// Breaks every connection, with the commands that wait on them.
@@ -202,6 +210,7 @@ impl Herdr2 {
         let agent = (terminal.agent.as_ref())
             .map_or_else(|| Agent::new(pane, known + 1), |(agent, _)| agent.clone());
         self.orders.did(&did);
+        self.shared.set_changed(true);
         self.report(agent, state);
     }
 

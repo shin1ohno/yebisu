@@ -501,6 +501,44 @@ fn a_block_is_told_with_its_place_and_again_when_that_changes() {
     );
 }
 
+/// Longer than [`Rig::wait`] waits, so what it holds back is seen to be lost.
+const FOREVER: u64 = 60_000;
+
+fn open(rig: &Rig) {
+    let open = serde_json::from_str(r#"{"do":"open","host":"h1"}"#);
+    let opened = rig.practice.act(&open.unwrap_or_else(|e| panic!("{e}")));
+    assert!(matches!(opened, Ok(false)), "{opened:?}");
+}
+
+/// A delay belongs to its gesture, and so does a command it still holds: it
+/// must neither change the next gesture's board nor hold its commands back.
+#[test]
+fn a_command_that_still_waits_is_answered_before_the_next_gesture() {
+    let rig = Rig::start();
+    let mut app = Viewer::dial("h1");
+    rig.act(&format!(r#"{{"do":"delay","host":"h1","ms":{FOREVER}}}"#));
+    let split = json!({"target_pane_id": "p1", "direction": "right"});
+    let sent = app
+        .client
+        .handle
+        .request(&app.boot, Method::PaneSplit, split);
+    assert!(sent.is_ok());
+    rig.wait("the command", |events| {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Request { method, .. } if method == "pane.split"))
+    });
+    open(&rig);
+    app.request(Method::PaneFocus, json!({"pane_id": "p2"}));
+    app.wait("p2", |live| focused(live) == Some("p2"));
+    let board = snapshot(&app.live).map(|board| board.panes.len());
+    assert_eq!(board, Some(2), "as every gesture starts");
+    let events = rig.events();
+    let did = hosts_record(&events, "h1");
+    let at = |wanted: &str| did.iter().position(|did| *did == wanted);
+    assert!(at("answered pane.split") < at("open"), "{did:?}");
+}
+
 /// What the vocabulary calls a slow dial lasts until the next `open`, also when
 /// the daemon is started again in between: that is when the app dials.
 #[test]

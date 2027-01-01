@@ -155,7 +155,7 @@ impl Herdr2 {
             orders: Orders::new(host),
             seats: Vec::new(),
             terminals: Vec::new(),
-            docs: Docs::new(&FIRST),
+            docs: Docs::new(&FIRST, 1),
             front: FIRST[0].to_owned(),
             events: 0,
             shared,
@@ -276,7 +276,6 @@ impl Herdr2 {
             "doc.set" => {
                 let version = params["version"].as_u64().unwrap_or(0);
                 let version = self.docs.set(name, &params["value"], version)?;
-                self.shared.set_changed(true);
                 self.tell("doc", None, &json!({"name": name, "version": version}));
                 Ok(json!({"version": version}))
             }
@@ -292,7 +291,6 @@ impl Herdr2 {
             }
             "terminal.run" => {
                 let address = self.open_terminal(&params["labels"], &Greeting::default());
-                self.shared.set_changed(true);
                 let created = record(self.live(&address)?);
                 self.tell("created", Some(&address), &created);
                 Ok(created)
@@ -429,6 +427,13 @@ impl Herdr2 {
             self.orders.asked(method, target, arguments(params));
         }
         if self.connected(link) {
+            // Noted before its turn comes: it may wait longer than its gesture
+            // lasts, and the next one must not find what it does.
+            const CHANGES: [Method; 3] =
+                [Method::DocSet, Method::TerminalKill, Method::TerminalRun];
+            if CHANGES.iter().any(|change| change.as_str() == method) {
+                self.shared.set_changed(true);
+            }
             self.orders.queue(Command { link, request });
         }
     }

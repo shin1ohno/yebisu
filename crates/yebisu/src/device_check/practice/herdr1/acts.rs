@@ -104,7 +104,13 @@ impl Herdr1 {
             }
             Act::Open { .. } => {
                 // The gesture's start: nothing is left of the one before, and
-                // the connection stays.
+                // the connection stays. A command that still waits is done and
+                // answered first: later it would change this gesture's board,
+                // and without an answer the client sends nothing more.
+                self.fault = None;
+                while let Some(command) = self.orders.next_early() {
+                    self.answer(command);
+                }
                 self.orders.did("open");
                 self.orders.reset();
                 self.begin(Board::new());

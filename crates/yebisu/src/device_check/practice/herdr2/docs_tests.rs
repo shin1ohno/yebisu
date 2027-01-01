@@ -11,7 +11,7 @@ fn arranged(panes: u8) -> Docs {
         lines: 0,
     };
     let plan = Plan::of(&act).and_then(Result::ok);
-    let mut docs = Docs::new(&["p1", "p2"]);
+    let mut docs = Docs::new(&["p1", "p2"], 1);
     docs.arrange(&plan.unwrap_or_else(|| panic!("{act:?}")));
     docs
 }

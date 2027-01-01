@@ -13,8 +13,8 @@ pub(super) struct Docs(BTreeMap<String, (Value, u64)>);
 
 impl Docs {
     /// The official app's document with one space and a tab for each of
-    /// `terminals`.
-    pub(super) fn new(terminals: &[&str]) -> Self {
+    /// `terminals`, written as `version`.
+    pub(super) fn new(terminals: &[&str], version: u64) -> Self {
         let tabs: Vec<Value> = terminals
             .iter()
             .enumerate()
@@ -31,7 +31,7 @@ impl Docs {
         let space = json!({"id": format!("sp{:032x}", 1), "name": "練習",
             "folder": "/practice", "tabs": tabs});
         let value = json!({"spaces": [space]});
-        Self(BTreeMap::from([(APP.to_owned(), (value, 1))]))
+        Self(BTreeMap::from([(APP.to_owned(), (value, version))]))
     }
 
     /// Writes the spaces of `plan` over the document; its name and version.
@@ -55,7 +55,7 @@ impl Docs {
     }
 
     /// The first column and row of `terminal` in its tab, from the sizes of the
-    /// terminals beside it. `A
+    /// terminals beside it. A
     /// neighbour that is not on the screen takes no room. `None` when no tab
     /// has it.
     pub(super) fn place(
