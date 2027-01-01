@@ -405,11 +405,11 @@ impl Ghost {
         self.held.as_ref().is_some_and(of)
     }
 
-    /// A letter of `text` is still to arrive.
-    pub fn waits_for(&self, text: &str) -> bool {
-        let named = |what| matches!(what, What::Char(char) if text.contains(char));
-        let mut tokens = self.tokens.iter();
-        tokens.any(|token| token.state != State::Void && named(token.what))
+    /// The letter must not arrive any more.
+    pub fn is_void(&self, char: char) -> bool {
+        let it = |token: &&Token| token.what == What::Char(char);
+        let token = self.tokens.iter().find(it);
+        token.is_some_and(|token| token.state == State::Void)
     }
 
     /// What `text` names is not judged, and can still arrive.

@@ -75,13 +75,9 @@ impl<M: Machine> Sim<M> {
         });
         if self.uikit.timing == Timing::Pad && self.uikit.queue.contains(&Job::Marker) {
             // The app's block on the main queue comes before the next thing
-            // a person does.
+            // a person does. After a stall it is that thing that brings it.
             let stalled = self.uikit.stalled;
-            steps.retain(|step| match step {
-                Step::Lift(_) => true,
-                Step::Press(_) => stalled,
-                step => !step.is_by_hand(),
-            });
+            steps.retain(|step| stalled || matches!(step, Step::Lift(_)) || !step.is_by_hand());
         } else if !self.uikit.queue.is_empty() && self.uikit.timing != Timing::Pad {
             // A key and a touch get a turn of their own.
             let at_once = self.uikit.timing != Timing::Queued;
@@ -90,11 +86,6 @@ impl<M: Machine> Sim<M> {
                 Step::Lift(_) => true,
                 step => !step.is_by_hand(),
             });
-        }
-        if self.ghost.due.iter().any(|due| due.excused) {
-            // A shortcut that waits may act or not, since its place was left:
-            // nobody can say what a key behind it is for.
-            steps.retain(|step| !matches!(step, Step::Press(_)));
         }
         if self.holds_an_accent() {
             // What these make of a dead key is not recorded on a Mac.
@@ -108,10 +99,6 @@ impl<M: Machine> Sim<M> {
                         | Step::Press(Key::Space | Key::Comma)
                 )
             });
-        }
-        if self.ghost.due.len() > 1 {
-            // Two that wait behind each other are searched.
-            steps.retain(|step| !matches!(step, Step::Press(Key::Open(_))));
         }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
@@ -223,8 +210,6 @@ impl<M: Machine> Sim<M> {
         let waits = |token: &&Token| matches!(token.what, What::Key(_));
         let waiting = self.ghost.tokens.iter().filter(waits).count();
         let keys_waiting = waiting > 0;
-        // What an arrow behind a letter does shows with the key after it.
-        let behind = waiting == 1 && !self.uikit.behind.is_empty();
         let composing = !self.uikit.marked.is_empty();
         if app.hardware && self.uikit.down.len() < 2 {
             let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
@@ -246,10 +231,6 @@ impl<M: Machine> Sim<M> {
             }
             if self.input.strict() {
                 self.new_keys(room, !keys_waiting, steps);
-            }
-            if self.ahead() < self.most_ahead() && behind {
-                let keys = [Key::Return, Key::Escape, Key::Delete];
-                steps.extend(keys.into_iter().filter(|key| free(*key)).map(Step::Press));
             }
             if self.ahead() < self.most_ahead() && !keys_waiting {
                 let keys = [
@@ -388,11 +369,8 @@ impl<M: Machine> Sim<M> {
         if ready && at_terminal && self.app.command_is_control && free(Key::Command) {
             steps.push(Step::Press(Key::Command));
         }
-        // After a stall the letter comes before the shortcuts have seen the
-        // prefix key.
-        let stalled = self.uikit.stalled;
         let chord = self.ghost.due.iter().any(|due| due.did == Did::Chord);
-        if idle && !stalled && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
+        if idle && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
             steps.push(Step::Press(Key::Prefix));
         }
     }

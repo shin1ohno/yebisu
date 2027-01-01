@@ -107,6 +107,8 @@ pub struct UiKit {
     pub done_whole: bool,
     /// A key typed the last letter of the composition, and no touch.
     pub by_key: bool,
+    /// The text on its way is a repeat's.
+    pub repeated: bool,
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
     /// The syllables of the same word before it, by their letters. A Delete
@@ -140,8 +142,6 @@ pub struct UiKit {
     /// Letters on their way whose composition a Return or an Escape behind
     /// them ends: the next key finds none.
     pub ended: String,
-    /// Letters that a key of the input source waits behind (behind.rs).
-    pub behind: String,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -179,6 +179,7 @@ impl UiKit {
             done: String::new(),
             done_whole: false,
             by_key: false,
+            repeated: false,
             open: String::new(),
             word: Vec::new(),
             word_spot: None,
@@ -191,7 +192,6 @@ impl UiKit {
             told_early: false,
             moved: false,
             ended: String::new(),
-            behind: String::new(),
             mixed: false,
             again: false,
             queue: VecDeque::new(),

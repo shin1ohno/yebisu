@@ -37,7 +37,11 @@ impl<M: Machine> Sim<M> {
         events: &mut Vec<Event>,
         faults: &mut Vec<Fault>,
     ) {
-        self.uikit.word_spot = self.ghost.spot_of(char).or(self.uikit.word_spot);
+        self.uikit.word_spot = if self.ghost.is_void(char) {
+            None
+        } else {
+            self.ghost.spot_of(char).or(self.uikit.word_spot)
+        };
         let open = self.uikit.open.chars().count();
         self.ghost
             .joined(char, open == 0 || open >= SYLLABLE, faults);
@@ -162,11 +166,10 @@ impl<M: Machine> Sim<M> {
     }
 
     /// `deleteBackward` with nothing selected and nothing before the caret.
-    /// herdr-uikit offers the app the Delete key. While the key that UIKit got
-    /// is still down, it looks for a character itself instead, finds none, and
-    /// tells nobody (`delete_backward` in its editing.rs).
+    /// herdr-uikit offers the app the Delete key. The revision the old app has
+    /// tells nobody while the key that UIKit got is still down.
     fn delete_backward(&mut self, job: Option<Job>) -> Vec<Out> {
-        if self.uikit.has_delete_down() {
+        if self.uikit.has_delete_down() && !self.input.strict() {
             // Known loss, if the app was not asked about this Delete.
             if matches!(job, Some(Job::Delete | Job::Again)) {
                 self.ghost.loosen_keys("backspace");

@@ -53,7 +53,7 @@ fn f07_a_paste_ends_the_composition_and_keeps_its_text() {
 #[test]
 fn f15_a_key_does_not_let_old_text_through() {
     let run = arrives("F15", 0, &["A:k"]);
-    assert_eq!(run.field(Surface::Find, 0), "a");
+    assert_eq!(run.field(Surface::Find, 0), "");
 }
 
 #[test]

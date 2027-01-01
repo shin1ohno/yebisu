@@ -5,7 +5,6 @@
 //! arrive where, [`sim`] runs one order of events and [`explore`] all of them.
 
 pub mod app;
-mod behind;
 mod canon;
 mod choices;
 mod expect;

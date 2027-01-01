@@ -147,9 +147,35 @@ impl<M: Machine> Sim<M> {
             .collect()
     }
 
+    /// herdr-uikit runs the app's block before it hands on a key or a touch,
+    /// if the main queue has not by then (docs/herdr-uikit-hook.md). A block
+    /// that asks for another has it run in the same go. Whether one ran.
+    fn before_input(&mut self) -> (bool, Vec<Event>) {
+        let mut ran = false;
+        let mut events = Vec::new();
+        for _ in 0..8 {
+            let waits = self.uikit.queue.contains(&Job::Marker);
+            if !waits || self.uikit.timing != Timing::Pad || !self.input.strict() {
+                break;
+            }
+            events.extend(self.apply(Step::Quiet));
+            ran = true;
+        }
+        (ran, events)
+    }
+
     /// Does `step` and reports what arrived and what went wrong.
     pub fn apply(&mut self, step: Step) -> Vec<Event> {
         let mut events = Vec::new();
+        if step.is_by_hand() {
+            let ran;
+            (ran, events) = self.before_input();
+            let key = matches!(step, Step::Press(_) | Step::Lift(_));
+            if self.uikit.stalled && ran && !key && !self.steps().contains(&step) {
+                // What the finger was for is not there any more.
+                return events;
+            }
+        }
         let mut faults = Vec::new();
         let before = self.app.cursor();
         let types = |key: Key| key.is_letter();
@@ -215,6 +241,8 @@ impl<M: Machine> Sim<M> {
         }
         let gone = |spot: &mut Spot| !self.app.exists(*spot);
         self.uikit.accent_astray |= self.uikit.accent_spot.take_if(gone).is_some();
+        // A popup that opens again has the same name, and is another place.
+        self.uikit.word_spot.take_if(|spot| !self.app.exists(*spot));
         if !stays(before) {
             self.maybe_armed = self.prefix_waits;
             self.armed = false;
@@ -224,32 +252,17 @@ impl<M: Machine> Sim<M> {
         if self.uikit.queue.is_empty() {
             self.prefix_waits = None;
         }
-        if !stays(before) {
-            // Known loss: a Delete in a composition is UIKit's, and nobody
-            // tells the app of it. With the place gone it may do nothing.
-            if self.uikit.queue.contains(&Job::Delete) {
-                self.ghost.loosen_keys("backspace");
-            }
-        }
         if std::mem::take(&mut self.uikit.again) {
             if self.uikit.types() && stays(before) {
                 self.uikit.again = true;
             } else if self.uikit.timing == Timing::Pad && !stays(before) {
                 // A held key repeated just as the place changed: before it or
                 // after it, nobody can tell.
-                self.uikit.by_key = false; // L20
                 self.ghost.loosen(&self.uikit.holds());
             }
         }
-        // Behind a shortcut that waits it belongs to where that leads.
-        let to_be = self.place_to_be();
         for down in &mut self.uikit.down {
-            let ahead = to_be != cursor && down.spot == to_be;
-            down.spot = if ahead {
-                to_be
-            } else {
-                cursor.filter(|_| stays(down.spot))
-            };
+            down.spot = cursor.filter(|_| stays(down.spot));
         }
         let fields = self.fields();
         let mut held = self.input.holds();
@@ -352,11 +365,6 @@ impl<M: Machine> Sim<M> {
                     return;
                 };
                 let down = self.uikit.down.remove(at);
-                if self.uikit.again && key.is_letter() {
-                    // Its repeat comes with no key down, as a touch would: that
-                    // such a word comes again is not searched (L20).
-                    self.uikit.by_key = false;
-                }
                 if self.uikit.repeating == Some(key) {
                     self.uikit.repeating = None;
                 }
