@@ -166,7 +166,7 @@ outside them has not been tried.
 |---|---|---|
 | L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two |
 | L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
-| L3 | More than two groups of events in one search, but for nine triples | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
+| L3 | More than two groups of events in one search, but for nine triples. The nine triples that are searched have one surface, without Settings over it | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
 | L4 | A popup, or a change by another client, before a switch is answered | The states grow too many. A second switch before the first answer is searched |
 | L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | The block comes before it (A4), so it is the same as the block and then the touch. `stall` has both as one step |
 | L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |

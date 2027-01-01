@@ -102,7 +102,9 @@ fn run<M: Machine + Sync>(past_faults: bool) {
                 continue;
             }
             let mut surfaces = vec![surface];
-            if surface != Surface::Settings {
+            // Settings can lie over any other. With three groups that would be
+            // more than a machine holds.
+            if surface != Surface::Settings && groups.len() < 3 {
                 surfaces.push(Surface::Settings);
             }
             // Typing on glass is searched with and without a hardware
