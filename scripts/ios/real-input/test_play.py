@@ -40,6 +40,8 @@ class App:
         self.sent += lines
         for line in lines:
             verb, code = line.split()
+            if verb == "sleep":
+                continue
             if code in ("224", "227"):  # Control and Command: what comes with them is no text.
                 (self.held.add if verb == "down" else self.held.discard)(code)
             if self.held:
@@ -122,6 +124,15 @@ class PlayTest(unittest.TestCase):
         entry = {**scenario(["key:control-c"]), "language": "ko", "pace": "person"}
         self.play(entry)
         self.assertEqual(self.app.sent, ["down 224", "down 6", "sleep 60", "up 6", "up 224", "sleep 80"])
+
+    def test_keys_and_pauses_in_a_row_are_one_block(self):
+        blocks = []
+        with mock.patch.object(App, "_send", lambda app, *lines: blocks.append(list(lines))):
+            self.play(scenario(["type:a", "wait:340", "key:return", {"field": "find:0", "shows": "x"}, "wait:5", "key:b",
+                                "wait:20000"]))
+        a, b = usage("a"), usage("b")
+        self.assertEqual(blocks, [[f"down {a}", f"up {a}", "sleep 340", "down 40", "up 40"],
+                                  ["sleep 5", f"down {b}", f"up {b}"]])
 
     def test_a_shortcut_that_opens_nothing_is_a_fault_and_typing_goes_on(self):
         entry = {**scenario(["key:open:find", "type:ab"]), "pace": "person"}

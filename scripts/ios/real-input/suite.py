@@ -60,7 +60,7 @@ BY_ITSELF = {
     "answer": "the host answers by itself; hold-frames keeps the frame back", "answer-failed": "not a host event here",
     "soft-letter": "soft:LETTER",
 }
-SCENARIO_KEYS = {"id", "about", "language", "surface", "host", "start", "pace", "steps", "expect"}
+SCENARIO_KEYS = {"id", "about", "note", "language", "surface", "host", "start", "pace", "steps", "expect"}
 EXPECT_KEYS = {"terminals", "fields"}
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9.-]{0,79}\Z")
 FIELD = re.compile(r"([a-z-]+):(\d)\Z")
@@ -116,6 +116,8 @@ class Checker:
             seen.add(name)
         for key in sorted(set(entry) - SCENARIO_KEYS):
             self.add(where, f"unknown key {key!r}")
+        if not isinstance(entry.get("note", ""), str):
+            self.add(where, "`note` has to be a text")
         self.choice(where, entry, "surface", PLACES, None)
         self.choice(where, entry, "host", HOSTS, "herdr2")
         self.choice(where, entry, "start", ("A", "B"), "A")

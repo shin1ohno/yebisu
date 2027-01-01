@@ -131,6 +131,7 @@ def main():
     except (BenchError, SshdError, subprocess.CalledProcessError, OSError) as error:
         report.body["error"] = f"{type(error).__name__}: {error}"
     finally:
+        report.body["pauses"] = bench.pauses()
         report.write()
         (out / "commands.json").write_text(json.dumps(
             {role: machine.commands for role, machine in machines.items()}, indent=1) + "\n")
