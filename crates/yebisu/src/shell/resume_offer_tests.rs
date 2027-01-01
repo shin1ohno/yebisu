@@ -305,6 +305,8 @@ fn issue_1568_a_tap_types_the_agents_command_once(cx: &mut TestAppContext) {
         cx.debug_bounds("resume-command").is_some(),
         "what the tap types is shown first"
     );
+    // The window may still be changing the terminal's size.
+    shared.until(cx, "the terminal", |this| this.terminal.input.ready);
     let row = cx.debug_bounds(ROW);
     let at = row.unwrap_or_else(|| panic!("no Resume row")).center();
     cx.simulate_click(at, Modifiers::none());

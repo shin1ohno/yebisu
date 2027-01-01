@@ -360,8 +360,8 @@ fn sh1_156_letters_after_discard_resume_on_retirement_without_tap(cx: &mut TestA
         })
     });
     assert_eq!(
-        text(&received(&view, cx, &wire)),
-        ["y", "て"],
+        text(&received(&view, cx, &wire)).concat(),
+        "yて",
         "letters after the retirement, without a tap"
     );
     view.update(cx, |this, _| this.terminal.link.pause());

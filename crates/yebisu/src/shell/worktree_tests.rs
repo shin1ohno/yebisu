@@ -22,6 +22,9 @@ impl Host {
     fn new(name: &str) -> Self {
         let home = std::env::temp_dir().join(format!("yebisu-tree-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+        // As git and the script say it: a Mac's temporary folder is a link.
+        let home = home.canonicalize().unwrap_or_else(|e| panic!("{e}"));
         let host = Self { home };
         std::fs::create_dir_all(host.repo().join("secret")).unwrap_or_else(|e| panic!("{e}"));
         std::fs::create_dir_all(host.repo().join("build")).unwrap_or_else(|e| panic!("{e}"));

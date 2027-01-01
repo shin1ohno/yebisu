@@ -129,8 +129,9 @@ fn f39_a_printed_picture_is_painted_at_its_cell_scrolls_and_goes_with_a_delete(
     peer.print("t3", "\x1b[10;3H\x1b_Ga=T,f=24,s=1,v=1,c=4,r=2,i=1;AA");
     peer.print("t3", "AA\x1b\\");
     wait(&view, cx, "the picture", |live| !live.pictures.is_empty());
-    let at = cells(&view, cx, (2, 9), (4, 2));
+    // Where the grid is as it is drawn: a bar above it can still come.
     let drawn = draw(&view, cx);
+    let at = cells(&view, cx, (2, 9), (4, 2));
     assert!(drawn.len() == 1 && near(drawn[0], at), "{drawn:?} {at:?}");
     assert!(
         !view
