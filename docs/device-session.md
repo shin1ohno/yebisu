@@ -42,12 +42,12 @@ happens and writes the result itself.
 | `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events; what was painted (`parts`, `canvas`), what the fields hold (`fields`), what UIKit and the system say (`native`, `trace`, `system`) | taps in the input and the paint path | bounded queue of events | additive calls that compile to nothing without the feature |
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell ("Practice hosts" below) | the real client wire, acts | receipts as events | same wire crates as `mock_peer` and `core_mock` |
 | `crates/yebisu/src/device_check/runner`, `runner_step` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
-| `crates/yebisu/src/device_check/acts`, `acts_run`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run one of its own commands or a check alone | acts | events | the same functions a tap or the settings sheet uses |
+| `crates/yebisu/src/device_check/acts`, `acts_run`, `auto`, `auto_*` | What the app does itself: open a practice host, set an option, fill the pasteboard, run one of its own commands or a check alone | acts | events | the same functions a tap or the settings sheet uses |
 | `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
 | `scripts/ios/session-check.py` | Runs the session in the iPad Simulator with an XCUITest, which shows that it works under UIKit and nothing else | a build for the Simulator | a verdict, the record and a picture of each step | dispatch of `ci.yml` with `scope=session`; docs/ci-simulator.md, "Guided device session" |
-| `scripts/device_check/*.py` | `inventory.py` checks the inventory against the documents, `breaks.py` runs the deliberate breaks, `ingest.py` takes a session's results into the repository, `status.py` merges everything into the state of every item | inventory, proofs, results | `device-check/results/`, the page | new |
+| `scripts/device_check/*.py` | `mac_checks.py` says what the install settles, `scopes.py` which items a record of results is about, `inventory.py` checks the inventory against the documents, `breaks.py` runs the deliberate breaks, `ingest.py` takes a session's results into the repository, `status.py` merges everything into the state of every item | inventory, proofs, results | `device-check/results/`, the page | new |
 
 ## Events
 
@@ -76,6 +76,9 @@ reads it, because "it never happened" would be true of each.
 | `pasteboard_read` | yebisu itself read the pasteboard's content |
 | `log` | the line is in the diagnostics log |
 | `picture` | iPadOS reported a screenshot; `parts` are those that could be seen then |
+| `header` | the owner's turn began under these conditions: date, commits, the host on the screen with its kind, version, protocol and prefix, keyboard and language, report-all on both sides, what typing does to a selection, whether text was composed before, the focused pane's size and filled rows, the options. What could not be read is missing |
+| `hello` | what a practice host said of itself when yebisu connected, once for each link |
+| `auto` | a check of the app alone passed, failed, or (`open`) found nothing to judge |
 | `nothing_happened` | the owner says that the hand did its part and nothing came of it |
 
 Parts of `drawn`:
@@ -87,11 +90,12 @@ Parts of `drawn`:
   `selection` is withheld too: they tell how long it is. yebisu lets no clause
   stand out: one line runs under the whole composition, so there is no part
   `clause`;
-- around it `status_line`, `status_detail`, `status_selection` ("Typing is
+- around it `status_bar` (the whole bar), `status_line`, `status_detail`, `status_selection` ("Typing is
   paused"), `reconnect`, `hardware_keyboard`, `too_small`, `pager`, `edit_bar`,
   `find`, `key_row` with `:KEY` (UIKit's row above the keyboard, or yebisu's own
   in a narrow window, by the same names, such as `ctrl`; UIKit's row has one key
-  `arrows` for the four);
+  `arrows` for the four; `text` is the word on the key, and `whole` is false when
+  UIKit had no room for all of it);
 - `sidebar` (text `full` or `rail`) with `row:HOST`, `row:HOST/SPACE` and
   `row:HOST/agent/PANE`, and `tab:HOST/TAB`. The rows of a saved host are not
   recorded at all;
@@ -100,7 +104,8 @@ Parts of `drawn`:
   `setting:ID` for each side of a choice (`on` = drawn selected) and
   `settings.last` (the
   end of the page), `forward_sheet`, `dialog:NAME` (`hosts`, `add_host`,
-  `space_close`, `close_pane`), `menu:NAME` (`tab`, `row`, `agent`, `forward`,
+  `space_close`, `close_pane`), `device_key` (`the whole line` when the text given
+  to the field is the line yebisu would copy, never the key), `menu:NAME` (`tab`, `row`, `agent`, `forward`,
   `rail`, `overflow`). All of these menus but `forward` also have `menu` events
   with their entries, the pick and the end, as the edit menu of UIKit (`edit`),
   the edit bar and the link card have.
@@ -128,8 +133,11 @@ its tab and space are those that hold the painted pane), `palette.*`, `find.*`, 
 `reason`, `closed_by`; Find also `match`, counted from 1, and `matches`; the text
 of a form is `other` unless the session named it), `sidebar.filter`,
 `mode.*` (`options.KEY`, `select_mode`, `input_paused`, `report_keys`,
-`settings.section`, `settings.scroll`, `native_menus`, `attached`, `heard.HOST`,
-which is counted once a second while the app is not active).
+`settings.section`, `settings.scroll`, `settings.status` (`saved`, `saving`,
+`failed`), `native_menus`, `attached`, `heard.HOST`,
+which is counted once a second while the app is not active), and
+`dialed.practice` and `dialed.other`: how many links yebisu dialed since the
+recording began. An address of the owner's is only counted.
 
 What lasts is recorded again when any field of it changes. A `focus` event may
 follow another one for a new text client alone, and a `keyboard` event for a new
@@ -241,6 +249,13 @@ the middle clause, turn the iPad twice, confirm". It has
 Each stage has a file of its own in `crates/yebisu-check/catalog/`; `index.json`
 gives their order, and `src/catalog/shipped.rs` names each of them once more, so
 that it is compiled in.
+
+A gesture with `"alone": true` needs nobody: its claims have the source `auto`,
+and it ends by itself once every check has answered, also when one failed or found
+nothing to judge, or ten seconds after its planned time. `seconds` is then the
+longest it takes. A stage whose `setup` is empty has no page and begins by
+itself. So the stages `alone` and `end` cost the owner no tap. `start.build` is not
+alone: a build that belongs to no commit has to be seen before the hour begins.
 
 ### Conditions and silence
 
@@ -501,7 +516,9 @@ commit, so it begins a new session at the gesture where the old one stopped.
 |---|---|
 | `events.jsonl` | every event, in order, without a gap |
 | `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items` (an item that a gesture ahead names too has not passed yet), and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `results.json` | `build` (with the commits of herdr-uikit and of the Herdr fork), `session` (the start time in UTC), `started` (the same where the iPad is, with its offset), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items` (an item that a gesture ahead names too has not passed yet), and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `old-key.pub` | the old app's public key, once the owner copied it. It stays in `target/` |
+| `mac.json` | added on the Mac ("What the Mac settles") |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS
@@ -516,21 +533,97 @@ nothing back.
 ### Checks the app runs alone
 
 A gesture's `prepare` names them (`{"do":"auto","name":"log"}`) and a claim reads
-the result (`{"check":"auto","name":"log"}`):
+the result (`{"check":"auto","name":"log"}`). What a check measured is its detail,
+with the unit, and goes into the results as a note of the claim. A check that finds
+nothing to judge answers `open`: the claim ends as `not_observed` with that reason.
+Nothing waits on the UI thread, and every check ends within its stated time: 10 s
+for the files of the session, the gesture's planned time for what has to appear on
+the screen, 1.5 s for the log.
 
 | Name | Passes when |
 |---|---|
 | `build` | the build names a commit without uncommitted changes |
 | `bundle_files` | the four bundled fonts and the license texts are in the app |
 | `bundle_id` | the identifier is com.shin1ohno.yebisu |
+| `cell_size`, `row_size` | the size of a `Cell` and a `Row` in this build is written down; open on anything but an iPad |
+| `cell_widths` | the row 日本語 かな カナ 漢字 is painted with two cells for each character, and the font iPadOS chose draws each more than one and at most two cells wide, inside them (half a point allowed) |
 | `device` | it is a real device, with a model identifier and a system version |
 | `fonts` | the bundled family is registered with four different faces, and each has the Nerd Font symbols the terminal draws |
+| `fork_pin` | the Herdr fork in Cargo.lock is the one Cargo.toml pins |
+| `fresh_settings` | a directory without a settings file is read without an error and gives the settings in force; the gesture sets `all` to `default` first |
 | `hosts_file` | the saved hosts are the listed ones, and no practice host is among them |
+| `key_line`, `key_comment`, `key_enclave`, `key_group` | the line of this installation is a restricted P-256 key whose point is the one in the Keychain; its comment is `yebisu` or `yebisu-NAME`; the item has the Secure Enclave's token and its private half is not handed out; it lies in the app's own group. A Simulator has a software key and fails |
+| `key_copied` | Copy put the whole line on the pasteboard |
+| `key_same` | the key is the one `key_line` read before the app was started again |
+| `key_apart` | it is not the old app's, which `old_key` took |
+| `old_key` | the pasteboard holds one line with a P-256 key that is not yebisu's: it goes into `old-key.pub`, its fingerprint into the record. For a hand's gesture: iPadOS asks whether yebisu may read what another app copied |
 | `log` | the diagnostics log, with its rotated half, holds this launch's `startup` and `window_opened`, no `panic`, and nothing but its four documented fields and static codes |
+| `log_pid`, `log_startup`, `log_window`, `log_times` | it has lines of this process; `startup` once and first; `window_opened` and no `window_error`; both from after the moment iPadOS started the process |
 | `log_has:CODE`, `log_lacks:CODE` | this process logged CODE, or did not, since the owner's turn began; judged after 1.5 s. Only in a cue: in `prepare` it would look before the hand did anything. The log names no host, so CODE may come from a saved host that is connected in the background; what is about one practice host reads its `link` events instead |
+| `memory_metric`, `memory_tool` | `phys_footprint` is read; the build that reads it names its commit |
 | `option:NAME=VALUE` | the setting NAME of the settings file has VALUE in force and in the file, for example after a relaunch |
+| `painted_row:TEXT` | a row of the practice terminal on the screen reads exactly TEXT |
+| `profile` | the profile in the bundle covers the app and has not expired; open without one |
+| `return_automatic` | every open practice host reconnects by itself |
 | `settings_file` | the settings file holds exactly the settings in force |
 | `settings_round_trip` | settings that differ from every default come back from a file unchanged |
+
+No key, no comment, no team and no address is in a detail. `key_line` writes a
+mark that is made of the key and the session's name, so two readings of one session
+can be compared and nothing else.
+
+These read the session's own files back (`crates/yebisu-check/src/review`). ITEMS
+are item ids or groups of them (`dc-p4/`, `dc-p4/4.`), separated by commas. They look
+at every attempt of a gesture of the hand or the eye about these items that ended
+with a pass or a failure, and are open while there is none.
+
+| Name | Passes when |
+|---|---|
+| `date:`, `commit:`, `sdk:`, `model:`, `system:ITEMS` | each attempt has it; the model and the system fit the environment |
+| `started:ITEMS` | the results' date is that of the first of these gestures |
+| `kind:`, `protocol:`, `herdr2:`, `prefix:ITEMS` | the host on the screen named its kind and its version, and every host that got input is of a known kind; it was a Herdr 2; its prefix is the one it was started with |
+| `keyboard:`, `language:`, `report_all:`, `reports_on:`, `highlight:`, `settings:`, `composed:`, `empty_start:ITEMS` | the condition is in the header and agrees with the events after it |
+| `hold_kind:`, `hold_size:ITEMS` | the same for each finger that was held for half a second, with a menu or without |
+| `receipts:`, `whole_to:ITEMS` | every receipt lies inside the events that the results name; nothing was lost up to `after-156` |
+| `trip_kind:`, `trip_phases:`, `trip_times:`, `trip_policy:`, `trip_links:`, `trip_log:ITEMS` | each trip away is inactive only or in the background, and has its times by the wall clock, the Return policy, the links before and after, its log lines |
+| `restored:`, `settings_state:ITEMS` | density, shortcut priority and sidebar are the same after a relaunch; the settings file was saved, or failed, on each return |
+| `only_practice:ITEMS` | no other address was dialed and no other host was on the screen meanwhile |
+| `only_prepared:ITEMS` | the same, but another dial leaves it open: it may have been the prepared host |
+| `results_complete:ITEM`, `results_decided:ITEM` | each item that ITEM is about (`crates/yebisu-check/scopes.json`, written by `scripts/device_check/scopes.py`) has a dated result from this device, and a failure its reason; with `decided` each is a pass or a failure. An item that no gesture asks for yet leaves it open |
+| `kept:fork`, `kept:version`, `kept:launch` | the results name the fork's commit, the version with the bundle's number, and the process of the first launch |
+| `arranged:PART+PART` | `link=h1`, `frame=h1`, `receives=h1`, `row=h1`, `tabs=h1:3`, `mark=h1/t1`, `did=h1:shell cat`, `agent=h1:p1:working`: connected, painted from that link, asked by the app, a row that can be seen, tabs with names of their own, a marker painted, an act done, an agent shown in that state |
+| `host_hello:h1`, `host_search:h1`, `host_prefix:h1=ctrl-a` | the host named its version and protocol; it offers `pane.copy_search`; yebisu applies the prefix of the host's own file |
+| `reports_follow:h1` | the app followed each switch of the key reports, and a key it sent gave a release only while they were on |
+| `delays:h1/p1=10` | each of ten changes of the agent was painted within 5 s; the detail has all of them |
+| `quiet:h1,h2` | each new session stood for a second, two seconds after it was painted, without a status that asks for a tap |
+| `image_read:WxH`, `image_sent:WxH` | yebisu read a picture between 16 and 128 MiB; one of at most 16 MiB and fewer pixels arrived |
+| `key_row:LOOK` | `on_keyboard`, `pager`, `no_gap`, `status`, and for an iPad mini with the English keyboard `mini_on_keyboard`, `mini_widths`, `mini_apart`, `mini_whole`, `mini_ctrl`: 15 keys, edges that touch within 1 pt. Open without a docked software keyboard, in landscape or on another iPad |
+
+`run` sends a key of its own with `key:ctrl-enter` and opens a practice host while
+the Hosts sheet is over the terminal with `open_from_sheet:h1b`. Both are recorded
+as `synthetic`. `set` takes `notification_delivery`, and `all` with the value
+`default`.
+
+### What the Mac settles
+
+`just ipad-session` keeps the facts of the install in
+`target/device-check/install.json`, and `just ipad-session-results` puts them as
+`mac.json` beside the session that this install started (the same process number),
+with what the last `device.sh --session` in `target/disk.log` printed and whether
+the old app is still on the iPad. `scripts/ios/device_session.py` reads the build's
+own output, `launch.json`, the copied log and the signatures of the two bundles,
+and keeps only answers: no UDID, no name, no team, no identifier of the old app. No
+script is told the keychain's password. `ingest.py` adds the items that
+`scripts/device_check/mac_checks.py` settles from it.
+
+Once, before the first session: `just ipad-session-old-app ID BUNDLE` names the app
+that yebisu replaces and its last signed bundle. Without it the items about the old
+app stay open, and so do those about its signature when the bundle is of another
+version than the iPad has.
+
+`status.py` counts a record item as passed only when nothing of its section waits
+for a result any more, and prints a section for a comment with
+`--section dc-ssh/`.
 
 ## What still needs a person outside the hour
 
