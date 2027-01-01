@@ -341,7 +341,8 @@ appeared.
   at which it was seen, and its `until` is that of the one state it was written with.
 - An asterisk that stands alone before the words of a row is a sign that turns (Claude Code draws `*` between `✢` and
   `✶`) or a bullet. A row that differs in it only is not written again, and no line shows an asterisk that was not on
-  the screen at its place. So a phrase that begins with that asterisk may be found without it only.
+  the screen at its place. So a phrase that begins with that asterisk may be found without it only: search looks
+  for it as it was typed, and once more without the asterisk when there is no hit at all.
 - Soft-wrapped rows are one line if they stood on the screen together, up to 16 KiB; otherwise they are
   parts. `joins_next` says that the next line stood directly below: search joins the two without a break,
   and puts a break between all others. The place of a match across lines is the latest of their places.

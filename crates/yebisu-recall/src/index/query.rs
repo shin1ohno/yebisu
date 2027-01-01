@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 /// What to look for. Cheap to clone.
 #[derive(Debug, Clone)]
-pub struct Query(pub(super) Arc<Words>);
+pub struct Query(pub(super) Arc<Words>, Option<Arc<Words>>);
 
 #[derive(Debug)]
 pub(super) struct Words {
@@ -32,7 +32,38 @@ pub(super) struct Words {
 impl Query {
     /// `None` when nothing is left to look for: blanks, frames and signs count
     /// for nothing.
+    ///
+    /// An asterisk that stands alone before the words may have turned on the
+    /// screen: lines are kept without it then. So a [`super::Hunt`] that finds
+    /// nothing with it looks without it.
     pub fn new(typed: &str) -> Option<Self> {
+        let words = Words::new(typed)?;
+        let rest = typed.trim_start().strip_prefix('*');
+        let rest = rest.filter(|rest| rest.starts_with(char::is_whitespace));
+        let plain = rest.and_then(Words::new).map(Arc::new);
+        Some(Self(Arc::new(words), plain))
+    }
+
+    /// What to look for when nothing was found.
+    pub(super) fn plain(&self) -> Option<Self> {
+        Some(Self(self.1.clone()?, None))
+    }
+
+    /// Whether every line that holds this phrase holds the other one too. So
+    /// when nothing was found for that one, nothing will be for this one.
+    pub fn extends(&self, other: &Self) -> bool {
+        let holds = |words: &Arc<Words>| words.text.contains(&other.0.text);
+        holds(&self.0) && self.1.as_ref().is_none_or(holds)
+    }
+
+    /// Whether hits differ in [`super::Rank::agrees`].
+    pub fn has_signs(&self) -> bool {
+        self.0.signed.is_some()
+    }
+}
+
+impl Words {
+    fn new(typed: &str) -> Option<Self> {
         let mut text = String::new();
         fold(typed, &mut text);
         if text.is_empty() {
@@ -53,25 +84,14 @@ impl Query {
             keep_signs(typed, &text, &mut signed);
             Signed::new(signed)
         });
-        Some(Self(Arc::new(Words {
+        Some(Self {
             signed,
             front,
             end: Finder::new(&end).into_owned(),
             whole: Finder::new(&text).into_owned(),
             text,
             marked,
-        })))
-    }
-
-    /// Whether every line that holds this phrase holds the other one too. So
-    /// when nothing was found for that one, nothing will be for this one.
-    pub fn extends(&self, other: &Self) -> bool {
-        self.0.text.contains(&other.0.text)
-    }
-
-    /// Whether hits differ in [`Rank::agrees`].
-    pub fn has_signs(&self) -> bool {
-        self.0.signed.is_some()
+        })
     }
 }
 

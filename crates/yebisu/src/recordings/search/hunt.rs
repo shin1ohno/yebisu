@@ -252,7 +252,7 @@ impl Gathered {
             below: Some(below),
             ..Limits::new(MAX_HITS)
         };
-        let next = index::Hunt::new(query.index.clone(), self.extents(files), &limits);
+        let next = index::Hunt::new(hunt.query().clone(), self.extents(files), &limits);
         let before = self.hunt.replace(next);
         self.first = self.first.take().or(before);
         true

@@ -48,7 +48,7 @@ pub struct Found {
 /// Looks for `words`, for at most `most` lines. `None` when nothing is left of
 /// them to look for: blanks, frames, `>` and `|` alone.
 pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Result<Option<Found>> {
-    let Some(query) = Query::new(words) else {
+    let Some(mut query) = Query::new(words) else {
         return Ok(None);
     };
     let unread = AtomicU32::new(0);
@@ -85,7 +85,8 @@ pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Res
     let mut more = (0, true);
     // What falls away makes room for others.
     for _ in 0..PAGES {
-        let hunt = hunt(&files, query.clone(), &limits);
+        let hunt = hunt(&files, query, &limits);
+        query = hunt.query().clone();
         more = hunt.more();
         for hit in hunt.hits() {
             // Its text may be on its way out of a file.

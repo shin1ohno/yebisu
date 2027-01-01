@@ -45,14 +45,19 @@ fn hunt(files: &Files, typed: &str, limits: &Limits) -> Hunt {
 }
 
 /// Does the work, and says how many files it needed.
-fn run(files: &Files, mut hunt: Hunt) -> (Hunt, usize) {
+fn run(files: &Files, hunt: Hunt) -> (Hunt, usize) {
+    let (hunt, opened) = run_all(files, hunt);
+    assert!(hunt.is_complete());
+    (hunt, opened)
+}
+
+fn run_all(files: &Files, mut hunt: Hunt) -> (Hunt, usize) {
     let mut opened = HashSet::new();
     while let Some(task) = hunt.next_task() {
         opened.insert(task.file());
         assert!(hunt.is_running() && !hunt.is_complete());
         hunt.done(ok(task.run(file(files, task.file()))));
     }
-    assert!(hunt.is_complete());
     (hunt, opened.len())
 }
 
@@ -315,4 +320,58 @@ fn a_task_ends_with_its_hunt() {
     assert!(run(&task) > 10);
     drop(hunt);
     assert_eq!(run(&task), 0);
+}
+
+/// The asterisk of a turning sign is not in the text, that of a list may be.
+#[test]
+fn what_is_nowhere_with_an_asterisk_is_looked_for_without_it() {
+    let texts = [
+        "Galloping (39m 53s",
+        "* main",
+        "main street",
+        "Galloping (1s",
+    ];
+    let files: Files = texts
+        .iter()
+        .zip(0..)
+        .map(|(text, at)| build(&[(Origin::Core, line(1, at, at, text, false))]))
+        .map(|file| ok(IndexFile::open(file)))
+        .collect();
+    let one = Limits::new(1);
+    let find = |typed: &str, limits: &Limits| run(&files, hunt(&files, typed, limits)).0;
+    let texts = |hunt: &Hunt| -> Vec<String> {
+        let hits = hunt.hits().iter();
+        hits.map(|hit| hit.text.clone()).collect()
+    };
+    let fifty = Limits::new(50);
+    assert_eq!(texts(&find("* main", &fifty)), ["* main"]);
+    assert_eq!(texts(&find("*main", &fifty)), ["* main"]);
+    assert!(texts(&find("*gallop", &fifty)).is_empty());
+    assert!(texts(&find("* trotting", &fifty)).is_empty());
+    let first = find(" * gallop", &one);
+    assert_eq!(texts(&first), ["Galloping (1s"]);
+    assert!(first.more().0 > 0);
+    // The page after it asks for what was found.
+    let below = Limits {
+        below: first.hits().last().map(|hit| hit.rank),
+        ..one
+    };
+    let extents = files.iter().zip(FIRST..).map(|(file, id)| file.extent(id));
+    let next = run(&files, Hunt::new(first.query().clone(), extents, &below)).0;
+    assert_eq!(texts(&next), ["Galloping (39m 53s"]);
+    // With the asterisk there was nothing, which says nothing of the words.
+    let known = find("* gallo", &fifty);
+    let after = hunt(&files, "* gallop", &fifty).knowing(&known);
+    assert_eq!(texts(&run(&files, after).0).len(), 2);
+    let known = find("*gallop", &fifty);
+    let after = hunt(&files, "* gallop", &fifty).knowing(&known);
+    assert_eq!(texts(&run(&files, after).0).len(), 2);
+    // A file that did not read is not asked again.
+    let mut broken = hunt(&files, "* gallop", &fifty);
+    let newest = some(broken.next_task());
+    assert_eq!(newest.file(), FIRST + 3);
+    broken.failed(&newest);
+    let (broken, _) = run_all(&files, broken);
+    assert_eq!(texts(&broken), ["Galloping (39m 53s"]);
+    assert!(!broken.is_complete());
 }

@@ -40,7 +40,8 @@ pub struct Limits {
     /// How many at most.
     pub hits: usize,
     /// Only hits below this one: the last one shown, for the page after it. The
-    /// files must have the names that they had then.
+    /// files must have the names that they had then, and the query must be the one
+    /// that [`Hunt::query`] gave at the end.
     pub below: Option<Rank>,
 }
 
@@ -225,32 +226,42 @@ impl Task {
 
 impl Hunt {
     pub fn new(query: Query, files: impl IntoIterator<Item = Extent>, limits: &Limits) -> Self {
-        let file = |extent| File {
-            extent,
-            units: None,
-            all: Count::default(),
-            signed: Count::default(),
-            failed: false,
-        };
-        let files: Vec<File> = files.into_iter().map(file).collect();
-        // The page after a hit whose signs do not agree has none that do.
-        let agreeing = limits.below.is_none_or(|below| below.agrees);
-        let look_up = |(number, file): (usize, &File)| Waiting {
-            best: (agreeing, file.extent.last),
-            file: number,
-            work: Work::LookUp,
-        };
-        Self {
+        let mut hunt = Self {
             waits: Arc::new(()),
-            waiting: files.iter().enumerate().map(look_up).collect(),
+            waiting: Vec::new(),
             query,
             limits: *limits,
-            files,
+            files: files.into_iter().map(File::new).collect(),
             running: Vec::new(),
             tasks: 0,
             units: 0,
             hits: Vec::new(),
-        }
+        };
+        hunt.begin();
+        hunt
+    }
+
+    fn begin(&mut self) {
+        // The page after a hit whose signs do not agree has none that do.
+        let agreeing = self.limits.below.is_none_or(|below| below.agrees);
+        let files = self.files.iter().enumerate();
+        let look_up = files
+            .filter(|(_, file)| !file.failed)
+            .map(|(number, file)| Waiting {
+                best: (agreeing, file.extent.last),
+                file: number,
+                work: Work::LookUp,
+            });
+        self.waiting = look_up.collect();
+    }
+
+    /// What to look for from now on, when nothing was found with the asterisk.
+    /// Later pages have hits before them.
+    fn plain(&self) -> Option<Query> {
+        let is_over = self.hits.is_empty() && self.running.is_empty() && self.waiting.is_empty();
+        self.query
+            .plain()
+            .filter(|_| is_over && self.limits.hits > 0 && self.limits.below.is_none())
     }
 
     /// Uses what an earlier search over some of the same files found: one that
@@ -279,6 +290,7 @@ impl Hunt {
         self
     }
 
+    /// What it looks for, which may have lost an asterisk since [`Self::new`].
     pub fn query(&self) -> &Query {
         &self.query
     }
@@ -293,6 +305,15 @@ impl Hunt {
     /// What to do next. `None` when nothing that waits can change the hits; if
     /// [`Self::is_running`], a task that runs may bring more to do.
     pub fn next_task(&mut self) -> Option<Task> {
+        if let Some(plain) = self.plain() {
+            self.query = plain;
+            for file in &mut self.files {
+                let failed = file.failed;
+                *file = File::new(file.extent);
+                file.failed = failed;
+            }
+            self.begin();
+        }
         // The newest file answers most phrases, so it goes first, alone.
         let is_known = |file: &File| file.units.is_some() || file.failed;
         if !self.running.is_empty() && !self.files.iter().any(is_known) {
@@ -403,7 +424,10 @@ impl Hunt {
     pub fn is_complete(&self) -> bool {
         let is_useful = |waiting: &Waiting| self.is_useful(waiting.best);
         let is_lost = |file: &File| file.failed && self.is_useful((true, file.extent.last));
-        !self.is_running() && !self.waiting.iter().any(is_useful) && !self.files.iter().any(is_lost)
+        !self.is_running()
+            && !self.waiting.iter().any(is_useful)
+            && !self.files.iter().any(is_lost)
+            && self.plain().is_none()
     }
 
     /// About how many more lines hold the phrase, and whether that was counted.
@@ -431,6 +455,16 @@ impl Hunt {
 }
 
 impl File {
+    fn new(extent: Extent) -> Self {
+        Self {
+            extent,
+            units: None,
+            all: Count::default(),
+            signed: Count::default(),
+            failed: false,
+        }
+    }
+
     /// How many lines hold the phrase, and whether that was counted; `None` when
     /// nothing is known. Units that were not read are taken to be like those
     /// that were.
