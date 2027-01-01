@@ -209,7 +209,8 @@ is accepted, because it is not settled which one is right.
 
 ## What a device reports
 
-Numbers and static codes, never a key's character and never text. The app
+Numbers and static codes, never text, and of the keys only the space by its
+name. The app
 holds the core as `Recorder`, a type around `Core` with the same methods: the
 core can be read through it and changed only by it, so no call can go
 unrecorded. It keeps the last 512 calls, each reduced to its kind, and
@@ -290,8 +291,10 @@ characters have a number, 99 at most, and one script for all of them: `latin`,
 are digits), `gap` (the thin space Pinyin draws between syllables, which the
 core does not send), `other`. `nl` and `cr` are a line end.
 
-A trace does show how many characters were typed and which of them were digits
-or signs, so also the length and shape of a password, and roughly how fast.
+A trace does show how many characters were typed and which of them were
+capitals, digits, signs or spaces, so also the length and shape of a password,
+and roughly how fast. `accent` narrows a sign to a few. It shows how long a
+text was that a field opened with or that was pasted into one.
 
 ### Playing it
 

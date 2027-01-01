@@ -7,14 +7,18 @@ use crate::{
     core_paste_view::Upload,
     handoff::{CORE_IMAGE_LIMIT, Payload, Prepared, TEXT_LIMIT, prepare},
     input_target::{Reach, Target},
-    terminal::InputTarget,
+    link::Slot,
+    live::Live,
 };
 use gpui::Context;
 use sheprd_client::{
     clipboard::ClipboardImageCancellation,
-    protocol::{ClientClipboardImageTarget, ClientPaneInputEvent, MAX_CLIPBOARD_IMAGE_PAYLOAD},
+    protocol::{ClientPaneInputEvent, MAX_CLIPBOARD_IMAGE_PAYLOAD},
 };
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use yebisu_input::Place;
 
 /// Pastes in preparation or on their way at once; each can hold an image.
@@ -59,7 +63,7 @@ pub(crate) struct Pastes {
     #[cfg(test)]
     pub(crate) core_timeout: Option<std::time::Duration>,
     #[cfg(test)]
-    pub(crate) core_test: Option<std::sync::Arc<crate::handoff_ticket::TestHooks>>,
+    pub(crate) core_test: Option<Arc<crate::handoff_ticket::TestHooks>>,
 }
 
 impl Pastes {
@@ -81,6 +85,7 @@ impl Smoke {
     /// Paste, from a key, a menu or a button: at the terminal, or into the
     /// field that has the cursor.
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
+        cx.notify();
         self.sync_input(None, cx);
         match self.input_port.core.place() {
             Place::Terminal(_) => {}
@@ -88,12 +93,10 @@ impl Smoke {
                 let event = yebisu_input::Effect::Field(*id, yebisu_input::FieldEvent::Paste);
                 return self.carry_out(vec![event], None, cx);
             }
-            Place::Nowhere => return,
+            Place::Nowhere => return self.refuse_input(yebisu_input::Why::NoCursor),
         }
-        cx.notify();
         if self.input_port.pastes.busy() {
-            self.terminal.live.status = "Paste refused: earlier pastes are still running".into();
-            return;
+            return self.show_unsent("Paste refused: earlier pastes are still running".into());
         }
         let id = self.input_port.pastes.next();
         let (_, effects) = self.input_port.core.paste(id, false);
@@ -163,8 +166,6 @@ impl Smoke {
         self.input_port.pastes.content.insert(id, content);
         let effects = self.input_port.core.paste_ready(id);
         self.carry_out(effects, None, cx);
-        // Its terminal went away while it was prepared.
-        self.forget_refused_pastes();
         cx.notify();
     }
 
@@ -178,12 +179,14 @@ impl Smoke {
     }
 
     /// Drops the content of pastes the core no longer waits for.
-    pub(super) fn forget_refused_pastes(&mut self) {
+    pub(crate) fn forget_refused_pastes(&mut self) {
         let core = &self.input_port.core;
+        let (board, shown) = (&self.board, &self.terminal);
+        let on_its_way = |id| board.terminals(shown).any(|view| view.link.holds_paste(id));
         self.input_port
             .pastes
             .content
-            .retain(|id, _| core.holds_paste(*id));
+            .retain(|id, _| core.holds_paste(*id) || on_its_way(*id));
         self.input_port.pastes.uploads.retain(|done, upload| {
             let wanted = core.holds_paste(*done);
             if !wanted {
@@ -195,14 +198,21 @@ impl Smoke {
 
     /// The paste's turn has come.
     pub(super) fn deliver_paste(&mut self, target: &Target, id: u64, cx: &mut Context<Self>) {
-        let Some(content) = self.input_port.pastes.content.remove(&id) else {
-            return;
-        };
-        let core = self
+        let view = self
             .board
-            .terminals(&self.terminal)
-            .find(|view| view.link.current(target.generation))
-            .is_some_and(|view| view.core_mode);
+            .terminals_mut(&mut self.terminal)
+            .find(|view| view.link.current(target.generation));
+        let core = view.as_ref().is_some_and(|view| view.core_mode);
+        if !core && let Some(view) = view {
+            // Herdr 1: it waits its turn like a key (`publish_pastes`).
+            if let Err(error) = view.link.paste_to(target, id) {
+                self.refuse_input(crate::input_target::why(&error));
+            }
+            return;
+        }
+        let Some(content) = self.input_port.pastes.content.remove(&id) else {
+            return self.show_unsent("Not pasted: its content is gone".into());
+        };
         match content {
             Content::Uploaded => {}
             Content::Upload { bytes, done } => {
@@ -217,36 +227,43 @@ impl Smoke {
                 self.send_event(target, ClientPaneInputEvent::Paste(text));
                 crate::qa_ax::core::count("pasted_texts");
             }
-            Content::Ready(prepared) => self.publish_paste(target, prepared, cx),
+            // An image that no connection of Herdr 2 waits for.
+            Content::Ready(_) => self.refuse_input(yebisu_input::Why::TerminalGone),
         }
     }
 
-    /// Herdr 1: takes a slot in the connection's ordered queue now and fills
-    /// it from a worker, as encoding a large paste takes too long here.
-    fn publish_paste(&mut self, target: &Target, prepared: Prepared, cx: &mut Context<Self>) {
-        let wire = match &target.target {
-            InputTarget::Pane(id) => ClientClipboardImageTarget::Pane(id.clone()),
-            InputTarget::Popup(id) => ClientClipboardImageTarget::Popup(id.clone()),
-        };
-        let view = self
-            .board
-            .terminals(&self.terminal)
-            .find(|view| view.link.current(target.generation));
-        let reserved = view.and_then(|view| {
-            let handle = view.link.handle.as_ref()?;
-            let slot = handle.reserve_clipboard_input(&target.boot, wire);
-            Some((slot, view.link.inbox.clone()))
-        });
-        let Some((slot, inbox)) = reserved else {
-            return self.refuse_input(yebisu_input::Why::TerminalGone);
-        };
-        let slot = match slot {
-            Ok(slot) => slot,
-            Err(error) => {
-                self.terminal.live.status = error.to_string();
-                return;
+    /// Herdr 1: the pastes whose turn came have a place in the connection's
+    /// queue. A worker fills it, as encoding a large one takes too long here.
+    pub(crate) fn publish_pastes(&mut self, cx: &mut Context<Self>) {
+        let mut due = Vec::new();
+        for view in self.board.terminals_mut(&mut self.terminal) {
+            let slots = std::mem::take(&mut view.link.slots);
+            due.extend(
+                slots
+                    .into_iter()
+                    .map(|slot| (slot, view.link.inbox.clone())),
+            );
+        }
+        for (slot, inbox) in due {
+            match self.input_port.pastes.content.remove(&slot.id) {
+                Some(Content::Ready(prepared)) => self.publish_paste(slot, inbox, prepared, cx),
+                _ => self.show_unsent("Not pasted: its content is gone".into()),
             }
-        };
+        }
+    }
+
+    fn publish_paste(
+        &mut self,
+        slot: Slot,
+        inbox: Arc<Mutex<Live>>,
+        prepared: Prepared,
+        cx: &mut Context<Self>,
+    ) {
+        let Slot {
+            target,
+            upload: slot,
+            ..
+        } = slot;
         let pastes = &mut self.input_port.pastes;
         pastes
             .cancellations
@@ -255,7 +272,6 @@ impl Smoke {
         pastes.running += 1;
         #[cfg(test)]
         let gate = pastes.publication_gate.take();
-        let target = target.clone();
         let generation = target.generation;
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]

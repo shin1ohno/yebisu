@@ -73,7 +73,7 @@ pub(crate) struct Keys<'a> {
     host_keys: &'a mut HostKeys,
     terminal: &'a TerminalView,
     top: Option<Surface>,
-    /// The Herdr key bindings are on, and their context is there.
+    /// The Herdr key bindings are on, and no popup takes the keys.
     herdr_style: bool,
     herdr_ready: bool,
     server_keys: bool,
@@ -85,7 +85,7 @@ pub(crate) struct Keys<'a> {
 
 impl Keys<'_> {
     /// The shortcuts of every surface.
-    fn everywhere(&self, key: &Keystroke) -> Option<Route<AppCommand>> {
+    fn everywhere(&self, at: Where, key: &Keystroke) -> Option<Route<AppCommand>> {
         if is_settings_shortcut(key) {
             return Some(if self.top == Some(Surface::Settings) {
                 Route::Swallow
@@ -93,7 +93,8 @@ impl Keys<'_> {
                 Route::Run(AppCommand::OpenSettings)
             });
         }
-        if self.masked && self.top.is_none() {
+        if self.masked && at == Where::Terminal {
+            // Command is the terminal's as long as it has the cursor.
             return None;
         }
         Step::for_key(key).map(|step| Route::Run(AppCommand::Zoom(step)))
@@ -149,12 +150,18 @@ impl Keymap for Keys<'_> {
 
     fn route(&mut self, at: Where, stroke: &Stroke) -> Route<AppCommand> {
         let key = wire::keystroke(stroke);
-        if let Some(route) = self.everywhere(&key) {
+        if let Some(route) = self.everywhere(at, &key) {
             self.disarm();
             return route;
         }
         match (at, self.top) {
+            // Without a terminal to type in, as after a lost connection, the
+            // shortcuts are the way out. What is none is refused aloud.
             (Where::Terminal, _) => self.at_terminal(&key),
+            (Where::Nowhere, None) => match self.at_terminal(&key) {
+                Route::Run(AppCommand::Paste { .. }) => Route::Type,
+                route => route,
+            },
             (Where::Nowhere, Some(Surface::Settings)) if key.key == "escape" => {
                 Route::Run(AppCommand::CloseSettings)
             }
@@ -197,13 +204,11 @@ impl Smoke {
         run(&mut self.input_port.core, &mut keys)
     }
 
-    /// Whether the Herdr key bindings can run now.
+    /// Whether the keys at the terminal are read as Herdr's bindings. It does
+    /// not ask whether a command can run now: a chord pressed while a switch
+    /// is on its way is still a chord, and is refused aloud. Typed instead,
+    /// it would reach the program that the switch leads to.
     pub(crate) fn herdr_prefix_context(&self) -> bool {
-        self.actions.herdr_prefix
-            && self.terminal.live.connected
-            && !self.terminal.reconnect.suspended
-            && !self.actions.palette.is_open()
-            && self.terminal.navigating.is_none()
-            && crate::actions::catalog_context_available(&self.terminal)
+        self.actions.herdr_prefix && self.terminal.open && self.terminal.live.popup().is_none()
     }
 }

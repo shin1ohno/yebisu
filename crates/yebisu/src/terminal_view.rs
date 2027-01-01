@@ -229,7 +229,7 @@ impl Smoke {
     }
     pub(crate) fn poll_terminal(&mut self, cx: &mut Context<Self>) {
         self.poll_connections(cx);
-        self.poll_input_transport(std::time::Instant::now());
+        self.poll_input_transport(std::time::Instant::now(), cx);
         // What waited for this state goes out before it is drawn.
         if !self.input_port.core.is_idle() {
             self.sync_input(None, cx);

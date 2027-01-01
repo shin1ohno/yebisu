@@ -317,7 +317,8 @@ fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
             crate::terminal_links::resolve::Purpose::CommandOpen,
         ));
     });
-    view.update(cx, |this, cx| this.poll_terminal(cx));
+    // One poll can find the mailbox busy with the peer's answer.
+    settle_card(&view, cx);
     assert_eq!(
         card(&view, cx).map(|card| card.proof),
         Some(Proof::Refused(Refusal::Unanswered))

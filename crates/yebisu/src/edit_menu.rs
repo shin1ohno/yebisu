@@ -2,10 +2,12 @@
 use crate::{
     app::Smoke,
     handoff::{Selection, Stamp},
+    input_target::Target,
 };
 use gpui::{AnyWindowHandle, Context, Pixels, Point, Window};
 use sheprd_client::protocol::FrameData;
 use std::sync::Arc;
+use yebisu_input::Place;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuToken {
@@ -65,10 +67,20 @@ impl From<&Selection> for SelectionKey {
     }
 }
 
-pub(crate) struct EditMenuTicket {
-    pub token: MenuToken,
+/// What a menu is shown over, and what its actions are for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Scene {
+    /// Where a paste goes. The input core has the place, and takes a paste
+    /// also for a terminal that is on its way.
+    pub place: Place<Target>,
+    /// The frame a selection was made in.
     pub stamp: Option<Stamp>,
     pub selection: Option<SelectionKey>,
+}
+
+pub(crate) struct EditMenuTicket {
+    pub token: MenuToken,
+    pub scene: Scene,
 }
 
 pub(crate) trait MenuPresenter {
@@ -141,22 +153,30 @@ impl Default for EditMenu {
 pub(crate) fn menu_action_allowed(
     ticket: Option<&EditMenuTicket>,
     token: MenuToken,
-    stamp: Option<&Stamp>,
-    selection: Option<&SelectionKey>,
+    now: &Scene,
     action: EditAction,
     active: bool,
 ) -> bool {
     active
-        && stamp.is_some()
         && ticket.is_some_and(|ticket| {
             ticket.token == token
-                && ticket.stamp.as_ref() == stamp
-                && (action == EditAction::Paste
-                    || (action == EditAction::Copy && ticket.selection.as_ref() == selection))
+                && match action {
+                    EditAction::Paste => ticket.scene.place == now.place,
+                    EditAction::Copy => now.stamp.is_some() && ticket.scene == *now,
+                    EditAction::Cut | EditAction::SelectAll => false,
+                }
         })
 }
 
 impl Smoke {
+    fn edit_menu_scene(&self) -> Scene {
+        Scene {
+            place: self.input_port.core.place().clone(),
+            stamp: self.handoff.stamp.clone(),
+            selection: self.handoff.selection.as_ref().map(SelectionKey::from),
+        }
+    }
+
     pub(crate) fn dismiss_edit_menu(&mut self, window: &Window) {
         if let Some(ticket) = self.edit_menu.ticket.take() {
             self.edit_menu
@@ -169,18 +189,17 @@ impl Smoke {
         let Some(ticket) = &self.edit_menu.ticket else {
             return;
         };
-        let selection = self.handoff.selection.as_ref().map(SelectionKey::from);
+        let (then, now) = (&ticket.scene, self.edit_menu_scene());
+        // Only a selection is bound to its frame: without one a menu stays
+        // while the frame is on its way.
+        let other = then.place != now.place
+            || then.selection != now.selection
+            || (now.selection.is_some() && then.stamp != now.stamp);
         let revoked = self
             .edit_menu
             .presenter
             .revoked(window.window_handle(), ticket.token);
-        if !window.is_window_active()
-            || !self.terminal_has_keys()
-            || self.handoff.stamp.is_none()
-            || ticket.stamp != self.handoff.stamp
-            || ticket.selection != selection
-            || revoked.is_some()
-        {
+        if !window.is_window_active() || !self.terminal_has_keys() || other || revoked.is_some() {
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             self.observation.record(serde_json::json!({"kind":"edit-menu-revoked", "reason":revoked.unwrap_or_else(|| "ConsumerStateChanged".into())}));
             crate::qa_ax::count("menu_revoked");
@@ -203,8 +222,7 @@ impl Smoke {
             .present(window.window_handle(), at)?;
         self.edit_menu.ticket = Some(EditMenuTicket {
             token,
-            stamp: self.handoff.stamp.clone(),
-            selection: self.handoff.selection.as_ref().map(SelectionKey::from),
+            scene: self.edit_menu_scene(),
         });
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.sh1_152_capture(token, window.window_handle(), cx);
@@ -220,15 +238,16 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A menu is judged by where the cursor is now.
+        self.sync_input(Some(window), cx);
         let availability = self.native_edit_availability();
         self.edit_menu_check(window);
-        let selection = self.handoff.selection.as_ref().map(SelectionKey::from);
+        let scene = self.edit_menu_scene();
         let allowed = token.is_none_or(|token| {
             menu_action_allowed(
                 self.edit_menu.ticket.as_ref(),
                 token,
-                self.handoff.stamp.as_ref(),
-                selection.as_ref(),
+                &scene,
                 action,
                 window.is_window_active(),
             )

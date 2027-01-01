@@ -132,3 +132,32 @@ fn a_field_for_digits_composes_nothing() {
     let refused = core.insert(None, "\u{3042}", &mut NoKeys);
     assert!(refused.contains(&Effect::Refused(Why::FieldRefused)));
 }
+
+/// The app took the change for typing: a finished scan was void, and a name
+/// nobody typed counted as the person's.
+#[test]
+fn tab_into_a_field_is_no_change_of_its_text() {
+    let next = FieldId(FIELD.0 + 1);
+    let mut layer = Layer::with_field(LayerId(1), Field::line(FIELD, 64));
+    layer.fields.push(Field::line(next, 64));
+    let mut core = Core::<u8>::default();
+    core.sync(
+        World {
+            layers: vec![layer],
+            ..World::default()
+        },
+        &mut NoKeys,
+    );
+    core.set_text(next, "name");
+    for mods in [Mods::NONE, Mods::SHIFT] {
+        let tab = Stroke::new("tab", mods);
+        let (_, effects) = core.key_down(&tab, false, &mut NoKeys);
+        core.key_up::<()>("tab");
+        let told = |effect: &Effect<u8, ()>| matches!(effect, Effect::Field(..));
+        assert!(!effects.iter().any(told), "{effects:?}");
+        core.drains();
+        core.quiet(&mut NoKeys);
+        core.tells();
+    }
+    assert_eq!(core.place(), &yebisu_input::Place::Field(FIELD));
+}

@@ -36,15 +36,27 @@ pub(crate) struct KeyStatus {
     host: String,
     generation: u64,
     selection: u64,
+    /// It is about a key or a text that did nothing. That is drawn over
+    /// everything (`input_port::notice`); the rest is for the status line.
+    pub input: bool,
 }
 
 impl KeyStatus {
+    /// What became of something typed.
+    pub(crate) fn of_input(text: String, terminal: &TerminalView, selection: u64) -> Self {
+        Self {
+            input: true,
+            ..Self::new(text, terminal, selection)
+        }
+    }
+
     pub(crate) fn new(text: String, terminal: &TerminalView, selection: u64) -> Self {
         Self {
             text,
             host: terminal.reconnect.target.clone(),
             generation: terminal.link.generation,
             selection,
+            input: false,
         }
     }
 
