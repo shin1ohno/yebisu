@@ -11,7 +11,6 @@ use crate::{
         Command as CoreCommand, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
-    terminal_input::Destination,
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
@@ -23,9 +22,8 @@ pub(crate) struct Actions {
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
-    /// The pane each key that is down was pressed in, by its GPUI name;
-    /// `None` when no pane took it (held_press.rs).
-    pub pressed: BTreeMap<String, Option<Destination>>,
+    /// The keys that are down, by their GPUI name.
+    pub pressed: BTreeMap<String, crate::held_press::Press>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,

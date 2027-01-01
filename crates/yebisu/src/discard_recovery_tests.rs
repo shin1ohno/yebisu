@@ -2,6 +2,7 @@
 //! These fixtures prove app routing, not physical UIKit callback delivery.
 use crate::{
     app::Smoke,
+    find::closing_press::TEST_OLDEST_HOLD,
     live::Live,
     mock_peer,
     navigation_order_tests::peer::{self, Bench, P1, P2, Say, bench},
@@ -402,11 +403,70 @@ fn a_held_key_does_not_follow_a_remote_focus_change(cx: &mut TestAppContext) {
     );
 }
 
-/// A KeyDown as the iPad sends it: UIKit types a letter the app did not take.
+/// A key as the iPad sends it. UIKit types a letter the app did not take, and
+/// repeats it as text; the app's own timer repeats the other keys.
 fn hardware_key(bench: &mut Bench, key: &'static str, is_held: bool) {
-    if !bench.key_down(key, is_held) && key.len() == 1 {
+    let letter = key.len() == 1;
+    TEST_OLDEST_HOLD.with(|hold| hold.set(Some(Duration::from_secs(1))));
+    if (is_held && letter) || (!bench.key_down(key, is_held) && letter) {
         bench.commit(key);
     }
+    TEST_OLDEST_HOLD.with(|hold| hold.set(None));
+}
+
+/// d01: UIKit types a letter that the app left to it, and repeats it as text
+/// without another KeyDown. Those letters belong to the pane of the press too.
+#[gpui::test]
+fn a_held_letter_is_not_typed_on_in_the_next_pane(cx: &mut TestAppContext) {
+    let hold = |age| TEST_OLDEST_HOLD.with(|hold| hold.set(age));
+    let gap = [Say::Snapshot(P2, 8)];
+    let moved = [Say::Snapshot(P2, 8), Say::Surface(P2, 8)];
+    for (key, letter) in [("j", "j"), ("shift-j", "J"), ("space", " ")] {
+        for (name, before, after, first) in [
+            (
+                "pressed in p1",
+                &[][..],
+                &moved[..],
+                vec![format!("{P1} {letter}")],
+            ),
+            ("pressed in a gap", &gap, &[Say::Surface(P2, 8)], vec![]),
+        ] {
+            let what = format!("d01 {key} {name}");
+            let mut bench = bench(cx, &[]);
+            bench.say(before);
+            bench.poll();
+            hold(Some(Duration::ZERO));
+            assert!(!bench.key_down(key, false), "{what}: UIKit types it");
+            bench.commit(letter);
+            bench.say(after);
+            bench.poll();
+            assert_eq!(bench.typing_goes_to().as_deref(), Some(P2), "{what}");
+            hold(Some(Duration::from_secs(1)));
+            bench.commit(letter);
+            bench.commit(letter);
+            assert_eq!(bench.received(), first, "{what}: the held letter went on");
+            // Another letter that is pressed meanwhile is meant for p2.
+            bench.key_down("k", false);
+            bench.commit("k");
+            bench.key_up("k");
+            bench.key_up(key);
+            bench.key_down(key, false);
+            bench.commit(letter);
+            bench.key_up(key);
+            hold(None);
+            let fresh = ["k", letter].map(|letter| format!("{P2} {letter}"));
+            let expected = [&first[..], &fresh].concat();
+            assert_eq!(bench.received(), expected, "{what}: fresh presses");
+        }
+    }
+    // A release can be lost. With no key down the same letter is typed anew,
+    // for example on the software keyboard, which sends no KeyDown.
+    let mut bench = bench(cx, &[]);
+    bench.key_down("j", false);
+    bench.say(&moved);
+    bench.poll();
+    bench.commit("j");
+    assert_eq!(bench.received(), [format!("{P2} j")], "d01 a lost release");
 }
 
 /// d01: a key that goes down while nothing takes input belongs to no pane, so

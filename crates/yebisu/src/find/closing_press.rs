@@ -51,11 +51,11 @@ impl ClosingPress {
 /// How long the window's oldest held press has been held, from the SDK's
 /// press ledger. `None` when nothing is held or the window is closed.
 #[cfg(all(target_os = "ios", not(test)))]
-fn oldest_hold(window: AnyWindowHandle) -> Option<Duration> {
+pub(crate) fn oldest_hold(window: AnyWindowHandle) -> Option<Duration> {
     herdr_uikit::native_hardware_hold(window).and_then(|hold| hold.oldest)
 }
 #[cfg(all(not(target_os = "ios"), not(test)))]
-fn oldest_hold(_: AnyWindowHandle) -> Option<Duration> {
+pub(crate) fn oldest_hold(_: AnyWindowHandle) -> Option<Duration> {
     None
 }
 #[cfg(test)]
@@ -65,7 +65,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 #[cfg(test)]
-fn oldest_hold(_: AnyWindowHandle) -> Option<Duration> {
+pub(crate) fn oldest_hold(_: AnyWindowHandle) -> Option<Duration> {
     TEST_OLDEST_HOLD.with(std::cell::Cell::get)
 }
 
