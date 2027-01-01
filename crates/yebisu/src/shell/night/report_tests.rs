@@ -10,12 +10,12 @@ use crate::shell::style::metric;
 use gpui::{Modifiers, TestAppContext, point, px};
 
 fn names() -> Names {
-    Names::of(&fake::night(), words::Zone::Fixed(0))
+    Names::of(&fake::night(), Zone::Fixed(0))
 }
 
 #[test]
 fn the_headline_has_the_usual_numbers_also_at_zero() {
-    let lines = headline(&fake::report(), &names());
+    let lines = headline(&fake::full(), &names(), fake::ZONE);
     let numbers: Vec<_> = lines
         .iter()
         .map(|line| (line.outcome, line.count))
@@ -31,16 +31,35 @@ fn the_headline_has_the_usual_numbers_also_at_zero() {
             (Outcome::Working, 2),
         ]
     );
-    assert_eq!(lines[1].names, ["api-tests", "web-login", "schema"]);
+    // Since when, why and for how long stand beside the names.
+    assert_eq!(
+        lines[0].names,
+        ["api-lead from 01:12 to 03:20 (2 h 08 min)"]
+    );
+    assert_eq!(
+        lines[1].names,
+        [
+            "api-tests (since 02:14)",
+            "web-login (since 04:31)",
+            "schema (since 00:47)"
+        ]
+    );
+    assert_eq!(
+        lines[2].names,
+        [
+            "build-ios (xcodebuild failed with 2 errors)",
+            "lint (exit code 101)"
+        ]
+    );
 
-    let mut rare = fake::report();
+    let mut rare = fake::full();
     rare.counts = yebisu_recall::report::Counts {
         ended: 1,
         unknown: 2,
         ..Default::default()
     };
     rare.rows.clear();
-    let lines = headline(&rare, &names());
+    let lines = headline(&rare, &names(), fake::ZONE);
     assert_eq!(lines.len(), 8);
     assert!(lines.iter().all(|line| line.names.is_empty()));
 }
@@ -68,14 +87,18 @@ fn rows_are_grouped_as_the_report_orders_them() {
     );
 }
 
-/// Every sentence is a touch target and opens the moment that shows it, with
-/// its words marked.
+/// Every sentence of an open task is a touch target.
 #[gpui::test]
-fn every_fact_opens_its_evidence(cx: &mut TestAppContext) {
+fn every_fact_has_its_line(cx: &mut TestAppContext) {
     for size in [WIDE, COMPACT] {
-        let (view, cx, fake) = window(cx, size);
+        let (view, cx, _) = window(cx, size);
         open(&view, cx, Screen::Report);
-        for (row, task) in fake::report().rows.iter().enumerate() {
+        let rows = fake::full().report.rows;
+        view.update(cx, |this, cx| {
+            (0..rows.len()).for_each(|task| this.open_task(task, true, cx));
+        });
+        cx.run_until_parked();
+        for (row, task) in rows.iter().enumerate() {
             for fact in 0..task.facts.len() {
                 let selector: &'static str = format!("night-fact-{row}-{fact}").leak();
                 let target = bounds(cx, selector);
@@ -85,6 +108,16 @@ fn every_fact_opens_its_evidence(cx: &mut TestAppContext) {
                 );
             }
         }
+        assert!(cx.debug_bounds("night-answered-1-0").is_some());
+    }
+}
+
+/// It opens the moment that shows it, with its words marked.
+#[gpui::test]
+fn a_sentence_opens_its_evidence(cx: &mut TestAppContext) {
+    for size in [WIDE, COMPACT] {
+        let (view, cx, fake) = window(cx, size);
+        open(&view, cx, Screen::Report);
         let _ = fake.wishes();
         // The first task stands below the numbers of a small window.
         view.update(cx, |this, cx| {
@@ -106,6 +139,141 @@ fn every_fact_opens_its_evidence(cx: &mut TestAppContext) {
             ]
         );
         assert!(cx.debug_bounds("night-player").is_some());
+    }
+}
+
+/// What a reader asks first is answered without a touch: the numbers with their
+/// names, times and reasons stand on the first screen.
+#[gpui::test]
+fn the_first_screen_has_all_the_numbers(cx: &mut TestAppContext) {
+    for size in [WIDE, (834., 1194.), COMPACT] {
+        let (view, cx, _) = window(cx, size);
+        open(&view, cx, Screen::Report);
+        let screen = bounds(cx, "night-report");
+        for number in 0..6 {
+            let selector: &'static str = format!("night-number-{number}").leak();
+            let line = bounds(cx, selector);
+            assert!(
+                line.bottom() <= screen.bottom(),
+                "{selector} at {size:?}: {line:?} in {screen:?}"
+            );
+        }
+        assert!(cx.debug_bounds("night-tests").is_some());
+    }
+}
+
+/// Thirteen facts take less room than the window, and a touch shows them all.
+#[gpui::test]
+fn a_touch_on_its_head_opens_a_task(cx: &mut TestAppContext) {
+    for size in [WIDE, COMPACT] {
+        let (view, cx, fake) = window(cx, size);
+        open(&view, cx, Screen::Report);
+        let block = "night-task-7";
+        let closed = bounds(cx, block).size.height;
+        assert!(closed < px(size.1 / 2.), "{closed:?} at {size:?}");
+        // Its closing words are in one piece, no more than three lines high.
+        let words = bounds(cx, "night-fact-7-2").size.height;
+        assert!(words < px(4. * 22.), "{words:?} at {size:?}");
+        assert!(cx.debug_bounds("night-fact-7-3").is_none());
+        view.update(cx, |this, cx| {
+            let main = this.shell.night.report.main.handle();
+            main.scroll_to_top_of_item(6);
+            cx.notify();
+        });
+        settle(&view, cx);
+        let head = bounds(cx, "night-more-7");
+        assert!(head.size.height >= px(metric::TOUCH));
+        let _ = fake.wishes();
+        tap(cx, "night-more-7");
+        assert!(bounds(cx, block).size.height > closed);
+        for fact in 2..8 {
+            let point: &'static str = format!("night-fact-7-{fact}").leak();
+            let _ = bounds(cx, point);
+        }
+        // It stays open when the next report comes, and a touch closes it.
+        fake.set_night(Some(fake::night()));
+        settle(&view, cx);
+        assert!(cx.debug_bounds("night-fact-7-3").is_some());
+        tap(cx, "night-more-7");
+        assert_eq!(bounds(cx, block).size.height, closed);
+        assert_eq!(fake.wishes(), [], "nothing was opened above");
+        // A task with nothing more to say has nothing to open.
+        assert!(cx.debug_bounds("night-more-5").is_none());
+    }
+}
+
+#[gpui::test]
+fn the_arrows_open_and_close_the_chosen_task(cx: &mut TestAppContext) {
+    let (view, cx, _) = window(cx, WIDE);
+    open(&view, cx, Screen::Report);
+    let chosen = |view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |this, _| this.shell.night.report.chosen)
+    };
+    cx.simulate_keystrokes("right");
+    assert!(
+        cx.debug_bounds("night-fact-7-3").is_none(),
+        "none is chosen"
+    );
+    view.update(cx, |this, _| {
+        this.shell.night.report.chosen = Some((7, Key::Fact(2)));
+    });
+    cx.simulate_keystrokes("right down down");
+    settle(&view, cx);
+    assert_eq!(chosen(&view, cx), Some((7, Key::Fact(4))));
+    assert!(cx.debug_bounds("night-fact-7-4").is_some());
+    // The fourth point is not there any more: the first line takes its place.
+    cx.simulate_keystrokes("left");
+    settle(&view, cx);
+    assert_eq!(chosen(&view, cx), Some((7, Key::Fact(0))));
+}
+
+/// Git and the records are one line each until somebody asks.
+#[gpui::test]
+fn git_is_folded_at_the_end(cx: &mut TestAppContext) {
+    for size in [WIDE, COMPACT] {
+        let (view, cx, _) = window(cx, size);
+        open(&view, cx, Screen::Report);
+        let last = bounds(cx, "night-task-19");
+        for (part, lines) in [
+            ("night-git", "night-git-lines"),
+            ("night-records", "night-records-lines"),
+        ] {
+            let head = bounds(cx, part);
+            assert!(head.top() > last.bottom() && head.size.height >= px(metric::TOUCH));
+            assert!(cx.debug_bounds(lines).is_none());
+        }
+        view.update(cx, |this, cx| {
+            let main = &this.shell.night.report.main;
+            main.handle().scroll_to_top_of_item(9);
+            cx.notify();
+        });
+        settle(&view, cx);
+        tap(cx, "night-git");
+        assert!(cx.debug_bounds("night-git-lines").is_some());
+        assert!(cx.debug_bounds("night-records-lines").is_none());
+        tap(cx, "night-git");
+        assert!(cx.debug_bounds("night-git-lines").is_none());
+    }
+}
+
+/// A recorder of 2026 sends no lists, and its night is shown as before.
+#[gpui::test]
+fn a_night_of_an_older_recorder_is_shown(cx: &mut TestAppContext) {
+    let (view, cx, fake) = window(cx, WIDE);
+    let mut night = fake::night();
+    let report = Arc::new(FullReport {
+        report: fake::report(),
+        ..FullReport::default()
+    });
+    night.hosts[0].report = Some(Arc::clone(&report));
+    night.joined = report;
+    fake.set_night(Some(night));
+    open(&view, cx, Screen::Report);
+    for shown in ["night-number-0", "night-task-19", "night-fact-7-0"] {
+        let _ = bounds(cx, shown);
+    }
+    for absent in ["night-git", "night-records", "night-more-7"] {
+        assert!(cx.debug_bounds(absent).is_none(), "{absent}");
     }
 }
 

@@ -5,7 +5,7 @@ use crate::recordings::{
 };
 use yebisu_recall::{
     model::Place,
-    report::{Evidence, Fact, NamedBy, Outcome, Row, Statement},
+    report::{Answered, Evidence, Fact, NamedBy, Outcome, Row, Statement},
 };
 
 const NOW: Moment = Moment(100 * 3600 * 1000);
@@ -86,9 +86,28 @@ fn text_comes_first_then_what_the_report_shows_then_the_night() {
             },
         }],
     };
-    let report = Report {
-        rows: vec![row],
-        ..Report::default()
+    let waited = Answered {
+        uid: uid(1),
+        from: hour(80),
+        to: hour(81),
+        kind: None,
+        said: String::new(),
+        evidence: Evidence {
+            place: Place {
+                uid: uid(1),
+                at: hour(81),
+                seq: 7,
+            },
+            quote: String::new(),
+            by: Default::default(),
+        },
+    };
+    let mut report = FullReport {
+        report: yebisu_recall::report::Report {
+            rows: vec![row],
+            ..Default::default()
+        },
+        ..FullReport::default()
     };
     let mut skip = BTreeSet::new();
     let mut files = plan(&shelf(), Some(&report), NOW, &skip);
@@ -103,6 +122,11 @@ fn text_comes_first_then_what_the_report_shows_then_the_night() {
         segment(1, 2),
     ];
     assert_eq!(files, expected);
+    // What an answered wait points at is shown, too.
+    report.beside.answered = vec![waited];
+    let mut files = plan(&shelf(), Some(&report), NOW, &skip);
+    files.reverse();
+    assert_eq!(files[2..4], [segment(1, 2), segment(1, 1)]);
     skip.insert(index(2));
     assert_eq!(plan(&shelf(), None, NOW, &skip).len(), 4);
 }

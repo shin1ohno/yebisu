@@ -19,7 +19,7 @@ use std::{
 };
 use yebisu_recall::{
     model::{HostId, Moment},
-    report::Report,
+    report::FullReport,
     segment::Segment,
     sync::FileName,
 };
@@ -57,7 +57,7 @@ const MAX_RECENT: usize = 20;
 pub(super) const MAX_RECENT_BYTES: usize = 200;
 
 /// A report and when it came.
-pub(crate) type Received = (Moment, Arc<Report>);
+pub(crate) type Received = (Moment, Arc<FullReport>);
 
 pub(crate) struct Shared {
     /// None in tests of the app that have nothing to do with recordings.

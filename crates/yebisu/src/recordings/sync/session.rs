@@ -23,7 +23,7 @@ use std::{
 };
 use yebisu_recall::{
     model::{HostId, Moment, TerminalUid},
-    report::Report,
+    report::FullReport,
     sync::{Action, Ask, Change, FileName, Health, MAX_CHANGES, Refusal, Tell, VERSION},
 };
 
@@ -129,7 +129,7 @@ struct Session<'a> {
     /// The host's clock at the greeting, and when that was.
     host_now: (Moment, Instant),
     began: Instant,
-    report: Option<Arc<Report>>,
+    report: Option<Arc<FullReport>>,
     /// The host answered for its report on this line.
     is_reported: bool,
     /// When the list was last read to its end.

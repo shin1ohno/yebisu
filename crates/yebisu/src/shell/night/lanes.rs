@@ -128,7 +128,7 @@ impl Smoke {
                 ),
         );
         for (index, lane) in report.lanes.iter().take(MAX_LANES).enumerate() {
-            let name = self.shell.night.report.names.get(lane.uid);
+            let name = self.shell.night.report.words.names.get(lane.uid);
             list = list.child(lane_row(index, lane, name, track, zone, cx));
         }
         let mut legend = div()

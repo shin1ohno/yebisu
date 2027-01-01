@@ -13,6 +13,7 @@ use yebisu_recall::{
     index::{Hunt, IndexFile, Limits, Query},
     model::{Moment, TerminalUid},
     replay::{Known, Player, Source},
+    report::{Report, plain},
     segment::{self, Segment},
 };
 
@@ -175,7 +176,8 @@ impl Engine {
         match ask {
             Ask::Night => {
                 let Head { report, terminals, .. } = &self.head;
-                json(&serde_json::json!({ "report": report, "terminals": terminals }))
+                let tests = failing_tests(report);
+                json(&serde_json::json!({ "report": report, "terminals": terminals, "tests": tests }))
             }
             Ask::Seek { uid, at, seq } => {
                 let player = self.player(uid)?;
@@ -303,4 +305,12 @@ impl Engine {
 
 fn json(answer: &impl Serialize) -> Result<Vec<u8>> {
     serde_json::to_vec(answer).map_err(|_| Error::Invalid("answer"))
+}
+
+/// Whose tests fail at the end, as the plain report lists them: what counts as that is
+/// decided there.
+fn failing_tests(report: &Report) -> Option<String> {
+    let text = plain::render(report, 0);
+    let mut lines = text.lines().take_while(|line| !line.is_empty());
+    lines.find_map(|line| Some(line.strip_prefix("Tests that fail at the end: ")?.to_owned()))
 }

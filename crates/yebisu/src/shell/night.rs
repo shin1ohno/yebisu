@@ -7,6 +7,8 @@
 //!
 //! Report and search keep their state after they close, and a recording opens
 //! above the one it came from, so going back finds the list where it was.
+mod aside;
+mod aside_view;
 mod cover;
 #[cfg(test)]
 pub(crate) mod fake;
@@ -25,8 +27,10 @@ mod search;
 mod search_view;
 mod stage;
 mod status;
+mod task_view;
 mod text;
 mod timeline;
+mod told;
 mod words;
 
 use crate::{app::Smoke, recordings::State};
@@ -404,7 +408,7 @@ impl Smoke {
         let mut changed = !Arc::ptr_eq(&state, &self.shell.night.state);
         self.shell.night.state = state;
         changed |= self.widen_search();
-        changed |= self.poll_report();
+        changed |= self.poll_report(cx);
         changed |= self.poll_search();
         changed |= match &mut self.shell.night.above {
             Some(Above::Player(player)) => player.poll(),

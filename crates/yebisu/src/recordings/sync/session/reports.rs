@@ -3,6 +3,7 @@
 use super::{Answer, Broken, Fault, Session, Wish, wish};
 use crate::recordings::{
     forgotten::{self, without},
+    received,
     shared::{PATIENCE, lock, now},
     sync::{
         plan::Period,
@@ -15,7 +16,6 @@ use std::{
 };
 use yebisu_recall::{
     model::Moment,
-    report::Report,
     sync::{Ask, Tell},
 };
 
@@ -155,10 +155,9 @@ impl Session<'_> {
     }
 
     fn take_report(&mut self, value: serde_json::Value) -> Result<(), Fault> {
-        let json = serde_json::to_vec(&value).map_err(|_| Fault::Damaged)?;
         // One that does not read here is from a newer recorder. The older report
         // stays.
-        let Ok(report) = serde_json::from_value::<Report>(value) else {
+        let Some(report) = received::read(value) else {
             return Ok(());
         };
         let at = now();
@@ -166,16 +165,8 @@ impl Session<'_> {
         let gone = self
             .store
             .with(self.id, |shelf| shelf.catalog.forgotten.clone());
-        let report = match without(&report, &gone.unwrap_or_default()) {
-            Some(rest) => {
-                forgotten::keep(self.store, self.id, at, &rest)?;
-                rest
-            }
-            None => {
-                self.store.save_report(self.id, at, &json)?;
-                report
-            }
-        };
+        let report = without(&report, &gone.unwrap_or_default()).unwrap_or(report);
+        forgotten::keep(self.store, self.id, at, &report)?;
         let report = Arc::new(report);
         lock(&self.shared.reports).insert(self.id, (at, Arc::clone(&report)));
         self.store

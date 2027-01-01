@@ -596,7 +596,7 @@ hosts                       which saved host is which recorder
 recent                      the queries used last
 <host>/catalog              the host's list of files, the cursor, what terminals are called, and what the
                             owner asked while the host was away
-<host>/report               the last report received
+<host>/report               the last report received, as far as this version reads it
 <host>/text/<id>.<p>        piece p of a search index file
 <host>/terminals/<uid>/key  this terminal's own random key, wrapped by the Keychain's
 <host>/terminals/<uid>/<n>.<p>   piece p of segment n
@@ -616,6 +616,13 @@ recent                      the queries used last
 - Forgetting reaches everything once the host confirms: the terminal's key and files, the search's memory and
   the answer on the screen, and the sentences of the last report that show the terminal, also when a report
   made before that arrives later. The list is read again at once, for the host wrote the index files anew.
+- From the lists beside the rows go its waits, the record of its session, its name beside a folder or a commit, and
+  a folder in which no other terminal was. Its commits in other folders stay, for Git tells them, and count for
+  nobody. Folders that could not be read lose their names, for nobody can tell whose they were. Parts of a report that this
+  version does not know are not kept.
+- A report of an older recorder has no such lists and is shown without them. Of a newer one, what this version does not know is
+  shown as such or left out: a fact, a source, a cause of a gap, a list. Only when its rows do not read does the
+  older report stay.
 - A host's recordings go when the list of saved hosts, read from its file without an error, no longer has it.
 - Threads: one opens the store and tells the screens what is new, two sync, one plays each open recording,
   two to four search. The UI thread only leaves wishes and takes the latest `Arc`.
@@ -641,12 +648,22 @@ attaches Herdr 2 terminals at the size that the iPad measured last, or else at t
 **Night Report** (⌘⇧R), **Search Everything** (⌘⇧F) and the **player**. The first two also open from
 the … menu, the palette and the first-run screen, with a connection or without.
 
-- **Night Report**: what the numbers lack, the numbers with their terminals, one block per task whose
-  every sentence opens its evidence, then each terminal's night, the gaps and how fresh each copy is.
+- **Night Report**: what the numbers lack, then the numbers with their terminals and the one thing asked next: since
+  when it waits, why it failed, when nobody supervised and how much of that was not recorded. Below them stands whose tests fail
+  at the end. Then one block per task, each terminal's night, the gaps and how fresh each copy is.
   "Last night" starts at the last touch or key before the latest pause of 2 hours or more, at most a day ago:
-  a connected host keeps the display lit, so an open app is not an app in use. ↑ and ↓ choose a sentence and
-  Return opens it; space, Page Up and Down, Home and End scroll. Terminals with one name also say their host, or
+  a connected host keeps the display lit, so an open app is not an app in use. Terminals with one name also say their host, or
   when they began.
+- A **block** has few lines at first: the reason and at most three more facts, the closing words in one piece, and the commits in
+  one line with where they are (branch, merged, pushed, the id before it was amended). Words and commits are cut to three lines at
+  the window's width, and `12 more` counts the points that are left out, here or by the recorder. A touch on its head shows each sentence
+  by itself, also waits that were answered, earlier words and how the program ended.
+- Every sentence opens its evidence, in a closed block the first one of a line. A commit that no fact tells opens the moment at which it was made.
+- ↑ and ↓ choose a sentence and Return opens it; → shows all that its task says and ← the few lines again; space, Page Up and Down, Home
+  and End scroll.
+- **Git** and the **records of agents** are a line each at the end of the blocks: how many commits are not pushed, what is not committed,
+  and about how many folders nothing is known. A touch shows every folder.
+- All words of a report are made once, by a worker. The report is shown when they are there.
 - **Search Everything**: searches while typing, also the kana that are not converted yet. Recent queries are
   sealed like the recordings, for a query may be a secret. Newer hits that come later stand above what the owner
   chose or scrolled to, and a tap opens what stood under the finger when it came down.
@@ -656,7 +673,7 @@ the … menu, the palette and the first-run screen, with a connection or without
   line drags finer, down to 1/64. Words that ran past while one piece of output was drawn are shown where they
   stood; where no screen has them, the player says so.
 - A recording without screens opens as text around the hit.
-- The wording of a fact is that of `report::plain`; a test renders both.
+- The wording of facts, commits, folders and records is that of `report::plain`; tests render both.
 
 Physical checks: R1-R19 in [device-check.md](device-check.md).
 

@@ -9,50 +9,104 @@ use crate::Result;
 use std::{collections::BTreeSet, sync::Arc};
 use yebisu_recall::{
     model::{HostId, TerminalUid},
-    report::{Counts, Outcome, Report, Row},
+    report::{Beside, Counts, Fact, FullReport, Lane, Outcome, Row},
 };
 
 /// The report without some terminals; `None` when it says nothing of them.
-pub(super) fn without(report: &Report, gone: &BTreeSet<TerminalUid>) -> Option<Report> {
-    let mut uids = report.rows.iter().map(|row| row.uid);
-    let in_rows = uids.any(|uid| gone.contains(&uid));
-    let mut facts = report.rows.iter().flat_map(|row| &row.facts);
-    let in_facts = facts.any(|one| gone.contains(&one.evidence.place.uid));
-    let in_lanes = report.lanes.iter().any(|lane| gone.contains(&lane.uid));
-    if !(in_rows || in_facts || in_lanes) {
+///
+/// A folder is in a report only because a terminal of the night was in it, so it
+/// goes with the last of them, as in the report that the host makes next.
+pub(super) fn without(full: &FullReport, gone: &BTreeSet<TerminalUid>) -> Option<FullReport> {
+    if gone.is_empty() {
         return None;
     }
-    let mut rest = report.clone();
+    let mut rest = full.clone();
     let stays = |uid: &TerminalUid| !gone.contains(uid);
-    for row in rest.rows.iter().filter(|row| !stays(&row.uid)) {
-        uncount(&mut rest.counts, row);
+    let FullReport { report, beside } = &mut rest;
+    for row in report.rows.iter().filter(|row| !stays(&row.uid)) {
+        uncount(&mut report.counts, row);
     }
-    rest.rows.retain(|row| stays(&row.uid));
-    for row in &mut rest.rows {
+    report.rows.retain(|row| stays(&row.uid));
+    let names = only_of(&report.lanes, gone);
+    for row in &mut report.rows {
         row.under = row.under.filter(stays);
-        row.facts.retain(|one| stays(&one.evidence.place.uid));
+        for one in &mut row.facts {
+            if let Fact::Unwatched { helpers, .. } = &mut one.fact {
+                helpers.retain(|name| !names.contains(name));
+            }
+        }
     }
     // A task of which nothing can be shown any more is not in a report.
-    let bare = |row: &&Row| row.facts.is_empty();
-    for row in rest.rows.iter().filter(bare) {
-        uncount(&mut rest.counts, row);
-    }
-    rest.rows.retain(|row| !row.facts.is_empty());
-    let lanes = rest.lanes.len();
-    rest.lanes.retain(|lane| stays(&lane.uid));
-    for lane in &mut rest.lanes {
+    report.rows.retain_mut(|row| {
+        let all = row.facts.len();
+        row.facts.retain(|one| stays(&one.evidence.place.uid));
+        let bare = row.facts.is_empty() && all > 0;
+        if bare {
+            uncount(&mut report.counts, row);
+        }
+        !bare
+    });
+    let lanes = report.lanes.len();
+    report.lanes.retain(|lane| stays(&lane.uid));
+    for lane in &mut report.lanes {
         lane.under = lane.under.filter(stays);
     }
-    let fewer = u32::try_from(lanes - rest.lanes.len()).unwrap_or(u32::MAX);
-    rest.counts.terminals = rest.counts.terminals.saturating_sub(fewer);
-    for missing in &mut rest.missing {
+    let fewer = u32::try_from(lanes - report.lanes.len()).unwrap_or(u32::MAX);
+    report.counts.terminals = report.counts.terminals.saturating_sub(fewer);
+    // Without any terminal a gap would be the whole host's.
+    report.missing.retain_mut(|missing| {
+        let whole = missing.uids.is_empty();
         missing.uids.retain(stays);
-    }
-    rest.supervisors.retain(|one| stays(&one.uid));
-    for supervisor in &mut rest.supervisors {
+        whole || !missing.uids.is_empty()
+    });
+    report.supervisors.retain(|one| stays(&one.uid));
+    for supervisor in &mut report.supervisors {
         supervisor.helpers.retain(stays);
     }
+    leave_out(beside, &mut report.counts, stays);
+    if rest == *full {
+        return None;
+    }
+    // Nobody can tell whose folder it was.
+    for one in &mut rest.beside.unread {
+        one.folder.clear();
+    }
     Some(rest)
+}
+
+/// What only the forgotten ones among these are called.
+fn only_of(lanes: &[Lane], gone: &BTreeSet<TerminalUid>) -> BTreeSet<String> {
+    let (out, stay): (Vec<&Lane>, Vec<&Lane>) =
+        lanes.iter().partition(|lane| gone.contains(&lane.uid));
+    let names = out.into_iter().map(|lane| &lane.terminal);
+    names
+        .filter(|name| stay.iter().all(|lane| lane.terminal != **name))
+        .cloned()
+        .collect()
+}
+
+/// The same for what stands beside the rows. A commit that stays counts for
+/// nobody, as for the host.
+fn leave_out(beside: &mut Beside, counts: &mut Counts, stays: impl Fn(&TerminalUid) -> bool) {
+    beside.repositories.retain(|one| {
+        let mut makers = one.commits.iter().filter_map(|commit| commit.by.as_ref());
+        let goes =
+            !one.terminals.is_empty() && !one.terminals.iter().any(&stays) && !makers.any(&stays);
+        if goes {
+            let alone = one.commits.iter().filter(|commit| commit.by.is_none());
+            let alone = u32::try_from(alone.count()).unwrap_or(u32::MAX);
+            counts.commits = counts.commits.saturating_sub(alone);
+        }
+        !goes
+    });
+    let commits = beside.repositories.iter().flat_map(|one| &one.commits);
+    let orphans = commits.filter(|one| one.by.as_ref().is_some_and(|by| !stays(by)));
+    let orphans = u32::try_from(orphans.count()).unwrap_or(u32::MAX);
+    counts.commits = counts.commits.saturating_add(orphans);
+    beside.leave_out(&stays);
+    beside.answered.retain(|one| stays(&one.evidence.place.uid));
+    // A session's record can be forgotten, too.
+    beside.records.retain(|one| stays(&one.record));
 }
 
 /// Takes a row out of the headline.
@@ -103,7 +157,7 @@ pub(super) fn keep(
     store: &Store,
     id: HostId,
     at: yebisu_recall::model::Moment,
-    report: &Report,
+    report: &FullReport,
 ) -> Result<()> {
     let json = serde_json::to_vec(report)
         .map_err(|_| crate::Error::from(yebisu_recall::Error::Invalid("report")))?;

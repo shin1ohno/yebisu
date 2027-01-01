@@ -1,11 +1,23 @@
 use super::*;
-use crate::shell::night::fake;
+use crate::{recordings::test_support::some, shell::night::fake};
 use yebisu_recall::{
     model::{Place, TerminalUid},
-    report::{NamedBy, Statement, plain},
+    report::{Evidence, NamedBy, Why, plain},
 };
 
 const ZONE: Zone = Zone::Fixed(540);
+const CAUSES: [GapCause; 10] = [
+    GapCause::BeforeRecording,
+    GapCause::RecorderDown,
+    GapCause::LinkLost,
+    GapCause::CoreRestarted,
+    GapCause::FellBehind,
+    GapCause::StorageFull,
+    GapCause::Paused,
+    GapCause::HostDown,
+    GapCause::Unexplained,
+    GapCause::ScreensOnly,
+];
 
 /// One of every fact, and each of its wordings.
 fn facts() -> Vec<Fact> {
@@ -111,6 +123,9 @@ fn facts() -> Vec<Fact> {
         Fact::Said {
             text: "## **All** done with `make`".into(),
         },
+        Fact::Said {
+            text: "The list is sorted. …+9".into(),
+        },
         Fact::SaidNotDone {
             text: "One is left".into(),
         },
@@ -193,7 +208,8 @@ fn every_fact_is_worded_as_in_the_plain_report() {
         // Words from long before the end are told with their time, which the app
         // shows with every fact.
         task.until = fake::at(2);
-        let plain = rendered(task);
+        // The app has room to say what the sign means.
+        let plain = rendered(task).replace("…+9", "… 9 more");
         // A time or a quote follows only where it tells more than the words.
         let said = format!("    {}", fact(&one, ZONE));
         let whole = [format!("{said}\n"), format!("{said} (")];
@@ -232,18 +248,7 @@ fn headings_and_times_are_those_of_the_plain_report() {
 
 #[test]
 fn gaps_are_worded_as_in_the_plain_report() {
-    for cause in [
-        GapCause::BeforeRecording,
-        GapCause::RecorderDown,
-        GapCause::LinkLost,
-        GapCause::CoreRestarted,
-        GapCause::FellBehind,
-        GapCause::StorageFull,
-        GapCause::Paused,
-        GapCause::HostDown,
-        GapCause::Unexplained,
-        GapCause::ScreensOnly,
-    ] {
+    for cause in CAUSES {
         let one = Missing {
             cause,
             from: fake::at(5),
@@ -260,6 +265,7 @@ fn gaps_are_worded_as_in_the_plain_report() {
         let (what, whose) = missing(&one, &|uid| uid.to_string(), ZONE);
         let plain = plain::render(&report, 540);
         assert!(plain.contains(why_missing(cause)), "{plain}");
+        let whose = whose.unwrap_or_default();
         assert!(plain.contains(&whose), "{whose:?}\n{plain}");
         assert!(what.contains("3 gaps of 10 min in all"), "{what}");
         assert_eq!(
@@ -270,22 +276,172 @@ fn gaps_are_worded_as_in_the_plain_report() {
     assert_eq!(gaps(&Report::default()), None);
 }
 
+/// The try-it page words the same report in Japanese, in `web/recall/page/words.js`.
+#[test]
+fn the_page_has_words_for_all_of_it() {
+    const PAGE: &str = include_str!("../../../../../web/recall/page/words.js");
+    let name = |value: serde_json::Value| match value {
+        serde_json::Value::String(name) => name,
+        value => some(value["is"].as_str()).to_owned(),
+    };
+    let value =
+        |of: serde_json::Result<serde_json::Value>| name(of.unwrap_or_else(|e| panic!("{e}")));
+    for one in facts().iter().filter(|one| **one != Fact::Other) {
+        let fact = value(serde_json::to_value(one));
+        assert!(PAGE.contains(&format!("\n    {fact}: (")), "{fact}");
+    }
+    let causes = CAUSES.map(|cause| value(serde_json::to_value(cause)));
+    let whys = [Why::Gone, Why::NoGit, Why::Unreadable].map(|why| value(serde_json::to_value(why)));
+    let sources = [By::Status, By::Record, By::Git].map(|by| value(serde_json::to_value(by)));
+    for word in causes.iter().chain(&whys).chain(&sources) {
+        assert!(PAGE.contains(&format!(" {word}: \"")), "{word}");
+    }
+}
+
+/// Terminals that were recorded a moment after they began are no gap to worry about.
+#[test]
+fn late_starts_share_a_line_and_are_no_gap() {
+    for stretches in [1, 2] {
+        let one = Missing {
+            cause: GapCause::BeforeRecording,
+            from: fake::at(5),
+            to: fake::at(5),
+            stretches,
+            ms: 20,
+            lines: None,
+            uids: vec![TerminalUid([1; 16]); stretches as usize],
+        };
+        let (what, whose) = missing(&one, &|uid| uid.to_string(), ZONE);
+        let report = Report {
+            missing: vec![one],
+            ..Report::default()
+        };
+        let plain = plain::render(&report, 540);
+        assert!(plain.contains(&format!("* {what}\n")), "{what:?}\n{plain}");
+        assert_eq!((whose, gaps(&report)), (None, None));
+    }
+}
+
+/// What commits there are when Git does not tell them, and how a program ended.
+#[test]
+fn the_other_lines_of_a_task_are_those_of_the_plain_report() {
+    let commit = |id: &str, subject: &str| Fact::Commit {
+        id: id.into(),
+        subject: subject.into(),
+    };
+    let made = [
+        commit("c3", "three"),
+        commit("", "two"),
+        commit("a1", ""),
+        commit("", ""),
+    ];
+    for all in [3, 7] {
+        let mut task = row(Outcome::Finished);
+        task.commits = all;
+        let facts = [Fact::Done].into_iter().chain(made.clone());
+        let statement = |fact| Statement {
+            fact,
+            evidence: evidence("", By::Screen),
+        };
+        task.facts = facts.map(statement).collect();
+        let line = commits(&made.iter().collect::<Vec<_>>(), all).join("; ");
+        let plain = rendered(task);
+        assert!(
+            plain.contains(&format!("    {line}\n")),
+            "{line:?}\n{plain}"
+        );
+    }
+    let ends = [
+        Fact::Exited { code: 0 },
+        Fact::Ended {
+            signal: None,
+            reason: "killed".into(),
+        },
+    ];
+    for end in ends {
+        let mut task = row(Outcome::Finished);
+        let line = some(left(&end, fake::at(2), ZONE));
+        task.facts = [Fact::Done, end]
+            .map(|fact| Statement {
+                fact,
+                evidence: evidence("", By::Screen),
+            })
+            .into();
+        let plain = rendered(task);
+        assert!(
+            plain.contains(&format!("    {line}\n")),
+            "{line:?}\n{plain}"
+        );
+    }
+    assert_eq!(left(&Fact::Done, fake::at(2), ZONE), None);
+
+    let mut lead = row(Outcome::Unwatched);
+    let heard = "<hc>t2 waits for you";
+    lead.facts = vec![Statement {
+        fact: Fact::Said { text: heard.into() },
+        evidence: evidence("", By::Screen),
+    }];
+    let line = went_on(heard, fake::at(2), ZONE);
+    let plain = rendered(lead);
+    assert!(
+        plain.contains(&format!("    {line}\n")),
+        "{line:?}\n{plain}"
+    );
+}
+
 #[test]
 fn a_quote_is_not_said_twice() {
+    let exited = |quote: &str, by| Statement {
+        fact: Fact::Exited { code: 101 },
+        evidence: evidence(quote, by),
+    };
     let said = "exit code 101";
-    assert_eq!(proof(said, &evidence("exit code 101", By::Screen)), None);
-    assert_eq!(
-        proof(said, &evidence("error: E1", By::Screen)).as_deref(),
-        Some("“error: E1”")
-    );
-    assert_eq!(
-        proof(said, &evidence("", By::Status)).as_deref(),
-        Some("by its own report")
-    );
-    assert_eq!(
-        proof(said, &evidence("❯", By::Program)).as_deref(),
-        Some("on the screen: “❯”")
-    );
+    let proof = |one: Statement| proof(said, &one, true);
+    assert_eq!(proof(exited("exit code 101", By::Screen)), None);
+    for (quote, by, expected) in [
+        ("error: E1", By::Screen, "“error: E1”"),
+        ("", By::Status, "by its own report"),
+        ("", By::Record, "by the agent's own record"),
+        ("", By::Git, "by Git"),
+        ("❯", By::Program, "on the screen: “❯”"),
+        ("❯", By::Other, "on the screen: “❯”"),
+        (
+            "❯",
+            By::Record,
+            "by the agent's own record; on the screen: “❯”",
+        ),
+    ] {
+        assert_eq!(proof(exited(quote, by)).as_deref(), Some(expected));
+    }
+    // A closed block leaves out where else it stands.
+    for (quote, by, expected) in [
+        ("", By::Git, None),
+        ("❯", By::Record, Some("on the screen: “❯”")),
+        ("", By::Status, Some("by its own report")),
+    ] {
+        let short = super::proof(said, &exited(quote, by), false);
+        assert_eq!(short.as_deref(), expected);
+    }
+}
+
+/// The same facts as in the plain report need no words from the screen.
+#[test]
+fn a_quote_that_only_repeats_the_numbers_is_left_out() {
+    for one in facts() {
+        let quote = "words on the screen";
+        let statement = Statement {
+            fact: one.clone(),
+            evidence: evidence(quote, By::Screen),
+        };
+        // Closing words and commits are told without the screen's.
+        let apart = matches!(one, Fact::Said { .. } | Fact::Commit { .. });
+        let mut task = row(Outcome::Finished);
+        task.facts = vec![statement.clone()];
+        let plain = rendered(task).contains(quote);
+        let said = fact(&one, ZONE);
+        let app = proof(&said, &statement, false).is_some();
+        assert!(app == plain || apart, "{one:?}");
+    }
 }
 
 #[test]

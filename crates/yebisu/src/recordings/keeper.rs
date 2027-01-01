@@ -2,6 +2,7 @@
 //! what is new. It alone writes the mailboxes of [`State`] and [`Night`].
 use super::{
     forgotten::{self, without},
+    received,
     shared::{Parts, Shared, lock},
     state::{Absent, Control, Host, HostNight, HostState, Night, Shelf, Shown, State, Sync},
     store::{Shut, Store, catalog::Catalog},
@@ -16,7 +17,7 @@ use std::{
 };
 use yebisu_recall::{
     model::{HostId, Moment, TerminalUid},
-    report::Report,
+    report::{Beside, FullReport, Report},
     segment::read_head,
     sync::{FileName, Health},
 };
@@ -61,12 +62,12 @@ struct Keeper<'a> {
 /// The reports the last joined one was made of.
 #[derive(Default)]
 struct Joined {
-    of: Vec<(HostId, Arc<Report>)>,
-    report: Arc<Report>,
+    of: Vec<(HostId, Arc<FullReport>)>,
+    report: Arc<FullReport>,
 }
 
 impl Joined {
-    fn is_of(&self, of: &[(HostId, Arc<Report>)]) -> bool {
+    fn is_of(&self, of: &[(HostId, Arc<FullReport>)]) -> bool {
         let pairs = self.of.iter().zip(of);
         let same = |((_, a), (_, b)): (&(_, Arc<_>), &(_, Arc<_>))| Arc::ptr_eq(a, b);
         self.of.len() == of.len() && pairs.into_iter().all(same)
@@ -189,7 +190,7 @@ impl<'a> Keeper<'a> {
         for id in store.ids() {
             // One that does not read is asked for again in the first session.
             if let Ok((at, json)) = store.load_report(id)
-                && let Ok(report) = serde_json::from_slice::<Report>(&json)
+                && let Some(report) = received::from_slice(&json)
             {
                 // The app may have ended between forgetting and this.
                 let gone = store.with(id, |shelf| shelf.catalog.forgotten.clone());
@@ -493,9 +494,14 @@ impl<'a> Keeper<'a> {
             return;
         };
         if !self.joined.is_of(&of) {
-            let all = of.iter().map(|(_, report)| (**report).clone());
+            let mut beside = Beside::default();
+            for (_, full) in &of {
+                beside.join(full.beside.clone());
+            }
+            let all = of.iter().map(|(_, full)| full.report.clone());
+            let report = Report::joined(all);
             self.joined = Joined {
-                report: Arc::new(Report::joined(all)),
+                report: Arc::new(FullReport { report, beside }),
                 of,
             };
         }

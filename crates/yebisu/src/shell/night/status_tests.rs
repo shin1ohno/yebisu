@@ -20,7 +20,7 @@ fn a_host_without_a_report_is_said_before_the_numbers() {
 #[test]
 fn an_old_report_says_where_it_ends() {
     let (state, mut night) = (fake::state(), fake::night());
-    let mut old = fake::report();
+    let mut old = fake::full();
     old.to = fake::at(100);
     night.hosts[0].report = Some(old.into());
     let said = warnings(&state, Some(&night), (night_from(), NOW), NOW, ZONE);

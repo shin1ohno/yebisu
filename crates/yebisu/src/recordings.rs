@@ -11,6 +11,7 @@ mod keeper;
 pub(crate) mod news;
 pub(crate) mod pages;
 pub(crate) mod play;
+mod received;
 pub(crate) mod search;
 pub(crate) mod shared;
 pub(crate) mod state;

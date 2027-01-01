@@ -2,40 +2,37 @@
 //! task whose every sentence opens its evidence, and beside or below them the
 //! night of each terminal, what was not recorded and how fresh the copy is.
 use super::{
-    cover::{self, Area},
+    cover::Area,
     parts::{self, Glyph},
     period::Period,
-    report::{Group, Headline, groups, headline},
+    report::{Group, Headline, Words},
     status::{self, Tone},
-    words::{self, Zone},
+    words,
 };
 use crate::{
     app::Smoke,
     qa_ax::{self, ids},
     recordings::{Night, state::Shelf},
     shell::{
-        style::{color, metric, radius, text, tint, weight},
+        style::{color, metric, radius, text, weight},
         text_size::TextPoints as _,
     },
 };
-use gpui::{
-    AnyElement, Context, Div, ElementId, Rgba, Role, SharedString, div, prelude::*, px, rgb,
-};
-use std::{rc::Rc, sync::Arc};
+use gpui::{AnyElement, Context, Div, ElementId, Role, SharedString, div, prelude::*, px, rgb};
+use std::sync::Arc;
 use yebisu_recall::{
     model::{Moment, TerminalUid},
-    report::{Outcome, Report, Row, Statement},
+    report::{FullReport, Outcome},
 };
 
 /// The width of the column with the numbers.
 const NUMBER: f32 = 36.;
 /// The second column of a wide window.
-const SIDE_COLUMN: f32 = 440.;
+pub(super) const SIDE_COLUMN: f32 = 440.;
 /// A block is no wider than its sentences can be read at a glance.
-const MAIN_COLUMN: f32 = 860.;
+pub(super) const MAIN_COLUMN: f32 = 860.;
 /// Names after a number; the blocks below have them all.
 const NAMES: usize = 16;
-const TIME: f32 = 48.;
 /// Above the first group in the scrolled column: the period and the numbers.
 const BEFORE_GROUPS: usize = 2;
 
@@ -65,14 +62,16 @@ impl Smoke {
                 .into_any_element();
         };
         let report = &night.joined;
-        let mut main = vec![top, self.report_numbers(report, cx)];
-        for group in groups(report) {
-            main.push(self.report_group(&night, &group, area, cx));
+        let words = Arc::clone(&self.shell.night.report.words);
+        let mut main = vec![top, self.report_numbers(report, &words, cx)];
+        for group in &words.groups {
+            main.push(self.report_group(&night, group, area, cx));
         }
-        main.push(report_foot(report));
+        main.push(report_foot(report, &words));
+        main.push(self.report_parts(&words.parts, cx));
         let side = vec![
             self.report_lanes(&night, cx),
-            self.report_missing(report),
+            report_missing(&words.missing),
             self.report_copies(Some(&night), cx),
         ];
         let view = &self.shell.night.report;
@@ -201,27 +200,36 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// The headline: each number, what it counts, and whose it is.
-    fn report_numbers(&self, report: &Report, cx: &mut Context<Self>) -> AnyElement {
-        let groups = groups(report);
+    /// The headline: each number, what it counts, whose it is and since when or why,
+    /// and what was made and is missing.
+    fn report_numbers(
+        &self,
+        report: &FullReport,
+        words: &Words,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut card = card("night-numbers").debug_selector(|| "night-numbers".into());
-        let names = &self.shell.night.report.names;
-        for (index, line) in headline(report, names).into_iter().enumerate() {
-            let target = groups
+        for (index, line) in words.numbers.iter().enumerate() {
+            let target = words
+                .groups
                 .iter()
                 .position(|group| group.outcome == line.outcome && group.unknown == line.unknown);
-            card = card.child(number_row(index, &line, target, cx));
+            card = card.child(number_row(index, line, target, cx));
         }
         let counts = &report.counts;
         let mut facts = vec![
             words::many(counts.terminals, "terminal"),
-            words::many(counts.commits, "commit"),
+            words::headline::commits(report),
             words::many(counts.pull_requests, "pull request"),
         ];
         if counts.unwatched == 0 && !report.supervisors.is_empty() {
             facts.push("supervision never stopped for 30 minutes or more".into());
         }
-        let gaps = words::gaps(report);
+        let gaps = match words.gaps.clone() {
+            Some(gaps) => parts::note(gaps, Tone::Bad),
+            None => parts::note("No gap in the recording", Tone::Good),
+        };
+        let tests = words.tests.clone();
         card.child(
             div()
                 .py(px(metric::TIGHT_GAP))
@@ -229,15 +237,19 @@ impl Smoke {
                 .text_color(rgb(color::MUTED))
                 .child(facts.join(" · ")),
         )
+        .children(tests.map(|tests| {
+            div()
+                .id("night-tests")
+                .debug_selector(|| "night-tests".into())
+                .px(px(metric::INSET))
+                .child(parts::note(tests, Tone::Bad))
+        }))
         .child(
             div()
                 .id("night-gaps")
                 .px(px(metric::INSET))
                 .pb(px(metric::TIGHT_GAP))
-                .child(match gaps {
-                    Some(gaps) => parts::note(gaps, Tone::Bad),
-                    None => parts::note("No gap in the recording", Tone::Good),
-                }),
+                .child(gaps),
         )
         .into_any_element()
     }
@@ -273,123 +285,6 @@ impl Smoke {
             }
         }
         part.into_any_element()
-    }
-
-    /// One task: its name, whose it is and when, and its facts.
-    fn report_block(
-        &self,
-        night: &Night,
-        index: usize,
-        row: &Row,
-        area: Area,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let zone = self.shell.night.zone;
-        let ink = parts::outcome_ink(row.outcome, row.is_unknown());
-        let names = &self.shell.night.report.names;
-        let mut whose = Vec::new();
-        if row.terminal != row.task {
-            whose.push(names.whole(row.uid));
-        }
-        if !row.program.is_empty() && row.program != row.task {
-            whose.push(words::clean(&row.program));
-        }
-        if let Some(under) = row.under {
-            whose.push(format!("under {}", names.whole(under)));
-        }
-        if night.hosts.len() > 1
-            && let Some(host) = night.host_of(row.uid)
-        {
-            whose.push(words::clean(&host.name));
-        }
-        if row.commits > 1 {
-            whose.push(words::many(row.commits, "commit"));
-        }
-        if let Some(since) = row.unknown_since {
-            whose.push(format!("not recorded after {}", zone.clock(since)));
-        }
-        let mut block = card(("night-task", index))
-            .debug_selector(move || format!("night-task-{index}"))
-            .child(
-                div()
-                    .px(px(metric::INSET))
-                    .pt(px(metric::ROW_GAP))
-                    .pb(px(metric::TIGHT_GAP))
-                    .flex()
-                    .items_start()
-                    .gap(px(metric::ROW_GAP))
-                    .child(div().pt(px(6.)).child(parts::dot(ink)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_points(text::NAME)
-                                    .font_weight(weight::BOLD)
-                                    .line_clamp(2)
-                                    .child(words::clean(&row.task)),
-                            )
-                            .when(!whose.is_empty(), |name| {
-                                name.child(
-                                    div()
-                                        .text_points(text::SECONDARY)
-                                        .text_color(rgb(color::MUTED))
-                                        .child(whose.join(" · ")),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_points(text::SECONDARY)
-                            .text_color(rgb(color::MUTED))
-                            .child(words::when(row, zone)),
-                    ),
-            );
-        for (number, statement) in row.facts.iter().enumerate() {
-            let id = (index, number);
-            let mut line = fact_row(id, row, statement, zone, area.compact, cx);
-            if self.shell.night.report.chosen == Some(id) {
-                let view = &self.shell.night.report;
-                let reveal = Rc::clone(&view.reveal);
-                line = line
-                    .bg::<Rgba>(tint::CURRENT_ROW.into())
-                    .child(cover::in_view(view.main.handle().clone(), reveal));
-            }
-            block = block.child(line);
-        }
-        block.pb(px(metric::TIGHT_GAP / 2.)).into_any_element()
-    }
-
-    /// The stretches that were not recorded, each with its reason.
-    fn report_missing(&self, report: &Report) -> AnyElement {
-        let zone = self.shell.night.zone;
-        if report.missing.is_empty() {
-            return div().into_any_element();
-        }
-        let names = &self.shell.night.report.names;
-        let mut list = card("night-missing").py(px(metric::TIGHT_GAP));
-        for one in &report.missing {
-            let (what, whose) = words::missing(one, &|uid| names.whole(uid), zone);
-            list = list.child(
-                div()
-                    .px(px(metric::INSET))
-                    .py(px(metric::TIGHT_GAP))
-                    .flex()
-                    .flex_col()
-                    .child(what)
-                    .child(
-                        div()
-                            .text_points(text::SECONDARY)
-                            .text_color(rgb(color::MUTED))
-                            .child(whose),
-                    ),
-            );
-        }
-        section("NOT RECORDED", color::YELLOW, list)
     }
 
     /// How fresh the copy is, host by host.
@@ -514,6 +409,29 @@ impl Smoke {
     }
 }
 
+/// The stretches that were not recorded, each with its reason.
+fn report_missing(missing: &[(String, Option<String>)]) -> AnyElement {
+    if missing.is_empty() {
+        return div().into_any_element();
+    }
+    let list = missing.iter().map(|(what, whose)| {
+        div()
+            .px(px(metric::INSET))
+            .py(px(metric::TIGHT_GAP))
+            .flex()
+            .flex_col()
+            .child(what.clone())
+            .children(whose.clone().map(|whose| {
+                div()
+                    .text_points(text::SECONDARY)
+                    .text_color(rgb(color::MUTED))
+                    .child(whose)
+            }))
+    });
+    let card = card("night-missing").py(px(metric::TIGHT_GAP));
+    section("NOT RECORDED", color::YELLOW, card.children(list))
+}
+
 fn answered(night: &Night) -> bool {
     night.hosts.iter().any(|host| host.report.is_some())
 }
@@ -632,94 +550,13 @@ fn period_mark(period: Period) -> Option<AnyElement> {
     }
 }
 
-/// One sentence and its time; the whole row opens the moment that shows it.
-fn fact_row(
-    id: (usize, usize),
-    row: &Row,
-    statement: &Statement,
-    zone: Zone,
-    compact: bool,
-    cx: &mut Context<Smoke>,
-) -> gpui::Stateful<Div> {
-    let said = words::said(&statement.fact, zone);
-    let proof = words::proof(&said, &statement.evidence);
-    let at = zone.clock(statement.evidence.place.at);
-    let spoken = format!(
-        "{}: {said}, at {at}. Opens the recording",
-        words::clean(&row.task)
-    );
-    let (task, number) = id;
-    parts::control(
-        ElementId::Name(format!("night-fact-{task}-{number}").into()),
-        spoken,
-    )
-    .debug_selector(move || format!("night-fact-{task}-{number}"))
-    .justify_start()
-    .gap(px(metric::ROW_GAP))
-    .pl(px(metric::INSET + metric::DOT + metric::ROW_GAP))
-    .pr(px(metric::SMALL_INSET))
-    .py(px(metric::TIGHT_GAP))
-    .hover(|row| row.bg(rgb(color::RAISED)))
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .when(number == 0, |fact| fact.font_weight(weight::MEDIUM))
-                    .line_clamp(if compact { 5 } else { 3 })
-                    .child(said),
-            )
-            .children(proof.map(|proof| {
-                div()
-                    .text_points(text::SECONDARY)
-                    .text_color(rgb(color::MUTED))
-                    .line_clamp(2)
-                    .child(proof)
-            })),
-    )
-    .child(
-        div()
-            .w(px(TIME))
-            .flex_shrink_0()
-            .flex()
-            .justify_end()
-            .text_points(text::SECONDARY)
-            .text_color(rgb(color::ACCENT))
-            .child(at),
-    )
-    .child(Glyph::Open.draw(color::MUTED))
-    .on_click(cx.listener(move |this, _, window, cx| this.open_fact(id, window, cx)))
-    .children(
-        (id == (0, 0))
-            .then(|| qa_ax::mark(ids::NIGHT_FACT_FIRST, "First fact"))
-            .flatten(),
-    )
-}
-
-/// What is not listed, so that the reader knows it exists.
-fn report_foot(report: &Report) -> AnyElement {
+/// Who started whom, and what is not listed, so that the reader knows it exists.
+fn report_foot(report: &FullReport, words: &Words) -> AnyElement {
     let counts = &report.counts;
-    let mut lines = Vec::new();
-    for one in &report.supervisors {
-        let counts = &one.counts;
-        let mut line = format!(
-            "{}: {}, {} wait, {} failed, {} stopped, {} finished, {} still working",
-            words::clean(&one.terminal),
-            words::many(counts.terminals, "helper"),
-            counts.waits,
-            counts.failed,
-            counts.stopped,
-            counts.finished,
-            counts.working,
-        );
-        if counts.unknown > 0 {
-            line.push_str(&format!(", {} not known", counts.unknown));
-        }
-        lines.push(line);
-    }
+    let name = |uid| words.names.whole(uid);
+    let supervisors = report.supervisors.iter();
+    let supervisors = supervisors.map(|one| words::headline::supervisor(one, &name));
+    let mut lines: Vec<String> = supervisors.map(|line| words::clean(&line)).collect();
     if counts.unlisted > 0 {
         lines.push(format!(
             "{} not listed",
@@ -738,6 +575,7 @@ fn report_foot(report: &Report) -> AnyElement {
             words::many(report.dropped, "task")
         ));
     }
+    lines.extend(words::beside::omitted(&report.beside));
     div()
         .flex()
         .flex_col()

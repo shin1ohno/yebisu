@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use yebisu_recall::{
     model::{HostId, Moment, Origin, TerminalUid},
-    report::Report,
+    report::FullReport,
     sync::{Action, Health, Refusal},
 };
 
@@ -192,7 +192,7 @@ pub(crate) struct Night {
     pub(crate) from: Moment,
     pub(crate) to: Moment,
     /// All hosts' reports as one.
-    pub(crate) joined: Arc<Report>,
+    pub(crate) joined: Arc<FullReport>,
     pub(crate) hosts: Vec<HostNight>,
 }
 
@@ -202,7 +202,7 @@ pub(crate) struct HostNight {
     pub(crate) name: String,
     /// The newest one received, which may be of another period than the one
     /// asked for: compare its `from` and `to`.
-    pub(crate) report: Option<Arc<Report>>,
+    pub(crate) report: Option<Arc<FullReport>>,
     /// When it was computed, on this iPad's clock.
     pub(crate) received_at: Option<Moment>,
     /// The host has not answered for this period yet.

@@ -3,8 +3,12 @@
 //!
 //! ```text
 //! pack OUT.bin [--from MS] [--to MS] [--host NAME] [--offset MINUTES]
-//!      [--without TERMINAL]... [--lines FILE] FOLDER...
+//!      [--without TERMINAL]... [--lines FILE] [--report FILE] FOLDER...
 //! ```
+//!
+//! The report is made of the recordings alone. What the agents' own records and Git
+//! know of the night only its host can tell: `--report` takes the JSON that
+//! `yebisu-recorder report --json` printed there, of the same terminals.
 //!
 //! Prints the report as text. The recordings are not encrypted in the file:
 //! whoever opens the page can read all of them. FILE gets every line of text
@@ -23,7 +27,7 @@ use yebisu_recall::{
     index::Builder,
     model::{Entry, Event, Moment, Place, Record, TerminalUid},
     replay::{Loaded, Player},
-    report::{self, Known, plain},
+    report::{self, FullReport, Known, plain},
     segment::Segment,
 };
 use yebisu_recall_web::bundle::{Head, Part, Shown, write};
@@ -53,7 +57,7 @@ fn main() -> ExitCode {
 
 fn run() -> std::result::Result<(), Box<dyn Error>> {
     let (mut from, mut to, mut host, mut offset) = (None, None, String::new(), 0);
-    let (mut without, mut read_first) = (Vec::new(), None);
+    let (mut without, mut read_first, mut told) = (Vec::new(), None, None);
     let mut paths = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -64,12 +68,18 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
             "--host" => host = value()?,
             "--without" => without.push(value()?),
             "--lines" => read_first = Some(value()?),
+            "--report" => told = Some(fs::read(value()?)?),
             "--offset" => offset = value()?.parse()?,
             _ => paths.push(PathBuf::from(argument)),
         }
     }
     let [out, folders @ ..] = paths.as_slice() else {
         return Err("usage: pack OUT.bin [--from MS] [--to MS] [--host NAME] FOLDER...".into());
+    };
+    let told = told.map(|json| serde_json::from_slice::<FullReport>(&json)).transpose()?;
+    let (from, to) = match &told {
+        Some(told) => (Some(told.from), Some(told.to)),
+        None => (from, to),
     };
     let mut tapes = folders
         .iter()
@@ -99,7 +109,11 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
     tapes.retain(|tape| !tape.segments.is_empty());
 
     let mut night = Night { tapes, player: None };
-    let report = report::night(&mut night, from, to)?;
+    let mut report = match told {
+        Some(told) => of_these(told, &night)?,
+        None => report::full(&mut night, from, to)?,
+    };
+    name_only(&mut report);
     print!("{}", plain::render(&report, offset));
 
     if let Some(path) = read_first {
@@ -146,6 +160,36 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
     fs::write(out, &file)?;
     eprintln!("{} terminals, {count} lines, {} bytes", night.tapes.len(), file.len());
     Ok(())
+}
+
+/// A host's report, if each terminal that it tells of is on the page: nobody meant to
+/// show what another one did.
+fn of_these(told: FullReport, night: &Night) -> std::result::Result<FullReport, Box<dyn Error>> {
+    let rows = told.rows.iter().map(|row| (row.uid, row.terminal.as_str()));
+    let lanes = told.lanes.iter().map(|lane| (lane.uid, lane.terminal.as_str()));
+    let waits = told.beside.answered.iter().map(|one| (one.uid, "a wait"));
+    let all = rows.chain(lanes).chain(waits);
+    let mut others: Vec<&str> =
+        all.filter(|(uid, _)| night.tape(*uid).is_none()).map(|(_, name)| name).collect();
+    others.sort_unstable();
+    others.dedup();
+    if others.is_empty() {
+        return Ok(told);
+    }
+    Err(format!("the report tells of terminals without a folder: {}", others.join(", ")).into())
+}
+
+/// The text below names folders by their last part, and who reads it before the page is
+/// shown has to have seen all that is in the file.
+fn name_only(report: &mut FullReport) {
+    let beside = &mut report.beside;
+    let repositories = beside.repositories.iter_mut().map(|one| &mut one.folder);
+    let records = beside.records.iter_mut().map(|one| &mut one.folder);
+    for folder in repositories.chain(records) {
+        if let Some((_, name)) = folder.trim_end_matches('/').rsplit_once('/') {
+            *folder = name.to_owned();
+        }
+    }
 }
 
 fn read(folder: &Path, host: &str) -> std::result::Result<Tape, Box<dyn Error>> {

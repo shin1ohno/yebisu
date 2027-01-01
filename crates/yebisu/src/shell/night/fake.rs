@@ -1,6 +1,10 @@
 //! A made-up night for the tests of the screens: 20 agents on two hosts, one
 //! of them asleep since the evening. What the screens ask for is noted, so a
 //! test can say what a touch did.
+mod beside;
+
+pub(crate) use beside::{TALKER_ROW, full};
+
 use crate::recordings::{
     Found, Night, State,
     pages::{Page, TextLine, Turn},
@@ -480,7 +484,7 @@ pub(crate) fn report() -> Report {
 }
 
 pub(crate) fn night() -> Night {
-    let report = Arc::new(report());
+    let report = Arc::new(full());
     Night {
         revision: 1,
         from: FROM,
@@ -809,14 +813,8 @@ impl crate::app::Smoke {
         let Some(night) = self.shell.night.report.night.clone() else {
             panic!("no report");
         };
-        let evidence = &night.joined.rows[row].facts[fact];
-        let said = super::words::fact(&evidence.fact, ZONE);
-        self.open_evidence(
-            &evidence.evidence,
-            super::words::sentence(&said),
-            window,
-            cx,
-        );
+        assert!(fact < night.joined.rows[row].facts.len());
+        self.open_fact((row, super::told::Key::Fact(fact)), window, cx);
     }
 
     pub(crate) fn night_card(&mut self, forget: bool, cx: &mut gpui::Context<Self>) {

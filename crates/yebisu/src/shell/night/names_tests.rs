@@ -3,14 +3,14 @@ use super::{
     *,
 };
 use std::sync::Arc;
-use yebisu_recall::report::Report;
+use yebisu_recall::report::FullReport;
 
 const ZONE: Zone = Zone::Fixed(540);
 
 /// The night with other names and hosts for some terminals.
 fn night(change: impl Fn(u8, &mut yebisu_recall::report::Lane)) -> Night {
     let mut night = fake::night();
-    let mut report = Report::clone(&night.joined);
+    let mut report = FullReport::clone(&night.joined);
     for number in 1..=4 {
         for lane in report
             .lanes

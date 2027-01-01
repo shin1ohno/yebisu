@@ -139,8 +139,8 @@ fn the_keys_scroll_the_report_and_open_a_sentence(cx: &mut TestAppContext) {
         let report = &this.shell.night.report;
         (report.chosen, report.main.handle().bounds())
     });
-    let (task, fact) = chosen.unwrap_or_else(|| panic!("nothing is chosen"));
-    let row = bounds(cx, format!("night-fact-{task}-{fact}").leak());
+    let (task, key) = chosen.unwrap_or_else(|| panic!("nothing is chosen"));
+    let row = bounds(cx, key.selector(task).leak());
     assert!(
         row.top() >= main.top() && row.bottom() <= main.bottom(),
         "{row:?} in {main:?}"

@@ -11,7 +11,7 @@
 <main><div class="in">
 <p id="wait">記録を読み込んでいます <span id="got"></span></p>
 <div id="desk" hidden>
-<div id="left"><div class="find"><input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="画面に出た語句を検索" aria-label="画面に出た語句を検索"><output id="found" for="q"></output></div><div id="list" tabindex="-1"></div></div>
+<div id="left"><div class="find"><input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="画面に出た語句を検索" aria-label="画面に出た語句を検索"><output id="found" for="q"></output></div><div id="sheet" tabindex="-1"><div id="glance" hidden></div><div id="list"></div></div></div>
 <div id="play"><p class="who"><span><b id="name"></b> <span id="program" class="note"></span></span><time id="at"></time></p>
 <div class="glass"><canvas id="glass" role="img" aria-label="記録された端末の画面"></canvas><p id="damage" hidden></p></div>
 <div class="deck"><button id="go" class="go" type="button">再生</button><button id="back" type="button">前の変化</button><button id="next" type="button">次の変化</button><span class="speed" role="group" aria-label="再生の速さ"><button type="button" value="1" aria-pressed="false">等速</button><button type="button" value="8" aria-pressed="true">8倍</button><button type="button" value="60" aria-pressed="false">60倍</button></span></div>
@@ -22,5 +22,5 @@
 </div></main>
 <!--SECTIONS-->
 
-<script src="engine.js"></script><script src="terminal.js"></script><script src="words.js"></script><script src="app.js"></script>
+<script src="engine.js"></script><script src="terminal.js"></script><script src="words.js"></script><script src="tasks.js"></script><script src="app.js"></script>
 </body></html>

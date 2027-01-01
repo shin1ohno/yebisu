@@ -81,28 +81,78 @@
     };
     return made;
   }
+  // A task: a few lines at first. Its button shows each of its sentences by itself.
   function task(one) {
-    const own = one.terminal === one.task, spent = `${clock(one.from)}–${clock(one.until)}`;
-    const head = element("h4", { textContent: one.task }, ...(own ? [] : [element("small", { textContent: one.terminal })]), element("small", { textContent: one.outcome === "waits" ? `${clock(one.until)} から` : spent }));
-    const lines = one.facts.map(({ fact, evidence }) => {
-      const said = fact.is === "said" && fact.text === one.task ? "完了したと報告しました" : Words.fact(fact, clock), quote = evidence.quote && !said.includes(evidence.quote) ? [element("q", { textContent: evidence.quote })] : [];
-      return opens(element("button", { className: "row" }, element("time", { textContent: clock(evidence.place.at) }), element("span", { textContent: said }, ...quote)), evidence.place, evidence.quote);
-    });
-    return element("article", {}, head, ...lines);
+    const own = one.terminal === one.task, spent = `${clock(one.from)}–${clock(one.until)}`, { short, whole } = Tasks.lines(report, one, clock);
+    const name = element("h4", { textContent: one.task }, ...(own ? [] : [element("small", { textContent: one.terminal })]), element("small", { textContent: one.outcome === "waits" ? `${clock(one.until)} から` : spent }));
+    const more = element("button", { className: "more", type: "button" }), box = element("div"), made = element("article", {}, element("div", { className: "head" }, name, more), box);
+    const fill = (open) => {
+      box.className = open ? "" : "few";
+      more.textContent = open ? "閉じる" : whole.length > 1 ? `全 ${whole.length} 文` : "全文";
+      more.setAttribute("aria-expanded", String(open)); more.setAttribute("aria-label", `${one.task}：${more.textContent}`);
+      more.onclick = () => fill(!open);
+      box.replaceChildren(...(open ? whole : short).map(({ said, quote, source, place, words, joined }) => opens(element("button", { className: joined ? "row joined" : "row" }, element("time", { textContent: clock(place.at) }), element("span", {}, element("span", { className: "said", textContent: said }), ...(quote ? [element("q", { textContent: quote })] : []), ...(source ? [element("small", { textContent: source })] : []))), place, words)));
+    };
+    fill(false);
+    made.cut = () => { more.hidden = whole.length === short.length && ![...box.querySelectorAll(".said")].some((said) => said.scrollHeight > said.clientHeight + 1); };
+    return made;
+  }
+  // Who waits, what failed, what is finished, when nobody supervised: before all else.
+  function glance() {
+    const { counts } = report, lines = [];
+    for (const [kind, label, tone] of GROUPS) {
+      const names = Tasks.names(report, kind, clock), number = counts[kind] ?? names.length;
+      if (!number && !["unwatched", "waits", "failed"].includes(kind)) continue;
+      const line = element("button", { type: "button", className: `sum ${number ? tone : "none"}` }, element("b", { textContent: number }), element("span", {}, label, element("small", { textContent: Words.some(names) })));
+      line.onclick = () => document.querySelector(`#list h3[data-kind="${kind}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+      lines.push(line);
+    }
+    const notes = [`コミット ${counts.commits} 件・プルリクエスト ${counts.pull_requests} 件`];
+    if (night.tests) notes.unshift(`最後に失敗しているテスト：${night.tests.replaceAll("(said so)", "（本人の報告）")}`);
+    return [...lines, ...notes.map((textContent) => element("p", { textContent }))];
+  }
+  // What Git has of the night, and whose own records were read: one line until opened.
+  function beside() {
+    const { repositories = [], unread = [], records = [], excluded = 0 } = report, parts = [], name = (uid) => terminal(uid)?.name ?? uid;
+    const part = (title, brief, lines) => parts.push(element("details", {}, element("summary", {}, element("b", { textContent: title }), ` ${brief}`), ...lines));
+    const line = (text, whose) => element("p", {}, ...(whose ? [element("b", { textContent: whose })] : []), text);
+    if (repositories.length || unread.length || excluded) {
+      const news = repositories.filter((one) => one.count || one.gone || one.changes || one.new || one.tags?.length), quiet = repositories.filter((one) => !news.includes(one)), sum = (of) => repositories.reduce((all, one) => all + of(one), 0);
+      const open = sum((one) => (one.remote ? one.commits.filter((commit) => !commit.pushed).length : 0)), changes = sum((one) => one.changes ?? 0), lacks = unread.length + excluded;
+      part("Git のいまの状態", [`コミット ${sum((one) => one.count)} 件`, open && `未プッシュ ${open} 件`, changes && `未コミットの変更 ${changes} 件`, lacks && `尋ねられなかったフォルダ ${lacks} 個`].filter(Boolean).join("・"), [
+        ...news.map((one) => { const who = [...new Set(one.terminals.map(name))]; return line(Words.repository(one), `${one.folder}${who.length ? `（${who.join("、")}）` : ""}`); }),
+        ...(quiet.length ? [line(`コミットも変更もなし：${Words.some(quiet.map((one) => one.folder))}`)] : []), ...unread.map((one) => line(Words.unread(one))), ...(excluded ? [line(Words.excluded(excluded))] : []),
+      ]);
+    }
+    if (records.length) {
+      const own = records.filter((one) => one.uid), others = records.filter((one) => !one.uid);
+      part("エージェント自身の記録", [`${own.length} 件を端末と照合`, others.length && `${others.length} 件はどの端末にも出ていません`].filter(Boolean).join("・"), [
+        ...(own.length ? [line(`照合できた記録：${own.map((one) => Words.record(one, name(one.uid))).join("、")}`)] : []),
+        ...(others.length ? [line(`どの端末にも出ていない記録：${Words.some(others.map((one) => `${one.folder} ${clock(one.from)}–${clock(one.to)}`))}`)] : []),
+      ]);
+    }
+    if (report.omitted_beside) parts.push(element("p", { className: "none", textContent: `長くなりすぎるため、この一覧の ${report.omitted_beside} 行は省きました。` }));
+    return parts;
   }
   function morning() {
-    const list = $("list"); list.replaceChildren();
+    const list = $("list"); list.replaceChildren(); $("glance").replaceChildren(...glance()); $("glance").hidden = false;
     for (const [kind, label, tone] of GROUPS) {
-      const rows = report.rows.filter((one) => one.outcome === kind);
-      if (rows.length) list.append(element("h3", { className: tone, textContent: `${label}（${rows.length}）` }), ...rows.map(task));
+      const rows = report.rows.filter((one) => one.outcome === kind), title = element("h3", { className: tone, textContent: `${label}（${rows.length}）` });
+      title.dataset.kind = kind;
+      if (rows.length) list.append(title, ...rows.map(task));
     }
-    if (report.missing.length) list.append(element("h3", { className: "failed", textContent: "記録に欠けがあるかもしれない時間" }), ...report.missing.map((one) => element("p", { className: "gap" }, element("b", { textContent: `${clock(one.from)}–${clock(one.to)} ` }), Words.missing(one))));
+    if (report.missing.length) list.append(element("h3", { className: "failed", textContent: "記録に欠けがあるかもしれない時間" }), ...Tasks.interruptions(report).map((one) => element("p", { className: "gap" }, ...(Words.late(one) ? [] : [element("b", { textContent: `${clock(one.from)}–${clock(one.to)} ` })]), Words.missing(one))));
     else list.append(element("p", { className: "none", textContent: "この夜の記録に、欠けの申告はありません。" }));
+    list.append(...beside());
     if (report.dropped) list.append(element("p", { className: "none", textContent: `証拠の画面を確かめられなかった ${report.dropped} 件は載せていません。` }));
+    cuts();
   }
+  // Only the width says whether three lines are all of it.
+  const cuts = () => document.querySelectorAll("#list article").forEach((one) => one.cut());
   function find() {
     const words = $("q").value.trim(), out = $("found");
     if (!words) { out.textContent = ""; return morning(); }
+    $("glance").hidden = true;
     const start = performance.now(), answer = Engine.call("search", { words, limit: 200 }), took = performance.now() - start;
     out.textContent = `${answer.more ? `${answer.counted ? "" : "約 "}${(answer.hits.length + answer.more).toLocaleString("ja")} 件のうち新しい ${answer.hits.length} 件` : `${answer.hits.length} 件`}・${took < 1 ? "1 ミリ秒未満" : `${took.toFixed(took < 10 ? 1 : 0)} ミリ秒`}`;
     $("list").replaceChildren(...answer.hits.map((hit) => {
@@ -142,7 +192,7 @@
     $("q").oninput = find;
     document.querySelectorAll("[data-try]").forEach((one) => { one.onclick = () => { $("q").value = one.dataset.try; find(); $("q").focus(); }; });
     let wide = 0;
-    const resized = new ResizeObserver(() => { if (now.uid && track.clientWidth !== wide) { wide = track.clientWidth; painter.forget(); profile(); show(); } });
+    const resized = new ResizeObserver(() => { if (now.uid && track.clientWidth !== wide) { wide = track.clientWidth; painter.forget(); profile(); show(); cuts(); } });
     resized.observe(track);
   }
 

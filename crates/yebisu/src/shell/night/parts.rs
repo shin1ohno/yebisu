@@ -13,12 +13,15 @@ use gpui::{
 use yebisu_recall::report::Outcome;
 
 /// Icons of the size and stroke of the sidebar's (`sidebar/icons.rs`).
-const GLYPH: f32 = 20.;
+pub(super) const GLYPH: f32 = 20.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Glyph {
     Back,
     Open,
+    /// More of it stands below, or less.
+    Unfold,
+    Fold,
     Play,
     Pause,
     Before,
@@ -33,6 +36,8 @@ impl Glyph {
         let (filled, shape) = match self {
             Self::Back => (false, r#"<path d="m12 4-6 6 6 6"/>"#),
             Self::Open => (false, r#"<path d="m8 5 5 5-5 5"/>"#),
+            Self::Unfold => (false, r#"<path d="m5 8 5 5 5-5"/>"#),
+            Self::Fold => (false, r#"<path d="m5 12 5-5 5 5"/>"#),
             Self::Play => (true, r#"<path d="M6 3.5v13l10.5-6.5z"/>"#),
             Self::Pause => (true, r#"<path d="M5 3.5h3.5v13H5zM11.5 3.5H15v13h-3.5z"/>"#),
             Self::Before => (true, r#"<path d="M15.5 4v12L7 10zM4.5 4h1.8v12H4.5z"/>"#),

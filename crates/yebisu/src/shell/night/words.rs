@@ -2,15 +2,18 @@
 //! is that of `yebisu_recall::report::plain`, which keeps its functions to
 //! itself: `words_tests.rs` renders each fact there too, so the two cannot
 //! drift apart. No GPUI in here.
+pub(super) mod beside;
+pub(super) mod headline;
+
 use chrono::{DateTime, FixedOffset, Local, Offset as _, Utc};
 use yebisu_recall::{
     model::{GapCause, Moment, TerminalUid},
-    report::{By, Evidence, Fact, Missing, Outcome, Report, Row, Silence},
+    report::{By, Fact, Missing, Outcome, Report, Row, Silence, Statement},
 };
 
 const MINUTE_MS: u64 = 60_000;
 /// Characters of one text from a recording that are drawn at most.
-const MAX_SHOWN: usize = 600;
+pub(super) const MAX_SHOWN: usize = 600;
 
 /// The zone times are shown in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,6 +158,26 @@ fn unmarked(text: &str) -> String {
     text.replace("**", "").replace('`', "")
 }
 
+/// A point of an agent's closing words, and how many more the recorder left out
+/// behind it: `The list is sorted. …+3`.
+pub(super) fn point(text: &str) -> (String, u32) {
+    let split = text.rsplit_once(" …+");
+    let (text, left) = split
+        .and_then(|(text, left)| Some((text, left.parse().ok()?)))
+        .unwrap_or((text, 0));
+    (unmarked(text), left)
+}
+
+/// Words behind which others are left out.
+pub(super) fn and_more(text: &str, left: u32) -> String {
+    // One that was cut has the sign already.
+    let sign = if text.ends_with('…') { "" } else { " …" };
+    match left {
+        0 => text.to_owned(),
+        left => format!("{text}{sign} {left} more"),
+    }
+}
+
 /// The order of the rows below a heading, where it says something.
 pub(crate) fn order(outcome: Outcome) -> &'static str {
     match outcome {
@@ -254,16 +277,16 @@ pub(crate) fn fact(fact: &Fact, zone: Zone) -> String {
             errors: Some(errors),
         } => format!("{tool} failed with {}", many(*errors, "error")),
         Fact::Build { tool, .. } => format!("{tool} failed"),
-        Fact::Commit { id, subject } if id.is_empty() => {
-            format!("committed \"{subject}\" (its id was not on the screen)")
-        }
-        Fact::Commit { id, subject } => {
-            let id = id.replace("..", " to ");
-            format!("committed {id} {subject}").trim_end().to_owned()
-        }
+        Fact::Commit { id, subject } => match commit(id, subject) {
+            Some(commit) => format!("committed {commit}"),
+            None => "made a commit".into(),
+        },
         Fact::PullRequest { url, merged: true } => format!("merged {url}"),
         Fact::PullRequest { url, .. } => format!("pull request {url}"),
-        Fact::Said { text } => format!("said: {}", unmarked(text)),
+        Fact::Said { text } => {
+            let (text, left) = point(text);
+            format!("said: {}", and_more(&text, left))
+        }
         Fact::SaidNotDone { text } => format!("said it is not done: {text}"),
         Fact::Done => "reported that it is done".into(),
         Fact::Idle => "went idle without a result".into(),
@@ -305,17 +328,101 @@ fn tests(tool: &str, ok: bool, passed: Option<u32>, failed: Option<u32>) -> Stri
 }
 
 /// What the row adds below a sentence: the words on the screen, unless the
-/// sentence has them, and who said so when no screen shows it.
-pub(crate) fn proof(said: &str, evidence: &Evidence) -> Option<String> {
-    let quote = (!evidence.quote.is_empty() && !said.contains(&evidence.quote))
-        .then(|| format!("“{}”", clean(&evidence.quote)));
-    match (evidence.by, quote) {
-        (By::Screen, quote) => quote,
-        (By::Status, None) => Some("by its own report".into()),
-        (By::Status, Some(quote)) => Some(format!("by its own report; on the screen: {quote}")),
-        (_, Some(quote)) => Some(format!("on the screen: {quote}")),
-        (_, None) => None,
+/// sentence says all that they do, and who said so when no screen shows it. That it
+/// is the agent's record or Git is only told when `all` is.
+pub(super) fn proof(said: &str, statement: &Statement, all: bool) -> Option<String> {
+    let evidence = &statement.evidence;
+    let quote = evidence.quote.as_str();
+    let quote = (!quote.is_empty() && !said.contains(quote) && !says_all(&statement.fact))
+        .then(|| format!("“{}”", clean(quote)));
+    let source = match evidence.by {
+        By::Screen => return quote,
+        // That a program asks is its own word, whoever noticed it.
+        By::Status if matches!(statement.fact, Fact::Blocked { .. }) => None,
+        By::Status => Some("by its own report"),
+        By::Record if all => Some("by the agent's own record"),
+        By::Git if all => Some("by Git"),
+        _ => None,
+    };
+    match (source, quote) {
+        (None, None) => None,
+        (Some(source), None) => Some(source.into()),
+        (None, Some(quote)) => Some(format!("on the screen: {quote}")),
+        (Some(source), Some(quote)) => Some(format!("{source}; on the screen: {quote}")),
     }
+}
+
+/// A dialog's words or a line with the same numbers would only repeat these.
+fn says_all(fact: &Fact) -> bool {
+    matches!(
+        fact,
+        Fact::Blocked { .. }
+            | Fact::Interrupted
+            | Fact::PullRequest { .. }
+            | Fact::Silent { .. }
+            | Fact::Tests { ok: true, .. }
+            | Fact::Tests {
+                failed: Some(_),
+                ..
+            }
+            | Fact::Unwatched {
+                why: Silence::Idle | Silence::Hung,
+                ..
+            }
+    )
+}
+
+/// The commits that a screen or a record showed, when Git does not tell them. They
+/// come as the report lists them, the newest first.
+pub(super) fn commits(facts: &[&Fact], all: u32) -> Vec<String> {
+    let commits = facts.iter().rev().filter_map(|fact| match fact {
+        Fact::Commit { id, subject } => commit(id, subject),
+        _ => None,
+    });
+    let mut commits: Vec<String> = commits.collect();
+    let more = u32::try_from(commits.len()).is_ok_and(|told| told < all);
+    if let Some(first) = commits.first_mut() {
+        *first = committed("", first, more);
+    }
+    commits
+}
+
+fn commit(id: &str, subject: &str) -> Option<String> {
+    // Recorders before this one told several commits as `first..last`.
+    let id = id.replace("..", " to ");
+    match (id.is_empty(), subject.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(format!("\"{subject}\" (its id was not on the screen)")),
+        (false, true) => Some(id),
+        (false, false) => Some(format!("{id} {subject}")),
+    }
+}
+
+/// The first of some commits that are told together; `more` when older ones are
+/// not among them.
+pub(super) fn committed(place: &str, first: &str, more: bool) -> String {
+    let place = match place {
+        "" => String::new(),
+        place => format!("{place}: "),
+    };
+    let more = if more { "the last ones: " } else { "" };
+    format!("committed {place}{more}{first}")
+}
+
+/// How a program ended after its work was done: no news about the work.
+pub(super) fn left(fact: &Fact, at: Moment, zone: Zone) -> Option<String> {
+    let at = zone.clock(at);
+    match fact {
+        Fact::Exited { .. } => Some(format!("was left at {at}, after its work")),
+        Fact::Ended { .. } => Some(format!("its terminal was closed at {at}, after its work")),
+        _ => None,
+    }
+}
+
+/// What a supervisor said when it went on.
+pub(super) fn went_on(text: &str, at: Moment, zone: Zone) -> String {
+    let text = text.trim_start_matches("<hc>");
+    format!("went on at {}, when it was told: {text}", zone.clock(at))
 }
 
 /// When a task was at work, or since when it waits.
@@ -368,7 +475,20 @@ pub(crate) fn missing(
     one: &Missing,
     name: &dyn Fn(TerminalUid) -> String,
     zone: Zone,
-) -> (String, String) {
+) -> (String, Option<String>) {
+    if one.is_late_start() {
+        let was = if one.stretches == 1 {
+            "it was"
+        } else {
+            "they were"
+        };
+        let began = many(one.stretches, "terminal");
+        let ms = one.ms;
+        return (
+            format!("{began} began up to {ms} ms before {was} recorded"),
+            None,
+        );
+    }
     let long = if one.stretches > 1 {
         format!(
             "{} of {} in all",
@@ -394,7 +514,7 @@ pub(crate) fn missing(
             zone.clock(one.to),
             why_missing(one.cause)
         ),
-        format!("{whose}; {lost}"),
+        Some(format!("{whose}; {lost}")),
     )
 }
 
@@ -403,12 +523,11 @@ pub(crate) fn said(stated: &Fact, zone: Zone) -> String {
     sentence(&clean(&fact(stated, zone)))
 }
 
-/// All gaps of the night in one line; `None` when there is none.
+/// All gaps of the night in one line; `None` when there is none of a second or more.
 pub(crate) fn gaps(report: &Report) -> Option<String> {
-    let stretches = report
-        .missing
-        .iter()
-        .fold(0_u32, |sum, one| sum.saturating_add(one.stretches.max(1)));
+    let gaps = headline::interruptions(report).into_iter();
+    let gaps = gaps.filter(|one| !one.is_late_start());
+    let stretches = gaps.fold(0_u32, |sum, one| sum.saturating_add(one.stretches.max(1)));
     (stretches > 0).then(|| format!("Not everything was recorded: {}", many(stretches, "gap")))
 }
 

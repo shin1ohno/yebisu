@@ -21,7 +21,9 @@ use yebisu_recall::{
     extract::{Extractor, Line},
     model::{Entry, Event, Moment, Origin, Place, Record, TerminalUid},
     normal,
-    report::{self, By, Known, Outcome, Report},
+    report::{
+        self, Answered, By, Commit, FullReport, Joined, Known, Outcome, Repositories, Repository,
+    },
     screen::Screen as Emulator,
     segment::Segment,
 };
@@ -39,6 +41,9 @@ const WRAPPED: [&str; 4] = [
 const TYPED: &str = "明日の朝九時に切れる";
 const RESULT: &str = "test result: FAILED. 41 passed; 1 failed; 0 ignored; finished in 3.20s";
 
+/// Where both terminals were, and what Git has of it.
+const FOLDER: &str = "/home/dev/certs";
+
 /// What the host's recorder does with its files: the report reads them.
 struct Files(Vec<(Known, Vec<Entry>)>);
 
@@ -50,8 +55,11 @@ impl Files {
             for made in *made {
                 let segment = ok(Segment::decode(&made.bytes));
                 for entry in segment.entries().map(ok) {
-                    let Some(event) = entry.event else { continue };
-                    if let Event::Record(record) = &event {
+                    let Some(mut event) = entry.event else {
+                        continue;
+                    };
+                    if let Event::Record(record) = &mut event {
+                        record.cwd = FOLDER.into();
                         known = Some(Record::clone(record));
                     }
                     entries.push(Entry {
@@ -118,6 +126,29 @@ impl report::Source for Files {
             .take_while(|entry| (entry.at, entry.seq) <= (place.at, place.seq))
             .for_each(|entry| screen.apply(&entry.event));
         Some(screen.text())
+    }
+
+    fn repositories(&mut self, folders: &[String], from: Moment, _: Moment) -> Repositories {
+        assert_eq!(folders, [FOLDER]);
+        let commit = Commit {
+            at: from.plus(1000),
+            id: "c0ffee1".into(),
+            subject: "Renew the certificate".into(),
+            branch: "main".into(),
+            ..Commit::default()
+        };
+        let repository = Repository {
+            folder: FOLDER.into(),
+            main: "main".into(),
+            commits: vec![commit],
+            count: 1,
+            ..Repository::default()
+        };
+        Repositories {
+            all: vec![repository],
+            places: vec![(FOLDER.into(), 0)],
+            ..Repositories::default()
+        }
     }
 }
 
@@ -204,7 +235,28 @@ fn a_night_is_read_found_and_forgotten(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (first, second) = night();
     let mut files = Files::new(&[(uid(1), &first), (uid(2), &second)]);
-    let report: Report = ok(report::night(&mut files, START, NOW));
+    let mut report: FullReport = ok(report::full(&mut files, START, NOW));
+    let row = some(report.rows.first());
+    let (place, from) = (row.facts[0].evidence.place, row.from);
+    // What the recorder takes from the events and from the agent's own record.
+    report.beside.answered.push(Answered {
+        uid: uid(1),
+        from,
+        to: place.at,
+        kind: Some("permission".into()),
+        said: "may I renew it".into(),
+        evidence: report.rows[0].facts[0].evidence.clone(),
+    });
+    report.beside.records.push(Joined {
+        record: uid(9),
+        folder: FOLDER.into(),
+        from,
+        to: place.at,
+        uid: Some(uid(1)),
+        by_id: false,
+        shown: 3,
+        of: 3,
+    });
     let row = some(report.rows.first());
     assert_eq!((row.uid, row.outcome), (uid(1), Outcome::Failed));
     let fact = some(row.facts.iter().position(|fact| {
@@ -285,7 +337,14 @@ fn a_night_is_read_found_and_forgotten(cx: &mut TestAppContext) {
     open(&mut rig, Screen::Report);
     assert!(!reported(&rig, uid(1)));
     let (_, json) = ok(store(&rig).load_report(HOST));
-    assert!(!String::from_utf8_lossy(&json).contains("41 passed"));
+    let json = String::from_utf8_lossy(&json).into_owned();
+    for words in ["41 passed", "may I renew it", &id] {
+        assert!(!json.contains(words), "{words}");
+    }
+    // What Git tells stays, for the other terminal was in the same folder.
+    assert!(json.contains("c0ffee1"));
+    assert!(rig.cx.debug_bounds("night-git").is_some());
+    assert!(rig.cx.debug_bounds("night-records").is_none());
 
     let empty = |rig: &Rig<'_>| {
         rig.view

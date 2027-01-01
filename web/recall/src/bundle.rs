@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
-use yebisu_recall::{Error, Result, model::TerminalUid, report::Report};
+use yebisu_recall::{Error, Result, model::TerminalUid, report::FullReport};
 
 pub const MAGIC: &[u8; 4] = b"YRNB";
 pub const VERSION: u8 = 2;
@@ -29,7 +29,8 @@ pub struct Shown {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Head {
-    pub report: Report,
+    /// With what Git and the agents' own records told, where it is known.
+    pub report: FullReport,
     pub terminals: Vec<Shown>,
     /// Index files, the oldest first.
     pub text: Vec<Part>,

@@ -5,7 +5,7 @@ use crate::recordings::store::{Shelf, catalog::Terminal};
 use std::collections::{BTreeMap, BTreeSet};
 use yebisu_recall::{
     model::{Moment, TerminalUid},
-    report::Report,
+    report::FullReport,
     sync::FileName,
 };
 
@@ -16,15 +16,17 @@ const NIGHT_MS: u64 = 24 * 3600 * 1000;
 /// The files to fetch now, the first one last.
 pub(super) fn plan(
     shelf: &Shelf,
-    report: Option<&Report>,
+    report: Option<&FullReport>,
     now: Moment,
     skip: &BTreeSet<FileName>,
 ) -> Vec<FileName> {
     let since = Moment(now.0.saturating_sub(NIGHT_MS));
     let mut shown: BTreeMap<TerminalUid, Vec<Moment>> = BTreeMap::new();
     let rows = report.iter().flat_map(|report| &report.rows);
-    for fact in rows.flat_map(|row| &row.facts) {
-        let place = fact.evidence.place;
+    let facts = rows.flat_map(|row| &row.facts).map(|fact| &fact.evidence);
+    let waits = report.iter().flat_map(|report| &report.beside.answered);
+    for evidence in facts.chain(waits.map(|wait| &wait.evidence)) {
+        let place = evidence.place;
         shown.entry(place.uid).or_default().push(place.at);
     }
     let mut files: Vec<((u8, Moment), FileName)> = Vec::new();
