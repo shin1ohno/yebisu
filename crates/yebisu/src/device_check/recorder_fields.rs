@@ -4,7 +4,7 @@
 //!
 //! They say what yebisu believes, so they are conditions. What is painted of a
 //! field is `drawn`, and the text of a native field is read from UIKit.
-use super::{State, core, state::WITHHELD, system, tap, with};
+use super::{State, core, parts::ROWS, state::WITHHELD, system, tap, with};
 use crate::{
     app::Smoke,
     device_check::{acts, practice},
@@ -46,6 +46,10 @@ pub(super) struct Fields {
     forms: BTreeMap<&'static str, Form>,
     /// Form fields that were open before.
     known: Vec<&'static str>,
+    /// How far the page of the settings is scrolled, and when that was recorded
+    /// last.
+    page: Option<f64>,
+    paged: Option<(Option<f64>, Instant)>,
     /// Since when the app is not active, and when its hosts were counted last.
     away: bool,
     counted: Option<Instant>,
@@ -170,6 +174,20 @@ impl State {
     /// The fields of the frame that is now whole.
     pub(super) fn settle_fields(&mut self) {
         self.forms();
+    }
+
+    /// A page that scrolls is at another place in every frame: it is recorded as
+    /// often as its rows, when it comes or goes, and where it rests.
+    pub(super) fn settle_page(&mut self, now: Instant) {
+        let page = self.fields.page;
+        let waits = self.fields.paged.is_some_and(|(old, at)| {
+            old.is_some() && page.is_some() && now.duration_since(at) < ROWS
+        });
+        if self.fields.paged.is_some_and(|(old, _)| old == page) || waits {
+            return;
+        }
+        self.fields.paged = Some((page, now));
+        self.facts(vec![("mode.settings.scroll".into(), json!(page))]);
     }
 
     pub(super) fn fields_begin(&mut self) {
@@ -397,12 +415,9 @@ fn mode(app: &Smoke) -> Vec<(String, Value)> {
             json!(app.terminal.input.report_all),
         ),
         ("mode.settings.section".into(), json!(page)),
-        (
-            "mode.settings.scroll".into(),
-            json!(page.map(|_| f64::from(f32::from(-scroll.y)).round())),
-        ),
     ]);
     with(|state| {
+        state.fields.page = page.map(|_| f64::from(f32::from(-scroll.y)).round());
         let uikit = &state.native.last;
         facts.extend([
             ("mode.native_menus".into(), json!(uikit.edit_menus)),
@@ -428,6 +443,7 @@ pub(super) fn note(app: &Smoke, _: &Window, cx: &App) {
         ("", mode(app)),
     ];
     with(|state| {
+        state.settle_page(tap::now());
         for (prefix, facts) in groups {
             // A group without a prefix names every fact each time.
             if prefix.is_empty() {

@@ -579,6 +579,7 @@ pub(crate) fn pulse() {
         state.settle_parts(now);
         state.settle_history(now);
         state.settle_heard(now);
+        state.settle_page(now);
         state.settle_keyboard();
     });
     if let Some(Some(window)) = with(|state| state.last.window.filter(|_| !state.last.away)) {

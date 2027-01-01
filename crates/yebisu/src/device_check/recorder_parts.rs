@@ -13,11 +13,21 @@ use std::{
 };
 use yebisu_check::event::{Cells, Event, Field, Rect};
 
-/// A row of a list that scrolls is recorded this often while only its place
-/// changes, and once more when it rests. Every other part is recorded at once,
-/// because it is compared with the keyboard's frame of the same moment.
-const ROWS: Duration = Duration::from_millis(100);
-const MOVING: &[&str] = &["palette.row:", "row:", "setting:", "tab:"];
+/// A row of a list that scrolls, or the matches of Find under running output,
+/// are recorded this often while only their place changes, and once more when
+/// they rest. Every other part is recorded at once, because it is compared with
+/// the keyboard's frame of the same moment.
+pub(super) const ROWS: Duration = Duration::from_millis(100);
+const MOVING: &[&str] = &[
+    // keep-sorted start
+    "find.match",
+    "palette.row:",
+    "row:",
+    "setting:",
+    "settings.last",
+    "tab:",
+    // keep-sorted end
+];
 /// A search for one letter colours thousands of cells.
 const MOST_CELLS: usize = 400;
 const LONGEST: usize = 400;
@@ -114,9 +124,10 @@ impl Part {
 
     /// Whether only its place differs from `old`.
     fn moved(&self, old: &Self) -> bool {
-        self.rect != old.rect && {
+        (self.rect != old.rect || self.cells != old.cells) && {
             let here = Self {
                 rect: old.rect,
+                cells: old.cells.clone(),
                 ..self.clone()
             };
             here == *old
@@ -337,7 +348,23 @@ impl State {
         }
     }
 
-    fn frame_done(&mut self, now: Instant) {
+    /// The painter coloured `cells`, which are at `place`.
+    pub(super) fn fill(
+        &mut self,
+        part: &'static str,
+        cells: Cells,
+        place: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+    ) {
+        self.parts.fills.push(Fill {
+            part,
+            cells,
+            place,
+            clip,
+        });
+    }
+
+    pub(super) fn frame_done(&mut self, now: Instant) {
         self.gather_fills();
         self.cover();
         self.parts.now = std::mem::take(&mut self.parts.painting);
@@ -528,14 +555,9 @@ fn fill(
         return;
     }
     let clip = window.content_mask().bounds;
-    with(|state| {
-        state.parts.fills.push(Fill {
-            part,
-            cells: Cells(row, columns.start, columns.end - 1),
-            place: cells_at(row, &columns, origin, cell),
-            clip,
-        });
-    });
+    let cells = Cells(row, columns.start, columns.end - 1);
+    let place = cells_at(row, &columns, origin, cell);
+    with(|state| state.fill(part, cells, place, clip));
 }
 
 /// The painter filled these cells with a tint.

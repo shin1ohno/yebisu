@@ -8,15 +8,18 @@ use crate::{
     device_check::practice,
     shell::add_host::SheetMode,
 };
-use gpui::{EntityInputHandler, TestAppContext};
+use gpui::{Bounds, EntityInputHandler, TestAppContext, point, px, size};
 use serde_json::Value;
 use std::{
     path::Path,
     sync::Arc,
+    time::{Duration, Instant},
 };
-use yebisu_check::event::WITHHELD;
+use yebisu_check::event::{Cells, WITHHELD};
 
 const REAL: &str = "me@harbor.example";
+/// How often what only moves is recorded.
+const STEP: Duration = Duration::from_millis(100);
 
 fn fact(events: &[Event], name: &str) -> Option<Value> {
     events.iter().rev().find_map(|event| match event {
@@ -30,6 +33,12 @@ fn drawn<'a>(events: &'a [Event], name: &str) -> Vec<&'a Event> {
         .iter()
         .filter(|event| matches!(event, Event::Drawn { part, .. } if part == name));
     drawn.collect()
+}
+
+/// More than what is recorded in `since` at one in every [`STEP`], and the last
+/// one.
+fn every_frame(count: usize, since: Instant) -> bool {
+    count as u128 > since.elapsed().as_millis() / STEP.as_millis() + 2
 }
 
 /// Calls of the app that have to be told, and the tap that tells them. A copy
@@ -183,4 +192,87 @@ fn an_old_picture_stays_its_links_behind_another_host(cx: &mut TestAppContext) {
     });
     rig.frame();
     assert_eq!(frames(&rig.events()), [("h1".to_owned(), generation)]);
+}
+
+/// A page that scrolls moves in every frame.
+#[gpui::test]
+fn a_page_that_scrolls_is_not_recorded_in_every_frame(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.cx.simulate_resize(size(px(1200.), px(500.)));
+    rig.frame();
+    rig.ui(|this, window, cx| {
+        this.settings_page = crate::settings_pages::Page::Input;
+        this.begin_settings_modal(window, cx);
+    });
+    rig.frame();
+    rig.frame();
+    let handle = rig.view.read_with(rig.cx, |this, _| {
+        this.shell.indicators.settings_content.handle().clone()
+    });
+    let end = handle.max_offset().y;
+    assert!(end > px(40.), "the page does not scroll: {end:?}");
+    handle.set_offset(point(px(0.), -end + px(30.)));
+    rig.frame();
+    std::thread::sleep(STEP);
+    pulse();
+    rig.events();
+    let since = Instant::now();
+    for step in 1..=30 {
+        handle.set_offset(point(px(0.), -end + px(30. - step as f32)));
+        rig.frame();
+    }
+    let events = rig.events();
+    let of = |name: &str| -> usize {
+        let facts = events
+            .iter()
+            .filter(|event| matches!(event, Event::Screen { key, .. } if key == name));
+        facts.count() + drawn(&events, name).len()
+    };
+    for name in ["mode.settings.scroll", "settings.last"] {
+        let count = of(name);
+        assert!(count > 0, "{name} is silent");
+        assert!(
+            !every_frame(count, since),
+            "{name}: {count} in {:?}",
+            since.elapsed()
+        );
+    }
+    // Where it rests is recorded, without a frame.
+    std::thread::sleep(STEP);
+    pulse();
+    let rest = [events, rig.events()].concat();
+    let at = f64::from(f32::from(end)).round();
+    assert_eq!(fact(&rest, "mode.settings.scroll"), Some(at.into()));
+}
+
+/// Output that runs while Find colours its matches moves them in every frame.
+#[gpui::test]
+fn the_matches_of_running_output_are_not_recorded_in_every_frame(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.events();
+    let clip = Bounds::new(point(px(0.), px(0.)), size(px(1200.), px(1000.)));
+    let begin = tap::now();
+    for row in 0..45 {
+        let at = point(px(300.), px(100. + 16. * f32::from(row)));
+        let place = Bounds::new(at, size(px(32.), px(16.)));
+        with(|state| {
+            state.parts.begin();
+            state.fill("find.matches", Cells(row, 0, 3), place, clip);
+            state.frame_done(begin + Duration::from_millis(8) * u32::from(row));
+        });
+    }
+    with(|state| state.settle_parts(begin + Duration::from_secs(1)));
+    let events = rig.events();
+    let rows: Vec<u16> = drawn(&events, "find.matches")
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Drawn { cells, .. } => cells.first().map(|cells| cells.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [0, 13, 26, 39, 44],
+        "every 100 ms, and where they rest"
+    );
 }
