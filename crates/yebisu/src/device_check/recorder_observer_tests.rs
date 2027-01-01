@@ -173,6 +173,44 @@ fn a_key_has_the_usage_of_its_own_press(cx: &mut TestAppContext) {
     keys::pretend::ipad(None);
 }
 
+/// herdr-uikit names a shifted key by what it types (`!`), and a key of a kana layout by
+/// the US letter on it. Both are the same press of UIKit's.
+#[gpui::test]
+fn a_key_of_another_layout_has_its_usage_too(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    for (name, usage, characters, plain) in [
+        ("!", 0x1e, "!", "1"),
+        ("t", 0x17, "か", "か"),
+        ("ctrl-t", 0x17, "\u{14}", "か"),
+        ("]", 0x32, "]", "]"),
+    ] {
+        keys::pretend::ipad(Some(0));
+        pulse();
+        keys::pretend::ipad(Some(1));
+        rig.events();
+        pressed(Press {
+            phase: KeyPhase::Down,
+            usage,
+            characters: characters.into(),
+            plain: plain.into(),
+        });
+        rig.down(name, false);
+        let told = rig.events().into_iter().find_map(|event| match event {
+            Event::Key {
+                usage, characters, ..
+            } => Some((usage, characters)),
+            _ => None,
+        });
+        assert_eq!(
+            told,
+            Some((Some(usage), Some(characters.to_owned()))),
+            "{name}"
+        );
+        rig.up(name);
+    }
+    keys::pretend::ipad(None);
+}
+
 fn facts(events: &[Event], name: &str) -> Vec<Value> {
     let facts = events.iter().filter_map(|event| match event {
         Event::Screen { key, value } if key == name => Some(value.clone()),

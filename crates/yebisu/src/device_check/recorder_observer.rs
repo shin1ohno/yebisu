@@ -37,6 +37,19 @@ pub(super) struct Press {
     pub(super) plain: String,
 }
 
+impl Press {
+    /// Whether the key that GPUI calls `name` can be this one. herdr-uikit calls a
+    /// letter by itself, a shifted sign by what it types, and a key of a layout without
+    /// Latin letters by the US one (`keymap`); the names of other keys are GPUI's own.
+    fn is(&self, name: &str) -> bool {
+        let named = |typed: &str| typed.to_lowercase() == name.to_lowercase();
+        name.chars().count() != 1
+            || named(&self.plain)
+            || named(&self.characters)
+            || !self.plain.is_ascii()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Observer {
     /// The last contact on the window was a Pencil's.
@@ -59,9 +72,7 @@ impl State {
     /// What the key `name`, which the app hears of now, was as a press of UIKit's.
     pub(super) fn pressed_as(&self, phase: KeyPhase, name: &str) -> Option<(u16, String)> {
         let (press, at) = self.observer.press.as_ref()?;
-        // A letter has to be the same one; the names of other keys are GPUI's own.
-        let same = name.chars().count() != 1 || press.plain.to_lowercase() == name.to_lowercase();
-        (press.phase == phase && same && tap::now().duration_since(*at) < SAME)
+        (press.phase == phase && press.is(name) && tap::now().duration_since(*at) < SAME)
             .then(|| (press.usage, press.characters.clone()))
     }
 }
