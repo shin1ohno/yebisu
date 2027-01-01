@@ -7,7 +7,7 @@ use crate::{
         cycle::{Ask, Cycle, KEY_REPORTS, Round, State, holds},
     },
     checks::{
-        Check, Seen, Verdict,
+        Seen,
         cycle::{Standing, Window, glyphs_of, missing, windows},
     },
     event::{Event, Pointer, Spot, Stamped},
@@ -126,8 +126,8 @@ impl Session {
     }
 
     /// A round that does not end by itself must not cost the owner the rest: iPadOS kept
-    /// the key for itself, and the owner says so, or yebisu did nothing and a claim has
-    /// failed for that.
+    /// the key for itself, and the owner says so, or the hand did its motion and yebisu
+    /// did nothing.
     fn is_stuck(&self, seen: &Seen<'_>, last: &Window) -> bool {
         if last.gave_up {
             return true;
@@ -139,15 +139,9 @@ impl Session {
         let Some(name) = rounds.as_ref().and_then(|all| all.get(last.step)) else {
             return false;
         };
-        let moved = seen.events.iter().rev().find(|e| !e.event.is_passive());
-        let silent = moved.is_some_and(|moved| self.ms > moved.ms + gesture.settle_ms);
-        let about =
-            |check: &Check| matches!(check, Check::InRound { round, .. } if round == name.name());
-        silent
-            && gesture.claims.iter().any(|claim| {
-                claim.checks.iter().any(about)
-                    && matches!(claim.judge(seen, gesture.settle_ms), Verdict::Fail { .. })
-            })
+        let round = (name.name(), last.from);
+        let mut claims = gesture.claims.iter();
+        claims.any(|claim| claim.is_owed_a_round(seen, gesture.settle_ms, round))
     }
 
     /// The rounds that nothing was decided about yet, each with how often the owner said

@@ -380,3 +380,42 @@ fn a_round_that_ends_with_the_selection_waits_for_the_lift() {
     assert_eq!(verdicts(&session), ["pass", "open"]);
     assert_eq!(sign(&session), asks("a → f", 1));
 }
+
+/// One item is about both texts. What is missing in the first one has failed all the same,
+/// and the second one is not waited for.
+#[test]
+fn a_dead_round_fails_a_claim_about_several() {
+    let both = || {
+        let mut gesture = texts("trackpad");
+        let check = |claim: usize| gesture["claims"][claim]["checks"][0].clone();
+        let checks = json!([check(0), check(1)]);
+        gesture["claims"] = json!([gesture["claims"][0]]);
+        gesture["claims"][0]["checks"] = checks;
+        let mut session = session(gesture);
+        let block = tape().window(1376.0, 1032.0, 42).prints(TEXT, 4, 10);
+        feed(&mut session, block);
+        polls(&mut session, 100);
+        session
+    };
+    let second = |session: &mut Session| {
+        feed(session, drag(tape(), 6, true));
+        feed(session, copies(tape(), TEXT));
+        polls(session, 600);
+        assert_eq!(session.asked_round(), None);
+    };
+    let mut session = both();
+    feed(&mut session, drag(tape(), 2, false));
+    polls(&mut session, 5000);
+    assert_eq!(verdicts(&session), ["fail"]);
+    assert_eq!(sign(&session), asks("a → f", 1));
+    second(&mut session);
+    assert_eq!(verdicts(&session), ["fail"]);
+    // The owner says so before that.
+    let mut session = both();
+    feed(&mut session, drag(tape(), 2, true));
+    session.nothing_happened(session.ms() + 300);
+    polls(&mut session, 100);
+    assert_eq!(verdicts(&session), ["fail"], "no Copy came up");
+    second(&mut session);
+    assert_eq!(verdicts(&session), ["fail"]);
+}

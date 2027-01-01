@@ -708,9 +708,30 @@ pub(super) fn part<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
 
 pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict {
     match done(seen, name) {
-        None => Verdict::Pending,
+        None => given_up(seen, name, checks).unwrap_or(Verdict::Pending),
         Some((part, true)) => super::during::closed(&part, checks),
         Some((part, false)) => Verdict::all(checks.iter().map(|check| check.judge(&part))),
+    }
+}
+
+/// The hand did the motion, nothing came of it, and the card went on: what is missing
+/// then does not come any more, whatever other rounds the claim is about.
+fn given_up(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Option<Verdict> {
+    let rounds = seen.cycle()?.rounds();
+    let windows = windows(seen, seen.cycle()?);
+    let window = windows.iter().rev().find(|window| {
+        rounds
+            .get(window.step)
+            .is_some_and(|round| round.name() == name)
+            && window.reached
+            && window.to.is_some()
+            && window.standing == Standing::Open
+    })?;
+    let part = seen.part(window.from, window.to);
+    let last = part.events.iter().rev().find(|e| !e.event.is_passive());
+    match missing_in(&part, checks, false, window.gave_up) {
+        Lack::Effect(why) => Some(Verdict::fail(why, last.map(|last| last.seq))),
+        Lack::Hand | Lack::Unknown => None,
     }
 }
 
@@ -725,7 +746,13 @@ pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
         },
     };
     let last = seen.events.last().map(|last| &last.event);
-    let on_its_way = !ended && last != Some(&Event::NothingHappened);
+    missing_in(&part, checks, ended, last == Some(&Event::NothingHappened))
+}
+
+/// The same in a round that `ended` as it should, or that did not. `said`: the owner
+/// said that nothing came.
+fn missing_in(part: &Seen<'_>, checks: &[Check], ended: bool, said: bool) -> Lack {
+    let on_its_way = !ended && !said;
     let part = part.closed();
     let checks = checks.iter().map(|check| match check {
         Check::Selects { pointer, block, .. } if on_its_way => Cow::Owned(Check::Selects {
