@@ -159,7 +159,7 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
     let cued = cued.chain(cycle.map(|act| (act, false)));
     let mut found: Vec<String> = Vec::new();
     let mut run: Vec<&str> = Vec::new();
-    for cycle in &gesture.cycle {
+    if let Some(cycle) = &gesture.cycle {
         found.extend(of_cycle(cycle, gesture));
     }
     for (act, first) in first.chain(cued) {

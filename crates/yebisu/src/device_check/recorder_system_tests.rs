@@ -391,6 +391,47 @@ fn a_pointer_has_buttons_and_hovers(cx: &mut TestAppContext) {
     );
 }
 
+/// GPUI says of every part of a pan that it is where the pan began. The record has to
+/// say where the finger was, or no finger would ever have moved anything.
+#[gpui::test]
+fn a_finger_that_pans_is_where_it_went(cx: &mut TestAppContext) {
+    use gpui::{TouchEvent, TouchId};
+    let mut rig = Rig::new(cx, &h1());
+    rig.events();
+    let at = |y: f32| point(px(700.), px(y));
+    let mut touch = |phase, y| {
+        rig.cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position: at(y),
+            // iPadOS says where it expects the finger next.
+            predicted_position: Some(at(y - 6.)),
+            force: None,
+        });
+    };
+    touch(gpui::TouchPhase::Started, 500.);
+    for y in [460., 400., 340.] {
+        touch(gpui::TouchPhase::Moved, y);
+    }
+    touch(gpui::TouchPhase::Ended, 340.);
+    let places: Vec<_> = rig
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Touch { phase, x, y, .. } => Some((phase, x, y)),
+            _ => None,
+        })
+        .collect();
+    let first = (TouchPhase::Began, 700., 500.);
+    assert_eq!(places.first(), Some(&first), "{places:?}");
+    // A flick keeps what was expected of it, 6 points.
+    let last = places.last().copied();
+    assert!(
+        matches!(last, Some((TouchPhase::Ended, x, y)) if x == 700. && (y - 340.).abs() <= 6.),
+        "{places:?}"
+    );
+}
+
 #[gpui::test]
 fn a_screenshot_says_what_could_be_seen(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &h1());

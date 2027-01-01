@@ -219,7 +219,11 @@ pub(crate) fn over(
                 next: next(&step),
             };
             let marks = step.round.as_ref().and_then(|round| round.marks);
-            beside.extend(marks.into_iter().flat_map(|marks| drawing::marks(app, marks)));
+            beside.extend(
+                marks
+                    .into_iter()
+                    .flat_map(|marks| drawing::marks(app, marks)),
+            );
             beside.extend(step.rings.iter().map(|place| drawing::ring(app, *place)));
             let (body, actions) = step_card(app, &step, cx);
             let (drawn, place) = (&step.drawn, step.place);

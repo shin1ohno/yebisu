@@ -12,6 +12,8 @@
 //! |---|---|
 //! | `ipad` | the screen, its glass, time, and the moments where a fault comes in |
 //! | `keyboard` | the hardware keyboard and the Japanese input method |
+//! | `glass` | drags, holds, a pointer, the software keyboard, the rounds of a cycle |
+//! | `moves` | each of those on a small catalog |
 //! | `eyes` | what the hand sees |
 //! | `session` | the card, and the results the session writes |
 //! | `keys`, `ime` | the plays, one function a gesture |
@@ -44,11 +46,13 @@ use yebisu_check::{
 mod alone;
 mod eyes;
 mod faults;
+mod glass;
 mod ime;
 mod interrupted;
 mod ipad;
 mod keyboard;
 mod keys;
+mod moves;
 mod session;
 use alone::alone;
 use ipad::{Bends, Moment};

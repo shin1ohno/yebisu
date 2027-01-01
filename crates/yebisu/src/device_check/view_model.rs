@@ -541,7 +541,9 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
             says.map(|hint| hint.say.clone()).collect()
         },
         rings: {
-            let places = hints.iter().filter_map(|hint| run.painted(hint.at.as_ref()?));
+            let places = hints
+                .iter()
+                .filter_map(|hint| run.painted(hint.at.as_ref()?));
             places.map(hundredths).collect()
         },
         text: gesture.text.clone(),
