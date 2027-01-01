@@ -119,7 +119,7 @@ impl Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = wheel_receipt(&target.target, &events);
         if let Err(error) = self.send_wheel(&destination, &target.target, events) {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
             self.terminal.wheel = Default::default();
             // The rows asked for never left, so nothing may wait on them.
             self.terminal.presentation.scroll.clear();
@@ -249,7 +249,7 @@ impl Smoke {
             return false;
         };
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
         true
     }

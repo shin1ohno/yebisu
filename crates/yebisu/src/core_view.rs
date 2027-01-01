@@ -100,7 +100,7 @@ impl Smoke {
         )?;
         let result = self.start_named_core(target, cx);
         if let Err(error) = &result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
             cx.notify();
         }
         result
@@ -208,7 +208,7 @@ impl Smoke {
             })
         });
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
             cx.notify();
         }
     }
@@ -295,17 +295,18 @@ impl Smoke {
                 crate::qa_ax::core::count("pasted_texts");
             }
             Ok(payload @ crate::handoff::Payload::Image(_)) => self.start_core_image(payload, cx),
-            Ok(_) => {
-                self.terminal.live.status =
-                    "Herdr 2 paste needs text within the clipboard limit".into()
-            }
-            Err(error) => self.terminal.live.status = crate::core_paste_view::paste_error(error),
+            Ok(_) => self
+                .terminal
+                .refuse("Herdr 2 paste needs text within the clipboard limit"),
+            Err(error) => self
+                .terminal
+                .refuse(crate::core_paste_view::paste_error(error)),
         }
         cx.notify();
     }
     pub(crate) fn core_command(&mut self, command: Command) {
         if let Err(error) = self.try_core_command(command) {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
     }
 

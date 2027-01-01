@@ -192,7 +192,7 @@ impl Smoke {
                         crate::qa_ax::count("agent_menu_open");
                         window.dismiss_virtual_keyboard();
                         if let Err(error) = this.open_core_agent(&tap, cx) {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     },
@@ -259,7 +259,7 @@ impl Smoke {
                             if let Err(error) =
                                 this.toggle_sidebar_agent_pin(id.clone(), &boot, generation, cx)
                             {
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                             cx.notify();
                         })),
@@ -285,8 +285,7 @@ impl Smoke {
                                         this.begin_rename(target, RenameAnchor::AgentRow)
                                     }
                                     None => {
-                                        this.terminal.live.status =
-                                            crate::shell::rename::NOT_CONNECTED.into();
+                                        this.terminal.refuse(crate::shell::rename::NOT_CONNECTED);
                                     }
                                 }
                                 cx.notify();

@@ -234,7 +234,7 @@ impl Smoke {
                             }
                             Err(error) => {
                                 state.pin_store = Store::Unavailable;
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                         }
                         cx.notify();
@@ -269,7 +269,7 @@ impl Smoke {
                             *saved = revision;
                         }
                         if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         this.flush_sidebar_pins(cx);
                         cx.notify();

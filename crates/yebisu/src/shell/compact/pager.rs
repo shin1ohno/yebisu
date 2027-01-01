@@ -258,7 +258,7 @@ impl Smoke {
             self.input_transition(|this| this.focus_herdr1_page(shown, pane))
         };
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
         cx.notify();
     }

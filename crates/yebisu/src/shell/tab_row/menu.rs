@@ -187,7 +187,7 @@ impl Smoke {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.shell.rename.tab_menu = None;
                         match reason {
-                            Some(why) => this.terminal.live.status = why.into(),
+                            Some(why) => this.terminal.refuse(why),
                             None => this.begin_rename(target.clone(), RenameAnchor::TabLabel),
                         }
                         cx.notify();
@@ -212,7 +212,7 @@ impl Smoke {
                             )
                         };
                         if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         window.dismiss_virtual_keyboard();
                         cx.notify();

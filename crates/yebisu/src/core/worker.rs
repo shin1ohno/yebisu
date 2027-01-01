@@ -744,9 +744,6 @@ pub(super) fn run(
                     )
                 },
             );
-            if let Some(error) = command_error {
-                live.status = error;
-            }
             if let Some(notice) = notice(session_list) {
                 live.status = notice;
             }
@@ -755,12 +752,14 @@ pub(super) fn run(
                     publish_sessions(session_list, epoch, &sessions);
                     published_epoch = Some(epoch);
                 }
+                // One the view has not taken yet is not lost with its state.
+                live.refused = command_error.or_else(|| inbox.refused.take());
                 *inbox = live;
             }
-        } else if let Some(error) = command_error
+        } else if command_error.is_some()
             && let Ok(mut inbox) = inbox.lock()
         {
-            inbox.status = error;
+            inbox.refused = command_error;
             inbox.dirty = true;
         }
         // New rows for the epoch already published (see `rows_changed`).

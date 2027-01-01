@@ -94,7 +94,7 @@ impl Smoke {
         // Every attempt consumes a pending retry; only a busy mailbox re-arms it.
         self.find_open_retry = None;
         if !available(&self.terminal) {
-            self.terminal.live.status = State::Unsupported.label().into();
+            self.terminal.refuse(State::Unsupported.label());
             cx.notify();
             return;
         }

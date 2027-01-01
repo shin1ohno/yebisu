@@ -443,7 +443,7 @@ impl Smoke {
 }
 
 /// A text whose debug selector (tests only) is made from the text it draws.
-fn drawn_text(place: &str, text: String) -> Div {
+pub(crate) fn drawn_text(place: &str, text: String) -> Div {
     let selector = format!("{place}-{text}");
     div().debug_selector(move || selector).child(text)
 }

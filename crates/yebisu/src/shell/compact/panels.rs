@@ -153,7 +153,7 @@ impl Smoke {
                             return;
                         };
                         if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         this.shell.single_pane.compact.panel = None;
                         window.dismiss_virtual_keyboard();

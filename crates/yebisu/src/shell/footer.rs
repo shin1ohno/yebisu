@@ -132,7 +132,7 @@ impl Smoke {
                 if let Some(command) = new_space_command(kind)
                     && let Err(error) = self.run_action(command)
                 {
-                    self.terminal.live.status = error.to_string();
+                    self.terminal.refuse(error);
                 }
             }
             FooterItem::Hosts => match hosts_target(self.open_hosts(cx)) {

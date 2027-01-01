@@ -329,6 +329,8 @@ impl Smoke {
         self.carry_terminal_settings(&mut next);
         let mut previous = std::mem::replace(&mut self.terminal, next);
         previous.input.detach();
+        // Leaving is an act as well: only what comes after it waits there.
+        previous.end_reason();
         if !previous.reconnect.target.is_empty() {
             let hidden = if previous.core_mode {
                 &mut self.board.hidden_core
@@ -344,6 +346,8 @@ impl Smoke {
         self.terminal.needs_focus = true;
         self.terminal.restore_keys = true;
         self.board.selection = self.board.selection.wrapping_add(1);
+        // A version that does not fit is said each time its host is shown.
+        self.terminal.restore_stop_reason();
     }
     /// The app-wide settings a terminal view takes from the one it replaces.
     pub(crate) fn carry_terminal_settings(&self, next: &mut TerminalView) {
@@ -382,7 +386,7 @@ impl Smoke {
             if let Some(mut live) = terminal.link.take_update() {
                 // Hidden host clipboard effects are consumed, never replayed on selection.
                 live.clipboard.clear();
-                terminal.live = live;
+                terminal.take_live(live);
                 terminal.note_listed();
                 finish_navigation(terminal);
                 updates.push((host.clone(), terminal.herdr_kind()));
@@ -531,7 +535,7 @@ impl Smoke {
                                                 &boot,
                                                 generation,
                                             ) {
-                                                this.terminal.live.status = e.to_string();
+                                                this.terminal.refuse(e);
                                             }
                                             cx.notify();
                                         }))

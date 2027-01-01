@@ -60,7 +60,7 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
             "text": p.text,
             "sending": p.sending(),
         })),
-        "status": app.terminal.live.status,
+        "status": app.terminal_status(),
         // S8, S10: the menus a rename starts from, and the palette's rows.
         "rail": app.actions.board_hidden,
         "rail_menu": app.shell.rail.menu_open(),

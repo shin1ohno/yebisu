@@ -28,6 +28,8 @@ pub(crate) struct TerminalView {
     pub ipad_keys: bool,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
+    /// Why the user's last act here had no effect.
+    pub(crate) reason: Option<crate::reason::Reason>,
     pub painter: TerminalPainter,
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
@@ -104,8 +106,9 @@ impl TerminalView {
     }
     pub(crate) fn restore_stop_reason(&mut self) {
         self.live.version_mismatch = self.link.stop_reason.clone();
-        if let Some(reason) = self.link.stop_reason.get() {
-            self.live.status = format!("Version mismatch: {reason:?}");
+        if let Some(why) = self.mismatch() {
+            self.live.status.clone_from(&why);
+            self.refuse(why);
         }
     }
 }
@@ -292,7 +295,7 @@ impl Smoke {
             // while the terminal is closed is delivered now instead of aging out.
             if let Some(mut live) = self.terminal.link.take_update() {
                 live.clipboard.clear();
-                self.terminal.live = live;
+                self.terminal.take_live(live);
                 self.terminal.note_listed();
                 crate::board::finish_navigation(&mut self.terminal);
                 self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
@@ -308,7 +311,7 @@ impl Smoke {
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
-            self.terminal.live = live;
+            self.terminal.take_live(live);
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);

@@ -125,7 +125,7 @@ impl Smoke {
             },
         };
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
     }
 
@@ -241,7 +241,7 @@ impl Smoke {
                     .when(reason.is_none() && !renaming, |row| {
                         row.on_click(cx.listener(move |this, _, window, cx| {
                             if let Err(error) = this.pick_rail_action(action, window, cx) {
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                             cx.notify();
                         }))
@@ -483,7 +483,7 @@ impl Smoke {
                         && focused(this, &workspace)
                     {
                         if let Err(error) = this.run_action(Command::Tab) {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     }

@@ -105,6 +105,8 @@ mod grace;
 #[cfg(any(target_os = "ios", test))]
 mod liveness;
 #[cfg(any(target_os = "ios", test))]
+mod reason;
+#[cfg(any(target_os = "ios", test))]
 mod reconnect;
 #[cfg(any(target_os = "ios", test))]
 mod suspend;

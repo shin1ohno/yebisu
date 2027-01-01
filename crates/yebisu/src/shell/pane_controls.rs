@@ -256,7 +256,7 @@ impl Smoke {
                     self.resize_press(event.start_position);
                 }
                 if let Err(error) = self.resize_release(event.position) {
-                    self.terminal.live.status = error.to_string();
+                    self.terminal.refuse(error);
                 }
             }
             TouchPhase::Cancelled => self.shell.panes.drag = None,
@@ -265,7 +265,7 @@ impl Smoke {
 
     fn step_focused(&mut self, direction: Direction) {
         if let Err(error) = self.try_core_command(CoreCommand::ResizePane(direction)) {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
     }
 
@@ -335,7 +335,7 @@ impl Smoke {
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Err(error) = this.confirm_close_pane() {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     })),
@@ -382,7 +382,7 @@ impl Smoke {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     if let Err(error) = this.resize_release(event.position) {
-                        this.terminal.live.status = error.to_string();
+                        this.terminal.refuse(error);
                     }
                     cx.notify();
                 }),

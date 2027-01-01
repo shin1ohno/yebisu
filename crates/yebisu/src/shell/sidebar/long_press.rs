@@ -189,7 +189,7 @@ impl Smoke {
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(e) = this.pick_long_press(item, window, cx) {
-                            this.terminal.live.status = e.to_string();
+                            this.terminal.refuse(e);
                         }
                         cx.notify();
                     }))

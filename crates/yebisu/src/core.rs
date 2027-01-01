@@ -674,6 +674,9 @@ impl Session {
                     if let Ok(mut live) = shared.lock() {
                         live.connected = false;
                         live.status = error.to_string();
+                        if ended_with.get() == Some(&crate::core_redial::INCOMPATIBLE) {
+                            live.refused = Some(live.status.clone());
+                        }
                         live.dirty = true;
                     }
                 }

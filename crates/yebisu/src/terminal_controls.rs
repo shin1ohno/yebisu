@@ -202,15 +202,15 @@ impl Smoke {
         if let Some(reason) = self.find_keyboard_status() {
             return reason.into();
         }
-        if let Some(status) = &self.actions.key_status
-            && status.current(&self.terminal, self.board.selection)
-        {
-            return status.text.clone();
-        }
         // #270: a field that closed under the user holds typing until a tap.
-        if self.terminal.live.connected
-            && let Some(reason) = self.terminal.input.held_until_tap()
+        let held = self.terminal.input.held_until_tap();
+        let held = held.filter(|_| self.terminal.live.connected);
+        if let Some(reason) = self.terminal.reason()
+            && held != Some(reason)
         {
+            return reason.into();
+        }
+        if let Some(reason) = held {
             return format!("{reason} · tap terminal to type");
         }
         if self.terminal.live.connected && self.terminal.input.requires_gesture() {
@@ -284,7 +284,8 @@ impl Smoke {
             } else {
                 "disconnected_or_full"
             })));
-            self.terminal.live.status = "Input refused: disconnected or queue full".into();
+            self.terminal
+                .refuse("Input refused: disconnected or queue full");
             return;
         }
         check_tap!(@queued(None));
@@ -313,7 +314,7 @@ impl Smoke {
                 self.terminal.link.send_verified(target, event)
             };
             if let Err(error) = result {
-                self.terminal.live.status = error.to_string();
+                self.terminal.refuse(error);
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.
                 break;
             }
@@ -427,7 +428,7 @@ impl Smoke {
             return;
         }
         if !event.is_held {
-            self.actions.key_status = None;
+            self.terminal.end_reason();
         }
         #[cfg(target_os = "ios")]
         if let Some(action) = herdr_uikit::native_edit_action() {
@@ -478,7 +479,7 @@ impl Smoke {
                 && let Err(error) =
                     self.toggle_palette_from(window, cx, crate::palette::Entry::Keyboard)
             {
-                self.terminal.live.status = error.to_string();
+                self.terminal.refuse(error);
             }
             cx.stop_propagation();
             window.prevent_default();
@@ -635,7 +636,7 @@ impl Smoke {
                         self.toggle_palette(window, cx)
                     }
                 {
-                    self.terminal.live.status = error.to_string();
+                    self.terminal.refuse(error);
                 }
                 true
             }
@@ -647,17 +648,13 @@ impl Smoke {
             }
             _ => {
                 if !held {
-                    // A live update replaces the live status at once, so
-                    // the reason stays visible until the next key (L57).
                     let failure = self.run_shortcut(command, herdr, window, cx).err();
                     check_tap!(@refused(command, failure.is_some()));
-                    self.actions.key_status = failure.map(|error| {
-                        crate::actions::KeyStatus::new(
-                            format!("{}: {error}", command_name(command)),
-                            &self.terminal,
-                            self.board.selection,
-                        )
-                    });
+                    self.terminal.end_reason();
+                    if let Some(error) = failure {
+                        self.terminal
+                            .refuse(format!("{}: {error}", command_name(command)));
+                    }
                 }
                 window.notify_text_input_changed(&self.terminal_focus);
                 cx.notify();
@@ -700,7 +697,7 @@ impl Smoke {
         if !self.terminal_focus.is_focused(window) {
             return false;
         }
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         let prefix_context = self.herdr_prefix_context();
         if prefix_context {
             self.poll_host_keys(cx);

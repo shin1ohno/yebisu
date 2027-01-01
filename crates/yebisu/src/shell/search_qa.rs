@@ -82,7 +82,7 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
         "filter": app.sidebar_filter(),
         "last_event": LAST_EVENT.with_borrow(Clone::clone),
         "events": recent_events(),
-        "status": app.terminal.live.status,
+        "status": app.terminal_status(),
         "sidebar_mode": format!("{:?}", app.sidebar_user_mode()),
         "find_open": app.find.is_some(),
     })

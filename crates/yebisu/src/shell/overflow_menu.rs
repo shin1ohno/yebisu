@@ -435,7 +435,7 @@ impl Smoke {
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
         };
         if let Err(e) = result {
-            self.terminal.live.status = e.to_string();
+            self.terminal.refuse(e);
         }
     }
 
@@ -444,6 +444,8 @@ impl Smoke {
         if !self.terminal.live.connected && self.terminal.live.version_mismatch.get().is_none() {
             self.shell.shortcuts.status_detail_open = None;
             self.connect_terminal(cx);
+        } else {
+            self.terminal.restore_stop_reason();
         }
     }
 }

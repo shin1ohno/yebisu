@@ -493,11 +493,11 @@ impl Smoke {
     /// drawn (`rename_frame_tick`); the caller asks for that frame.
     pub(crate) fn begin_rename(&mut self, target: RenameTarget, anchor: RenameAnchor) {
         if let Some(reason) = self.rename_unavailable(&target) {
-            self.terminal.live.status = reason.into();
+            self.terminal.refuse(reason);
             return;
         }
         if self.native_field_open() {
-            self.terminal.live.status = FieldError::AlreadyPresented.reason().into();
+            self.terminal.refuse(FieldError::AlreadyPresented.reason());
             return;
         }
         // What the search panel gives up when it opens: composition is
@@ -621,7 +621,7 @@ impl Smoke {
         if self.shell.rename.session.as_ref().map(|s| s.id) == Some(id) {
             self.shell.rename.session = None;
             if let Some(reason) = reason {
-                self.terminal.live.status = reason.into();
+                self.terminal.refuse(reason);
             }
             self.refresh_terminal_input();
         }
@@ -668,8 +668,10 @@ impl Smoke {
                     }
                 };
                 if let Some(reason) = refused {
-                    self.terminal.live.status =
-                        format!("Rename failed: {}", crate::Error::Ssh(reason.into()));
+                    self.terminal.refuse(format!(
+                        "Rename failed: {}",
+                        crate::Error::Ssh(reason.into())
+                    ));
                     self.with_rename(|s| s.held = Some(reason));
                 } else if let Some(target) = self
                     .shell
@@ -684,7 +686,7 @@ impl Smoke {
             }
             FieldEvent::Dismissed(reason) => {
                 if reason == FieldDismiss::Failed {
-                    self.terminal.live.status = "Rename could not open".into();
+                    self.terminal.refuse("Rename could not open");
                 }
                 // The handle goes after the commit was sent (`Committed`
                 // came first), so the terminal never takes a key between.
@@ -728,7 +730,7 @@ impl Smoke {
         let id = session.id;
         if session.phase == Phase::Measuring {
             self.shell.rename.session = None;
-            self.terminal.live.status = reason.into();
+            self.terminal.refuse(reason);
             self.refresh_terminal_input();
             return;
         }
@@ -745,7 +747,7 @@ impl Smoke {
             s.closing = true;
             s.held = Some(reason);
         });
-        self.terminal.live.status = reason.into();
+        self.terminal.refuse(reason);
     }
 }
 

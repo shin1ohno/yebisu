@@ -27,48 +27,8 @@ pub(crate) struct Actions {
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
-    /// Why the last key binding's command did not run. Kept apart from the
-    /// live status, which each live update replaces (L57).
-    pub key_status: Option<KeyStatus>,
 }
 
-/// A key binding's failure reason, for the terminal it happened on: another
-/// host, a new connection or another board selection never shows it.
-pub(crate) struct KeyStatus {
-    pub text: String,
-    host: String,
-    /// `None` once the text outlives its connection.
-    generation: Option<u64>,
-    selection: u64,
-}
-
-impl KeyStatus {
-    pub(crate) fn new(text: String, terminal: &TerminalView, selection: u64) -> Self {
-        Self {
-            text,
-            host: terminal.reconnect.target.clone(),
-            generation: Some(terminal.link.generation),
-            selection,
-        }
-    }
-
-    /// The app is leaving the front, where the text cannot be read, and may
-    /// end the connection meanwhile: the text waits for the return, also on a
-    /// connection dialed again. Until one is up, the line says why not.
-    pub(crate) fn outlive_connection(&mut self) {
-        self.generation = None;
-    }
-
-    pub(crate) fn current(&self, terminal: &TerminalView, selection: u64) -> bool {
-        self.host == terminal.reconnect.target
-            && self
-                .generation
-                .map_or(terminal.live.connected, |generation| {
-                    generation == terminal.link.generation
-                })
-            && self.selection == selection
-    }
-}
 impl Default for Actions {
     fn default() -> Self {
         Self {
@@ -80,7 +40,6 @@ impl Default for Actions {
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
-            key_status: None,
         }
     }
 }
@@ -568,7 +527,7 @@ impl Smoke {
     }
     fn run_action_inner(&mut self, command: Command) -> crate::Result<()> {
         // A new action replaces an earlier key binding's failure.
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         // A sheet over the terminal (Settings or Hosts, A6) blocks actions.
         if self.input_modal() || self.new_space_open() {
             return Err(crate::Error::Settings(
