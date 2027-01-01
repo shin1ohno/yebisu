@@ -230,6 +230,64 @@ fn a_hand_that_rolls_loses_no_press() {
     run(&[table]);
 }
 
+/// A field of yebisu says what it holds a frame after the key: one press, told
+/// twice. What it holds may be withheld, and Backspace finds an empty one.
+#[test]
+fn a_field_that_shows_its_text_later_hides_no_lost_press() {
+    let field = |tape: Tape, key: &str| tape.key_event(key, KeyPhase::Down, Outcome::Field);
+    let typed = |tape: Tape, letter: &str, all: &str| {
+        field(tape.wait(90), letter)
+            .add(Event::Commit {
+                field: Field::Palette,
+                text: letter.into(),
+                composing: false,
+                accepted: true,
+                via: None,
+                client: None,
+                retired: false,
+            })
+            .wait(35)
+            .screen("palette.query", json!(all))
+            .up(letter)
+    };
+    let two = || typed(typed(start(), "a", "a"), "b", "ab");
+    let erased = |query: &str, left: Option<&str>| {
+        let tape = field(
+            two().screen("palette.query", json!(query)).wait(300),
+            "backspace",
+        );
+        let tape = match left {
+            Some(left) => tape.wait(35).screen("palette.query", json!(left)),
+            None => tape,
+        };
+        tape.up("backspace").wait(600)
+    };
+    run(&[table(
+        json!({"check":"each_press_once","min":2,"composing":true}),
+        vec![
+            ("letters", Pass, two().wait(600)),
+            (
+                "the third is lost",
+                Fail,
+                field(two().wait(20), "c").up("c").wait(600),
+            ),
+            ("erased", Pass, erased("ab", Some("a"))),
+            ("nothing was erased", Fail, erased("ab", None)),
+            ("there was nothing to erase", Pass, erased("", None)),
+            (
+                "nobody knows what was erased",
+                Pass,
+                erased("withheld", None),
+            ),
+            (
+                "Return runs the row",
+                Pass,
+                field(two().wait(300), "enter").up("enter").wait(600),
+            ),
+        ],
+    )]);
+}
+
 /// The owner picks another word the second time: nothing of it was lost.
 #[test]
 fn another_word_than_before_is_no_loss() {

@@ -4,8 +4,9 @@
 use super::for_terminal;
 use crate::{
     checks::{Seen, Verdict},
-    event::{Event, KeyPhase, Origin, Outcome, Received, Stamped, base, chord},
+    event::{Event, KeyPhase, Origin, Outcome, Received, Stamped, WITHHELD, base, chord},
 };
+use serde_json::Value;
 use std::collections::VecDeque;
 
 /// Two effects this close come from one press, unless they show by themselves
@@ -38,8 +39,18 @@ fn gives(event: &Event) -> bool {
                 ..
             }
         ),
-        Event::Screen { key, .. } => key.ends_with(".query") || key.ends_with(".text"),
+        Event::Screen { .. } => held(event).is_some(),
         _ => false,
+    }
+}
+
+/// What a field of yebisu holds now, when the event says so.
+fn held(event: &Event) -> Option<&Value> {
+    match event {
+        Event::Screen { key, value } if key.ends_with(".query") || key.ends_with(".text") => {
+            Some(value)
+        }
+        _ => None,
     }
 }
 
@@ -79,6 +90,9 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
     let mut released: Option<u64> = None;
     // A receipt that a release before it has claimed.
     let mut claimed: Option<usize> = None;
+    // What a field holds, and whether a text was handed over since it said so.
+    let mut field: Option<&Value> = None;
+    let mut untold = false;
     // Presses that yebisu or the system took for itself.
     let mut elsewhere: Vec<String> = Vec::new();
     let mut count = 0;
@@ -87,7 +101,14 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
             if text == Some(&event.event) && matches!(event.event, Event::Mark { .. }) {
                 continue; // UIKit said the same once more: no press did that.
             }
+            if let Some(value) = held(&event.event) {
+                let same = field.replace(value) == Some(value);
+                if std::mem::take(&mut untold) || same {
+                    continue; // The same press, a frame later.
+                }
+            }
             let handed = matches!(event.event, Event::Mark { .. } | Event::Commit { .. });
+            untold |= handed;
             let another = handed && text.is_some_and(|text| is_another(text, &event.event));
             if (another || last.is_none_or(|last| event.ms > last + SAME_MS))
                 && claimed != Some(index)
@@ -115,6 +136,8 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
         if *phase != KeyPhase::Up {
             let taken = for_terminal(&name, outcome).is_none()
                 || matches!(outcome, Outcome::Command(_))
+                // In a field Return runs something, and types nothing.
+                || (key == "enter" && *outcome == Outcome::Field)
                 || name == "ctrl-space";
             if taken && !elsewhere.contains(&key) {
                 elsewhere.push(key);
@@ -129,7 +152,8 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
         if ["alt-", "cmd-", "fn-"].iter().any(|m| held.contains(m)) || name == "ctrl-space" {
             continue;
         }
-        let sure = always_gives(&key);
+        let nothing = field.is_some_and(|field| field == "" || field == WITHHELD);
+        let sure = always_gives(&key) && !(key == "backspace" && nothing);
         // What is left from before the last release was for a key that the hand
         // still held then, unless that is long ago: then a press gave it twice.
         if let Some(released) = released.filter(|released| event.ms > released + ROLL_MS) {
