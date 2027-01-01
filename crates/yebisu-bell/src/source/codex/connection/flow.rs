@@ -127,7 +127,12 @@ impl Connection {
         let Stage::Open(open) = std::mem::replace(&mut question.stage, Stage::Over) else {
             return;
         };
-        let Some(HandOff { commit, done }) = taken else {
+        let Some(HandOff {
+            commit,
+            right,
+            done,
+        }) = taken
+        else {
             return;
         };
         let result = open.responder.respond(&commit).ok();
@@ -141,6 +146,7 @@ impl Connection {
         };
         let Open { seats, claims, .. } = *open;
         question.stage = Stage::Checked(Taken {
+            right,
             done,
             result,
             wanted,
@@ -178,6 +184,11 @@ impl Connection {
                 return Ok(());
             }
         };
+        // The look at the terminal took a moment.
+        if !taken.right.holds() {
+            let _ = taken.done.send(HandOver::Unknown);
+            return Ok(());
+        }
         let sent = self.writer.answer(&id, &taken.result).await;
         if let (Wanted::Said(answers), Some(mark), Ok(())) = (&taken.wanted, check.mark, &sent) {
             let (item, answers, until) =

@@ -4,7 +4,7 @@
 
 mod codex_support;
 
-use codex_support::{Host, THREAD, meet, picks, question, result, seat};
+use codex_support::{Host, THREAD, meet, picks, question, result, rights, seat};
 use serde_json::json;
 use std::{io::Write as _, path::PathBuf, time::Duration};
 use yebisu_bell::{
@@ -168,6 +168,19 @@ async fn the_thread_s_file_tells_what_a_question_was_answered_with() {
         writeln!(file, "{}", json!({ "payload": payload })).unwrap();
         assert_eq!(result(handed).await, expected);
     }
+}
+
+/// It is removed while this program looks whether the prompt is still there.
+#[tokio::test]
+async fn a_device_removed_during_the_last_look_is_not_heard() {
+    let mut host = Host::new();
+    let mut server = host.server().await;
+    host.joined(&mut server).await;
+    server.command(json!(0), "a").await;
+    let mut asked = host.asked().await;
+    let handed = asked.answer_with(picks("c1"), rights::removed()).unwrap();
+    assert_eq!(result(handed).await, HandOver::Unknown);
+    server.silent().await;
 }
 
 /// The server would run the command although nobody sees it.

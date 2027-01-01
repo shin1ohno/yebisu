@@ -203,7 +203,9 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 5. `host` and `digest` are those of the open question. Otherwise `changed`.
 6. The answer fits the card. Otherwise `not_offered`, or `needs_more_trust` when only the level is too low.
 7. The question takes no other answer from here on, and the commit is on disk. Only then is the answer handed to the
-   agent, once, over the channel that belongs to this question alone.
+   agent, once, over the channel that belongs to this question alone. Right before that, after every wait, the origin and
+   the channel look once more whether the device still has its right with the same keys. If not, the agent gets nothing
+   and the result is `unknown`.
 8. The result is recorded and never retried by the program.
 
 | `result` | Meaning | The question |
@@ -211,7 +213,7 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 | `applied` | the agent itself was seen to have taken this answer | closed, `answered` |
 | `started` | a device allowed a call, and the agent was seen beginning exactly this call afterwards. It says who had allowed it only when the call has ended. Devices show it like `applied` | closed, `answered` |
 | `lost` | the agent certainly did not take this answer: somebody at the terminal was faster, or the agent had already stopped listening for one | closed, `answered_at_terminal` |
-| `unknown` | none of these was seen within 5 s, or the commit could not be recorded in time; look at the terminal | closed, `withdrawn` |
+| `unknown` | none of these was seen within 5 s, the commit could not be recorded in time, or the device was removed before the agent got the answer; look at the terminal | closed, `withdrawn` |
 | `closed` | too late. `detail` is `answered` (also while another press is handed over), `answered_at_terminal` (somebody decided there, or the agent went on by itself), `expired`, `withdrawn` (the agent is gone, or a change may have been missed) or `unknown_question` | closed before |
 | `changed`, `not_offered`, `needs_more_trust` | see above | stays open |
 | `unauthorized`, `malformed` | see above; not remembered, so a stranger cannot use up a number | stays open |

@@ -548,6 +548,7 @@ pub async fn take(question: &mut Question, result: HandOver) -> HandOff {
     done.send(result).expect("nobody waits for the result");
     HandOff {
         commit: hand_off.commit,
+        right: hand_off.right,
         done: unused,
     }
 }

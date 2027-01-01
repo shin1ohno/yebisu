@@ -12,8 +12,8 @@ use super::{
 use crate::{
     herdr::directory::Seen,
     source::{
-        AgentKey, Channel, Episode, HandOff, SourceEvent, SourceName, claude::presence::Terminal,
-        herdr::Claim,
+        AgentKey, Channel, Episode, HandOff, Right, SourceEvent, SourceName,
+        claude::presence::Terminal, herdr::Claim,
     },
 };
 use serde_json::Value;
@@ -100,6 +100,7 @@ pub(super) struct Open {
 }
 
 pub(super) struct Taken {
+    pub right: Right,
     pub done: oneshot::Sender<HandOver>,
     pub result: Value,
     pub wanted: Wanted,

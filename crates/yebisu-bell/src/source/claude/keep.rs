@@ -240,7 +240,11 @@ pub(super) async fn held(
                 hand_to_terminal(open, ask, seen_mono_ms).await;
             }
         }
-        End::Answer(HandOff { commit, done }) => {
+        End::Answer(HandOff {
+            commit,
+            right,
+            done,
+        }) => {
             let until = Instant::now() + answer::RESULT;
             // It can repeat a question that is megabytes long.
             let line = spawn_blocking(move || {
@@ -250,10 +254,12 @@ pub(super) async fn held(
             let line = line.await.ok().flatten();
             let wanted = line.as_ref().map(|(wanted, _)| *wanted);
             let result = match line {
-                Some((wanted, line)) => open.give(&mut client, line, wanted, until).await,
+                Some((wanted, line)) if right.holds() => {
+                    open.give(&mut client, line, wanted, until).await
+                }
                 // The agent never got it, and the dialog is still open. There
                 // is no outcome of its own for that; unknown makes a person look.
-                None => HandOver::Unknown,
+                _ => HandOver::Unknown,
             };
             if !matches!(result, HandOver::Applied | HandOver::Started) {
                 client.order(&Order::Release).await;

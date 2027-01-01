@@ -361,7 +361,7 @@ impl Agent {
         state: yebisu_bell::paths::StateDir,
         mut random: Random,
     ) {
-        let HandOff { commit, done } = hand_off;
+        let HandOff { commit, done, .. } = hand_off;
         let (question, request) = (commit.question, commit.request);
         let recorded = tokio::task::spawn_blocking(move || is_committed(&state, question, request))
             .await

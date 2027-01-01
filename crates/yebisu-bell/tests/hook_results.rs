@@ -70,6 +70,18 @@ fn a_long_call_without_a_record_of_its_start_is_unknown() {
     assert_eq!(daemon.line(), "resumed 1");
 }
 
+/// The device was removed between its accepted answer and the agent.
+#[test]
+fn a_device_removed_before_the_hook_prints_is_not_heard() {
+    let (state, agent) = (State::new(), Agent::new());
+    let mut daemon = Daemon::start(state.path());
+    let hook = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    daemon.tell("answer 1 removed:c1");
+    assert_eq!(daemon.line(), "settled 1 true Ok(Unknown)");
+    hook.finish().assert_silent();
+}
+
 /// Another hook of the owner allowed the equal call before the device answered.
 #[test]
 fn an_earlier_decision_proves_no_later_answer() {

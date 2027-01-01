@@ -358,3 +358,49 @@ async fn a_device_revoked_during_a_slow_write_is_refused() {
     assert_eq!(soon(pressing).await.unwrap(), Outcome::Unauthorized);
     assert!(long.answer.try_recv().is_err());
 }
+
+/// The owner removes the device while the accepted answer itself is on its way
+/// to the disk. Whoever removed it was told that it can answer nothing more.
+#[tokio::test]
+async fn a_device_revoked_while_its_own_answer_is_written_is_not_heard() {
+    let paired = |keys: bool| {
+        move |rig: &Rig| {
+            let phone = keys.then(|| (rig.phone.id, rig.watch.keys()));
+            phone.into_iter().collect::<HashMap<_, _>>()
+        }
+    };
+    // Gone, and there with other keys.
+    for known in [paired(false), paired(true)] {
+        let (mut rig, mut disk) = Setup::default().start_on();
+        write(&mut disk).await;
+        rig.snapshot().await;
+        let mut question = ask(&mut rig, &mut disk, HOUR).await;
+        let answer = rig.phone.press(&question.card, "c1");
+        let pressing = press(&rig, answer.clone());
+        let commit = soon(disk.recv()).await.unwrap();
+        assert!(matches!(commit.events[1], Event::Committed { .. }));
+        rig.roster.send(Arc::new(known(&rig))).unwrap();
+        commit.done.send(Ok(())).unwrap();
+        let lines = write(&mut disk).await;
+        assert!(
+            lines.iter().any(|line| matches!(
+                line,
+                Event::AnswerDecided {
+                    outcome: Outcome::Unknown,
+                    ..
+                }
+            )),
+            "{lines:?}"
+        );
+        heal(disk);
+        assert_eq!(soon(pressing).await.unwrap(), Outcome::Unknown);
+        assert!(question.answer.try_recv().is_err(), "the agent got it");
+        let (closed, reason, _) = rig.closed().await;
+        assert_eq!(
+            (closed, reason),
+            (question.card.question, Closed::Withdrawn)
+        );
+        // A press is decided once: every copy hears the same.
+        assert_eq!(rig.answer(answer).await, Outcome::Unknown);
+    }
+}
