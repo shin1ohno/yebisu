@@ -427,8 +427,11 @@ fn a_host_that_lost_its_list_may_have_forgotten_what_it_does_not_name() {
     });
     until("its quotes are gone", || !shows(&recordings, "secret2"));
     assert!(shows(&recordings, "secret3"));
-    let (_, json) = ok(store.load_report(HOST));
-    assert!(!String::from_utf8_lossy(&json).contains("secret2"));
+    // The screen has it before the disk.
+    until("its quotes are gone from the disk", || {
+        let (_, json) = ok(store.load_report(HOST));
+        !String::from_utf8_lossy(&json).contains("secret2")
+    });
     let key = uid(2).to_string();
     until("its key is gone", || {
         pad.folder.files().keys().all(|name| !name.contains(&key))
