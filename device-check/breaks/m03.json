@@ -1,0 +1,344 @@
+[
+ {
+  "id": "m03-row-36-points",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(metric::TOUCH))",
+  "new": "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(36.))",
+  "tests": [
+   "palette::tests::windows::every_row_is_44_points_in_every_window"
+  ],
+  "items": [
+   "pal/7.4",
+   "pal/7.10",
+   "pal/7.16",
+   "pal/7.22",
+   "pal/7.28",
+   "pal/7.34",
+   "pal/7.40"
+  ]
+ },
+ {
+  "id": "m03-arrows-do-not-scroll",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "                session.scroll.scroll_to_item(index);",
+  "new": "                let _ = index;",
+  "tests": [
+   "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+   "palette::tests::windows::the_selected_row_is_whole_in_a_narrow_window",
+   "palette::tests::windows::down_keeps_the_selected_row_inside_the_list"
+  ],
+  "items": [
+   "pal/7.6",
+   "pal/7.12",
+   "pal/7.24",
+   "pal/7.30",
+   "pal/7.36",
+   "pal/7.42",
+   "pal/7.18",
+   "pal/3.3",
+   "pal/3.8",
+   "pal/3.13",
+   "pal/3.18"
+  ]
+ },
+ {
+  "id": "m03-query-does-not-scroll",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "                        session.scroll.set_offset(gpui::Point::default());\n                        session.scroll.scroll_to_item(first.unwrap_or_default());\n",
+  "new": "                        let _ = first;\n",
+  "tests": [
+   "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window"
+  ],
+  "items": [
+   "pal/7.24",
+   "pal/7.30"
+  ]
+ },
+ {
+  "id": "m03-low-list-has-no-row",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "            .min_h(px(least_list))\n",
+  "new": "            .min_h(px(least_list * 0.))\n",
+  "tests": [
+   "palette::tests::windows::the_selected_row_is_whole_in_a_narrow_window"
+  ],
+  "items": [
+   "pal/7.18"
+  ]
+ },
+ {
+  "id": "m03-reason-in-one-line",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                            .debug_selector(move || format!(\"palette-reason-{name}\"))\n",
+  "new": "                            .debug_selector(move || format!(\"palette-reason-{name}\"))\n                            .whitespace_nowrap()\n",
+  "tests": [
+   "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window"
+  ],
+  "items": [
+   "pal/7.5",
+   "pal/7.11",
+   "pal/7.17",
+   "pal/7.23",
+   "pal/7.29",
+   "pal/7.35",
+   "pal/7.41"
+  ]
+ },
+ {
+  "id": "m03-reason-has-no-width",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                    .flex_1()\n                    .min_w_0()\n                    .flex()\n                    .flex_col()\n",
+  "new": "                    .flex()\n                    .flex_col()\n",
+  "tests": [
+   "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window"
+  ],
+  "items": [
+   "pal/7.5",
+   "pal/7.11",
+   "pal/7.17",
+   "pal/7.23",
+   "pal/7.29",
+   "pal/7.35",
+   "pal/7.41"
+  ]
+ },
+ {
+  "id": "m03-rows-are-squeezed",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "            .id(\"palette-results\")\n",
+  "new": "            .id(\"palette-results\")\n            .flex()\n            .flex_col()\n",
+  "tests": [
+   "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window"
+  ],
+  "items": [
+   "pal/7.5",
+   "pal/7.11",
+   "pal/7.17",
+   "pal/7.23",
+   "pal/7.29",
+   "pal/7.35",
+   "pal/7.41"
+  ]
+ },
+ {
+  "id": "m03-panel-ignores-the-window",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "        let max_height = (usable_height - 32.).min(780.);",
+  "new": "        let max_height = 780.;",
+  "tests": [
+   "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations"
+  ],
+  "items": [
+   "pal/7.2",
+   "pal/7.8"
+  ]
+ },
+ {
+  "id": "m03-footer-line-does-not-wrap",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                        drawn_text(\"palette-footer\", settings_line.clone())\n                            .min_w_0()\n",
+  "new": "                        drawn_text(\"palette-footer\", settings_line.clone())\n",
+  "tests": [
+   "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations"
+  ],
+  "items": [
+   "pal/7.2"
+  ]
+ },
+ {
+  "id": "m03-close-control-does-nothing",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                                this.close_palette_for(window, cx, \"close-button\")",
+  "new": "                                let _ = (this, window, cx);",
+  "tests": [
+   "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations"
+  ],
+  "items": [
+   "pal/7.3",
+   "pal/7.9"
+  ]
+ },
+ {
+  "id": "m03-palette-pushes-the-terminal",
+  "file": "crates/yebisu/src/terminal_view.rs",
+  "old": "            .child(\n                div()\n                    .id(\"terminal-input\")",
+  "new": "            .when(self.actions.palette.is_open(), |view| view.child(div().h(gpui::px(200.))))\n            .child(\n                div()\n                    .id(\"terminal-input\")",
+  "tests": [
+   "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard"
+  ],
+  "items": [
+   "pal/7.43",
+   "pal/7.44",
+   "pal/7.45",
+   "pal/7.46"
+  ]
+ },
+ {
+  "id": "m03-palette-takes-the-pager-band",
+  "file": "crates/yebisu/src/shell/key_band/sync.rs",
+  "old": "        self.surface_beside(self.search_open() || self.rename_open(), size, ime)",
+  "new": "        self.surface_beside(self.native_field_open(), size, ime)",
+  "tests": [
+   "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard"
+  ],
+  "items": [
+   "pal/7.43",
+   "pal/7.44"
+  ]
+ },
+ {
+  "id": "m03-opening-types-escape",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "        self.handoff.select_mode = false;\n        self.terminal.input.detach();\n",
+  "new": "        self.handoff.select_mode = false;\n        if let Some(input) = self.terminal.input.commit(\"\\u{1b}\") {\n            self.send_terminal(input);\n        }\n        self.terminal.input.detach();\n",
+  "tests": [
+   "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host"
+  ],
+  "items": [
+   "pal/4.27",
+   "pal/4.28",
+   "pal/4.33",
+   "pal/4.34"
+  ]
+ },
+ {
+  "id": "m03-closing-types-escape",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "        self.actions.palette.retire();\n        self.terminal.input.fence();\n",
+  "new": "        self.actions.palette.retire();\n        self.refresh_terminal_input();\n        if let Some(input) = self.terminal.input.commit(\"\\u{1b}\") {\n            self.send_terminal(input);\n        }\n        self.terminal.input.fence();\n",
+  "tests": [
+   "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host"
+  ],
+  "items": [
+   "pal/4.30",
+   "pal/4.31",
+   "pal/4.36",
+   "pal/4.37"
+  ]
+ },
+ {
+  "id": "m03-old-session-stays",
+  "file": "crates/yebisu/src/palette.rs",
+  "old": "        if let Some(session) = self.session.take() {\n            session.live.store(false, Ordering::Release);\n            self.retiring = Some(session);\n        }",
+  "new": "        if let Some(session) = self.session.as_ref() {\n            session.live.store(false, Ordering::Release);\n        }",
+  "tests": [
+   "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition"
+  ],
+  "items": [
+   "pal/7.49",
+   "pal/7.51",
+   "pal/7.53",
+   "pal/7.55",
+   "pal/7.57",
+   "pal/7.59",
+   "dc-p9p10/p9r-1.4"
+  ]
+ },
+ {
+  "id": "m03-old-field-types-into-the-terminal",
+  "file": "crates/yebisu/src/palette/field_input.rs",
+  "old": "            .forward(window, cx, |s, window, cx| {\n                s.replace_text_in_range(range.clone(), text, window, cx)\n            })",
+  "new": "            .successor\n            .clone()\n            .and_then(|(smoke, _)| smoke.upgrade())\n            .map(|smoke| {\n                smoke.update(cx, |s, cx| {\n                    s.replace_text_in_range(range.clone(), text, window, cx)\n                })\n            })",
+  "tests": [
+   "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition"
+  ],
+  "items": [
+   "pal/7.50",
+   "pal/7.52",
+   "pal/7.54",
+   "pal/7.56",
+   "pal/7.58",
+   "pal/7.60"
+  ]
+ },
+ {
+  "id": "m03-late-return-runs-on-another-host",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "            .is_some_and(|session| session.owner != self.palette_owner())\n",
+  "new": "            .is_some_and(|session| session.owner != self.palette_owner() && false)\n",
+  "tests": [
+   "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition"
+  ],
+  "items": [
+   "pal/7.50"
+  ]
+ },
+ {
+  "id": "m03-old-field-serves-another-host",
+  "file": "crates/yebisu/src/palette/retirement.rs",
+  "old": "            && retiring.owner == self.palette_owner()\n",
+  "new": "",
+  "tests": [
+   "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition"
+  ],
+  "items": [
+   "pal/7.50"
+  ]
+ },
+ {
+  "id": "m03-settings-takes-no-focus",
+  "file": "crates/yebisu/src/settings_sheet.rs",
+  "old": "        self.settings_focus.focus(window, cx);\n",
+  "new": "",
+  "tests": [
+   "palette::tests::transitions::the_footer_link_never_gives_the_terminal_the_focus"
+  ],
+  "items": [
+   "pal/8.5"
+  ]
+ },
+ {
+  "id": "m03-link-closes-like-the-control",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                                this.retire_palette_in_window(cx);\n",
+  "new": "                                this.close_palette_for(window, cx, \"settings\");\n",
+  "tests": [
+   "palette::tests::transitions::the_footer_link_never_gives_the_terminal_the_focus"
+  ],
+  "items": [
+   "pal/8.6"
+  ]
+ },
+ {
+  "id": "m03-link-opens-the-last-page",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                                this.settings_page = crate::settings_pages::Page::Input;\n",
+  "new": "",
+  "tests": [
+   "palette::tests::input::settings_footer_transfers_focus_to_input_page"
+  ],
+  "items": [
+   "pal/8.3"
+  ]
+ },
+ {
+  "id": "m03-held-return-is-a-new-press",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "                        this.keep_closing_press(\"enter\", window);\n",
+  "new": "",
+  "tests": [
+   "palette::tests::leaks::a_closing_key_delivered_again_reaches_nothing"
+  ],
+  "items": []
+ },
+ {
+  "id": "m03-held-escape-is-a-new-press",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "                        this.keep_closing_press(key, window);\n",
+  "new": "",
+  "tests": [
+   "palette::tests::leaks::a_closing_key_delivered_again_reaches_nothing"
+  ],
+  "items": []
+ },
+ {
+  "id": "m03-held-escape-of-a-sheet-is-new",
+  "file": "crates/yebisu/src/settings_sheet/view.rs",
+  "old": "                        this.keep_closing_press(\"escape\", window);\n",
+  "new": "",
+  "tests": [
+   "actions::availability_tests::covers::a_closing_key_delivered_anew_stays_with_the_app"
+  ],
+  "items": []
+ }
+]

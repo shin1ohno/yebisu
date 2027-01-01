@@ -504,14 +504,17 @@ impl Smoke {
     }
 
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
-        actions::presentation::command_rows(
+        let rows = actions::presentation::command_rows(
             &self.terminal,
             &self.actions,
             UiContext {
                 focused: true,
                 sidebar_forced: self.chrome_state().sidebar_forced,
             },
-        )
+        );
+        #[cfg(test)]
+        let rows = super::tests::watch::with_long_reason(rows, &self.actions.palette);
+        rows
     }
 }
 

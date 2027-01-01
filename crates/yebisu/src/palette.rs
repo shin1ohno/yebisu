@@ -85,6 +85,10 @@ pub(crate) struct PaletteState {
     pub last_close: Option<&'static str>,
     pub last_activation: Option<&'static str>,
     pub activations: u64,
+    /// Tests give the row of this command this reason: one that the host
+    /// could send and no reason of today is as long as.
+    #[cfg(test)]
+    pub long_reason: Option<(&'static str, String)>,
     #[cfg(any(
         all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
         test
