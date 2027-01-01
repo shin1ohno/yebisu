@@ -718,7 +718,11 @@ impl Run {
         self.catch_up(now);
         self.drop_unproven();
         self.write_new(store);
-        self.session.end();
+        if matches!(self.phase, Phase::Setup | Phase::Preparing) {
+            self.session.end_ahead();
+        } else {
+            self.session.end();
+        }
         self.arrive(store, now);
     }
 

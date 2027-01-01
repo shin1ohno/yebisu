@@ -327,8 +327,8 @@ fn the_owner_ends_the_session_and_the_rest_is_not_reached(cx: &mut TestAppContex
     assert_eq!(results["finished"], true);
     let whys = whys(&results);
     // `b` failed before the pause, and its next attempt was none yet.
-    assert_eq!(whys.len(), 4, "{whys:?}");
-    assert_eq!(whys[3], pair("c", "not reached"));
+    assert_eq!(whys.len(), 3, "{whys:?}");
+    assert_eq!(whys[2], pair("c", "not reached"));
     assert!(!bench.session().join(STATE).exists());
     bench.log();
     press(&view, cx, Press::Close);
@@ -357,7 +357,10 @@ fn a_new_record_ends_the_unfinished_one(cx: &mut TestAppContext) {
     assert_eq!(bench.sessions().len(), 2);
     let ended = json(&old.join(crate::device_check::store::RESULTS));
     assert_eq!(ended["finished"], true);
-    assert_eq!(whys(&ended)[2], pair("c", "not reached"));
+    assert_eq!(
+        whys(&ended)[1..],
+        [pair("b", "not reached"), pair("c", "not reached")]
+    );
     assert!(!old.join(STATE).exists());
 }
 

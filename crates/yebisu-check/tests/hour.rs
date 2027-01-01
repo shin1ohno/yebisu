@@ -129,6 +129,32 @@ fn a_finished_session_goes_back_and_ends_again() {
     assert_eq!(rest.count(), 1, "d was not reached, and that is said once");
 }
 
+/// The owner stopped between two gestures, or broke one off before its turn.
+#[test]
+fn an_end_before_the_turn_reaches_no_gesture_ahead() {
+    let whys = |session: &Session| -> Vec<(String, u32, String)> {
+        let claims = session.results().iter();
+        claims
+            .map(|claim| (claim.gesture.clone(), claim.attempt, claim.why.clone()))
+            .collect()
+    };
+    let none = |id: &str| (id.to_owned(), 0, "not reached".to_owned());
+    let mut session = words();
+    types(&mut session, "a", 1000);
+    session.end_ahead();
+    assert_eq!(session.standing(), Standing::Finished);
+    assert_eq!(whys(&session)[1..], [none("b"), none("c")]);
+    session.end_ahead();
+    assert_eq!(session.results().len(), 3, "once is enough");
+    // An attempt before this one has its say.
+    let mut session = words();
+    session.push(got("x"), 100);
+    session.again();
+    session.end_ahead();
+    assert_eq!(session.results()[0].status, Status::Fail);
+    assert_eq!(whys(&session)[1..], [none("b"), none("c")]);
+}
+
 #[test]
 fn nothing_goes_back_to_what_was_not_done() {
     let mut session = words();

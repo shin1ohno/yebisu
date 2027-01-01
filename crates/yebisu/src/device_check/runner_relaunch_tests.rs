@@ -340,7 +340,7 @@ fn another_build_begins_its_own_record_at_the_same_gesture(cx: &mut TestAppConte
         why.collect::<Vec<_>>(),
         [
             pair("type", "今日は時間がない"),
-            pair("look", ""),
+            pair("look", "not reached"),
             pair("restart", "not reached"),
             pair("restart", "not reached"),
             pair("alone", "not reached"),

@@ -427,6 +427,15 @@ impl Session {
             return;
         }
         self.settle((Status::NotObserved, ""));
+        self.end_ahead();
+    }
+
+    /// Ends the session before the hand began the running gesture, so that one
+    /// was not reached either unless an earlier attempt has results.
+    pub fn end_ahead(&mut self) {
+        if self.gesture().is_none() {
+            return;
+        }
         self.after = None;
         self.index = self.catalog.gestures.len();
         self.attempt = 1;
