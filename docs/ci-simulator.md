@@ -7,7 +7,7 @@ the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 ## Xcode and iOS SDK
 
 Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check-ios`, `check-mac-tests`,
-`layout-smoke`) and the `testflight` job run on the `xcode-27` label, an arm64
+`layout-smoke`, `device-session`) and the `testflight` job run on the `xcode-27` label, an arm64
 macOS 27 image (public preview) with Xcode 27.0, 27.1 and 27.2 (owner decision
 2026-11-26: CI and TestFlight build with the latest iOS SDK, 27.2). The image's
 default is Xcode 27.1, so each job sets
@@ -119,7 +119,8 @@ new entries.
   included, whatever it changes. The `layout-smoke` job is restricted to main.
   The dispatch input `scope` defaults to `all`; `scope=mutations` runs only
   `p12-mutations` (four shards) and `layout-mutations`, every case, to measure
-  them on a branch without the Simulator jobs.
+  them on a branch without the Simulator jobs. `scope=session` runs only
+  `device-session` (see [Guided device session](#guided-device-session)).
 
 For a skipped job, open `changes` in the Actions run. On a PR, its
 `Select jobs by changed paths` log lists the changed files, the selection and
@@ -727,6 +728,35 @@ reads `qa.state.rename`, which only that build publishes, `shell/rename/qa.rs`),
 - Not shown here: a real trackpad's two-finger tap and two-finger click, and a hardware
   keyboard's Control-click. The owner's device checks cover them. CI does not run this check; run
   it before a PR that changes the AGENTS row's menu or its inputs.
+
+### Guided device session
+
+`gh workflow run ci.yml --ref <branch> -f scope=session`, or `just ios-session` on a Mac. The job
+`device-session` (`xcode-27`, 40 minutes) runs for this dispatch only. It restores `edit-menu`'s
+cargo cache and saves none. `scripts/ios/session-check.py` builds the app with the feature
+`device-check` and its commit, installs it on a Simulator of its own with a Japanese input source
+beside English, and runs `SmokeQA/testDeviceSession` (`SmokeQA+DeviceSession.swift`,
+`DeviceSessionHand.swift`) through every gesture of the shipped catalog. The run stops itself at the
+job's deadline (`DEVICE_SESSION_DEADLINE`), so a slow host still uploads `device-session-evidence`.
+
+**It proves nothing about a real input method or a real hardware keyboard, and no item of the device
+checks changes its state because of it.** It says whether the session itself works under UIKit.
+
+- **Evidence.** `verdict.txt` (one line a question, then how each claim ended), `session/` (events and
+  results), `steps/` (a picture of each step and `steps.json`), `log/` (diagnostics log, the app's
+  stderr, input receipts), `crash-reports/`, `last.png`, `xctest.stdout`, `result.xcresult`.
+- **The card in `qa.state`.** `check` (`device_check/view_qa.rs`) has the page, the gesture, its
+  attempt and turn, the claims' states, the questions, the card's place, the rows of the practice
+  host drawn beside it, and `seq`, the last event of the record. So every step has a place in the record.
+- **What the hand does.** Taps, one key at a time, rotation, Home, and a relaunch in the middle of
+  `keys.ctrl_held`. The time of `keys.emoji` goes to rotation and Home. It says "cannot do this now"
+  where XCUITest has no way: a held key, the emoji picker, and every question about the candidate
+  window. Japanese is composed as in the input mode check (T-IM-S4); when nothing composes, those
+  gestures are closed the same way. Answers come from the rows that were drawn, never from what was typed.
+- **Reading a failure.** `NOT SHOWN` means that the run did not come that far: read the first `FAIL`,
+  then the step before it in `steps/`. `seq` of that step leads to its place in `events.jsonl`.
+- **Unlike the iPad.** A launch with a `YEBISU_` variable restores no host and holds no link in the
+  background (`launch_restore::qa_launch`), so Home always drops the practice host's link.
 
 ### P12 receipts, retries and negative controls
 

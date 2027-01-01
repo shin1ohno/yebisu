@@ -700,6 +700,10 @@ impl Run {
         self.revision
     }
 
+    pub(super) fn written(&self) -> u64 {
+        self.written
+    }
+
     /// The owner stops here for now.
     pub(super) fn pause(&mut self, store: &mut Store, now: Instant) {
         self.catch_up(now);
