@@ -12,6 +12,10 @@ use std::collections::BTreeSet;
 mod carry;
 use carry::{early, state_of, stray, texts_of};
 
+/// Every check of the app alone has its own end. One that says nothing so long
+/// after the planned time does not come any more.
+const ALONE_GRACE_MS: u64 = 10_000;
+
 /// A claim while its gesture runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaimProgress {
@@ -365,11 +369,41 @@ impl Session {
             .any(|event| matches!(event.event, Event::Lost { .. }))
     }
 
-    /// Closes a settled gesture once nothing happened for its quiet time.
+    /// Whether a gesture that runs alone has nothing to wait for: every claim
+    /// passed or has the answers of all its checks, or its time is over. A claim
+    /// with other checks may still change its mind before that.
+    fn is_over_alone(&self) -> bool {
+        let Some(gesture) = self.gesture().filter(|gesture| gesture.alone) else {
+            return false;
+        };
+        let running = &self.record[self.start..];
+        let began = running.first().map_or(self.ms, |event| event.ms);
+        let answered = |check: &Check| {
+            let Check::Auto { name } = check else {
+                return false;
+            };
+            running
+                .iter()
+                .any(|e| matches!(&e.event, Event::Auto { name: ran, .. } if ran == name))
+        };
+        self.ms >= began + u64::from(gesture.seconds) * 1000 + ALONE_GRACE_MS
+            || gesture
+                .claims
+                .iter()
+                .zip(self.progress())
+                .all(|(claim, now)| {
+                    now.verdict == Verdict::Pass
+                        || claim.only_if.iter().chain(&claim.checks).all(answered)
+                })
+    }
+
+    /// Closes a settled gesture once nothing happened for its quiet time, and
+    /// one that runs alone also when it did not pass.
     pub fn tick(&mut self, ms: u64) -> bool {
         self.ms = self.ms.max(ms);
         let quiet = self.gesture().map_or(0, |gesture| gesture.quiet_ms);
-        if self.standing() != Standing::Settled || self.ms < self.touched + quiet {
+        let over = self.standing() == Standing::Settled || self.is_over_alone();
+        if !over || self.ms < self.touched + quiet {
             return false;
         }
         self.close(None);

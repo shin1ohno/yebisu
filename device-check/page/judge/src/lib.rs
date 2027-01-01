@@ -55,10 +55,15 @@ fn run(request: &Value) -> Result<Value, String> {
     let text = |key: &str| request[key].as_str().unwrap_or_default();
     let mut slot = hold(&SESSION);
     if text("op") == "start" {
+        // The page shows what the hand does; what the app does alone needs the app.
         let catalog = Catalog::shipped().map_err(|error| error.to_string())?;
+        let catalog = catalog.select(|gesture| !gesture.alone);
         // The page can begin at any gesture; the app always begins at the first.
         let from = text("from");
-        let first = catalog.gestures.iter().position(|gesture| gesture.id == from);
+        let first = catalog
+            .gestures
+            .iter()
+            .position(|gesture| gesture.id == from);
         let kept: Vec<String> = catalog.gestures[first.unwrap_or(0)..]
             .iter()
             .map(|gesture| gesture.id.clone())
@@ -94,7 +99,11 @@ fn run(request: &Value) -> Result<Value, String> {
         "tick" => fresh = session.tick(ms),
         other => return Err(format!("unknown op {other}")),
     }
-    let mut acts = if fresh { arrange(session, ms) } else { Vec::new() };
+    let mut acts = if fresh {
+        arrange(session, ms)
+    } else {
+        Vec::new()
+    };
     acts.extend(session.due(ms));
     Ok(describe(session, acts))
 }

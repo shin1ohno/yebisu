@@ -291,6 +291,7 @@ fn a_native_view_beyond_the_window_is_not_to_be_seen(cx: &mut TestAppContext) {
             h: 48.0,
         };
         let key = NativeKey {
+            title: None,
             id: "key-bar-ctrl".into(),
             on: false,
             place: Rect { w: 60.0, ..row },
@@ -393,6 +394,7 @@ fn a_key_of_uikits_row_is_named_as_one_of_yebisus(cx: &mut TestAppContext) {
     };
     let ids = ALL.iter().map(bar_id).chain(["chevron.down".to_owned()]);
     let keys = ids.map(|id| NativeKey {
+        title: None,
         id,
         on: false,
         place,

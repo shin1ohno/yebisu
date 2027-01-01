@@ -35,7 +35,14 @@ impl Environment {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Build {
     pub commit: String,
+    /// The version the system shows, with the number of the bundle.
     pub version: String,
+    /// The commits of herdr-uikit and of the Herdr fork in it, from the lock
+    /// file it was built with. A record from before they were kept has none.
+    #[serde(default)]
+    pub sdk: String,
+    #[serde(default)]
+    pub fork: String,
     /// The model name, such as `iPad16,6`.
     pub model: String,
     pub os: String,
@@ -89,6 +96,21 @@ pub struct ItemResult {
     pub why: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Note>,
+}
+
+/// `results.json` as it is read back. What the app keeps beside it for its next
+/// launch is left out.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Kept {
+    pub build: Build,
+    /// The start in UTC, which names the session's directory.
+    pub session: String,
+    /// The same moment where the iPad is, with its offset.
+    #[serde(default)]
+    pub started: String,
+    pub finished: bool,
+    pub claims: Vec<ClaimResult>,
+    pub items: Vec<ItemResult>,
 }
 
 /// Why a claim has no result: the session ended before its gesture.

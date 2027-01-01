@@ -183,10 +183,31 @@ impl<'a> Hand<'a> {
         self.ipad.wait(100);
     }
 
+    /// Nobody does anything until the running gesture is over.
+    pub(super) fn watch(&mut self) {
+        let Some(gesture) = gesture(&mut self.ipad) else {
+            return;
+        };
+        let limit = Duration::from_secs(u64::from(gesture.seconds) + 15);
+        let patience = std::mem::replace(&mut self.ipad.patience, limit);
+        let id = gesture.id;
+        self.ipad.until(|ipad| {
+            let now = self::gesture(ipad);
+            now.is_none_or(|now| now.id != id)
+        });
+        self.ipad.patience = patience;
+    }
+
     /// The hand is done: the gesture closes by itself, or the owner keeps its
     /// failure, or says that it did not work out.
     pub(super) fn close(&mut self, gesture: &Gesture) {
-        for _ in 0..60 {
+        // What the app does alone takes its own time.
+        let patience = if gesture.alone {
+            10 * (gesture.seconds + 15)
+        } else {
+            60
+        };
+        for _ in 0..patience {
             self.ipad.wait(100);
             if !self.still(gesture) {
                 return;

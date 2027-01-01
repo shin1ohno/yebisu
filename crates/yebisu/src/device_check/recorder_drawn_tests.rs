@@ -521,6 +521,7 @@ fn native_views_are_recorded_where_uikit_has_them(cx: &mut TestAppContext) {
         h,
     };
     let key = |on| NativeKey {
+        title: None,
         id: "key-bar-ctrl".into(),
         on,
         place: Rect {
@@ -548,6 +549,21 @@ fn native_views_are_recorded_where_uikit_has_them(cx: &mut TestAppContext) {
         panic!("{latched:?}");
     };
     assert_eq!((latched.len(), *on), (1, Some(true)), "{latched:?}");
+    for fits in [true, false] {
+        let titled = NativeKey {
+            title: Some(("ctrl".into(), fits)),
+            ..key(true)
+        };
+        let titled = look(&mut rig, sample(Some(vec![titled])));
+        let Some(Event::Drawn { text, whole, .. }) = part(&titled, "key_row:ctrl") else {
+            panic!("{titled:?}");
+        };
+        assert_eq!(
+            (text.as_deref(), *whole),
+            (Some("ctrl"), fits),
+            "a word that was cut"
+        );
+    }
     let gone = look(&mut rig, sample(None));
     assert_eq!(gone.len(), 2, "{gone:?}");
     assert_eq!(place(part(&gone, "key_row")), None);

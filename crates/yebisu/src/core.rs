@@ -565,6 +565,8 @@ impl Session {
                 let result = (|| {
                     crate::diagnostics::record("herdr2_connecting");
                     let backend = connect()?;
+                    #[cfg(any(test, feature = "device-check"))]
+                    crate::device_check::recorder::core::worker_greeted(backend.core().hello());
                     dialed = true;
                     // Hello may finish after this connection was retired. Never spawn,
                     // attach or persist a terminal for that obsolete completion.

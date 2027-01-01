@@ -16,6 +16,8 @@ impl Event {
                 | Self::Drawn { .. }
                 | Self::Frame { .. }
                 | Self::Log { .. }
+                | Self::Header(_)
+                | Self::Hello { .. }
                 | Self::NothingHappened
         ) || self.is_off_the_app()
     }
@@ -103,6 +105,7 @@ impl Event {
             Self::Selection { .. } => "selection".into(),
             Self::Clipboard { .. } => "clipboard".into(),
             Self::Link { host, .. } => format!("link {host}"),
+            Self::Hello { host, .. } => format!("hello {host}"),
             Self::Screen { key, .. } => format!("screen {key}"),
             Self::Mark { field, .. } | Self::Commit { field, .. } | Self::Discard { field, .. } => {
                 format!("composition {field:?}")

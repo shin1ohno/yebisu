@@ -1,0 +1,277 @@
+use super::*;
+use crate::{device_check::bench_tests::scratch, settings::key_ops::Failure};
+use p256::ecdsa::SigningKey;
+use yebisu_check::event::Stamped;
+
+/// A software key, which is all a test can have.
+fn point(seed: u8) -> Vec<u8> {
+    let key = SigningKey::from_slice(&[seed; 32]).unwrap_or_else(|error| panic!("{error}"));
+    key.verifying_key().to_sec1_point(false).as_bytes().to_vec()
+}
+
+fn field(bytes: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(bytes.len()).unwrap_or_default();
+    [&length.to_be_bytes(), bytes].concat()
+}
+
+fn blob(point: &[u8]) -> Vec<u8> {
+    [field(KIND.as_bytes()), field(b"nistp256"), field(point)].concat()
+}
+
+fn key_line(seed: u8, comment: &str) -> String {
+    format!("{KIND} {} {comment}", STANDARD.encode(blob(&point(seed))))
+}
+
+/// What a right iPad gives.
+fn right() -> Reading {
+    Reading {
+        line: Ok(format!("restrict {}", key_line(1, "yebisu-Work-iPad.2"))),
+        injected: false,
+        item: Ok(Some(KeyItem {
+            enclave: true,
+            exportable: false,
+            public: point(1),
+            group: "com.shin1ohno.yebisu".into(),
+        })),
+    }
+}
+
+fn with(change: impl FnOnce(&mut Reading)) -> Reading {
+    let mut reading = right();
+    change(&mut reading);
+    reading
+}
+
+fn item(reading: &mut Reading) -> &mut KeyItem {
+    match &mut reading.item {
+        Ok(Some(item)) => item,
+        _ => panic!("no item"),
+    }
+}
+
+#[track_caller]
+fn bad(found: &Finding, says: &str) {
+    assert!(
+        matches!(found, Finding::Bad(why) if why.contains(says)),
+        "{found:?}, not {says}"
+    );
+}
+#[track_caller]
+fn open(found: &Finding, says: &str) {
+    assert!(
+        matches!(found, Finding::Open(why) if why.contains(says)),
+        "{found:?}, not {says}"
+    );
+}
+
+#[test]
+fn the_shown_line_is_this_installations_key() {
+    for name in ["key_line", "key_comment", "key_enclave", "key_group"] {
+        let found = about(name, &right(), None);
+        assert!(found.is_good(), "{name}: {found:?}");
+        // Neither the key nor the iPad's name.
+        let encoded = STANDARD.encode(blob(&point(1)));
+        assert!(!found.text().contains(&encoded[40..60]), "{found:?}");
+        assert!(!found.text().contains("Work-iPad"), "{found:?}");
+        bad(
+            &about(name, &with(|r| r.injected = true), None),
+            "from a test",
+        );
+        bad(
+            &about(name, &with(|r| r.line = Err("Locked".into())), None),
+            "Locked",
+        );
+        bad(
+            &about(name, &with(|r| r.item = Ok(None)), None),
+            "no such key",
+        );
+    }
+    bad(
+        &line(&with(|r| item(r).public = point(2)), "s"),
+        "another key",
+    );
+    bad(
+        &line(&with(|r| r.line = Ok(key_line(1, "yebisu"))), "s"),
+        "not restricted",
+    );
+    let rsa = with(|r| r.line = Ok("restrict ssh-rsa AAAA yebisu".into()));
+    bad(&line(&rsa, "s"), "another type");
+}
+
+#[test]
+fn a_line_is_read_strictly() {
+    assert!(parse(&key_line(1, "old app")).is_ok());
+    assert!(
+        parse(&format!("{}\n", key_line(1, "c"))).is_ok(),
+        "as a file ends"
+    );
+    let off = {
+        let mut point = point(1);
+        point[64] ^= 1;
+        format!("{KIND} {} c", STANDARD.encode(blob(&point)))
+    };
+    let other = [field(b"ssh-ed25519"), field(b"nistp256"), field(&point(1))].concat();
+    for (line, says) in [
+        (
+            format!("{}\n{}", key_line(1, "a"), key_line(2, "b")),
+            "more than one",
+        ),
+        ("hello".into(), "no public key"),
+        ("ssh-ed25519 AAAA c".into(), "another type"),
+        (format!("{KIND} !!! c"), "not base64"),
+        (
+            format!("{KIND} {} c", STANDARD.encode(other)),
+            "another type",
+        ),
+        (
+            format!("{KIND} {} c", STANDARD.encode(&blob(&point(1))[..60])),
+            "another type",
+        ),
+        (off, "no point"),
+    ] {
+        let error = parse(&line).err().map(|error| error.to_string());
+        assert!(
+            error.as_ref().is_some_and(|error| error.contains(says)),
+            "{line}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn the_comment_names_yebisu() {
+    let of = |text: &str| {
+        comment(&with(|r| {
+            r.line = Ok(format!("restrict {}", key_line(1, text)))
+        }))
+    };
+    assert_eq!(of("yebisu"), Finding::Good("the comment is yebisu".into()));
+    assert!(of("yebisu-ab").text().contains("2 letters"));
+    for wrong in [
+        "herdr-ipad",
+        "yebisu-",
+        "yebisus",
+        "yebisu-a b",
+        "yebisu-\u{3042}",
+    ] {
+        bad(&of(wrong), "another one");
+    }
+}
+
+/// The Simulator has a software key, which is this check's own control.
+#[test]
+fn only_a_secure_enclave_key_counts() {
+    bad(&enclave(&with(|r| item(r).enclave = false)), "software key");
+    bad(&enclave(&with(|r| item(r).exportable = true)), "handed out");
+    bad(
+        &enclave(&with(|r| item(r).public = point(2))),
+        "another key",
+    );
+    bad(
+        &group(&with(|r| item(r).group = "com.example.shared".into())),
+        "another group",
+    );
+    let found = group(&with(|r| item(r).group = "com.example.shared".into()));
+    assert!(!found.text().contains("example"), "{found:?}");
+}
+
+#[test]
+fn the_pasteboard_has_the_whole_line() {
+    let whole = right().line.unwrap_or_default();
+    assert!(round_trip(&right(), &whole, Some(&whole)).is_good());
+    bad(
+        &round_trip(&right(), &whole, Some(&whole[..40])),
+        "40 letters, the line",
+    );
+    bad(&round_trip(&right(), &whole, None), "no text");
+    let other = format!("restrict {}", key_line(2, "yebisu"));
+    bad(&round_trip(&right(), &other, Some(&other)), "another key");
+    bad(
+        &round_trip(&with(|r| r.injected = true), &whole, Some(&whole)),
+        "from a test",
+    );
+}
+
+#[test]
+fn the_old_key_is_taken_once_and_is_another_one() {
+    let dir = scratch("auto-old-key");
+    std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
+    let old = key_line(2, "old app");
+    let found = take_old_key(&right(), Some(&old), &dir);
+    // ssh-keygen -lf prints the same.
+    assert!(
+        found.text().starts_with("SHA256:") && found.text().len() == 50,
+        "{found:?}"
+    );
+    let kept = std::fs::read_to_string(dir.join(OLD_KEY)).unwrap_or_default();
+    assert_eq!(kept.trim(), old);
+    assert!(apart(&right(), &kept).is_good());
+    bad(&apart(&right(), &key_line(1, "old app")), "the same key");
+    bad(&apart(&right(), "hello"), "the old key");
+    // Nothing is written for what is no old key; the card asks again.
+    let _ = std::fs::remove_file(dir.join(OLD_KEY));
+    let own = right().line.unwrap_or_default();
+    open(&take_old_key(&right(), Some(&own), &dir), "yebisu's own");
+    open(
+        &take_old_key(&right(), Some("hello"), &dir),
+        "no key of the old app",
+    );
+    open(&take_old_key(&right(), None, &dir), "no text");
+    assert!(!dir.join(OLD_KEY).exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_key_outlives_the_process() {
+    let events = |parts: &[Event]| -> Vec<Stamped> {
+        let parts = parts.iter().enumerate();
+        parts
+            .map(|(seq, event)| Stamped {
+                ms: 0,
+                seq: seq as u64 + 1,
+                event: event.clone(),
+            })
+            .collect()
+    };
+    let read = |seed: u8| Event::Auto {
+        name: "key_line".into(),
+        ok: true,
+        detail: match line(
+            &with(|r| {
+                r.line = Ok(format!("restrict {}", key_line(seed, "yebisu")));
+                item(r).public = point(seed);
+            }),
+            "s",
+        ) {
+            Finding::Good(detail) => detail,
+            other => panic!("{other:?}"),
+        },
+        open: false,
+    };
+    let launch = |pid: u32| Event::Launch { pid };
+    let of = |parts: &[Event]| same(&right(), "s", &events(parts));
+    assert!(of(&[launch(1), read(1), launch(2)]).is_good());
+    open(&of(&[launch(1), read(1)]), "not started again");
+    open(&of(&[launch(1), launch(2)]), "not read before");
+    bad(&of(&[launch(1), read(2), launch(2)]), "another one");
+    // The mark says nothing outside its session.
+    assert_ne!(mark("s", b"k"), mark("t", b"k"));
+}
+
+/// A provider that refuses is no key, and no host test has a Keychain.
+#[test]
+fn a_key_that_cannot_be_read_is_a_failure() {
+    struct Locked;
+    impl Provider for Locked {
+        fn supported(&self) -> bool {
+            true
+        }
+        fn read_or_initialize(&self) -> std::result::Result<String, Failure> {
+            Err(Failure::Locked)
+        }
+        fn replace(&self) -> std::result::Result<String, Failure> {
+            Err(Failure::Unsupported)
+        }
+    }
+    let found = about("key_enclave", &reading(&Locked), None);
+    bad(&found, "Locked");
+}

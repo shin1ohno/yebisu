@@ -38,6 +38,12 @@ const OPTIONS: &[&str] = &[
     // keep-sorted end
 ];
 
+/// Every option of the settings file by its name there.
+pub(super) fn options() -> impl Iterator<Item = &'static str> {
+    let choices = FIELDS.iter().map(|field| field.key);
+    OPTIONS.iter().copied().chain(choices)
+}
+
 #[derive(Default)]
 pub(super) struct Fields {
     /// Why each field closed last, or is about to.
@@ -390,11 +396,19 @@ fn native(app: &Smoke) -> Vec<(String, Value)> {
     .unwrap_or_default()
 }
 
+/// How the settings file stands. The reason of a failure may name a path.
+fn saved(app: &Smoke) -> Option<&'static str> {
+    use crate::settings::SaveStatus;
+    Some(match app.settings.as_ref()?.save_status() {
+        SaveStatus::Saved => "saved",
+        SaveStatus::Saving => "saving",
+        SaveStatus::Failed { .. } => "failed",
+    })
+}
+
 fn mode(app: &Smoke) -> Vec<(String, Value)> {
     let values = app.settings_values();
-    let choices = FIELDS.iter().map(|field| field.key);
-    let options = OPTIONS.iter().copied().chain(choices);
-    let mut facts: Vec<(String, Value)> = options
+    let mut facts: Vec<(String, Value)> = options()
         .filter_map(|key| {
             let value = acts::get(&values, key)?;
             Some((format!("mode.options.{key}"), value))
@@ -415,6 +429,7 @@ fn mode(app: &Smoke) -> Vec<(String, Value)> {
             json!(app.terminal.input.report_all),
         ),
         ("mode.settings.section".into(), json!(page)),
+        ("mode.settings.status".into(), json!(saved(app))),
     ]);
     with(|state| {
         state.fields.page = page.map(|_| f64::from(f32::from(-scroll.y)).round());

@@ -1,7 +1,7 @@
 //! Facts that last: recorded when they change, and once in full when a tape
 //! begins. [`snapshot`] compares the app with what was recorded last; what
 //! changes between two frames has a tap of its own where it changes.
-use super::{State, core, native, place, privacy, privacy::Whose, system, tap, with};
+use super::{State, core, hosts, native, place, privacy, privacy::Whose, system, tap, with};
 use crate::{
     app::Smoke,
     device_check::practice,
@@ -16,7 +16,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
-use yebisu_check::event::{Event, Field, LinkState, Placement, Rect, Size};
+use yebisu_check::event::{Event, Field, Kind, LinkState, Placement, Rect, Size};
 
 /// The name a real host has in the record.
 pub(super) const SAVED_HOST: &str = "saved";
@@ -537,6 +537,16 @@ fn links(app: &Smoke) {
             }
         }
     });
+    hosts::greetings(app.board.terminals(&app.terminal));
+}
+
+/// The Herdr that yebisu speaks with the host of `terminal`.
+pub(super) fn kind(terminal: &TerminalView) -> Kind {
+    if terminal.core_mode {
+        Kind::Herdr2
+    } else {
+        Kind::Herdr1
+    }
 }
 
 fn link_state(terminal: &TerminalView) -> LinkState {
@@ -618,6 +628,11 @@ pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
 }
 
 impl State {
+    /// The input language that UIKit named last.
+    pub(super) fn native_language(&self) -> Option<String> {
+        self.native.last.language.clone()
+    }
+
     fn focus(&mut self, owner: Field, opened: bool) {
         self.field = owner;
         if !self.last.drawn {

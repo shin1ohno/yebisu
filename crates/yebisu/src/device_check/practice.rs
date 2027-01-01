@@ -282,6 +282,12 @@ pub(crate) fn is_current(name: &str, seen: impl FnOnce(&Mark) -> bool) -> bool {
     current.unwrap_or(true)
 }
 
+/// Whether the program in `pane` of the practice host asked for every key as a
+/// key; `None` when no such host runs.
+pub(crate) fn reports_keys(name: &str, pane: &str) -> Option<bool> {
+    of(name, |shared| shared.reports(pane))
+}
+
 fn of<T>(name: &str, ask: impl FnOnce(&Shared) -> T) -> Option<T> {
     let practice = Practice::running().ok()?;
     let host = practice.0.hosts.get(name)?;

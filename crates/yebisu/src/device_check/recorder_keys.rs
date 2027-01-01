@@ -239,6 +239,19 @@ pub(super) fn modifiers(window: &Window) {
     });
 }
 
+thread_local! {
+    /// The session itself sends a key.
+    static BY_THE_APP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keys that `send` sends are nobody's: the ledger of the SDK does not tell them
+/// from the software keyboard's.
+pub(crate) fn by_the_app(send: impl FnOnce()) {
+    BY_THE_APP.set(true);
+    send();
+    BY_THE_APP.set(false);
+}
+
 /// Whose the key is now: the app may have changed since its last frame.
 fn aim(window: &Window, cx: &App) {
     if let Some(Some(app)) = window.root::<Smoke>() {
@@ -260,6 +273,7 @@ pub(super) fn intercepted(event: &KeystrokeEvent, window: &Window, cx: &mut App)
         // down here is then one whose release was lost.
         let anew = press.is_some_and(|press| press.keyed > state.keys.presses);
         let origin = match (state.keys.next.take(), press) {
+            _ if BY_THE_APP.get() => Origin::Synthetic,
             (Some(origin), _) => origin,
             (None, Some(press)) => origin(Press {
                 before: state.keys.presses,
@@ -323,6 +337,7 @@ pub(super) fn up(event: &KeyUpEvent, window: &Window, cx: &mut App) {
         // Made keys come down and up in one call, so a release alone is a
         // press UIKit kept for its input method, or one that began elsewhere.
         let origin = match (&down, press) {
+            _ if BY_THE_APP.get() => Origin::Synthetic,
             (Some(down), _) => down.origin,
             (None, Some(_)) => Origin::Hardware,
             (None, None) => Origin::Synthetic,

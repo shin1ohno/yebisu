@@ -1,28 +1,55 @@
 //! Checks the app runs alone on the device. Each says whether it passed and
-//! what it saw, without a host, an address, a key or a name of the owner.
+//! what it measured, without a host, an address, a key or a name of the owner.
+//! What a check has nothing to judge about is open: no failure, and no pass.
 //!
-//! The catalog names them (`{"do":"auto","name":"log"}`); [`NAMES`] lists all.
-//! `log_has:CODE` and `log_lacks:CODE` look for a code the diagnostics log got
-//! since the gesture began; `option:NAME=VALUE` compares a setting in force
-//! and in the file, for example after a relaunch.
+//! The catalog names them (`{"do":"auto","name":"log"}`); [`NAMES`] lists those
+//! without an argument. `log_has:CODE` and `log_lacks:CODE` look for a code the
+//! diagnostics log got since the gesture began; `option:NAME=VALUE` compares a
+//! setting in force and in the file, for example after a relaunch. The names of
+//! `yebisu_check::review` are about the session's own files (`files`).
+//!
+//! | File | What is checked |
+//! |---|---|
+//! | `auto_files` | the record and the results of the session itself |
+//! | `auto_log` | the diagnostics log |
+//! | `auto_key` | this installation's key and the line yebisu shows of it |
+//! | `auto_build` | what was built, installed and signed |
+//! | `auto_look` | what a practice terminal paints, and the app's memory |
 use super::acts::Turn;
 use crate::{Error, Result, app::Smoke, settings::Values};
 use gpui::{Context, FontId, FontStyle, FontWeight, TextSystem, px};
 use serde_json::Value;
-use std::{
-    path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::path::{Path, PathBuf};
+pub(super) use yebisu_check::review::Finding;
 use yebisu_check::{
     event::Event,
     result::{Build, Environment},
+    review,
 };
+
+#[path = "auto_build.rs"]
+mod build;
+#[path = "auto_files.rs"]
+mod files;
+#[path = "auto_key.rs"]
+mod key;
+#[path = "auto_log.rs"]
+mod log;
+#[path = "auto_look.rs"]
+mod look;
+pub(super) use files::Place;
+#[cfg(target_os = "ios")]
+pub(super) use key::KeyItem;
 
 #[cfg(target_os = "ios")]
 use super::auto_native as native;
 #[cfg(not(target_os = "ios"))]
 mod native {
-    /// What the host tests see in place of UIKit.
+    //! What the host tests see in place of UIKit and the Keychain: nothing, so
+    //! no check that is about a device can pass there.
+    use super::key::KeyItem;
+    use std::{path::PathBuf, time::SystemTime};
+
     pub(super) fn model() -> String {
         String::new()
     }
@@ -32,8 +59,20 @@ mod native {
     pub(super) fn bundle_id() -> Option<String> {
         None
     }
-    pub(super) fn bundle_path() -> Option<std::path::PathBuf> {
+    pub(super) fn bundle_path() -> Option<PathBuf> {
         None
+    }
+    pub(super) fn bundle_version() -> Option<(String, String)> {
+        None
+    }
+    pub(super) fn process_started() -> Option<SystemTime> {
+        None
+    }
+    pub(super) fn footprint() -> Option<u64> {
+        None
+    }
+    pub(super) fn key_item(_: &str) -> crate::Result<Option<KeyItem>> {
+        Ok(None)
     }
 }
 
@@ -43,10 +82,31 @@ const NAMES: &[&str] = &[
     "build",
     "bundle_files",
     "bundle_id",
+    "cell_size",
+    "cell_widths",
     "device",
     "fonts",
+    "fork_pin",
+    "fresh_settings",
     "hosts_file",
+    "key_apart",
+    "key_comment",
+    "key_copied",
+    "key_enclave",
+    "key_group",
+    "key_line",
+    "key_same",
     "log",
+    "log_pid",
+    "log_startup",
+    "log_times",
+    "log_window",
+    "memory_metric",
+    "memory_tool",
+    "old_key",
+    "profile",
+    "return_automatic",
+    "row_size",
     "settings_file",
     "settings_round_trip",
     // keep-sorted end
@@ -54,6 +114,7 @@ const NAMES: &[&str] = &[
 const LOG_HAS: &str = "log_has:";
 const LOG_LACKS: &str = "log_lacks:";
 const OPTION: &str = "option:";
+const ROW: &str = "painted_row:";
 
 const BUNDLE_ID: &str = "com.shin1ohno.yebisu";
 /// The commit `scripts/ios/device.sh --session` built, `-dirty` when the tree
@@ -73,32 +134,6 @@ const BUNDLED: &[&str] = &[
 /// Prompt and status symbols terminal programs draw: terminal, folder, git
 /// branch, a Powerline arrow and a check mark.
 const GLYPHS: &[char] = &['\u{f120}', '\u{f07b}', '\u{e0a0}', '\u{e0b0}', '\u{f00c}'];
-/// The log's writer is a thread of its own; a code is in the file well within
-/// this time.
-const LOG_WAIT: Duration = Duration::from_millis(1500);
-
-/// Whether a check passed, and what it saw.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Outcome {
-    pub(super) ok: bool,
-    pub(super) detail: String,
-}
-
-impl Outcome {
-    fn new(ok: bool, detail: impl Into<String>) -> Self {
-        Self {
-            ok,
-            detail: detail.into(),
-        }
-    }
-    fn of(result: Result<String>) -> Self {
-        match result {
-            Ok(detail) => Self::new(true, detail),
-            Err(error) => Self::new(false, error.to_string()),
-        }
-    }
-}
-
 fn refuse<T>(why: impl Into<String>) -> Result<T> {
     Err(Error::DeviceCheck(why.into()))
 }
@@ -118,9 +153,15 @@ pub(super) fn environment() -> Environment {
 }
 
 pub(super) fn build() -> Build {
+    let version = native::bundle_version().map_or_else(
+        || env!("CARGO_PKG_VERSION").to_owned(),
+        |(version, number)| format!("{version} ({number})"),
+    );
     Build {
         commit: COMMIT.unwrap_or("unknown").to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version,
+        sdk: build::revision("herdr-uikit").unwrap_or_default(),
+        fork: build::revision("sheprd-core-client").unwrap_or_default(),
         model: native::model(),
         os: native::os(),
         environment: environment(),
@@ -131,8 +172,18 @@ pub(super) fn build() -> Build {
 #[derive(Debug)]
 enum Named<'a> {
     Plain,
-    Log { code: &'a str, wanted: bool },
-    Option { option: &'a str, wanted: &'a str },
+    Log {
+        code: &'a str,
+        wanted: bool,
+    },
+    Option {
+        option: &'a str,
+        wanted: &'a str,
+    },
+    /// A row of the terminal reads exactly this.
+    Row(&'a str),
+    /// About the session's own files.
+    Files,
 }
 
 /// Refuses a name no check has: that is a mistake of the catalog, not a
@@ -140,6 +191,14 @@ enum Named<'a> {
 fn named(name: &str) -> Result<Named<'_>> {
     if NAMES.contains(&name) {
         return Ok(Named::Plain);
+    }
+    match review::knows(name) {
+        Some(Ok(())) => return Ok(Named::Files),
+        Some(Err(why)) => return refuse(why),
+        None => {}
+    }
+    if let Some(text) = name.strip_prefix(ROW).filter(|text| !text.is_empty()) {
+        return Ok(Named::Row(text));
     }
     if let Some(rest) = name.strip_prefix(OPTION) {
         let Some((option, wanted)) = rest.split_once('=') else {
@@ -188,27 +247,30 @@ pub(super) fn start(
         turn: turn.clone(),
     };
     match named(name)? {
+        Named::Files => files::review_files(label, cx)?,
+        Named::Row(text) => look::row(label, text.to_owned(), cx),
         Named::Option { option, wanted } => {
             let (option, wanted) = (option.to_owned(), wanted.to_owned());
             let shown = app.settings_values();
-            let root = state_dir()?;
+            let root = settings_root(app)?;
             later(label, cx, move || {
-                Outcome::of(option_is(&root, &shown, &option, &wanted))
+                found(option_is(&root, &shown, &option, &wanted))
             });
         }
         Named::Log { code, wanted } => {
-            log_code(label, log_path()?, code.to_owned(), wanted, cx);
+            log::code(label, log::path()?, code.to_owned(), wanted, cx);
         }
         Named::Plain => plain(app, label, cx)?,
     }
     Ok(())
 }
 
-fn plain(app: &Smoke, label: Label, cx: &mut Context<Smoke>) -> Result<()> {
+fn plain(app: &mut Smoke, label: Label, cx: &mut Context<Smoke>) -> Result<()> {
     match label.name.as_str() {
         "build" => label.record(commit(COMMIT)),
         "device" => label.record(device(&build())),
         "bundle_id" => label.record(bundle_id(native::bundle_id().as_deref())),
+        "fork_pin" => label.record(build::fork_pin()),
         "fonts" => {
             // The system lists its fonts slowly, as the font page knows.
             let system = cx.text_system().clone();
@@ -217,29 +279,45 @@ fn plain(app: &Smoke, label: Label, cx: &mut Context<Smoke>) -> Result<()> {
         }
         "bundle_files" => later(label, cx, || match native::bundle_path() {
             Some(bundle) => bundle_files(&bundle),
-            None => Outcome::new(false, "no app bundle"),
+            None => Finding::Bad("no app bundle".into()),
+        }),
+        "profile" => later(label, cx, || {
+            build::profile(native::bundle_path().as_deref())
         }),
         "hosts_file" => {
             let root = state_dir()?;
             let listed = app.setup.hosts.clone();
-            later(label, cx, move || Outcome::of(hosts_file(&root, &listed)));
+            later(label, cx, move || found(hosts_file(&root, &listed)));
         }
         "settings_file" => {
-            let root = state_dir()?;
+            let root = settings_root(app)?;
             let saved = app.settings.as_ref().is_some_and(|host| host.ready());
             let shown = app.settings_values();
             later(label, cx, move || {
-                Outcome::of(settings_file(&root, &shown, saved))
+                found(settings_file(&root, &shown, saved))
             });
+        }
+        "return_automatic" => {
+            let views = app.board.terminals(&app.terminal);
+            let practice =
+                views.filter(|view| super::practice::name(&view.reconnect.target).is_some());
+            label.record(follow(
+                practice.map(|view| view.reconnect.automatic).collect(),
+            ));
         }
         "settings_round_trip" => {
-            later(label, cx, || Outcome::of(round_trip(&std::env::temp_dir())));
+            later(label, cx, || found(round_trip(&std::env::temp_dir())));
         }
-        "log" => {
-            let path = log_path()?;
+        "fresh_settings" => {
+            let shown = app.settings_values();
             later(label, cx, move || {
-                Outcome::of(log(&path, std::process::id()))
+                found(fresh_settings(&std::env::temp_dir(), &shown))
             });
+        }
+        name if name.starts_with("log") => log::start(label, cx)?,
+        name if name.contains("key") => key::start(app, label, cx)?,
+        "cell_size" | "cell_widths" | "memory_metric" | "memory_tool" | "row_size" => {
+            look::start(label, cx);
         }
         other => return refuse(format!("no check {other}")),
     }
@@ -254,63 +332,78 @@ struct Label {
 }
 
 impl Label {
-    fn record(self, outcome: Outcome) {
+    fn record(self, found: Finding) {
         if self.turn.over() {
             return;
         }
         super::tap::record(|| Event::Auto {
             name: self.name,
-            ok: outcome.ok,
-            detail: outcome.detail,
+            ok: found.is_good(),
+            open: matches!(found, Finding::Open(_)),
+            detail: found.text().to_owned(),
         });
+    }
+}
+
+/// A finding of a check that says what is wrong as an error.
+fn found(result: Result<String>) -> Finding {
+    result.map_or_else(|error| Finding::Bad(error.to_string()), Finding::Good)
+}
+
+/// `Good` with what it measured, or `Bad` with the same.
+fn judged(ok: bool, measured: impl Into<String>) -> Finding {
+    if ok {
+        Finding::Good(measured.into())
+    } else {
+        Finding::Bad(measured.into())
     }
 }
 
 /// Runs a check that reads files or asks the system for long off the UI
 /// thread.
-fn later(label: Label, cx: &mut Context<Smoke>, check: impl FnOnce() -> Outcome + Send + 'static) {
+fn later(label: Label, cx: &mut Context<Smoke>, check: impl FnOnce() -> Finding + Send + 'static) {
     cx.background_executor()
         .spawn(async move { label.record(check()) })
         .detach();
 }
 
-fn commit(commit: Option<&str>) -> Outcome {
+fn commit(commit: Option<&str>) -> Finding {
     let Some(commit) = commit else {
-        return Outcome::new(false, "the build does not know its commit");
+        return judged(false, "the build does not know its commit");
     };
     let known = commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
-    Outcome::new(known, commit)
+    judged(known, commit)
 }
 
-fn device(build: &Build) -> Outcome {
+fn device(build: &Build) -> Finding {
     let real = matches!(build.environment, Environment::Device | Environment::Mac);
     let known = !build.model.is_empty() && !build.os.is_empty();
-    Outcome::new(real && known, format!("{} · {}", build.model, build.os))
+    judged(real && known, format!("{} · {}", build.model, build.os))
 }
 
-fn bundle_id(found: Option<&str>) -> Outcome {
-    Outcome::new(found == Some(BUNDLE_ID), found.unwrap_or("none"))
+fn bundle_id(found: Option<&str>) -> Finding {
+    judged(found == Some(BUNDLE_ID), found.unwrap_or("none"))
 }
 
-fn bundle_files(bundle: &Path) -> Outcome {
+fn bundle_files(bundle: &Path) -> Finding {
     let missing: Vec<&str> = BUNDLED
         .iter()
         .copied()
         .filter(|file| !bundle.join(file).is_file())
         .collect();
     if missing.is_empty() {
-        Outcome::new(true, format!("{} files", BUNDLED.len()))
+        judged(true, format!("{} files", BUNDLED.len()))
     } else {
-        Outcome::new(false, format!("missing {}", missing.join(", ")))
+        judged(false, format!("missing {}", missing.join(", ")))
     }
 }
 
 /// The bundled family is registered with four faces of its own, and each
 /// draws the symbols and letters a terminal needs.
-fn fonts(shown: &str, system: &TextSystem) -> Outcome {
+fn fonts(shown: &str, system: &TextSystem) -> Finding {
     let family = crate::settings_pages::fonts::TERMINAL_FAMILY;
     if !system.all_font_names().iter().any(|name| name == family) {
-        return Outcome::new(false, format!("{family} is not registered"));
+        return judged(false, format!("{family} is not registered"));
     }
     let mut faces: Vec<FontId> = Vec::new();
     for (weight, style) in [
@@ -328,17 +421,29 @@ fn fonts(shown: &str, system: &TextSystem) -> Outcome {
             .chain(&['A', 'g', '0'])
             .find(|glyph| system.advance(id, px(14.), **glyph).is_err())
         {
-            return Outcome::new(
+            return judged(
                 false,
                 format!("{weight:?} {style:?} has no U+{:04X}", u32::from(*glyph)),
             );
         }
         if faces.contains(&id) {
-            return Outcome::new(false, format!("{weight:?} {style:?} is another face"));
+            return judged(false, format!("{weight:?} {style:?} is another face"));
         }
         faces.push(id);
     }
-    Outcome::new(true, format!("4 faces; the terminal uses {shown}"))
+    judged(true, format!("4 faces; the terminal uses {shown}"))
+}
+
+/// Every open view reconnects by itself (Return: Automatic).
+fn follow(views: Vec<bool>) -> Finding {
+    let waiting = views.iter().filter(|automatic| !**automatic).count();
+    if views.is_empty() {
+        return Finding::Open("no practice host is open".into());
+    }
+    judged(
+        waiting == 0,
+        format!("{} practice hosts, {waiting} wait for a tap", views.len()),
+    )
 }
 
 /// Saves settings no default has into a directory of its own and reads them
@@ -375,6 +480,29 @@ pub(super) fn changed() -> Values {
         (field.set)(&mut values, !field.default);
     }
     values
+}
+
+/// Without a file of its own yebisu starts as it was installed. The owner's file
+/// is left alone: this looks at a directory that never had one, and the gesture
+/// has put every option back to what such a start gives.
+fn fresh_settings(scratch: &Path, shown: &Values) -> Result<String> {
+    let root = scratch.join(format!("yebisu-first-start-{}", std::process::id()));
+    std::fs::create_dir_all(&root)?;
+    let empty = !crate::settings::has_copy(&root);
+    let loaded = crate::settings::load_copy(&root);
+    let left = crate::settings::has_copy(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    if !empty {
+        return refuse("the new directory has a settings file");
+    }
+    let loaded = loaded?;
+    if left {
+        return refuse("reading the settings wrote a file");
+    }
+    if loaded != *shown {
+        return refuse("yebisu runs with other settings than a first start");
+    }
+    Ok("no settings file, read without an error, and in force".to_owned())
 }
 
 fn settings_file(root: &Path, shown: &Values, saved: bool) -> Result<String> {
@@ -425,145 +553,17 @@ fn hosts_file(root: &Path, listed: &[String]) -> Result<String> {
     Ok(format!("{} saved hosts", saved.len()))
 }
 
-/// One line of the diagnostics log.
-struct Line {
-    code: String,
-    time: f64,
-    pid: u64,
-}
-
-/// The fields of docs/logging.md.
-const LOG_FIELDS: [&str; 4] = ["event", "time", "pid", "ms"];
-
-/// Whether a code can be one an older build wrote: the file outlives builds.
-fn is_static_code(code: &str) -> bool {
-    (1..=40).contains(&code.len())
-        && code
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
-}
-
-/// Reads the log's lines, those of the rotated file first, and refuses any
-/// other field and, from the process `pid`, any code this build does not
-/// list, so no typed, received or copied text can hide in it.
-fn log_lines(path: &Path, own: u32) -> Result<Vec<Line>> {
-    // The current file first: one that is rotated in between is then read
-    // twice and not missed.
-    let current = std::fs::read_to_string(path);
-    let rotated = match std::fs::read_to_string(crate::diagnostics::rotated(path)) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        rotated => rotated?,
-    };
-    let current = match current {
-        // In the moment of the rotation there is no current one.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !rotated.is_empty() => {
-            String::new()
-        }
-        current => current?,
-    };
-    let mut lines = Vec::new();
-    for (index, text) in rotated.lines().chain(current.lines()).enumerate() {
-        let line: Value = serde_json::from_str(text).map_err(yebisu_check::Error::from)?;
-        let documented = line.as_object().is_some_and(|line| {
-            line.keys()
-                .all(|field| LOG_FIELDS.contains(&field.as_str()))
-        });
-        let (true, Some(code), Some(time), Some(pid)) = (
-            documented,
-            line["event"].as_str(),
-            line["time"].as_f64(),
-            line["pid"].as_u64(),
-        ) else {
-            return refuse(format!("line {} has other fields", index + 1));
-        };
-        let known = if pid == u64::from(own) {
-            crate::diagnostics::is_code(code)
-        } else {
-            is_static_code(code)
-        };
-        if !known {
-            return refuse(format!("line {} has an unknown code", index + 1));
-        }
-        lines.push(Line {
-            code: code.to_owned(),
-            time,
-            pid,
-        });
+/// Where the settings file is that yebisu uses.
+fn settings_root(app: &Smoke) -> Result<PathBuf> {
+    match &app.settings {
+        Some(host) => Ok(host.root.clone()),
+        None => state_dir(),
     }
-    Ok(lines)
-}
-
-/// The log holds this launch's start and its window, and static codes only.
-fn log(path: &Path, pid: u32) -> Result<String> {
-    let lines = log_lines(path, pid)?;
-    let own: Vec<&Line> = lines
-        .iter()
-        .filter(|line| line.pid == u64::from(pid))
-        .collect();
-    for code in ["startup", "window_opened"] {
-        if !own.iter().any(|line| line.code == code) {
-            return refuse(format!("no {code} of this launch"));
-        }
-    }
-    if own.iter().any(|line| line.code == "panic") {
-        return refuse("this launch recorded a panic");
-    }
-    Ok(format!(
-        "{} lines, {} of this launch",
-        lines.len(),
-        own.len()
-    ))
-}
-
-/// Codes this process logged since `since`.
-fn codes_since(path: &Path, pid: u32, since: SystemTime) -> Result<Vec<String>> {
-    let since = since
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64();
-    Ok(log_lines(path, pid)?
-        .into_iter()
-        .filter(|line| line.pid == u64::from(pid) && line.time >= since)
-        .map(|line| line.code)
-        .collect())
-}
-
-/// Looks for `code` until it is there or the writer had its time. A code that
-/// must be missing is judged only at the end.
-fn log_code(label: Label, path: PathBuf, code: String, wanted: bool, cx: &mut Context<Smoke>) {
-    let since = label.turn.since;
-    let executor = cx.background_executor().clone();
-    cx.background_executor()
-        .spawn(async move {
-            let end = Instant::now() + LOG_WAIT;
-            loop {
-                let found = codes_since(&path, std::process::id(), since)
-                    .map(|codes| codes.contains(&code));
-                match found {
-                    Ok(true) => {
-                        return label.record(Outcome::new(wanted, format!("{code} is there")));
-                    }
-                    Ok(false) if Instant::now() >= end => {
-                        return label.record(Outcome::new(!wanted, format!("{code} is not there")));
-                    }
-                    Err(error) if Instant::now() >= end => {
-                        return label.record(Outcome::new(false, error.to_string()));
-                    }
-                    _ => executor.timer(Duration::from_millis(100)).await,
-                }
-            }
-        })
-        .detach();
 }
 
 fn state_dir() -> Result<PathBuf> {
     sheprd_client::local_path::state_dir()
         .ok_or_else(|| Error::DeviceCheck("no state directory".into()))
-}
-
-fn log_path() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME").ok_or(Error::LogHome)?;
-    Ok(PathBuf::from(home).join(crate::diagnostics::LOG_LOCATION.trim()))
 }
 
 #[cfg(test)]

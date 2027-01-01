@@ -19,6 +19,7 @@ use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
 use gpui::{AppLifecyclePhase, Context};
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use yebisu_check::{
@@ -31,6 +32,9 @@ use yebisu_check::{
 /// A gesture that asks for a relaunch goes on by itself when the app is back
 /// within this time; later the owner has moved on and chooses.
 const RELAUNCH_LIMIT: Duration = Duration::from_secs(600);
+
+/// How a session's directory is named: by its start in UTC.
+pub(super) const STARTED: &str = "%Y%m%dT%H%M%SZ";
 
 /// How a session gets its practice hosts; the tests give their own.
 type StartHosts = fn() -> Result<Box<dyn Hosts>>;
@@ -98,7 +102,7 @@ pub(crate) struct DeviceCheck {
     dir: PathBuf,
     store: Option<Store>,
     tape: Option<Tape>,
-    catalog: Option<Catalog>,
+    catalog: Option<Arc<Catalog>>,
     start_hosts: Option<StartHosts>,
     owner: Owner,
     /// What the owner looked at before the session.
@@ -357,9 +361,7 @@ impl DeviceCheck {
     }
 
     fn catalog(&self) -> Result<&Catalog> {
-        self.catalog
-            .as_ref()
-            .ok_or_else(|| crate::Error::DeviceCheck("no catalog".into()))
+        self.catalog.as_deref().ok_or_else(no_catalog)
     }
 
     fn kit(&self, now: Instant, base: u64) -> Result<Kit> {
@@ -367,11 +369,8 @@ impl DeviceCheck {
         Ok(Kit {
             hosts: start()?,
             build: auto::build(),
-            name: self
-                .dir
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            dir: self.dir.clone(),
+            catalog: self.catalog.clone().ok_or_else(no_catalog)?,
             clock: Clock { origin: now, base },
             pid: self.pid,
         })
@@ -438,7 +437,7 @@ impl DeviceCheck {
                 },
             )?,
         };
-        let name = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let name = chrono::Utc::now().format(STARTED).to_string();
         self.dir = match &go_on {
             Some((dir, _)) => dir.clone(),
             None => self.root.join(&name),
@@ -572,7 +571,7 @@ impl DeviceCheck {
             Mode::Off | Mode::Loading { launch: true } => None,
             Mode::Loading { .. } => self.card.clone(),
             Mode::Start(found) => Some(Card::Start(Start::new(
-                self.catalog.as_ref(),
+                self.catalog.as_deref(),
                 found.as_deref().map(|found| Left {
                     saved: &found.saved,
                     same_build: found.build.as_ref() == Some(&auto::build()),
@@ -630,6 +629,10 @@ impl DeviceCheck {
             }
         }
     }
+}
+
+fn no_catalog() -> crate::Error {
+    crate::Error::DeviceCheck("no catalog".into())
 }
 
 /// Whether the last process ended the way an owner ends it: after the app had
@@ -709,7 +712,7 @@ impl Smoke {
             Err(error) => (None, Some(error.to_string())),
         };
         let catalog = match catalog.map_or_else(Catalog::shipped, Ok) {
-            Ok(catalog) => Some(catalog),
+            Ok(catalog) => Some(Arc::new(catalog)),
             Err(error) => {
                 warning = Some(error.to_string());
                 None

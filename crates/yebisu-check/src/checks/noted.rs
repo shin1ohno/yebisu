@@ -87,6 +87,14 @@ impl super::Check {
                 name: name.clone(),
                 value: value(seen, what, given),
             }],
+            // What the app measured belongs into the result with the pass.
+            Self::Auto { name } => state::measured(seen, name)
+                .map(|detail| Note {
+                    name: name.clone(),
+                    value: json!(detail),
+                })
+                .into_iter()
+                .collect(),
             Self::During {
                 from,
                 until,

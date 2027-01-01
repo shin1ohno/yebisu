@@ -128,7 +128,7 @@ impl PaintDiagnostics {
 }
 
 pub(crate) struct TerminalPainter {
-    font_size: f32,
+    pub(crate) font_size: f32,
     cell_height: f32,
     theme: Theme,
     config: Option<Font>,

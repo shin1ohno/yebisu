@@ -3,13 +3,14 @@
 //! 33 ms poll and from the card's buttons.
 use super::{
     acts::{self, Copying, Turn},
-    acts_run, recorder,
+    acts_run, auto, recorder,
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
 use gpui::Context;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    path::PathBuf,
     sync::{Arc, mpsc::TryRecvError},
     time::{Duration, Instant, SystemTime},
 };
@@ -50,6 +51,9 @@ pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
                         .get("mark")
                         .and_then(|mark| mark.as_str().map(str::to_owned)),
                 );
+                // A check of the app alone names them inside its own name.
+                let named = parts.get("name").and_then(serde_json::Value::as_str);
+                found.extend(named.map(yebisu_check::review::marks).unwrap_or_default());
                 let listed = parts.get("marks").and_then(serde_json::Value::as_array);
                 let listed = listed.into_iter().flatten();
                 found.extend(listed.filter_map(|mark| mark.as_str().map(str::to_owned)));
@@ -118,8 +122,10 @@ pub(super) enum Phase {
 pub(super) struct Kit {
     pub(super) hosts: Box<dyn Hosts>,
     pub(super) build: Build,
-    /// The session's directory name.
-    pub(super) name: String,
+    /// The session's directory, which is named by its start.
+    pub(super) dir: PathBuf,
+    /// The catalog, for the checks that read the session back.
+    pub(super) catalog: Arc<Catalog>,
     pub(super) clock: Clock,
     /// This process, so that a window opened again in it is no relaunch.
     pub(super) pid: u32,
@@ -200,6 +206,10 @@ pub(super) struct Run {
     since: SystemTime,
     /// Lives as long as the attempt: see [`Turn`].
     alive: Arc<()>,
+    /// Where the attempt stands in the files, once a check asks.
+    place: Option<Arc<auto::Place>>,
+    /// The conditions of the attempt are still to be written down.
+    unheaded: bool,
     /// The answers of this attempt. An answer stays: the card says afterwards
     /// what it means, so a second one would not be the owner's eye.
     pub(super) answers: BTreeMap<String, String>,
@@ -258,6 +268,7 @@ impl Run {
                     name: "stayed open".into(),
                     ok: false,
                     detail: ENDED.into(),
+                    open: false,
                 };
                 run.record(store, event, now);
                 run.session.again_after(ENDED);
@@ -326,6 +337,8 @@ impl Run {
             stirred: now,
             since: SystemTime::now(),
             alive: Arc::new(()),
+            place: None,
+            unheaded: false,
             composing: None,
             standing: Standing::Open,
             judged: 0,
@@ -366,14 +379,29 @@ impl Run {
     }
 
     /// What a check or a copy that runs on its own keeps of this attempt.
-    fn turn(&self) -> Turn {
-        Turn::new(self.since, &self.alive)
+    fn turn(&mut self) -> Turn {
+        if self.place.is_none()
+            && let Some(gesture) = self.session.gesture()
+        {
+            let results = self.session.results().len();
+            let (dir, catalog) = (self.kit.dir.clone(), self.kit.catalog.clone());
+            let place = auto::Place::new(dir, catalog, gesture, self.written, results);
+            self.place = Some(Arc::new(place));
+        }
+        Turn::new(self.since, &self.alive).at(self.place.clone())
+    }
+
+    /// Whether the running gesture needs nobody.
+    fn is_alone(&self) -> bool {
+        self.gesture().is_some_and(|gesture| gesture.alone)
     }
 
     /// Whatever still runs for the attempt before brings nothing any more.
     fn new_turn(&mut self, now: Instant) {
         self.since = SystemTime::now();
         self.alive = Arc::new(());
+        self.place = None;
+        self.unheaded = true;
         self.last_ms = self.kit.clock.ms(now);
     }
 
@@ -446,6 +474,9 @@ impl Run {
             return self.fail(store, &act, &Error::DeviceCheck(why), now);
         }
         match self.phase {
+            // Nobody stands by to press a button; the results say that it was
+            // not observed.
+            Phase::Broken(_) if self.is_alone() => self.close(store, None, now),
             Phase::Setup | Phase::Broken(_) => {}
             Phase::Preparing => {
                 if self.arrange(app, store, owner_safe, now, cx) == Some(true) && self.at_rest(now)
@@ -455,8 +486,13 @@ impl Run {
                 }
             }
             Phase::Doing => {
+                if std::mem::take(&mut self.unheaded) {
+                    let header = recorder::header(app, &self.kit.build);
+                    self.record(store, Event::Header(Box::new(header)), now);
+                }
                 let ms = self.kit.clock.ms(now);
-                let again = self.standing == Standing::Open && ms >= self.judged + JUDGED_AGAIN;
+                let waits = self.standing == Standing::Open || self.is_alone();
+                let again = waits && ms >= self.judged + JUDGED_AGAIN;
                 // Until one look came after the last moment a cue can be due,
                 // however late the poll is.
                 if self.unjudged > 0
@@ -475,10 +511,8 @@ impl Run {
                 } else {
                     self.judge_in_turn();
                 }
-                if arranged == Some(true)
-                    && self.standing == Standing::Settled
-                    && self.session.tick(ms)
-                {
+                let may_end = self.standing == Standing::Settled || again && self.is_alone();
+                if arranged == Some(true) && may_end && self.session.tick(ms) {
                     self.arrive(store, now);
                 }
             }
@@ -560,6 +594,7 @@ impl Run {
                 self.acts.push_front(act);
                 return Some(false);
             }
+            let turn = self.turn();
             let done = match self.kit.hosts.act(&act) {
                 Ok(true) => {
                     self.told.push(act.clone());
@@ -568,7 +603,7 @@ impl Run {
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                     Ok(())
                 }
-                Ok(false) => acts::perform(app, &act, &self.turn(), cx).map(|copying| {
+                Ok(false) => acts::perform(app, &act, &turn, cx).map(|copying| {
                     let wait = match &act {
                         Act::Open { host, .. } => {
                             if !self.opened.contains(host) {
@@ -609,6 +644,7 @@ impl Run {
             name: format!("act {name}"),
             ok: false,
             detail: error.to_string(),
+            open: false,
         };
         self.record(store, event, now);
         self.acts.clear();
@@ -649,8 +685,15 @@ impl Run {
             Some(gesture) => gesture.stage != self.stage,
         };
         if new_stage {
-            self.phase = Phase::Setup;
             self.stage = self.gesture().map(|g| g.stage.clone()).unwrap_or_default();
+        }
+        // A stage that asks for nothing begins by itself.
+        let asks = |stage: &str| {
+            let stage = self.session.catalog().stage(stage);
+            stage.is_none_or(|stage| !stage.setup.is_empty())
+        };
+        if new_stage && asks(&self.stage) {
+            self.phase = Phase::Setup;
         } else {
             self.prepare(now);
         }
@@ -857,7 +900,7 @@ impl Run {
             });
         store::results(
             &self.kit.build,
-            &self.kit.name,
+            &self.kit.dir,
             self.session.catalog(),
             finished,
             At {

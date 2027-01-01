@@ -94,6 +94,9 @@ pub(crate) enum SaveStatus {
 }
 
 pub(crate) struct SettingsHost {
+    /// Where the file is, for the device session's checks of it.
+    #[cfg(any(test, feature = "device-check"))]
+    pub root: PathBuf,
     pub keys: key_ops::Owner,
     pub draft: Values,
     pub error: Option<String>,
@@ -135,8 +138,12 @@ pub(crate) fn load_copy(root: &std::path::Path) -> Result<Values> {
 
 impl SettingsHost {
     pub fn open(root: PathBuf) -> Result<Self> {
+        #[cfg(any(test, feature = "device-check"))]
+        let copy = root.clone();
         let (sender, receiver) = worker::start(root)?;
         Ok(Self {
+            #[cfg(any(test, feature = "device-check"))]
+            root: copy,
             keys: key_ops::Owner::default(),
             draft: Values::default(),
             error: None,

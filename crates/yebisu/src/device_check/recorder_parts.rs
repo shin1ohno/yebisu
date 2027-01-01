@@ -245,6 +245,16 @@ fn inside(clip: &Bounds<Pixels>, place: &Bounds<Pixels>) -> bool {
         && place.bottom() <= clip.bottom() + half
 }
 
+/// A part that UIKit draws, as it was read back.
+pub(super) struct Found {
+    pub(super) name: String,
+    pub(super) words: Words,
+    pub(super) on: Option<bool>,
+    pub(super) rect: Rect,
+    /// UIKit had room for all of its text.
+    pub(super) fits: bool,
+}
+
 impl State {
     pub(super) fn words(&self, words: Words) -> Option<String> {
         let (text, may) = match words {
@@ -433,14 +443,21 @@ impl State {
 
     /// Where UIKit has its own views now, in window points. The key row slides
     /// out below the window before UIKit takes it away.
-    pub(super) fn native_parts(&mut self, found: Vec<(String, Words, Option<bool>, Rect)>) {
+    pub(super) fn native_parts(&mut self, found: Vec<Found>) {
         let window = self.window;
-        let parts = found.into_iter().map(|(name, words, on, rect)| {
+        let parts = found.into_iter().map(|found| {
+            let Found {
+                name,
+                words,
+                on,
+                rect,
+                fits,
+            } = found;
             let part = Part {
                 text: self.words(words),
                 on,
                 rect: rounded(window.map_or(rect, |window| cut(&rect, &window))),
-                whole: window.is_none_or(|window| window.holds(&rect, 0.5)),
+                whole: fits && window.is_none_or(|window| window.holds(&rect, 0.5)),
                 covered: false,
                 cells: Vec::new(),
             };

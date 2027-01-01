@@ -416,6 +416,16 @@ impl Smoke {
                     .text_color(rgb(color::MUTED))
                     .font_family("SauceCodePro Nerd Font Mono")
                     .child(key_text.to_owned())
+                    // The key itself is not for the record.
+                    .children(check_part!(
+                        "device_key",
+                        own(if Some(key_text) == self.hosts_key_line() {
+                            "the whole line"
+                        } else {
+                            "no key"
+                        }),
+                        None
+                    ))
                     .children(provider_mark),
             )
             .child(

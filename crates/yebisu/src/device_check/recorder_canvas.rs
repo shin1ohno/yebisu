@@ -45,6 +45,37 @@ struct Painted {
     canvas: Bounds<Pixels>,
 }
 
+/// The pane in front as it was painted last.
+pub(super) struct Focused {
+    pub(super) pane: String,
+    pub(super) columns: u16,
+    pub(super) rows: u16,
+    /// Rows with something on them.
+    pub(super) filled: u16,
+}
+
+impl Canvas {
+    pub(super) fn focused(&self) -> Option<Focused> {
+        let painted = self.painted.as_ref()?;
+        let areas = painted.areas();
+        let wanted = painted.pane.as_deref();
+        // A popup stands for itself.
+        let (pane, cells, width, area) = match areas.as_slice() {
+            [one] => one,
+            all => all.iter().find(|(pane, ..)| Some(*pane) == wanted)?,
+        };
+        let rows = area.y..area.y.saturating_add(area.height);
+        let filled =
+            rows.filter(|row| !read(row_of(cells, *width, *area, *row)).0.trim().is_empty());
+        Some(Focused {
+            pane: (*pane).to_owned(),
+            columns: area.width,
+            rows: area.height,
+            filled: u16::try_from(filled.count()).unwrap_or(u16::MAX),
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Canvas {
     painted: Option<Painted>,
@@ -455,6 +486,30 @@ impl State {
             h: geometry.cell_height * self.scale,
         })
     }
+}
+
+/// The row of the terminal on the screen that reads exactly `text`, with the
+/// column each of its characters stands in. Only of a practice host.
+pub(crate) fn painted_row(text: &str) -> Option<(u16, Vec<(char, u16)>)> {
+    with(|state| {
+        let painted = state.canvas.painted.as_ref()?;
+        if !painted.practice || !state.canvas.shown {
+            return None;
+        }
+        let areas = painted.areas();
+        areas.into_iter().find_map(|(_, cells, width, area)| {
+            (area.y..area.y.saturating_add(area.height)).find_map(|row| {
+                let (found, columns) = read(row_of(cells, width, area, row));
+                let at = found.len() - found.trim_start().len();
+                (found.trim() == text).then(|| {
+                    let letters = text.char_indices();
+                    let place = |index: usize| columns.get(at + index).copied();
+                    let placed = letters.filter_map(|(index, c)| Some((c, area.x + place(index)?)));
+                    (row, placed.collect())
+                })
+            })
+        })
+    })?
 }
 
 /// The running gesture asks whether these lines can be read.

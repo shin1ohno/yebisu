@@ -198,6 +198,10 @@ impl Herdr2 {
         if bytes.is_empty() {
             return;
         }
+        let terminals = self.terminals.iter();
+        let reporting = terminals.filter(|terminal| terminal.pane.screen.reports_keys());
+        self.shared
+            .set_reports(reporting.map(|terminal| terminal.address.clone()).collect());
         for seat in &mut self.seats {
             for channel in seat.channels.values_mut() {
                 if channel.open && channel.terminal == address {

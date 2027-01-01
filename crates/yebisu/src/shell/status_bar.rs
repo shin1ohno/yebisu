@@ -257,6 +257,7 @@ impl Smoke {
                 .h(px(STATUS_BAR_HEIGHT))
                 .bg(rgb(color::SURFACE))
                 .text_color(rgb(color::TEXT))
+                .children(check_part!("status_bar", none(), None))
                 .child(div().flex_none().size(px(DOT_WIDTH)).rounded_full().bg(rgb(
                     if state.connected {
                         color::GREEN

@@ -13,6 +13,8 @@ p13-native-probe = ["herdr-uikit/test-support"]
 # and its card. Only `just ipad-session` and its Simulator check turn it on.
 device-check = [
     "dep:yebisu-check",
+    # Whether the blob of a public key holds a point of P-256 (auto_key.rs).
+    "dep:p256",
     # The screenshot notice and the places of UIKit's own views
     # (recorder_system.rs, recorder_native.rs).
     "objc2-foundation/NSGeometry",
@@ -48,6 +50,7 @@ yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
 yebisu-check = { path = "../yebisu-check", optional = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"], optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true

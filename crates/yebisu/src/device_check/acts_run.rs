@@ -3,15 +3,18 @@
 //! command's name, so nothing it causes can count as the hand's.
 use super::{
     acts::{Copying, Turn},
-    tap,
+    recorder, tap,
 };
 use crate::{Error, Result, app::Smoke, palette::Entry, shell::add_host::SheetMode};
-use gpui::{App, Context, Window, WindowHandle};
+use gpui::{
+    AnyWindowHandle, App, Context, KeyUpEvent, Keystroke, OperatingSystem, PlatformInput, Window,
+    WindowHandle,
+};
 use std::{sync::mpsc::sync_channel, time::Duration};
 use yebisu_check::event::{Event, KeyPhase, Origin, Outcome};
 
 /// What has no name in yebisu's command catalog.
-const OWN: [&str; 9] = [
+const OWN: [&str; 10] = [
     // keep-sorted start
     "add_host",
     "edit_host",
@@ -20,14 +23,27 @@ const OWN: [&str; 9] = [
     "focus_pane_3",
     "focus_pane_4",
     "focus_terminal",
+    "paste_image",
     "release_focus",
     "settings",
     // keep-sorted end
 ];
 
+/// `key:ctrl-enter` sends this key through yebisu's own key handling.
+const KEY: &str = "key:";
+/// `open_from_sheet:h1b` opens a practice host while the Hosts sheet is over the
+/// terminal on the screen.
+const SHEET: &str = "open_from_sheet:";
+
 /// Whether yebisu has a command or a sheet of this name that runs without a
 /// hand. Search is a field of iPadOS that only the hand can close.
 pub(super) fn known(command: &str) -> bool {
+    if let Some(key) = command.strip_prefix(KEY) {
+        return keystroke(key).is_ok();
+    }
+    if let Some(host) = command.strip_prefix(SHEET) {
+        return super::acts::kind(host).is_ok();
+    }
     OWN.contains(&command) || named(command).is_some()
 }
 
@@ -64,8 +80,15 @@ pub(super) fn start(command: &str, after_ms: u64, turn: &Turn, cx: &mut Context<
                 return;
             }
             let refused = || Err(Error::DeviceCheck("yebisu has no window".into()));
+            if let Some(key) = command.strip_prefix(KEY) {
+                let _ = sender.try_send(
+                    window(cx).map_or_else(refused, |window| press(window.into(), key, cx)),
+                );
+                return;
+            }
             let done = window(cx).map_or_else(refused, |window| {
-                let done = window.update(cx, |app, window, cx| run(app, &command, window, cx));
+                let done =
+                    window.update(cx, |app, window, cx| run(app, &command, &turn, window, cx));
                 done.map_err(|error| Error::DeviceCheck(error.to_string()))?
             });
             let _ = sender.try_send(done);
@@ -75,13 +98,40 @@ pub(super) fn start(command: &str, after_ms: u64, turn: &Turn, cx: &mut Context<
     ran
 }
 
+/// Sends a key that no hand pressed, down and up, the way a key event of UIKit
+/// comes in. The recorder marks it as synthetic.
+fn press(window: AnyWindowHandle, key: &str, cx: &mut App) -> Result<()> {
+    let keystroke = keystroke(key)?;
+    let sent = window.update(cx, |_, window, cx| {
+        recorder::by_the_app(|| {
+            window.dispatch_keystroke(keystroke.clone(), cx);
+        });
+        recorder::by_the_app(|| {
+            let up = PlatformInput::KeyUp(KeyUpEvent { keystroke });
+            window.dispatch_event(up, cx);
+        });
+    });
+    sent.map_err(|error| Error::DeviceCheck(error.to_string()))
+}
+
+fn keystroke(key: &str) -> Result<Keystroke> {
+    Keystroke::parse_with_os(key, OperatingSystem::Ios)
+        .map_err(|error| Error::DeviceCheck(error.to_string()))
+}
+
 /// yebisu's window; it has one (docs/device-session.md).
 fn window(cx: &App) -> Option<WindowHandle<Smoke>> {
     let mut windows = cx.windows().into_iter();
     windows.find_map(|window| window.downcast::<Smoke>())
 }
 
-fn run(app: &mut Smoke, command: &str, window: &mut Window, cx: &mut Context<Smoke>) -> Result<()> {
+fn run(
+    app: &mut Smoke,
+    command: &str,
+    turn: &Turn,
+    window: &mut Window,
+    cx: &mut Context<Smoke>,
+) -> Result<()> {
     tap::record(|| Event::Key {
         phase: KeyPhase::Down,
         chord: "run".into(),
@@ -104,6 +154,10 @@ fn run(app: &mut Smoke, command: &str, window: &mut Window, cx: &mut Context<Smo
             app.hosts_open_add(SheetMode::Edit, &host, cx);
             app.shell.hosts_sheet.add.is_some()
         }
+        "paste_image" => {
+            app.start_paste(true, cx);
+            true
+        }
         "release_focus" => {
             window.blur(cx);
             true
@@ -111,6 +165,11 @@ fn run(app: &mut Smoke, command: &str, window: &mut Window, cx: &mut Context<Smo
         "focus_terminal" => {
             app.terminal_focus.focus(window, cx);
             app.terminal.open
+        }
+        command if command.starts_with(SHEET) => {
+            let host = command.strip_prefix(SHEET).unwrap_or_default();
+            open_from_sheet(app, host, turn, cx)?;
+            true
         }
         command => match (named(command), command.strip_prefix("focus_pane_")) {
             (Some(sheprd_commands::Command::Find), _) => {
@@ -138,6 +197,22 @@ fn run(app: &mut Smoke, command: &str, window: &mut Window, cx: &mut Context<Smo
         return Err(Error::DeviceCheck(format!("{command} did not open")));
     }
     Ok(())
+}
+
+/// The Hosts sheet comes up over the terminal, which takes its text input away,
+/// and the host is opened from there. The sheet's own button signs in over SSH,
+/// which a practice host has not, and dials every saved host with it.
+fn open_from_sheet(
+    app: &mut Smoke,
+    host: &str,
+    turn: &Turn,
+    cx: &mut Context<Smoke>,
+) -> Result<()> {
+    if !app.terminal.open {
+        return Err(Error::DeviceCheck("no terminal is under the sheet".into()));
+    }
+    app.open_hosts(cx);
+    super::acts::open(app, host, turn, cx)
 }
 
 /// Focuses a pane of a Herdr 2 tab by its number; on Herdr 1 another controller
