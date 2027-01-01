@@ -74,18 +74,18 @@ $('map-note').textContent = DATA.map.note;
 $('map-lead').textContent = DATA.map.timings[0].lead;
 $('map-kinds').textContent = `試す出来事は ${DATA.map.kinds.length} 種類です：${DATA.map.kinds.join('、')}`;
 
-{
-  const {lead, note, columns, rows} = DATA.sealed;
-  $('sealed-lead').textContent = lead;
-  $('sealed-note').textContent = note;
+for (const [id, first] of [['real', '言語'], ['sealed', '場所']]) {
+  const {lead, note, columns, rows} = DATA[id];
+  $(`${id}-lead`).textContent = lead;
+  $(`${id}-note`).textContent = note;
   const head = element('tr');
-  for (const name of ['場所', '件数', ...columns.map(([, name]) => name)]) head.append(element('th', '', name));
-  $('sealed-table').tHead.append(head);
+  for (const name of [first, '件数', ...columns.map(([, name]) => name)]) head.append(element('th', '', name));
+  $(`${id}-table`).tHead.append(head);
   for (const row of rows) {
     const line = element('tr');
     line.append(element('th', 'name', row.name), element('td', '', row.all));
     for (const [key] of columns) line.append(element('td', row[key] === undefined ? 'todo' : row[key] < row.all ? 'bad' : 'good', row[key] ?? '—'));
-    $('sealed-table').tBodies[0].append(line);
+    $(`${id}-table`).tBodies[0].append(line);
   }
 }
 

@@ -121,11 +121,11 @@ h4{font-size:14px;margin:14px 0 2px}
 #fix-table td:first-child{white-space:nowrap}
 #fix-table code{font-size:13px}
 .replay{min-height:32px;padding:2px 12px;font-size:13px;margin-left:6px}
-#sealed-table{max-width:44em}
-#sealed-table td{text-align:right;font-variant-numeric:tabular-nums}
-#sealed-table thead th:not(:first-child){text-align:right}
-#sealed-table tbody th{font-weight:400}
-#sealed-table tr:last-child>*{font-weight:600}
+.counts{max-width:44em}
+.counts td{text-align:right;font-variant-numeric:tabular-nums}
+.counts thead th:not(:first-child){text-align:right}
+.counts tbody th{font-weight:400}
+.counts tr:last-child>*{font-weight:600}
 #proof h3{font-size:18px;margin-top:26px}
 #proof details{margin-bottom:8px}
 .good{color:var(--new)}

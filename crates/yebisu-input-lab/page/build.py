@@ -297,10 +297,45 @@ def fix(record):
 COLUMNS = [('old', '今の版の写し'), ('new', '新しいコア'), ('old_stall', '停止中：写し'), ('new_stall', '停止中：新しいコア')]
 
 
-def sealed(rows):
+REAL = [('old', '今の版'), ('new', '新しい版')]
+SPOKEN = {'en': '英語', 'fr': 'フランス語', 'ja': '日本語(ローマ字)', 'ja-kana': '日本語(かな)', 'zh-pinyin': '中国語(ピンイン)',
+          'zh-zhuyin': '中国語(注音)', 'ko': '韓国語'}
+
+
+def real(results):
+    """What `real.json` holds, of the results.json files of the two builds
+    (scripts/ios/real-input): how many of the same scenarios each passed."""
+    builds = {result['build']: result for result in results}
+    if builds.keys() != {'old', 'new'} or builds['old']['suite'] != builds['new']['suite']:
+        raise PageError('--real wants the results of both builds, old and new, of one suite')
+    verdicts = {name: {one['id']: one for one in result['scenarios']} for name, result in builds.items()}
+    if verdicts['old'].keys() != verdicts['new'].keys():
+        raise PageError('the two builds did not play the same scenarios')
+    rows = []
+    for key, name in SPOKEN.items():
+        ids = [one for one, played in verdicts['new'].items() if played['language'] == key]
+        if ids:
+            rows.append({'name': name, 'all': len(ids),
+                         **{build: sum(played[one]['verdict'] == 'pass' for one in ids) for build, played in verdicts.items()}})
+    if sum(row['all'] for row in rows) != len(verdicts['new']):
+        raise PageError('a language of the suite has no name here')
+    return {
+        'commits': {name: result['commit'][:7] for name, result in builds.items()},
+        'not_driven': {name: sum(one['verdict'] in ('blocked', 'missing') for one in played.values())
+                       for name, played in verdicts.items()},
+        # A shell that edits its line shows these right all the same.
+        'looks_right': {name: sum(one['verdict'] != 'pass' and bool(one['problems'])
+                                  and all(problem.endswith('show it right') for problem in one['problems'])
+                                  for one in played.values())
+                        for name, played in verdicts.items()},
+        'rows': rows,
+    }
+
+
+def sealed(rows, known=COLUMNS):
     """The table of unseen scenarios. A row can lack the counts of the stall;
     then the total has none either."""
-    columns = [(name, label) for name, label in COLUMNS if any(name in row for row in rows)]
+    columns = [(name, label) for name, label in known if any(name in row for row in rows)]
     total = {'name': '合計'}
     for name in ('all', *(name for name, _ in columns)):
         if all(name in row for row in rows):
@@ -351,6 +386,18 @@ def session(told):
     return {**told, 'open': not told['state'].startswith('まだ'), 'minutes': sum(step['minutes'] for step in told['steps'])}
 
 
+def hard_on(played):
+    """What a build did not pass and is not as bad as the table looks."""
+    def told(counts):
+        return '、'.join(f'{label}で {counts[name]} 件' for name, label in REAL if counts[name])
+    notes = ''
+    if found := told(played['looks_right']):
+        notes += f'途中の音節と ⌫ も届いただけの操作も、不合格にしています({found})。行を編集できるシェルなら、画面では正しく見えます。'
+    if found := told(played['not_driven']):
+        notes += f'検査用の機械が遅く、最後まで打てなかった操作も、合格には数えていません({found})。'
+    return notes
+
+
 def page(new, old, mac=None):
     """What data.js holds, and a line for each map."""
     if problems := unnamed(of_the_lab(), [*new.values(), *old.values(), *(mac or {}).values()]):
@@ -360,11 +407,15 @@ def page(new, old, mac=None):
     parts = [part for record in past if record['layer'] != 'none' for part in (record, *record.get('more', []))]
     unseen = json.loads((HERE / 'sealed.json').read_text())
     table = sealed(unseen['rows'])
+    played = json.loads((HERE / 'real.json').read_text())
+    real_table = sealed(played['rows'], REAL)
     facts = {
         **recorded(FACTS.read_text()),
         **compared(COMPARED.read_text()),
         **table['rows'][-1],
         'commit': unseen['commit'],
+        **{f'real_{name}': count for name, count in real_table['rows'][-1].items()},
+        **{f'real_{name}_commit': commit for name, commit in played['commits'].items()},
         'put_back': sum(part['status'] != 'pinned' for part in parts),
         'caught': sum(part['status'].startswith('caught') for part in parts),
         'pinned': sum(part['status'] == 'pinned' for part in parts),
@@ -390,6 +441,7 @@ def page(new, old, mac=None):
         },
         'fixes': {'lead': status['fixes_lead'], 'note': status['fixes_note'], 'symptoms': SYMPTOMS, 'list': listed},
         'sealed': {'lead': status['sealed_lead'], 'note': status['sealed_note'], **table},
+        'real': {'lead': status['real_lead'], 'note': status['real_note'] + hard_on(played), **real_table},
         'progress': status['progress'],
         'stamp': status['stamp'],
     }, [line for _, line in maps]
@@ -398,10 +450,14 @@ def page(new, old, mac=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('wasm', type=Path)
+    parser.add_argument('--real', nargs=2, type=Path, metavar='FILE', help='results.json of the old and the new build, kept in real.json')
     for name, wanted in (('new', True), ('old', True), ('mac', False)):
         parser.add_argument(f'--{name}', nargs='+', type=Path, required=wanted, metavar='FILE')
     args = parser.parse_args()
     try:
+        if args.real:
+            kept = real([json.loads(path.read_text()) for path in args.real])
+            (HERE / 'real.json').write_text(json.dumps(kept, ensure_ascii=False, indent=1) + '\n')
         data, lines = page(load(args.new), load(args.old), load(args.mac) if args.mac else None)
     except PageError as error:
         sys.exit(f'build.py: {error}')

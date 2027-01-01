@@ -128,6 +128,25 @@ class InputPageTests(unittest.TestCase):
         rows[1].update(new_stall=1, old_stall=0)
         self.assertEqual(module.sealed(rows)["rows"][-1]["new_stall"], 3)
 
+    def test_both_builds_are_counted_over_the_same_scenarios(self):
+        def result(build, *verdicts):
+            played = [{"id": str(at), "language": language, "verdict": verdict, "problems": ["a line editor would show it right"]
+                       if verdict == "fail" else []} for at, (language, verdict) in enumerate(verdicts)]
+            return {"build": build, "commit": build * 9, "suite": "public", "scenarios": played}
+        old = result("old", ("ja", "fail"), ("ja", "pass"), ("ko", "blocked"))
+        new = result("new", ("ja", "pass"), ("ja", "pass"), ("ko", "pass"))
+        counted = module.real([new, old])
+        self.assertEqual(counted["rows"], [{"name": "日本語(ローマ字)", "all": 2, "old": 1, "new": 2},
+                                           {"name": "韓国語", "all": 1, "old": 0, "new": 1}])
+        self.assertEqual(counted["commits"], {"old": "oldoldo", "new": "newnewn"})
+        self.assertEqual(module.hard_on(counted).count("今の版で 1 件"), 2)
+        none = {"old": 0, "new": 0}
+        self.assertEqual(module.hard_on({"looks_right": none, "not_driven": none}), "")
+        new["scenarios"].pop()
+        for wrong in ([old, new], [old, old], [old, result("new", ("xx", "pass"))]):
+            with self.assertRaises(module.PageError):
+                module.real(wrong)
+
     def test_the_numbers_come_from_the_documents(self):
         text = ("| R1 | x | run, 10 scenarios |\n| R2 | x | run, 7 scenarios |\n median 1 ms, 95% under 2 ms, longest 3 ms.\n"
                 "Of 5 neighbouring pairs 4 came in the same run loop turn, x\n"
