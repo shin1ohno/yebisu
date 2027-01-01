@@ -460,6 +460,10 @@ impl Machine for Window {
             })
         })
     }
+    /// Not by asking as herdr-uikit does: that question counts as one press.
+    fn composes(&self, _: &App) -> bool {
+        with(|driver| driver.update(|this, _, _| this.input_port.core.composes()))
+    }
     fn fill(&mut self, _: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
         let Some(id) = field_id(of, field) else {
             return false;
@@ -642,6 +646,9 @@ fn drives(sim: &Sim<Window>, step: Step) -> bool {
         // latch ends with the software keyboard, which the lab does not draw.
         Step::BandEscape => !sim.app.hardware,
         Step::BandControl => false,
+        // Whether a program gets releases is decided in the lab as the key
+        // goes down, and in the window as it goes out.
+        Step::ReportAll => with(|d| d.update(|this, _, _| this.input_port.core.is_idle())),
         // The app keeps the host that was left; the lab's app does not.
         Step::SwitchHost => false,
         _ => true,
