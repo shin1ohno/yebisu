@@ -146,6 +146,7 @@ pub(crate) fn run() {
                     connected = opened.elapsed() > CONNECTS
                         || app.update(cx, |app, _| listed(app)) >= members;
                     if connected {
+                        world.begin();
                         page_connected();
                     }
                 }

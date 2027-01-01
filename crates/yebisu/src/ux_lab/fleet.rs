@@ -60,6 +60,9 @@ pub(crate) enum Step {
         #[serde(default)]
         lines: Vec<String>,
     },
+    /// Works until `World::begin`: for what has to come a set time after the
+    /// app lists the whole fleet, however long it took to connect.
+    Hold,
     /// Waits for an answer.
     Ask(Question),
     Done {

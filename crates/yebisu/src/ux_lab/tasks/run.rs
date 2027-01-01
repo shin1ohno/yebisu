@@ -261,6 +261,7 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
         .wait(Duration::from_secs_f64(setup.warm_up_seconds));
     mind::settle_in(&mut screen, &setup.goal)?;
     picture(&mut screen, job, "start")?;
+    screen.world.begin();
     let watch = Watch::start(&mut screen, &setup)?;
     let start = watch.start;
     if job.touches {

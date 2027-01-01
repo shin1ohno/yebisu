@@ -47,7 +47,8 @@ export function makeFleet(task, seed) {
   const slots = shuffle(r, Array.from({ length: 50 }, (_, i) => i).filter(i => i % 10));
   const role = new Map();
   const asks = shuffle(r, [...shuffle(r, OK).slice(0, 7).map(q => [q, 1]), ...shuffle(r, NG).slice(0, 3).map(q => [q, 3])]);
-  if (task === 'one') role.set(slots[0], { ask: asks[0], after: 7 + r() * 6 });
+  // `hold`: the seconds count from the moment the app lists every agent, not from its start.
+  if (task === 'one') role.set(slots[0], { ask: asks[0], hold: true, after: 3 + r() * 6 });
   if (task === 'ten') asks.forEach((q, i) => role.set(slots[i], { ask: q, after: 0.4 }));
   if (task === 'failed') slots.slice(0, 3).forEach(slot => role.set(slot, { fail: pick(r, FAIL) }));
   const marks = { failed: [], waiting: role.size };
@@ -57,7 +58,7 @@ export function makeFleet(task, seed) {
     name: space, folder: '/home/owner/src/' + space, tabs: Array.from({ length: 5 }, (_, t) => {
       const slot = n++, own = role.get(slot), app = r() < 0.7 ? 'claude' : 'codex';
       if (own?.fail) marks.failed.push([name, 't' + (slot % 10 + 1)]);
-      const plan = own?.ask ? [work(r, own.after), ask(app, ...own.ask), work(r, 900)]
+      const plan = own?.ask ? [...(own.hold ? [{ do: 'hold' }] : []), work(r, own.after), ask(app, ...own.ask), work(r, 900)]
         : own?.fail ? [{ do: 'fail', msg: own.fail }]
         : r() < 0.3 ? [{ do: 'done', msg: pick(r, DONE) }] : r() < 0.15 ? [{ do: 'idle' }] : [work(r, 900)];
       return [{ app, title: names[slot], plan }];

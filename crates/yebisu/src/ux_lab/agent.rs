@@ -215,7 +215,7 @@ impl Agent {
             return Phase::Shell;
         }
         match self.spec.plan.get(self.step) {
-            Some(Step::Work { .. }) => Phase::Working,
+            Some(Step::Work { .. } | Step::Hold) => Phase::Working,
             Some(Step::Ask(_)) => Phase::Waiting,
             Some(Step::Done { .. }) => Phase::Done,
             Some(Step::Fail { .. }) => Phase::Failed,
@@ -281,6 +281,13 @@ impl Agent {
             self.go(self.step + 1, self.entered + secs, news);
         }
         self.flush();
+    }
+
+    /// The app lists the whole fleet: a plan that waited for it goes on.
+    pub(crate) fn begin(&mut self, now: f64, news: &mut News) {
+        if matches!(self.spec.plan.get(self.step), Some(Step::Hold)) {
+            self.go(self.step + 1, now, news);
+        }
     }
 
     fn go(&mut self, step: usize, at: f64, news: &mut News) {

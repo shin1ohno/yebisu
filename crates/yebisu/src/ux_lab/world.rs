@@ -355,6 +355,17 @@ impl World {
         self.lock().start.elapsed().as_secs_f64()
     }
 
+    /// The app lists the whole fleet: every `Step::Hold` ends now.
+    pub(crate) fn begin(&self) {
+        let mut state = self.lock();
+        let now = state.start.elapsed().as_secs_f64();
+        for machine in state.machines.values_mut() {
+            for address in machine.order.clone() {
+                machine.work(&address, |agent, news| agent.begin(now, news));
+            }
+        }
+    }
+
     /// Moves `host` to now and gives `work` its machine.
     pub(super) fn with<R>(
         &self,

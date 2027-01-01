@@ -220,6 +220,21 @@ fn events_have_the_time_of_the_plan() {
 }
 
 #[test]
+fn a_plan_on_hold_goes_on_when_the_app_lists_the_fleet() {
+    let plan = vec![Step::Hold, work(4.0), Step::Ask(question(1))];
+    let (mut agent, mut news) = agent("claude", plan);
+    agent.advance(90.0, &mut news);
+    assert_eq!(agent.phase(), Phase::Working);
+    agent.begin(90.0, &mut news);
+    agent.advance(93.9, &mut news);
+    assert_eq!(agent.phase(), Phase::Working);
+    agent.begin(93.9, &mut news); // only what is on hold
+    agent.advance(94.0, &mut news);
+    assert_eq!(agent.phase(), Phase::Waiting);
+    assert_eq!(news.last().map(|(at, _)| *at), Some(94.0));
+}
+
+#[test]
 fn small_updates_and_a_full_paint_show_the_same_screen() {
     for app in ["claude", "codex", "gemini", ""] {
         let plan = vec![

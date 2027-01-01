@@ -218,7 +218,7 @@ impl Desk {
         }
         if !session.borrow().opened {
             // A hardware keyboard shows none, and the text has its keys.
-            let hardware = self.app.read(cx).shell.fit.hardware_keyboard_attached;
+            let hardware = self.app.read(cx).hardware_keyboard_attached();
             let up = hardware || window.insets().ime.bottom > px(0.);
             self.before = window.focused(cx).map(|focus| (focus, up));
             self.list.set_offset(Point::default());
