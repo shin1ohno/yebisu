@@ -35,6 +35,14 @@ class InputAppMutationsTests(unittest.TestCase):
         foreign = type(first)("F01", 0, first.edits)
         self.assertIn("F01 part 0: a case without a fault of the app", module.problems([foreign, *module.CASES]))
 
+    def test_the_copy_has_a_version_of_its_own(self):
+        # Else its builds and those of the working tree replace each other.
+        for name, count in (("Cargo.toml", 1), ("Cargo.lock", 4)):
+            text = (module.ROOT / name).read_text(encoding="utf-8")
+            changed = module.own_version(text)
+            self.assertEqual(changed.count('version = "0.0.0-mutation"'), count, name)
+            self.assertEqual(len(changed.splitlines()), len(text.splitlines()))
+
     def test_faults_mended_in_a_fork_stay_mended_while_the_pin_does(self):
         for (fault, _), (crate, commit) in module.PINNED.items():
             with self.subTest(fault=fault):

@@ -9,7 +9,9 @@ use std::sync::mpsc::{self, Sender};
 fn slow_host(cx: &mut TestAppContext) -> (Desk<'_>, Sender<()>) {
     let (client, wire, release) =
         mock_peer::connect_response_first().unwrap_or_else(|e| panic!("peer: {e}"));
-    (terminal_on(cx, client, wire), release)
+    let mut desk = terminal_on(cx, client, wire);
+    desk.wait_for_sizes(1, 2);
+    (desk, release)
 }
 
 fn answered(desk: &mut Desk<'_>, release: &Sender<()>) {
