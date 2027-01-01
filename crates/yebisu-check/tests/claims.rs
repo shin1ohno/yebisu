@@ -542,6 +542,64 @@ fn a_note_holds_the_value_and_none_is_one() {
     assert_eq!(value["last"]["text"], json!("paused"));
 }
 
+/// What a part writes down is what happened in it, and each part writes its own.
+#[test]
+fn a_note_inside_a_part_is_about_that_part() {
+    let round = |each: bool| {
+        claim(
+            json!([]),
+            json!([{"check":"during","from":{"is":"host","did":"popup"},
+                "until":{"is":"host","did":"popup off"},"each":each,"times":{"at_least":1},
+                "checks":[{"check":"noted","name":"n","what":"received","given":{"is":"start"}}]}]),
+        )
+    };
+    let part = |tape: Tape, text: &str| tape.host("popup").types(text).host("popup off");
+    let tape = part(part(start().types("x"), "a").types("y"), "b").types("z");
+    let notes = |claim: &Claim| {
+        let seen = Seen::new(&tape.events, tape.start).at(tape.ms());
+        let notes = claim.notes(&seen).into_iter();
+        notes
+            .map(|note| (note.name, note.value))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(notes(&round(false)), [("n".to_owned(), json!("a"))]);
+    assert_eq!(
+        notes(&round(true)),
+        [
+            ("n, part 1".to_owned(), json!("a")),
+            ("n, part 2".to_owned(), json!("b"))
+        ]
+    );
+}
+
+/// yebisu refuses what the hand marks: nothing can be painted then, and that is
+/// no hand that is late.
+#[test]
+fn refused_marks_are_not_waited_for() {
+    let marked = json!({"is":"marked","field":"terminal","refused_too":true});
+    let confirmed = json!({"is":"after","first":marked,"then":key("enter","up")});
+    let claim = claim(
+        json!([seen(&marked)]),
+        json!([{"check":"painted_as_marked","field":"terminal"}, seen(&confirmed)]),
+    );
+    let refused = |text: &str| Event::Mark {
+        field: yebisu_check::event::Field::Terminal,
+        text: text.into(),
+        selected: None,
+        accepted: false,
+        at: None,
+        client: None,
+        retired: false,
+    };
+    let typed = || start().add(refused("き")).up("k").wait(300);
+    stays_open(&claim, &typed().wait(SETTLE + 1));
+    fails(
+        &claim,
+        &typed().up("enter").wait(SETTLE + 1),
+        "refused the marked text",
+    );
+}
+
 #[test]
 fn the_first_lost_press_is_named() {
     let claim = claim(

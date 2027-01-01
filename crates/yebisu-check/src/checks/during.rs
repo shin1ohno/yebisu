@@ -13,7 +13,7 @@ pub(super) struct Part {
 }
 
 impl Part {
-    fn of<'a>(&self, seen: &Seen<'a>) -> Seen<'a> {
+    pub(super) fn of<'a>(&self, seen: &Seen<'a>) -> Seen<'a> {
         seen.part(self.from, self.to)
     }
     pub(super) fn holds(&self, index: usize) -> bool {

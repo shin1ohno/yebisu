@@ -185,10 +185,21 @@ pub(super) fn as_marked(seen: &Seen<'_>, field: Field, gone_after: Option<&Patte
     }
 }
 
+/// Whether yebisu refused marked text that the client of now handed over.
+fn refused(seen: &Seen<'_>, wanted: Field) -> bool {
+    seen.events.iter().any(|event| {
+        !event.event.is_refused_leftover()
+            && matches!(&event.event, Event::Mark { field, accepted: false, .. } if *field == wanted)
+    })
+}
+
 pub(super) fn lack(seen: &Seen<'_>, field: Field, gone_after: Option<&Pattern>) -> Lack {
     match (watch(seen, field, gone_after), gone_after) {
         (Ok(picture), _) if picture.unknown => Lack::Unknown,
         (_, Some(gone)) if seen.first(gone).is_none() => Lack::of(gone),
+        (Ok(picture), _) if picture.marked.is_none() && !picture.proved && refused(seen, field) => {
+            Lack::Effect("yebisu refused the marked text".into())
+        }
         // Nothing was marked, or it still is.
         _ => Lack::Hand,
     }

@@ -274,17 +274,19 @@ impl Check {
         }
     }
 
-    /// Whether it fails by itself when a press or a confirmation gave nothing.
+    /// Whether it fails by itself when what the hand did gave nothing, also when
+    /// yebisu refused it.
     pub(crate) fn notices_a_loss(&self) -> bool {
         matches!(
             self,
             Self::EachPressOnce { .. }
                 | Self::RepeatsUntilRelease { .. }
-                | Self::CommitsArriveOnce { .. }
                 | Self::TextOnce { .. }
                 | Self::Follows { ms: Some(_), .. }
-                | Self::Scrolls { .. }
-                | Self::PaintedAsMarked { .. }
+                | Self::Scrolls {
+                    how: Scrolling::Follows | Scrolling::Coasts,
+                    ..
+                }
                 | Self::Auto { .. }
         )
     }

@@ -24,8 +24,7 @@ impl Claim {
 
     /// The values its checks only write down.
     pub fn notes(&self, seen: &Seen<'_>) -> Vec<Note> {
-        let checks = self.checks.iter().flat_map(Check::all);
-        checks.filter_map(|check| check.note(seen)).collect()
+        self.checks.iter().flat_map(|c| c.notes(seen)).collect()
     }
 
     /// The condition that is not a pass. The claim is about something that did

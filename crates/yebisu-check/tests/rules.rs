@@ -328,6 +328,14 @@ fn a_claim_that_silence_leaves_open_is_named() {
     // A state that was there before says nothing about when the hand was done.
     let docked = json!([{"check":"is","fact":"keyboard","value":"docked","given":{"is":"start"}}]);
     assert!(silent(docked, input()));
+    // An app that refuses what the input method hands over leaves these open.
+    for check in [
+        json!({"check":"commits_arrive_once","times":1}),
+        json!({"check":"painted_as_marked","field":"terminal"}),
+        json!({"check":"scrolls","how":"caught"}),
+    ] {
+        assert!(silent(json!([]), json!([check])), "{check}");
+    }
     for act in [
         json!({"check":"middle_clause","field":"terminal"}),
         json!({"check":"hardware_typing","min":3}),

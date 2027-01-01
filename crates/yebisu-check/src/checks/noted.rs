@@ -1,6 +1,6 @@
 //! What only has to be written down. It says nothing about yebisu: it proves
 //! that the observation was made.
-use super::{Fact, Pattern, Seen, Verdict, facts, keys, state, stream};
+use super::{Fact, Pattern, Seen, Verdict, during, facts, keys, state, stream};
 use crate::event::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -77,16 +77,38 @@ pub(super) fn value(seen: &Seen<'_>, what: &What, given: &Pattern) -> Value {
 }
 
 impl super::Check {
-    /// What this check, or one inside it, writes into the result.
-    pub(crate) fn note(&self, seen: &Seen<'_>) -> Option<Note> {
+    /// What this check writes into the result, and what those inside it write
+    /// about each part.
+    pub(crate) fn notes(&self, seen: &Seen<'_>) -> Vec<Note> {
         match self {
             Self::Noted {
                 name, what, given, ..
-            } => Some(Note {
+            } => vec![Note {
                 name: name.clone(),
                 value: value(seen, what, given),
-            }),
-            _ => None,
+            }],
+            Self::During {
+                from,
+                until,
+                each,
+                checks,
+                ..
+            } => {
+                let parts = during::parts(seen, from, until.as_ref(), *each);
+                let several = parts.len() > 1;
+                let mut all = Vec::new();
+                for (number, part) in parts.iter().enumerate() {
+                    let view = part.of(seen);
+                    for mut note in checks.iter().flat_map(|check| check.notes(&view)) {
+                        if several {
+                            note.name = format!("{}, part {}", note.name, number + 1);
+                        }
+                        all.push(note);
+                    }
+                }
+                all
+            }
+            _ => Vec::new(),
         }
     }
 }
