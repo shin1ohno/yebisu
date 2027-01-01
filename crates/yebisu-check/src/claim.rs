@@ -95,6 +95,9 @@ impl Claim {
 fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     let phase = |event: &Event| match event {
         Event::Lifecycle { phase, .. } => Some(*phase),
+        // The owner opened it again; what the process before it was told last
+        // is over.
+        Event::Launch { .. } => Some(Phase::Active),
         _ => None,
     };
     let mut before = seen.before.iter().rev();
@@ -103,7 +106,8 @@ fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     let mut found = Vec::new();
     let mut note = |end: usize, ms: u64, last: u64, now: Option<Phase>| {
         let there = now.is_none_or(|now| matches!(now, Phase::Active | Phase::Foreground));
-        if there && ms.saturating_sub(last) >= settle_ms {
+        // What comes in the very last moment came in time.
+        if there && ms.saturating_sub(last) > settle_ms {
             let over = last + settle_ms;
             // What was painted after that came too late.
             let end = seen.events[..end].partition_point(|event| event.ms <= over);
@@ -113,7 +117,7 @@ fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     for (index, event) in seen.events.iter().enumerate() {
         if event.event == Event::NothingHappened {
             // At once: no time has to pass.
-            note(index + 1, last + settle_ms, last, now);
+            note(index + 1, last + settle_ms + 1, last, now);
             continue;
         }
         if event.event.is_passive() {

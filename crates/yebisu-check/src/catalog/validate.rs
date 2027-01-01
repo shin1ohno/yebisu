@@ -107,7 +107,7 @@ impl Gesture {
                 .is_some_and(|when| !when.is_outside())
             {
                 let noticed = question.when.iter().flat_map(crate::checks::Pattern::needs);
-                if let Some(need) = self.unnoticed(noticed, None) {
+                if let Some(need) = self.unnoticed(noticed) {
                     return refuse(&format!("waits for {need}, which no claim checks"));
                 }
             }
@@ -115,25 +115,36 @@ impl Gesture {
         Ok(())
     }
 
-    /// The first of `needs` that no claim but `own` fails for.
-    fn unnoticed(
-        &self,
-        needs: impl IntoIterator<Item = Need>,
-        own: Option<&Claim>,
-    ) -> Option<String> {
+    /// The first of `needs` that no claim fails for.
+    fn unnoticed(&self, needs: impl IntoIterator<Item = Need>) -> Option<String> {
         needs.into_iter().find_map(|need| {
-            let noticed = self.claims.iter().any(|claim| {
-                // A claim under the same condition would stay open with it.
-                own.is_none_or(|own| !std::ptr::eq(own, claim))
-                    && claim.checks.iter().any(|check| check.notices(&need))
-                    && !claim.rests_on(&need)
-            });
+            let noticed = self.notices(&need, &mut Vec::new());
             (!noticed).then(|| match need {
                 Need::Happens(pattern) => words(&pattern),
                 Need::Painted(part) => format!("the painted {part}"),
                 Need::Holds(fact, _) => words(&fact),
             })
         })
+    }
+
+    /// Whether a claim fails when yebisu does not bring `need`. One that itself
+    /// waits for it, or for something that only a claim waiting for it notices
+    /// (`path`), would stay open with it.
+    fn notices(&self, need: &Need, path: &mut Vec<Need>) -> bool {
+        path.push(need.clone());
+        let noticed = self.claims.iter().any(|claim| {
+            let mut noticing = claim.checks.iter().filter(|check| check.notices(need));
+            noticing.any(|check| {
+                let waits = check.all().into_iter().flat_map(Check::waits_for);
+                let waits = waits.flat_map(crate::checks::Pattern::needs);
+                let needs = claim.only_if.iter().filter_map(Check::needs).flatten();
+                needs
+                    .chain(waits)
+                    .all(|other| !path.contains(&other) && self.notices(&other, path))
+            })
+        });
+        path.pop();
+        noticed
     }
 
     /// Conditions are for the hand, iPadOS and the practice host.
@@ -151,7 +162,7 @@ impl Gesture {
             if asked {
                 continue;
             }
-            if let Some(need) = self.unnoticed(needs, Some(claim)) {
+            if let Some(need) = self.unnoticed(needs) {
                 return Err(format!(
                     "rests on {need}: when yebisu fails to bring that, no claim says so"
                 ));
@@ -159,10 +170,10 @@ impl Gesture {
         }
         for check in claim.every_check() {
             let given = check
-                .given()
+                .waits_for()
                 .into_iter()
                 .flat_map(crate::checks::Pattern::needs);
-            if let Some(need) = self.unnoticed(given, Some(claim)) {
+            if let Some(need) = self.unnoticed(given) {
                 return Err(format!(
                     "is judged only after {need}: when yebisu fails to bring that, no claim says so"
                 ));
@@ -270,11 +281,6 @@ impl Claim {
     /// Its conditions and checks, with those inside them.
     pub fn every_check(&self) -> impl Iterator<Item = &Check> {
         self.only_if.iter().chain(&self.checks).flat_map(Check::all)
-    }
-
-    fn rests_on(&self, need: &Need) -> bool {
-        let mut needs = self.only_if.iter().filter_map(Check::needs).flatten();
-        needs.any(|other| other == *need)
     }
 }
 

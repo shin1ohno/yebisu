@@ -105,7 +105,9 @@ pub(super) fn judge(
                 }
                 (Some(_), Some(until)) if !part.reached => {
                     if until.is_outside() {
-                        Verdict::Pending
+                        let cut = view.cut_short();
+                        let so_far = Verdict::all(checks.iter().map(|check| check.judge(&cut)));
+                        Verdict::all([so_far, Verdict::Pending])
                     } else {
                         Verdict::fail(never_came(until), [view.seq(0)])
                     }

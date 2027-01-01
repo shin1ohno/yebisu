@@ -118,12 +118,23 @@ impl<'a> Seen<'a> {
         let last = self.events.iter().rev().find(|e| !e.event.is_passive());
         last.is_none_or(|last| self.now >= last.ms.saturating_add(self.quiet_ms))
     }
+    /// The part as it stood with its last event: it is not over.
+    pub(super) fn cut_short(&self) -> Self {
+        Self {
+            now: self.events.last().map_or(0, |event| event.ms),
+            ..*self
+        }
+    }
     /// Where the part that the event at `index` begins really starts: what it
-    /// caused on a host may be noted a moment before it.
+    /// caused on a host may be noted a moment before it. A switch or a break
+    /// causes no input, and what a cause right before it explains is that one's.
     pub(super) fn begins_at(&self, index: usize) -> usize {
         let Some(first) = self.events.get(index) else {
             return index;
         };
+        if !first.event.causes_input() {
+            return index;
+        }
         let caused = self.events[..index].iter().rev().take_while(|event| {
             event.ms + RACE_MS >= first.ms
                 && match &event.event {
@@ -138,6 +149,11 @@ impl<'a> Seen<'a> {
                     _ => false,
                 }
         });
-        index - caused.count()
+        let begin = index - caused.count();
+        let explained = begin.checked_sub(1).is_some_and(|earlier| {
+            let earlier = &self.events[earlier];
+            earlier.event.causes_input() && self.events[begin].ms <= earlier.ms + RACE_MS
+        });
+        if explained { index } else { begin }
     }
 }

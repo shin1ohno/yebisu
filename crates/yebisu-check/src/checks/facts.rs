@@ -82,6 +82,7 @@ impl Fact {
 /// The value of a fact that `event` carries, as JSON.
 pub(super) fn carried(fact: &Fact, event: &Event) -> Option<Value> {
     let marked = |wanted: Field| match event {
+        _ if event.is_refused_leftover() => None,
         Event::Mark {
             field,
             text,

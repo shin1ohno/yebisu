@@ -61,6 +61,11 @@ impl Check {
                 times: None,
                 ..
             } => Some("does not say how many parts there must be"),
+            Self::During {
+                each: false,
+                times: Some(Times::Exactly(2..) | Times::AtLeast(2..)),
+                ..
+            } => Some("wants several parts and looks at the first one only"),
             Self::Placed {
                 gap: Some(_),
                 above: None,
@@ -206,8 +211,19 @@ impl Check {
             Self::Never { what, given } => of(&[what, given]),
             Self::Follows { first, then, .. } => of(&[first, then]),
             Self::Is {
-                fact, value, given, ..
-            } => Some([about(fact, value.as_ref()), given.needs()].concat()),
+                fact,
+                value,
+                same_as,
+                as_before,
+                given,
+                ..
+            } => {
+                let mut all = about(fact, value.as_ref());
+                all.extend(same_as.iter().flat_map(|other| about(other, None)));
+                all.extend(as_before.iter().flat_map(super::Pattern::needs));
+                all.extend(given.needs());
+                Some(all)
+            }
             Self::Kept {
                 fact,
                 across,
@@ -262,20 +278,17 @@ impl Check {
         here || self.inner().iter().any(|check| check.notices(need))
     }
 
-    /// The pattern that says when it begins to judge. It is a condition like
-    /// those of the claim: yebisu must not be able to keep it from coming
-    /// unnoticed.
-    pub(crate) fn given(&self) -> Option<&super::Pattern> {
-        match self {
-            Self::ReceivesNothing { given, .. }
-            | Self::Never { given, .. }
-            | Self::Is { given, .. }
-            | Self::NoStall { given, .. }
-            | Self::Noted { given, .. }
-            | Self::Placed { given, .. } => Some(given),
-            Self::During { from, .. } => Some(from),
+    /// What it waits for before it says anything. Each is a condition like those
+    /// of the claim: yebisu must not be able to keep it from coming unnoticed.
+    pub(crate) fn waits_for(&self) -> Vec<&super::Pattern> {
+        let more = match self {
+            Self::CompositionSurvives { across, .. } => Some(across),
+            Self::CandidateOnClause { after, .. } => after.as_ref(),
+            Self::PaintedAsMarked { gone_after, .. } => gone_after.as_ref(),
+            Self::Is { as_before, .. } => as_before.as_ref(),
             _ => None,
-        }
+        };
+        self.stimulus().into_iter().chain(more).collect()
     }
 }
 

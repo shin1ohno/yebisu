@@ -2,7 +2,7 @@
 //! nothing more comes, a missing effect is a failure of yebisu; a missing
 //! stimulus never is.
 use super::{
-    Change, Check, Fact, Pattern, Scrolling, Seen, What, composition, during,
+    Change, Check, Fact, Pattern, Scrolling, Seen, Verdict, What, composition, during,
     facts::{before, now},
     painted, placed, scrolls, selects, words,
 };
@@ -72,10 +72,19 @@ impl Check {
     /// What is missing, for a check whose answer is pending.
     pub(crate) fn lack(&self, seen: &Seen<'_>) -> Lack {
         match self {
-            Self::Receives { stream, .. } => Lack::effect(format!(
-                "wanted {stream:?}, received {:?}",
-                super::stream::line(seen.events, true)
-            )),
+            Self::Receives {
+                stream,
+                at,
+                releases,
+                ..
+            } => match super::stream::receives(seen, stream, at.as_deref(), *releases) {
+                // All of it came; the record does not say over which connection.
+                Verdict::Pass => Lack::Unknown,
+                _ => Lack::effect(format!(
+                    "wanted {stream:?}, received {:?}",
+                    super::stream::line(seen.events, true)
+                )),
+            },
             Self::ReceivesNothing { given, until } => match until {
                 Some(until) if seen.first(given).is_some() => Lack::wanted(seen, until),
                 _ => Lack::of(given),
@@ -110,7 +119,15 @@ impl Check {
                         words(fact),
                         told(now(seen, fact))
                     )),
-                    None => Lack::Unknown,
+                    // Of two facts that have to agree one was never told.
+                    None => match (&self.wanted().same_as, now(seen, fact)) {
+                        (Some(other), Some(found)) => Lack::effect(format!(
+                            "{} is unknown, {} is {found}",
+                            words(other),
+                            words(fact)
+                        )),
+                        _ => Lack::Unknown,
+                    },
                 }
             }
             Self::MiddleClause { .. }

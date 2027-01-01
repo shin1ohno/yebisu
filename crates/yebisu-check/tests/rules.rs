@@ -104,7 +104,8 @@ fn another_claim_about_the_same_thing_makes_it_a_condition() {
     // Another value, another thing.
     let closed = json!({"is":"screen","key":"palette.open","value":false});
     assert!(parse(condition(), input(), Some(json!([seen(closed)]))).is_err());
-    let follows = json!([{"check":"follows","first":{"is":"key","chord":"cmd-/"},"then":open}]);
+    let follows = json!([{"check":"follows",
+        "first":{"is":"key","chord":"cmd-/","origin":"hardware"},"then":open}]);
     assert!(parse(condition(), input(), Some(follows)).is_ok());
     // The claim itself is none: it would stay open with its condition.
     assert!(parse(condition(), json!([seen(open.clone())]), None).is_err());

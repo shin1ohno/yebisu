@@ -47,6 +47,23 @@ impl Event {
         }
     }
 
+    /// A call of a text client that had been replaced, which yebisu refused as
+    /// it has to. It changes nothing.
+    pub(crate) fn is_refused_leftover(&self) -> bool {
+        matches!(
+            self,
+            Self::Mark {
+                accepted: false,
+                retired: true,
+                ..
+            } | Self::Commit {
+                accepted: false,
+                retired: true,
+                ..
+            }
+        )
+    }
+
     /// What input has to come from: a host receives nothing by itself.
     pub(crate) fn causes_input(&self) -> bool {
         match self {
@@ -73,6 +90,9 @@ impl Event {
     /// The lasting fact it tells, if it tells one: the last event of each is
     /// the state the next gesture starts from.
     pub(crate) fn fact_key(&self) -> Option<String> {
+        if self.is_refused_leftover() {
+            return None;
+        }
         Some(match self {
             Self::Geometry { .. } => "geometry".into(),
             Self::Focus { .. } => "focus".into(),
@@ -95,15 +115,22 @@ impl Event {
             Self::Scrolled {
                 at, by: By::App, ..
             } => format!("top {at}"),
-            // The size a host was told and the count of its connections.
+            // The count of a host's connections and the size it was told. An
+            // `attach` may tell both, and a later size must not hide the count.
+            Self::Request { host, args, .. } if args.contains_key("link") => {
+                format!("connection {host}")
+            }
             Self::Request { host, args, .. }
                 if args.contains_key("columns") && args.contains_key("rows") =>
             {
                 format!("size {host}")
             }
-            Self::Request { host, args, .. } if args.contains_key("link") => {
-                format!("connection {host}")
-            }
+            // A text to be selected is printed before the owner's turn.
+            Self::Host {
+                host,
+                spot: Some(spot),
+                ..
+            } => format!("block {host}/{}", spot.pane),
             _ => return None,
         })
     }
