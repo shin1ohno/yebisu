@@ -16,7 +16,12 @@ use crate::{
     config::Identity,
 };
 use rustls::pki_types::ServerName;
-use std::{io, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    io,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf},
     net::{TcpStream, lookup_host},
@@ -133,19 +138,11 @@ pub(super) async fn dial(
     })
 }
 
-/// The first address behind which the pinned hub answers. Names are tried only
-/// when no number does, because looking one up can take longer than all of it.
+/// The first address behind which the pinned hub answers.
 async fn reach(to: &Target<'_>) -> Result<(TlsStream<TcpStream>, Vec<u8>)> {
     let tls = pinned::client(to.fingerprint).map_err(|_| Error::Unreachable)?;
     let connector = TlsConnector::from(Arc::new(tls));
-    let targets: Vec<(&str, u16)> = to.addresses.iter().filter_map(|url| target(url)).collect();
-    let (mut numbers, mut names) = (Vec::new(), Vec::new());
-    for (host, port) in targets {
-        match host.parse() {
-            Ok(ip) => numbers.push(SocketAddr::new(ip, port)),
-            Err(_) => names.push((host, port)),
-        }
-    }
+    let targets = to.addresses.iter().filter_map(|url| target(url)).collect();
     let attempt = |address| {
         let connector = connector.clone();
         async move {
@@ -153,34 +150,58 @@ async fn reach(to: &Target<'_>) -> Result<(TlsStream<TcpStream>, Vec<u8>)> {
             attempt.await.map_err(|_| io::ErrorKind::TimedOut)?
         }
     };
-    if let Some(open) = race(numbers, STAGGER, attempt).await {
-        return Ok(open);
-    }
-    let mut found = Vec::new();
-    for name in names {
-        found.extend(resolve(name).await);
-    }
-    race(found, STAGGER, attempt)
-        .await
-        .ok_or(Error::Unreachable)
+    let system = |name| async move {
+        let found = timeout(LOOK_UP, lookup_host((name, 0))).await;
+        let found = found.ok().and_then(io::Result::ok).into_iter().flatten();
+        found.map(|address| address.ip()).collect()
+    };
+    let network = |name| mdns::look_up(name, mdns::GROUP);
+    let found = first(targets, system, network, attempt).await;
+    found.ok_or(Error::Unreachable)
 }
 
-/// The addresses of a name: what the system says, or else the local network.
-async fn resolve((name, port): (&str, u16)) -> Vec<SocketAddr> {
-    if let Ok(Ok(addresses)) = timeout(LOOK_UP, lookup_host((name, port))).await {
-        let found: Vec<SocketAddr> = addresses.collect();
-        if !found.is_empty() {
-            return found;
+/// Names are tried only when no number leads to the hub, because looking one up
+/// can take longer than all of it. What the system says of a name can come from
+/// anybody, such as a name server that answers for names it does not know. So a
+/// local name is asked for in the network as well when that did not help.
+async fn first<'a, T, Dialing, Asking, Searching>(
+    targets: Vec<(&'a str, u16)>,
+    system: impl Fn(&'a str) -> Asking,
+    network: impl Fn(&'a str) -> Searching,
+    attempt: impl Fn(SocketAddr) -> Dialing,
+) -> Option<T>
+where
+    T: Send + 'static,
+    Dialing: Future<Output = io::Result<T>> + Send + 'static,
+    Asking: Future<Output = Vec<IpAddr>>,
+    Searching: Future<Output = Vec<IpAddr>>,
+{
+    let (mut numbers, mut names) = (Vec::new(), Vec::new());
+    for (host, port) in targets {
+        match host.parse() {
+            Ok(ip) => numbers.push(SocketAddr::new(ip, port)),
+            Err(_) => names.push((host, port)),
         }
     }
-    let local = name.to_ascii_lowercase().ends_with(".local");
-    let found = if local {
-        mdns::look_up(name, mdns::GROUP).await
-    } else {
-        Vec::new()
-    };
-    let found = found.into_iter();
-    found.map(|ip| SocketAddr::new(ip, port)).collect()
+    if let Some(open) = race(numbers, STAGGER, &attempt).await {
+        return Some(open);
+    }
+    let mut said = Vec::new();
+    for (name, port) in &names {
+        let found = system(name).await.into_iter();
+        said.extend(found.map(|ip| SocketAddr::new(ip, *port)));
+    }
+    if let Some(open) = race(said.clone(), STAGGER, &attempt).await {
+        return Some(open);
+    }
+    names.retain(|(name, _)| name.to_ascii_lowercase().ends_with(".local"));
+    let mut heard = Vec::new();
+    for (name, port) in &names {
+        let found = network(name).await.into_iter();
+        let found = found.map(|ip| SocketAddr::new(ip, *port));
+        heard.extend(found.filter(|address| !said.contains(address)));
+    }
+    race(heard, STAGGER, &attempt).await
 }
 
 async fn open(

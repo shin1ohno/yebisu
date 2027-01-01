@@ -20,8 +20,10 @@ address that was dialled.
 
 The satellite dials, in this order, what its `config.toml` says (`[link] hub`),
 what the hub said last, and the addresses of the join code. Numbers come before
-names. A `.local` name that the system does not know is asked for with one mDNS
-question. Whoever answers there must hold the pinned certificate.
+names. When nothing that the system says of a `.local` name leads to the hub, it is
+asked for with one mDNS question. Anybody can answer that, so for half a second all
+answers are taken, at most 8 addresses each from 16 senders, and tried in turn.
+Whoever is behind one must hold the pinned certificate.
 
 ## Frames
 
