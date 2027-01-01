@@ -16,6 +16,7 @@ happens and writes the result itself.
    `status.py` counts none.
 2. A check answers `pass` only after it saw the stimulus it is about. Without
    the stimulus it stays `pending` and ends as `not_observed`, never as a pass.
+   With the stimulus, silence is a failure ("Conditions and silence" below).
 3. What a terminal received is read on the receiving side (the practice host),
    never from what the app meant to send.
 4. A question to the owner is a choice between descriptions and never says which
@@ -53,8 +54,47 @@ One JSON object per line: `ms` (monotonic, from the session's start), `seq`
 (grows by one) and `k` (the kind), then the fields of the kind in
 `crates/yebisu-check/src/event.rs`. `yebisu-check` reads the same file
 (`parse_record`) and can judge it again without the app, so a failure on the
-iPad can be worked on without asking the owner again. A Pencil is recorded as a finger, because GPUI
-does not tell them apart.
+iPad can be worked on without asking the owner again. A field that came later
+has a default, so an older record stays readable. A Pencil is recorded as a
+finger, because GPUI does not tell them apart.
+
+What an item calls shown, drawn or gone is judged on `drawn` and `frame`, which
+come from the paint pass or are read back from UIKit. A `screen` fact says what
+yebisu believes, so it can only show a condition. The events of this table are
+in the vocabulary, but the app's recorder does not write them yet:
+`catalog_tests` names every claim that reads one, because "it never happened"
+would be true of each.
+
+| Event | What it says |
+|---|---|
+| `drawn` | a part was painted like this: text, rectangle inside its clip, `whole`, `covered`, cells. Once without a rectangle when it is gone |
+| `frame` | a terminal surface of this host and link generation was painted; `kept` is the retained one under the veil |
+| `scrolled` | by the host: told to scroll by so many lines, more than 0 towards older rows. By the app: the first painted row, counted from the oldest |
+| `opened` | an address or a notification was handed to the system |
+| `pasteboard_read` | yebisu itself read the pasteboard's content |
+| `log` | the line is in the diagnostics log |
+| `picture` | iPadOS reported a screenshot, or the session saved the window's picture |
+| `nothing_happened` | the owner says that the hand did its part and nothing came of it |
+
+Parts of `drawn`: `composition`, `clause`, `caret`, `highlight`, `underline`,
+`status_line`, `status_detail`, `reconnect`, `hardware_keyboard`, `too_small`,
+`sidebar` (text `full` or `rail`), `row:ID`, `tab:ID`, `pager`, `edit_bar`,
+`link_card` with `.address .label .open .copy .cancel`, `palette` with `.field
+.row:ID .footer .close`, `search.field`, `find`, `setting:KEY`, `settings.last`,
+`dialog:NAME`, `forward_sheet`, `key_row` with `:KEY`, `window_controls`. Text
+that could name a saved host is `withheld`, which decides nothing.
+
+Groups of `screen` facts: `layout.*` (from the frame that is painted: `spaces`,
+`space`, `tabs`, `tab`, `panes` with id and rectangle, `pane`, `zoomed`,
+`single`, `popup`, `input`), `palette.*`, `find.*`, `search.*`, `rename.*` and
+`form.FIELD.*` (each `open`, `query`, `marked`, `selection`, `rows`, `selected`,
+`reason`, `closed_by`), `mode.*` (`options.KEY`, `select_mode`, `input_paused`,
+`report_keys`, `settings.section`, `settings.scroll`, `native_menus`,
+`attached`, `heard.HOST`).
+
+Rows and columns count from 0 on the whole painted grid, not inside a pane. A
+practice host that prints a text to be selected records `block` with the cell it
+begins at and the width of its pane; `selects` computes the rest from the text.
 
 ## A gesture
 
@@ -66,7 +106,59 @@ the middle clause, turn the iPad twice, confirm". It has
   from outside when a composition starts), which replaces a second person;
 - `claims`: the observations it settles, each with one or more checks;
 - `questions`: what the app cannot see, such as where iPadOS drew the candidate
-  window.
+  window. One with `when` is asked at that moment, while the owner still sees the
+  thing, and can be answered until `holds_until`; the next `when` asks anew, and
+  then only the new answer counts.
+
+Each stage has a file of its own in `crates/yebisu-check/catalog/`; `index.json`
+gives their order, and `src/catalog/shipped.rs` names each of them once more, so
+that it is compiled in.
+
+### Conditions and silence
+
+`only_if` of a claim lists what has to be so for it to be about anything: the
+hand did this, iPadOS did that, an option is set. While one of them is not a pass
+the claim is open and ends as `not_observed`, whatever its checks say, and the
+result names the condition.
+
+A condition reads the hand, iPadOS or the practice host, never yebisu: one that
+yebisu can spoil would turn its fault into "not observed". The validator refuses
+such a condition, and such a `given` or `from`, unless another claim of the
+gesture fails without it. Marked text is a condition only with
+`"refused_too": true`, and a touch on a part that yebisu paints only when a claim
+says that the part was painted.
+
+Silence is a failure. A claim names an act of the hand, by `only_if` or by
+`given`, `first`, `across` or `from`; once that happened and nothing more did for
+`settle_ms` (4 s; the first real session has to confirm it), a check that still
+waits for yebisu fails: "wanted ..., nothing came". An effect that comes later
+does not take that back. The time yebisu is not on the screen does not count, and
+`nothing_happened` ends the wait at once. Nothing fails while the hand is not
+through: when a check of the claim waits for the hand, silence says nothing. So
+
+- put an early act into `only_if` and the hand's last one (the Return that
+  confirms) among `checks`. With the last act in `only_if` the claim could not
+  fail before it; without it among the checks, a hand that pauses to read would
+  look like a dead app;
+- name an event of iPadOS that may not come (a late callback, a cancelled touch)
+  in `only_if`.
+
+`Catalog::shipped` refuses a claim of the hand or the eye that silence would leave
+open for good.
+
+### Checks that are not about one moment
+
+| Check | Use |
+|---|---|
+| `during` | `checks` hold on the part from `from` to `until`; with `each`, on every such part. What is missing when a part ends is a failure. Input outside every part is stray |
+| `noted` | writes a value into the result, "none" included. Only for items of the kind `record`; the report says "recorded: ..." and never a bare pass |
+| `selects` | a drag over a printed text: what is highlighted, selected and copied |
+| `scrolls` | the history `follows` the finger, `coasts` after it, or is `caught` |
+| `placed` | where a part was painted: inside, above or clear of something, at the end or `always` |
+| `painted_as_marked` | the painted composition is the marked one, and gone with it |
+
+A confirmation that UIKit delivers late, after an explicit Paste or Select off,
+settles nothing: whether it is new input is open (dc-log-p8/p8r2-4.6).
 
 What `prepare` causes is no evidence. The app arranges the gesture, waits until
 nothing moves (0.4 s, at most 3 s), and only then begins the owner's turn: the
@@ -169,7 +261,7 @@ commit, so it begins a new session at the gesture where the old one stopped.
 |---|---|
 | `events.jsonl` | every event, in order, without a gap |
 | `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims`, `items`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS
