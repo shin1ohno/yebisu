@@ -150,7 +150,8 @@ account and no network, on 2026-12-25. These are test numbers.
 - With `thread_unload_delay_secs = 2` the server put the thread away after its
   terminal had left, with and without this program.
 - In a pane of Herdr 0.9.5 with the whole program: one `wait` line per question,
-  none from the Herdr source beside it.
+  none from the Herdr source beside it. The same with two Codex of one folder in
+  two panes that asked five seconds apart (2027-01-01).
 
 Not measured: macOS, a real account or model, other versions of Codex, the
 second question after a failed run in the sandbox, network approvals.

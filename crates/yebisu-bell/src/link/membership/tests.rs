@@ -174,8 +174,8 @@ fn room_in_the_list_of_the_revoked_brings_nobody_back() {
     let list = || vec![phone(1), endorsed(phone(2), 1), phone(5)];
     assert!(says(&membership, list()).accepted.is_empty() && counts(&membership));
     // The hub's owner revokes it, and there is no place for it any more.
-    says(&membership, vec![phone(1), phone(5)]);
-    says(&membership, list());
+    let _ = says(&membership, vec![phone(1), phone(5)]);
+    let _ = says(&membership, list());
     assert!(!counts(&membership));
     let check = digits(&HostId::from_bytes(HUB), &phone(5).keys, &phone(5).seal);
     let accepted = membership.accept(&phone(5).device, &check).unwrap();

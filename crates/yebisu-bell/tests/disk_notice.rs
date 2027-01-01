@@ -1,10 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! A full disk from the record to Apple: what the lock screen says when this
 //! host stops asking.
 
 #[allow(dead_code)]
 mod apns_support;
-#[allow(dead_code)]
 mod origin_support;
 #[allow(dead_code)]
 mod push_support;

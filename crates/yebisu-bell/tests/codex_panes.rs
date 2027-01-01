@@ -1,11 +1,9 @@
 //! Codex in the terminals of Herdr. Its own source asks for what the shared
 //! server knows, and the Herdr source for the rest, such as a form of an MCP
 //! server. Neither may silence the other about a terminal that is not its.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[allow(dead_code)]
 mod codex_support;
-#[allow(dead_code)]
 mod support;
 
 use codex_support::{THREAD, listen, meet, seat};

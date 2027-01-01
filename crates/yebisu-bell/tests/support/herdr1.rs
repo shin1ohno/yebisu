@@ -184,8 +184,8 @@ async fn connection(
 
 fn snapshot(state: &State) -> Value {
     let mut snapshot = state.snapshot.clone();
-    let agent = &mut snapshot["result"]["snapshot"]["agents"][0];
-    if let (Some((name, folder)), false) = (&state.other, agent.is_null()) {
+    let agent = snapshot["result"]["snapshot"]["agents"].get_mut(0);
+    if let (Some((name, folder)), Some(agent)) = (&state.other, agent) {
         agent["agent"] = json!(name);
         agent["cwd"] = json!(folder);
         agent["foreground_cwd"] = json!(folder);
