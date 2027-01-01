@@ -46,6 +46,7 @@ happens and writes the result itself.
 | `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
+| `scripts/ios/session-check.py` | Runs the session in the iPad Simulator with an XCUITest, which shows that it works under UIKit and nothing else | a build for the Simulator | a verdict, the record and a picture of each step | dispatch of `ci.yml` with `scope=session`; docs/ci-simulator.md, "Guided device session" |
 | `scripts/device_check/*.py` | `inventory.py` checks the inventory against the documents, `breaks.py` runs the deliberate breaks, `ingest.py` takes a session's results into the repository, `status.py` merges everything into the state of every item | inventory, proofs, results | `device-check/results/`, the page | new |
 
 ## Events
