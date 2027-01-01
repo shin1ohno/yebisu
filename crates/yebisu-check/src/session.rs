@@ -347,6 +347,17 @@ impl Session {
             .in_cycle(gesture.cycle.as_ref())
     }
 
+    /// Whether what the running stage waits for is so by now.
+    pub fn is_ready(&self) -> bool {
+        let stage = self.gesture().map(|gesture| gesture.stage.as_str());
+        let stage = stage.and_then(|id| self.catalog.stage(id));
+        let Some(ready) = stage.and_then(|stage| stage.ready_when.as_ref()) else {
+            return false;
+        };
+        let seen = Seen::new(&self.record, self.start).at(self.ms);
+        ready.judge(&seen) == Verdict::Pass
+    }
+
     /// The step of the running gesture that comes next: the first that the record does
     /// not show as done. `None` where nothing says when the first one is.
     pub fn step(&self) -> Option<usize> {

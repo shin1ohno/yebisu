@@ -2,7 +2,10 @@
 //! it is about, which options it sets, and whether it asks for a relaunch.
 use super::acts_run;
 use std::collections::BTreeSet;
-use yebisu_check::catalog::{Act, Catalog, Cycle, Gesture};
+use yebisu_check::{
+    catalog::{Act, Catalog, Claim, Cycle, Gesture},
+    checks::Check,
+};
 
 /// The marker lines that the claims, questions and cues of a gesture name.
 pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
@@ -39,7 +42,19 @@ pub(super) fn parts(gesture: &Gesture) -> BTreeSet<String> {
     fn gather(value: &serde_json::Value, found: &mut BTreeSet<String>) {
         match value {
             serde_json::Value::Object(fields) => {
-                let named = ["part", "on", "ended_on", "above", "clear_of"];
+                let named = [
+                    // keep-sorted start
+                    "above",
+                    "below",
+                    "centred_on",
+                    "clear_of",
+                    "ended_off",
+                    "ended_on",
+                    "left_of",
+                    "on",
+                    "part",
+                    // keep-sorted end
+                ];
                 let named = named.iter().filter_map(|key| fields.get(*key)?.as_str());
                 found.extend(named.map(str::to_owned));
                 fields.values().for_each(|value| gather(value, found));
@@ -54,9 +69,21 @@ pub(super) fn parts(gesture: &Gesture) -> BTreeSet<String> {
     gather(&serde_json::json!(gesture.claims), &mut found);
     gather(&serde_json::json!(gesture.questions), &mut found);
     found.retain(|part| {
-        !matches!(part.as_str(), "terminal" | "window" | "keyboard" | "card")
-            && !part.starts_with("pane:")
+        !matches!(
+            part.as_str(),
+            "terminal" | "window" | "keyboard" | "card" | "last_row"
+        ) && !part.starts_with("pane:")
     });
+    // What was printed to be touched or selected.
+    let checks = gesture.claims.iter().flat_map(Claim::every_check);
+    let printed = checks.filter_map(|check| match check {
+        Check::Selects { block, .. } => Some(block),
+        Check::OnCells { text, .. } => Some(text),
+        _ => None,
+    });
+    let targets = gesture.cycle.iter().flat_map(|cycle| &cycle.targets);
+    let printed = printed.chain(targets.map(|target| &target.block));
+    found.extend(printed.map(|text| format!("text:{text}")));
     found
 }
 

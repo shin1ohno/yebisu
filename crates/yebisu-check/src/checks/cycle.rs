@@ -7,7 +7,8 @@ use super::{Check, LOST_MS, Lack, Seen, Verdict, facts, keys, printed, selects, 
 use crate::{
     catalog::cycle::{Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds},
     event::{
-        Button, Cell, Event, KeyPhase, Origin, Outcome, Spot, Stamped, TouchPhase, base, chord,
+        Button, Cell, Event, KeyPhase, Origin, Outcome, Received, Spot, Stamped, TouchPhase, base,
+        chord,
     },
 };
 use serde_json::{Value, json};
@@ -227,9 +228,20 @@ fn presses<'a>(seen: &Seen<'a>, cycle: &Cycle, rounds: &[Round<'_>]) -> Vec<Pres
                     }
                 }
             }
-            Event::Received { .. } => {
-                if let Some(last) = all.last_mut() {
-                    last.received.push(stamped);
+            Event::Received { what, .. } => {
+                // A release that comes right before the next press is not that one's.
+                let released = match what {
+                    Received::Key {
+                        chord: name,
+                        phase: KeyPhase::Up,
+                    } => all.iter().rposition(|press| {
+                        press.up.is_some() && base(&press.chord) == base(&chord(name))
+                    }),
+                    _ => None,
+                };
+                let last = released.or(all.len().checked_sub(1));
+                if let Some(press) = last.and_then(|last| all.get_mut(last)) {
+                    press.received.push(stamped);
                 }
             }
             Event::Commit { accepted: true, .. } => {
@@ -329,7 +341,7 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
     let events: Vec<Stamped> = press.received.iter().map(|one| (*one).clone()).collect();
     let late = events.iter().find(|event| {
         let release = matches!(&event.event, Event::Received { what, .. } if !event.event.is_input()
-            && matches!(what, crate::event::Received::Key { .. }));
+            && matches!(what, Received::Key { .. }));
         key.repeats > 0 && !release && event.ms > up + IN_FLIGHT_MS
     });
     if let Some(late) = late {

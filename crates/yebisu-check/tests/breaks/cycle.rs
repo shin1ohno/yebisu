@@ -297,6 +297,11 @@ fn holds() -> Vec<Table> {
                     Pass,
                     released(held(on(first()), 8, 8, KeyPhase::Repeat)),
                 ),
+                ("the next press comes right behind the release", Pass, {
+                    // The host notes the release a moment before the hand is down again.
+                    let tape = released(held(on(first()), 8, 8, KeyPhase::Repeat));
+                    tape.round(1, "right", true).down("right")
+                }),
                 ("only without reports", Pending, first()),
                 (
                     "a repeat is lost",

@@ -18,6 +18,14 @@ impl Catalog {
             if !stages.insert(&stage.id) {
                 return refuse(format!("stage {} appears twice", stage.id));
             }
+            // What yebisu decides is nothing that the owner gets ready.
+            let needs = stage.ready_when.as_ref().map(Check::needs);
+            if needs.is_some_and(|needs| needs.is_none_or(|needs| !needs.is_empty())) {
+                return refuse(format!(
+                    "stage {} waits for something that the owner does not do",
+                    stage.id
+                ));
+            }
         }
         let mut ids = BTreeSet::new();
         let mut last_stage = 0;

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use yebisu_check::{
     catalog::{self, Act, Catalog, Gesture, Need, Planned, Source},
     checks::{Check, Note, OWNER_SAW, Verdict},
+    event::{Pointer, Rect},
     result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items},
     session::{ClaimProgress, Session, Standing, Unsettled},
 };
@@ -88,6 +89,8 @@ pub(crate) struct Setup {
     /// Gestures and planned minutes of this stage.
     pub(super) gestures: usize,
     pub(super) minutes: u32,
+    /// What a button of the page copies for another app.
+    pub(super) copy: Option<String>,
     pub(super) place: Place,
 }
 
@@ -112,6 +115,10 @@ pub(crate) struct Step {
     pub(super) title: String,
     pub(super) needs: Vec<&'static str>,
     pub(super) steps: Vec<String>,
+    /// The step that comes next, where the record tells.
+    pub(super) at: Option<usize>,
+    /// What a cycle asks for now.
+    pub(super) round: Option<Round>,
     pub(super) text: Option<String>,
     pub(super) claims: Vec<Claim>,
     pub(super) questions: Vec<Question>,
@@ -122,6 +129,20 @@ pub(crate) struct Step {
     pub(super) alone: bool,
     pub(super) attempt: u32,
     pub(super) place: Place,
+}
+
+/// The next motion of a cycle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Round {
+    /// The key, or the characters to begin and to end at.
+    pub(super) sign: String,
+    /// What to select with.
+    pub(super) by: Option<&'static str>,
+    pub(super) left: usize,
+    /// The app is through with its part.
+    pub(super) ready: bool,
+    /// The cells of the first and the last mark, by row and column.
+    pub(super) marks: Option<[(u16, u16); 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,6 +186,15 @@ pub(crate) struct Question {
     pub(super) answered: bool,
     /// It is about a moment.
     pub(super) passes: bool,
+    pub(super) drawing: Option<Drawing>,
+}
+
+/// A picture that a question compares with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Drawing {
+    Sample,
+    /// Rectangles in hundredths of a point, as they lay to each other.
+    Boxes(Vec<[i32; 4]>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,6 +463,7 @@ pub(super) fn card(run: &Run) -> Option<Card> {
             needs: stage.needs.iter().copied().map(need).collect(),
             gestures: rest.len(),
             minutes: minutes(run.session.at_own_pace(planned)),
+            copy: stage.copy.clone(),
             place,
         }));
     }
@@ -464,6 +495,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
                 ask: question.ask.clone(),
                 answered: answer.is_some(),
                 passes: question.when.is_some(),
+                drawing: drawing(run, question),
                 choices: question
                     .choices
                     .iter()
@@ -493,6 +525,8 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         title: gesture.title.clone(),
         needs: gesture.needs.iter().copied().map(need).collect(),
         steps: gesture.steps.iter().map(|step| step.say.clone()).collect(),
+        at: judged.then(|| run.session.step()).flatten(),
+        round: judged.then(|| round(&run.session)).flatten(),
         text: gesture.text.clone(),
         claims,
         questions,
@@ -505,6 +539,36 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         attempt: run.session.attempt(),
         place,
     }
+}
+
+fn round(session: &Session) -> Option<Round> {
+    let asked = session.asked_round()?;
+    Some(Round {
+        sign: asked.sign,
+        by: asked.by.map(|by| match by {
+            Pointer::Finger => "指で",
+            Pointer::Pencil => "Apple Pencil で",
+            Pointer::Trackpad | Pointer::Synthetic => "トラックパッドで",
+        }),
+        left: asked.left,
+        ready: asked.ready,
+        marks: asked.marks.filter(|_| asked.ready),
+    })
+}
+
+/// The parts that are known yet, moved to the corner of a picture of their own.
+fn drawing(run: &Run, question: &catalog::Question) -> Option<Drawing> {
+    let parts = match question.drawing.as_ref()? {
+        catalog::Drawing::Sample => return Some(Drawing::Sample),
+        catalog::Drawing::Parts(parts) => parts,
+    };
+    let places: Vec<Rect> = parts.iter().filter_map(|part| run.painted(part)).collect();
+    let left = places.iter().map(|rect| rect.x).reduce(f32::min)?;
+    let top = places.iter().map(|rect| rect.y).reduce(f32::min)?;
+    let boxes = places.iter().map(|rect| {
+        [rect.x - left, rect.y - top, rect.w, rect.h].map(|side| (side * 100.).round() as i32)
+    });
+    Some(Drawing::Boxes(boxes.collect()))
 }
 
 fn claim_line(
@@ -557,7 +621,9 @@ fn claim_line(
 fn only_notes(check: &Check) -> bool {
     match check {
         Check::Noted { .. } => true,
-        Check::During { checks, .. } => checks.iter().all(only_notes),
+        Check::During { checks, .. } | Check::InRound { checks, .. } => {
+            checks.iter().all(only_notes)
+        }
         _ => false,
     }
 }

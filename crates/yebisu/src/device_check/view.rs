@@ -5,6 +5,8 @@
 //! focus, the keyboard and an open composition stay as they are; its hitbox
 //! hides what lies under it and it is a front layer, so no touch on it
 //! reaches the terminal (`view_tests.rs` proves each).
+#[path = "view_drawing.rs"]
+mod drawing;
 #[path = "view_pages.rs"]
 mod pages;
 #[path = "view_place.rs"]
@@ -18,7 +20,7 @@ mod step;
 
 use super::{
     runner::{Drawn, Press},
-    view_model::{Card, Place, Setup, State, Step, Turn},
+    view_model::{Card, Place, Round, Setup, State, Step, Turn},
 };
 use crate::{
     app::Smoke,
@@ -48,6 +50,12 @@ const MARGIN: f32 = 8.;
 /// The text to type, large enough to read at arm's length.
 const PROMPT: f32 = 24.;
 const PILL_WIDTH: f32 = 208.;
+/// The strip that stands for the card where that has no room.
+const STRIP_WIDTH: f32 = 448.;
+/// The lines of text that it holds.
+const STRIP_LINES: usize = 3;
+/// From this width on the card has room for answers side by side.
+const WIDE: f32 = 480.;
 
 /// How the owner left the card.
 #[derive(Default)]
@@ -60,6 +68,8 @@ pub(crate) struct Look {
     /// The owner opened the card although it has no room beside the row and the
     /// parts of the gesture.
     opened: bool,
+    /// The card has room for two columns.
+    wide: bool,
     scroll: ScrollHandle,
     read: Read,
 }
@@ -167,6 +177,9 @@ pub(crate) fn over(
         return screen;
     };
     let warning = app.device_check.warning();
+    let area = free_area(app, window);
+    app.device_check.look.wide = area.right - area.left >= WIDE;
+    let mut marks = None;
     let overlay = match card {
         Card::Start(start) => {
             read::drawn(app, None, cx);
@@ -184,28 +197,39 @@ pub(crate) fn over(
                 pill: true,
                 ..app.device_check.look.wish
             };
-            let placed = placed(app, wish, false, window);
+            let placed = placed(app, wish, false, None, window);
             read::drawn(app, Some(placed), cx);
             let content = pill(line, false).on_click(back).into_any_element();
             layer(app, placed, content, window)
         }
         Card::Setup(setup) => {
-            let small = (small_line(setup.place, "準備".to_owned()), false);
+            let small = Small {
+                line: small_line(setup.place, "準備".to_owned()),
+                calls: false,
+                next: None,
+            };
             let (body, actions) = setup_card(app, &setup, cx);
             let (drawn, place) = (&setup.drawn, setup.place);
             card_layer(app, drawn, place, small, body, actions, warning, window, cx)
         }
         Card::Step(step) => {
-            let small = (small_line(step.place, short_state(&step)), asks_now(&step));
+            let small = Small {
+                line: small_line(step.place, short_state(&step)),
+                calls: asks_now(&step),
+                next: next(&step),
+            };
+            marks = step.round.as_ref().and_then(|round| round.marks);
             let (body, actions) = step_card(app, &step, cx);
             let (drawn, place) = (&step.drawn, step.place);
             card_layer(app, drawn, place, small, body, actions, warning, window, cx)
         }
     };
+    let marks = marks.map(|marks| drawing::marks(app, marks));
     div()
         .relative()
         .size_full()
         .child(screen)
+        .children(marks.into_iter().flatten())
         .child(overlay)
         .into_any_element()
 }
@@ -298,6 +322,58 @@ fn short_state(step: &Step) -> String {
     }
 }
 
+/// The card in few words, for where it has no room.
+struct Small {
+    line: String,
+    /// Something on the card waits and will not wait for long.
+    calls: bool,
+    next: Option<Next>,
+}
+
+/// What the owner has to do next.
+#[derive(Clone)]
+enum Next {
+    Say(String),
+    Round(Round),
+}
+
+/// The next step where the record tells it, or all of them. While nobody has to do
+/// anything there is none.
+fn next(step: &Step) -> Option<Next> {
+    if step.turn != Turn::Open || step.alone {
+        return None;
+    }
+    if let Some(round) = &step.round {
+        return Some(Next::Round(round.clone()));
+    }
+    let mut asked = step.questions.iter();
+    let asked = asked.find(|question| question.passes && !question.answered);
+    if let Some(question) = asked {
+        return Some(Next::Say(question.ask.clone()));
+    }
+    let says = match step.at.and_then(|at| step.steps.get(at)) {
+        Some(next) => next.clone(),
+        None => step.steps.concat(),
+    };
+    Some(Next::Say(says))
+}
+
+/// How high the strip is: what comes next, under the line that the pill has.
+fn strip_height(next: &Next) -> f32 {
+    const LINE: f32 = 23.;
+    const ROUND: f32 = 48.;
+    let inside = match next {
+        Next::Round(_) => ROUND,
+        Next::Say(says) => {
+            // Each of these characters is as wide as it is high.
+            let fit = ((STRIP_WIDTH - 2. * metric::SIDE) / f32::from(text::BASE)).max(1.);
+            let lines = (says.chars().count() as f32 / fit).ceil().max(1.);
+            lines.min(STRIP_LINES as f32) * LINE
+        }
+    };
+    inside + LINE + 2. * metric::SMALL_INSET
+}
+
 /// A question about a moment waits for its answer, and that moment passes.
 fn asks_now(step: &Step) -> bool {
     step.turn == Turn::Open
@@ -308,12 +384,18 @@ fn asks_now(step: &Step) -> bool {
 }
 
 /// The place for the card, or for its pill. `opened`: also where there is no room.
-fn placed(app: &Smoke, wish: Wish, opened: bool, window: &Window) -> Placed {
+fn placed(app: &Smoke, wish: Wish, opened: bool, next: Option<&Next>, window: &Window) -> Placed {
     let area = free_area(app, window);
     let room = area.right - area.left;
     let widths = Widths {
         card: WIDTH.min(room),
         pill: PILL_WIDTH.min(room),
+        // An owner who made the card small wants to see what lies under it, but the
+        // key of a cycle changes all the time.
+        strip: next
+            .filter(|next| !wish.pill || matches!(next, Next::Round(_)))
+            .filter(|_| room >= STRIP_WIDTH)
+            .map(|next| (STRIP_WIDTH, strip_height(next))),
     };
     // The record counts in the iPad's points, this view in the app's.
     let scale = app.text_scale.in_force;
@@ -345,7 +427,7 @@ fn card_layer(
     app: &mut Smoke,
     drawn: &Drawn,
     progress: Place,
-    (small, calls): (String, bool),
+    small: Small,
     body: AnyElement,
     actions: AnyElement,
     warning: Option<String>,
@@ -353,7 +435,7 @@ fn card_layer(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let Look { wish, opened, .. } = app.device_check.look;
-    let placed = placed(app, wish, opened, window);
+    let placed = placed(app, wish, opened, small.next.as_ref(), window);
     // Where it had to go it stays: a card that jumps back is in the way.
     app.device_check.look.wish = Wish {
         edge: placed.edge,
@@ -367,14 +449,20 @@ fn card_layer(
             pill: false,
             ..wish
         };
-        let no_room = self::placed(app, open, false, window).pill;
+        let no_room = self::placed(app, open, false, None, window).pill;
         let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
             let look = &mut this.device_check.look;
             look.opened = no_room;
             look.wish.pill = false;
             cx.notify();
         });
-        pill(small, calls).on_click(open).into_any_element()
+        let strip = (placed.width > PILL_WIDTH).then_some(small.next).flatten();
+        match strip {
+            Some(next) => strip_of(small.line, small.calls, &next, placed.max_height),
+            None => pill(small.line, small.calls),
+        }
+        .on_click(open)
+        .into_any_element()
     } else {
         full_card(app, drawn, progress, body, actions, warning, placed, cx)
     };
@@ -445,6 +533,43 @@ fn pill(line: String, calls: bool) -> Stateful<gpui::Div> {
         .justify_center()
         .rounded_full()
         .child(line.clone())
+        .children(qa_ax::mark(ids::CHECK_PILL, line))
+}
+
+/// The pill with what comes next under its line.
+fn strip_of(line: String, calls: bool, next: &Next, height: f32) -> Stateful<gpui::Div> {
+    let strip = panel("device-check-pill");
+    let strip = if calls {
+        strip
+            .bg(rgb(color::ACCENT))
+            .text_color(rgb(color::BACKGROUND))
+    } else {
+        strip
+    };
+    strip
+        .relative()
+        .role(Role::Button)
+        .aria_label(format!("確認カードを開く、{line}"))
+        .h(px(height))
+        .px(px(metric::SIDE))
+        .py(px(metric::SMALL_INSET))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .rounded(px(radius::POPOVER))
+        .child(
+            div()
+                .flex_none()
+                .text_points(text::SECONDARY)
+                .child(line.clone()),
+        )
+        .child(match next {
+            Next::Round(round) => drawing::round_in_a_row(round),
+            Next::Say(says) => div()
+                .debug_selector(|| "device-check-next".into())
+                .line_clamp(STRIP_LINES)
+                .child(says.clone()),
+        })
         .children(qa_ax::mark(ids::CHECK_PILL, line))
 }
 

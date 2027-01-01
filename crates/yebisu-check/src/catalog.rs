@@ -66,6 +66,26 @@ pub struct Stage {
     pub setup: Vec<String>,
     #[serde(default)]
     pub needs: Vec<Need>,
+    /// All that the page asks for, as far as the app can see it, such as a keyboard
+    /// that is attached: the stage then begins without a tap, also when it is so
+    /// already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_when: Option<Check>,
+    /// A text that a button of the page puts on the pasteboard, for another app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
+}
+
+/// A picture beside a question that compares with one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawing {
+    /// A bordered box with round corners, an underlined line and an image, as GPUI
+    /// draws them on this screen.
+    Sample,
+    /// These parts as they lay to each other when they were painted last, in this
+    /// gesture or an earlier one.
+    Parts(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,6 +151,8 @@ pub struct Question {
     /// asks anew, and then only the new answer counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holds_until: Option<Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<Drawing>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -275,6 +297,14 @@ impl Catalog {
 
     pub fn stage(&self, id: &str) -> Option<&Stage> {
         self.stages.iter().find(|stage| stage.id == id)
+    }
+
+    /// Whether a question has a drawing of this part.
+    pub fn draws(&self, part: &str) -> bool {
+        let mut questions = self.gestures.iter().flat_map(|gesture| &gesture.questions);
+        questions.any(|question| {
+            matches!(&question.drawing, Some(Drawing::Parts(parts)) if parts.iter().any(|one| one == part))
+        })
     }
 
     /// The items the catalog settles.

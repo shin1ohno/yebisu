@@ -36,7 +36,7 @@
 use gpui::TestAppContext;
 use std::{collections::BTreeSet, process::Command};
 use yebisu_check::{
-    catalog::{Catalog, Gesture},
+    catalog::{Catalog, Gesture, Program},
     checks::Check,
     result::{ClaimResult, Environment, Status},
 };
@@ -191,8 +191,10 @@ fn is_alone(id: &str) -> bool {
         .any(|gesture| gesture.id == id && gesture.alone)
 }
 
+/// The gestures of every session, each with all its claims.
 fn shipped() -> Catalog {
-    Catalog::shipped().unwrap_or_else(|error| panic!("{error}"))
+    let program = Program::shipped().unwrap_or_else(|error| panic!("{error}"));
+    program.everything
 }
 
 /// The gestures that need a hand.

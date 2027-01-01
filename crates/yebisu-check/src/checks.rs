@@ -41,6 +41,7 @@ pub(crate) use lack::Lack;
 pub use noted::{Note, What};
 pub use pattern::Pattern;
 pub(crate) use pattern::{Need, words};
+pub use printed::cells_of;
 pub use seen::Seen;
 pub use state::OWNER_SAW;
 pub(crate) use state::{answered, is_asked, is_over};

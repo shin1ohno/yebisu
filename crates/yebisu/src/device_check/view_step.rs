@@ -41,6 +41,14 @@ pub(super) fn setup_card(
         )))
         .children(needs_line(&setup.needs))
         .children(setup.lines.iter().map(|line| bullet("・", line.clone())))
+        .children(setup.copy.as_ref().map(|text| {
+            let label = format!("「{text}」をコピーする");
+            button("device-check-copy", label, Weight::Plain).on_click(pressed(
+                &setup.drawn,
+                Press::Copy(text.clone()),
+                cx,
+            ))
+        }))
         .into_any_element();
     if app.device_check.look.reasons {
         return (body, reasons(&setup.drawn, Some(setup.gestures), cx));
@@ -172,22 +180,25 @@ pub(super) fn step_card(
         // What is wrong comes before what to do: that is done.
         .children(wrong.into_iter().map(claim_line))
         .children(needs_line(&step.needs))
+        .children(step.round.as_ref().map(drawing::round))
         .child(
             column()
                 .gap(px(metric::INLINE_GAP))
                 .debug_selector(|| "device-check-steps".into())
-                .children(
-                    step.steps
-                        .iter()
-                        .enumerate()
-                        .map(|(index, line)| bullet(format!("{}.", index + 1), line.clone())),
-                ),
+                .children(step.steps.iter().enumerate().map(|(index, line)| {
+                    let (mark, ink) = match step.at {
+                        Some(at) if index < at => ("✓".to_owned(), color::MUTED),
+                        Some(at) if index > at => (format!("{}.", index + 1), color::MUTED),
+                        _ => (format!("{}.", index + 1), color::TEXT),
+                    };
+                    bullet(mark, line.clone()).text_color(rgb(ink))
+                })),
         )
-        .children(step.text.clone().map(prompt))
+        .children(step.text.clone().map(|text| prompt(app, text)))
         .children(step.questions.iter().map(|question| {
             let first = choice;
             choice += question.choices.len();
-            ask(step, question, first, cx)
+            ask(app, step, question, first, cx)
         }))
         .children(other.into_iter().map(claim_line))
         .into_any_element();
@@ -250,8 +261,10 @@ fn step_actions(step: &Step, cx: &mut Context<Smoke>) -> AnyElement {
         .into_any_element()
 }
 
-fn prompt(line: String) -> AnyElement {
+/// In the terminal's own font: what has to be typed looks as it will there.
+fn prompt(app: &Smoke, line: String) -> AnyElement {
     div()
+        .font_family(app.terminal.font.family.clone())
         .id("device-check-prompt")
         .debug_selector(|| "device-check-prompt".into())
         .p(px(metric::INSET))
@@ -262,9 +275,41 @@ fn prompt(line: String) -> AnyElement {
         .into_any_element()
 }
 
-fn ask(step: &Step, question: &Question, first: usize, cx: &mut Context<Smoke>) -> AnyElement {
+/// From so many choices on they stand in two columns where the card is wide enough.
+const IN_COLUMNS: usize = 4;
+
+fn ask(
+    app: &Smoke,
+    step: &Step,
+    question: &Question,
+    first: usize,
+    cx: &mut Context<Smoke>,
+) -> AnyElement {
     // Only the owner's turn takes answers.
     let open = !question.answered && !matches!(step.turn, Turn::Preparing | Turn::Broken(_));
+    let columns = question.choices.len() >= IN_COLUMNS && app.device_check.look.wide;
+    let choices = question.choices.iter().enumerate().map(|(index, choice)| {
+        let look = match (open, choice.chosen) {
+            (true, _) => Weight::Plain,
+            (false, true) => Weight::Primary,
+            (false, false) => Weight::Off,
+        };
+        let press = Press::Answer {
+            question: question.id.clone(),
+            choice: choice.id.clone(),
+        };
+        button(
+            ("device-check-choice", first + index),
+            choice.label.clone(),
+            look,
+        )
+        .when(columns, |button| button.w(relative(0.49)))
+        .when(open, |button| {
+            button.on_click(pressed(&step.drawn, press, cx))
+        })
+        .children(choice_mark(first + index, choice.label.clone()))
+    });
+    let choices: Vec<_> = choices.collect();
     column()
         .gap(px(metric::TIGHT_GAP))
         .child(
@@ -272,26 +317,22 @@ fn ask(step: &Step, question: &Question, first: usize, cx: &mut Context<Smoke>) 
                 .font_weight(weight::MEDIUM)
                 .child(question.ask.clone()),
         )
-        .children(question.choices.iter().enumerate().map(|(index, choice)| {
-            let look = match (open, choice.chosen) {
-                (true, _) => Weight::Plain,
-                (false, true) => Weight::Primary,
-                (false, false) => Weight::Off,
-            };
-            let press = Press::Answer {
-                question: question.id.clone(),
-                choice: choice.id.clone(),
-            };
-            button(
-                ("device-check-choice", first + index),
-                choice.label.clone(),
-                look,
-            )
-            .when(open, |button| {
-                button.on_click(pressed(&step.drawn, press, cx))
-            })
-            .children(choice_mark(first + index, choice.label.clone()))
-        }))
+        .children(
+            question
+                .drawing
+                .as_ref()
+                .map(|one| drawing::drawing(app, one)),
+        )
+        .child(if columns {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .gap_y(px(metric::TIGHT_GAP))
+                .children(choices)
+        } else {
+            column().gap(px(metric::TIGHT_GAP)).children(choices)
+        })
         .into_any_element()
 }
 

@@ -67,6 +67,9 @@ pub struct Planned {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
     pub sessions: Vec<Planned>,
+    /// Every stage once with the claims about every device, for tests: no session asks
+    /// for all of it.
+    pub everything: Catalog,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +122,7 @@ impl Program {
             sessions: [Device::Ipad, Device::IpadMini, Device::Mac]
                 .map(session)
                 .into(),
+            everything: catalog.clone(),
         }
     }
 
@@ -136,7 +140,20 @@ impl Program {
         }
         let mut program = Self {
             sessions: Vec::new(),
+            everything: Catalog {
+                id: "everything".to_owned(),
+                stages: Vec::new(),
+                gestures: Vec::new(),
+                elsewhere: BTreeSet::new(),
+            },
         };
+        let mut left = files.clone();
+        for id in index.sessions.iter().flat_map(|session| &session.stages) {
+            if let Some(file) = left.remove(id.as_str()) {
+                program.everything.stages.push(file.stage);
+                program.everything.gestures.extend(file.gestures);
+            }
+        }
         for listed in &index.sessions {
             if program.session(&listed.id).is_some() {
                 return refuse(format!("session {} appears twice", listed.id));

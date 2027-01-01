@@ -4,7 +4,7 @@ use super::{acts, auto, practice};
 use crate::{settings::Values, shell::HerdrKind};
 use std::collections::BTreeMap;
 use yebisu_check::{
-    catalog::{Act, Catalog, Claim, Gesture},
+    catalog::{Act, Catalog, Claim, Cycle, Gesture, Program, cycle::KEY_REPORTS},
     checks::Check,
 };
 
@@ -63,7 +63,8 @@ fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> 
             _ => true,
         };
         let empty = match name.as_str() {
-            "above" | "clear_of" | "drawn" | "ended_on" | "inside" | "on" | "part" => {
+            "above" | "below" | "centred_on" | "clear_of" | "drawn" | "ended_off" | "ended_on"
+            | "inside" | "left_of" | "on" | "part" | "spans" | "text" => {
                 part.as_str().is_some_and(|part| NOT_DRAWN.contains(&part))
             }
             // iPadOS says so about a notification only.
@@ -154,8 +155,13 @@ fn mistakes(catalog: &Catalog) -> Vec<String> {
 fn of_gesture(gesture: &Gesture) -> Vec<String> {
     let first = gesture.prepare.iter().map(|act| (act, true));
     let cued = gesture.cues.iter().map(|cue| (&cue.act, false));
+    let cycle = gesture.cycle.iter().flat_map(|cycle| cycle.acts());
+    let cued = cued.chain(cycle.map(|act| (act, false)));
     let mut found: Vec<String> = Vec::new();
     let mut run: Vec<&str> = Vec::new();
+    for cycle in &gesture.cycle {
+        found.extend(of_cycle(cycle, gesture));
+    }
     for (act, first) in first.chain(cued) {
         found.extend(acts::unable(act).map(|error| error.to_string()));
         match act {
@@ -175,10 +181,7 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
         found.extend(unrecorded(claim));
     }
     found.extend(strangers(gesture));
-    let acts = gesture.prepare.iter();
-    let acts: Vec<&Act> = acts
-        .chain(gesture.cues.iter().map(|cue| &cue.act))
-        .collect();
+    let acts: Vec<&Act> = gesture.acts().collect();
     for check in gesture.claims.iter().flat_map(Claim::every_check) {
         if let Check::Selects { block, .. } = check
             && !acts.iter().any(|act| prints(act, block))
@@ -192,6 +195,25 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
         {
             found.push(format!("nothing runs the check {name}"));
         }
+    }
+    found
+}
+
+/// The settings of a cycle that no act names, and the host it is about.
+fn of_cycle(cycle: &Cycle, gesture: &Gesture) -> Vec<String> {
+    let listed = cycle.states.iter().flatten();
+    let varied = cycle.vary.iter();
+    let varied = varied.flat_map(|vary| vary.values.iter().map(|value| (&vary.option, value)));
+    let settings = listed
+        .chain(varied)
+        .filter(|(name, _)| *name != KEY_REPORTS);
+    let mut found: Vec<String> = settings
+        .filter_map(|(name, value)| acts::set(&mut Values::default(), name, value).err())
+        .map(|error| error.to_string())
+        .collect();
+    let opens = |act: &Act| matches!(act, Act::Open { host, .. } if *host == cycle.host);
+    if !gesture.acts().any(opens) {
+        found.push(format!("no act opens {}", cycle.host));
     }
     found
 }
@@ -350,8 +372,34 @@ fn prints(act: &Act, text: &str) -> bool {
 
 #[test]
 fn the_shipped_catalog_names_only_what_the_app_can_do() {
-    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(mistakes(&catalog), Vec::<String>::new());
+    let program = Program::shipped().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(mistakes(&program.everything), Vec::<String>::new());
+}
+
+/// A cycle does its acts like cues, and sets options and key reports by itself.
+#[test]
+fn what_a_cycle_does_is_looked_at_too() {
+    let text = r#"{"id": "m", "stages": [{"id": "s", "title": "s", "setup": []}], "gestures": [
+     {"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5,
+      "prepare": [{"do": "open", "host": "h1"}],
+      "cycle": {"host": "h2", "vary": [{"option": "option_key", "values": ["native", "Alt"]},
+            {"option": "key_reports", "values": [false, true]}],
+        "before": [{"acts": [{"do": "run", "command": "no_such"}]}],
+        "keys": [{"press": "up", "gives": [{"input": "<up>"}]}]},
+      "claims": [{"items": ["m/1"], "say": "x", "source": "hand", "checks": [{"check": "key_cycle"}]}]}]}"#;
+    let catalog = Catalog::parse(text).unwrap_or_else(|error| panic!("{error}"));
+    let found = mistakes(&catalog);
+    for why in [
+        "option_key cannot be",
+        "no command no_such",
+        "no act opens h2",
+    ] {
+        assert!(
+            found.iter().any(|one| one.contains(why)),
+            "{why}: {found:?}"
+        );
+    }
+    assert_eq!(found.len(), 3, "{found:?}");
 }
 
 #[test]
