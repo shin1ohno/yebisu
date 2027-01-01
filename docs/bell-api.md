@@ -172,6 +172,7 @@ next change or after `wait`, at most 25 s.
       "epoch": "07070707070707070707070707070707", "reachable": true,
       "agents": [ { "id": "5f0c1d2e3a4b5c6d7e8f901234567890", "name": "claude", "place": "yebisu", "state": "waiting",
           "since_ms": 1798104297000, "questions": ["01010101010101010101010101010101"], "terminal": true } ] } ],
+  "watches": [ { "device": "82caed2779b88165098ef5fe6280e546", "keys": { "everyday": "base64url" } } ],
   "recent": [ { "question": "02020202020202020202020202020202", "request": null, "at_ms": 1798104290000,
       "outcome": { "result": "closed", "detail": "expired" }, "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145" } ] }
 ```
@@ -184,6 +185,7 @@ next change or after `wait`, at most 25 s.
 | `questions` | the open questions of this agent, oldest first |
 | `terminal` | whether the app may open the agent's terminal |
 | `recent` | how the newest 32 questions ended, newest first; `request` when a device answered, whose `outcome` is then the result it got |
+| `watches` | the watches that the asking phone or tablet enrolled and that are paired now; left out for a watch. Each comes or goes with another `rev`. The phone shows its questions to no other watch ([The watch](bell-contract.md#the-watch)) |
 | `cut` | optional: `true` when the state did not fit into 64 KiB. It then has the newest 8 questions of each host, then its oldest; agents that wait or work before others, in a quarter of the room; every host as much of it as the others; `recent` last |
 
 A question missing from a state without `cut` has ended, if the device heard of it before it asked for this state. A

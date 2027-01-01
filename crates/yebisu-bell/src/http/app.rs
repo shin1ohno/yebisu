@@ -242,12 +242,16 @@ impl App {
     /// The device has no right left when this first waits. One whose removal is
     /// not finished can be removed once more.
     pub(super) async fn revoke(self: &Arc<Self>, device: &DeviceId) -> Result<Removal> {
+        let known = self.devices.get(device);
+        let is_watch = known.is_some_and(|known| known.enrolled_by.is_some());
         let mut gone = self.devices.forget(device);
         for device in &gone {
             self.places.forget(Guest::Device(*device));
         }
-        // The phone of a watch must not show that one anything from now on.
-        self.hub.stir();
+        if is_watch {
+            // Its phone must not show it anything from now on.
+            self.hub.stir();
+        }
         if gone.is_empty() {
             let open = self.devices.unfinished().into_iter();
             gone.extend(open.map(|one| one.device).filter(|one| one == device));

@@ -4,8 +4,10 @@ import Foundation
 /// WatchConnectivity. The phone carries envelopes and changes nothing in them:
 /// the watch signs with its own key, and the host checks that.
 public enum WatchRequest: Codable, Hashable, Sendable {
-    /// Send me the open questions.
+    /// Send me the open questions. Only a watch that is not enrolled asks without a
+    /// proof, and it gets none.
     case refresh
+    case refreshAs(WatchProof)
     /// Pair me: my name and my public keys, base64url.
     case enrol(name: String, everyday: String, seal: String)
     /// Bring this signed envelope to the hub now.
@@ -26,9 +28,11 @@ public enum WatchRefusal: String, Codable, Hashable, Sendable {
     case notPaired
     /// The person must open the iPhone app first.
     case needsPhone
+    /// The hub does not have this watch as enrolled, or not any more.
+    case notEnrolled
     /// The person said no on the iPhone.
     case declined
-    /// The phone could not have the watch enrolled now.
+    /// The phone could not have the watch enrolled now, or not hear whether it is.
     case failed
     case unreadable
 
@@ -36,6 +40,7 @@ public enum WatchRefusal: String, Codable, Hashable, Sendable {
         switch self {
         case .notPaired: "iPhoneのアプリでホストとペアリングしてください。"
         case .needsPhone: "iPhoneのアプリを開いてください。"
+        case .notEnrolled: "「このApple Watchを登録」をタップし、iPhoneでこのアプリを開いて確認してください。"
         case .declined: "iPhoneで確認が完了しませんでした。"
         case .failed: "iPhoneとホストの接続を確認して、もう一度試してください。"
         case .unreadable: "iPhoneと通信できませんでした。両方のアプリを更新してください。"

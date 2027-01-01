@@ -173,7 +173,12 @@ final class AppState {
         if status != snapshot.status { log.notice("the hub is \(String(describing: snapshot.status), privacy: .public)") }
         status = snapshot.status
         clock = snapshot.clock
-        if status == .notPaired { pairing = .lost }
+        if status == .notPaired {
+            // `Bell` removes the rest of it.
+            emptyPages()
+            pairing = .lost
+            return
+        }
         if status == .online, isActive, scene == nil { ActivityKeeper.shared.show(inbox.counts, of: hub.hub) }
         followScene()
     }
@@ -283,13 +288,18 @@ final class AppState {
         pairingStep = .digits(digits)
     }
 
+    /// Nothing of the hub stays on the screen.
+    private func emptyPages() {
+        (inbox, reports, delivery, clock, waitingDevices) = (QuestionInbox(), [:], nil, nil, [])
+    }
+
     /// Unpairs this device. Returns false when the hub could not be told: then the
     /// owner must also remove the device there. Throws when it is still paired.
     func unpair() async throws -> Bool {
         let told = try await Bell.shared.unpair()
         follower?.cancel()
         follower = nil
-        (inbox, reports, delivery, clock, waitingDevices) = (QuestionInbox(), [:], nil, nil, [])
+        emptyPages()
         pairing = .none
         if scene == nil { await ActivityKeeper.shared.endAll() }
         return told

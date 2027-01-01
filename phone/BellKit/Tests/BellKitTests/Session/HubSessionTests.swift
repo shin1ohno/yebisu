@@ -73,6 +73,28 @@ struct HubSessionTests {
         #expect(tap.count("/v1/state") == polls)
     }
 
+    /// The owner has lost this phone and removed it at the hub. Whoever holds it now must
+    /// not find the questions in the app, and the widgets draw them from the disk.
+    @Test(arguments: [true, false])
+    func aRemovedDeviceKeepsNoQuestions(isInFront: Bool) async throws {
+        let (session, tap, stores) = try await session(.list)
+        let seen = try await time.run { await session.look() }
+        #expect(seen.inbox.open.count == 7 && stores.questions.saved().open.count == 7)
+        tap.state.withLock { $0.isRemoved = true }
+        try await time.run { [time] in
+            if isInFront {
+                await session.activate()
+                // A poll that waits learns it after its next sign-in at the latest.
+                while await session.snapshot.status != .notPaired { try await time.sleep(.seconds(1)) }
+            } else {
+                _ = await session.look()
+            }
+        }
+        let now = await session.snapshot
+        #expect(now.status == .notPaired && now.inbox.open.isEmpty)
+        #expect(stores.questions.saved().open.isEmpty)
+    }
+
     @Test func oneLookEndsByItself() async throws {
         let (session, tap, _) = try await session(.list)
         let state = try await time.run { await session.look() }

@@ -9,7 +9,7 @@ use http_support::{
     device::{key, public},
 };
 use serde_json::json;
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Duration};
 use yebisu_bell::devices::{DeviceKind, Devices};
 use yebisu_bell_core::{id::DeviceId, record::Event, trust::Level};
 
@@ -186,9 +186,9 @@ async fn a_phone_hears_which_of_its_watches_are_paired() {
     let body = phone.vouch(&watch).await;
     let done = rig.client.post_as(PATH, &phone.token, &body).await.ok();
     watch.device = serde_json::from_value(done["device"].clone()).unwrap();
-    let limit = std::time::Duration::from_secs(3);
+    let limit = Duration::from_secs(3);
     let told = tokio::time::timeout(limit, news).await.unwrap().unwrap();
-    let everyday = http_support::device::public(&watch.everyday);
+    let everyday = public(&watch.everyday);
     let listed = json!([{ "device": watch.device, "keys": { "everyday": everyday } }]);
     assert_eq!(told["watches"], listed);
     assert_eq!(other.state().await["watches"], json!([]), "not its own");

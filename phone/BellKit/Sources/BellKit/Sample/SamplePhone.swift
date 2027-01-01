@@ -24,7 +24,8 @@ public struct SamplePhone: PhoneLink {
 
     private func reply(to request: WatchRequest) async throws -> WatchReply {
         switch request {
-        case .refresh:
+        case .refresh: return .refused(.notEnrolled)
+        case .refreshAs:
             let call = HubAPI.state(since: nil, wait: .zero)
             let state = try call.value(of: try await hub.send(call.request, to: ""))
             var inbox = QuestionInbox()

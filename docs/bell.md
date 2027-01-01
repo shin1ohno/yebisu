@@ -77,7 +77,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 
 | Threat | What stops it | What remains |
 |---|---|---|
-| Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled |
+| Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled, but what it already has stays on it ([Removing a device](#removing-a-device)) |
 | Somebody between phone and hub while pairing | the code pins the hub's certificate authority; the six digits cover all keys and are typed at the hub | none known |
 | Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded; a full server ends connections of strangers first, and one device keeps 16 at most and none once it is revoked | from behind the owner's own address it can use up that address's connections |
 | Forged push | it does not open with the device's key, or its digest is wrong; the cover shows no text and no buttons | an attacker with the APNs key and a device token can make a cover appear |
@@ -156,7 +156,7 @@ the sandbox. What they cannot read counts as risky, too.
 | `yebisu-bell service install`, `uninstall` | systemd user unit or launch agent |
 | `yebisu-bell hooks install`, `uninstall`, `status` | the entries in Claude Code's user settings |
 | `yebisu-bell pair` | show the QR code, then take the six digits that the device shows |
-| `yebisu-bell devices`, `revoke DEVICE` | list, remove |
+| `yebisu-bell devices`, `revoke DEVICE` | list, [remove](#removing-a-device). `revoke` ends with 1 when the removal is not on disk yet or a connected host has not confirmed it |
 | `yebisu-bell link new`, `links`, `unlink HOST` | on the hub: let another host join, list, take out |
 | `yebisu-bell join -`, `unlink` | on the other host: join the hub with the code on the standard input, forget it |
 | `yebisu-bell devices accept DEVICE` | on a joined host: a device that was paired after it joined may answer here too. `DEVICE`: its sixteen digits, identifier or name |
@@ -176,6 +176,28 @@ shows both. With a full disk the program does not start.
 change so that this program cannot read it any more, `yebisu-bell status` says so
 and ends with 1. Until this program is updated, Claude Code and Codex are still
 asked for; other agents are silent, and no terminal opens in the app.
+
+### Removing a device
+
+`yebisu-bell revoke DEVICE` on the hub. From then on the device gets nothing new and no new answer of it counts; its
+watches go with it. What the command cannot do:
+
+| What remains | What to do |
+|---|---|
+| What the device already received stays readable on it: opened questions, diffs, terminals, notices, the widget and the Live Activity. The app deletes its questions and its keys as soon as the hub has told it that it was removed, which needs a connection to the hub and an app that nobody changed | erase the phone with Apple's "Find My" |
+| A question that waits at Apple for a phone without network. The hub replaces each that it sent in this run by an empty notice, and ends the Live Activity. That is tried once, for about 10 seconds; it does not reach questions from before the hub's last restart, and without a way to Apple nothing is replaced | the same |
+| An answer that was on its way to another host. The command waits up to 5 seconds and names the hosts that have not confirmed the removal. An answer that had left before may still take effect there | look at the agents of the hosts that it names |
+| A watch goes on showing the notices of its iPhone, because iOS mirrors them, and a button pressed there counts as the iPhone's. The watch app itself shows nothing any more after its next contact with the iPhone | unpair the watch in Apple's Watch app, or revoke the iPhone as well |
+| Devices for which the removed one had vouched stay on the joined hosts; `yebisu-bell status` there names them | revoke them, or accept them there by hand |
+
+**When the disk is full**, the command says that the device is revoked until the next restart only. Make room and run it
+again; the program also tries by itself every 3 seconds. `yebisu-bell status` names the device and ends with 1 until the
+removal is on disk.
+
+**After restoring the hub's files from a backup**, run `yebisu-bell devices` and revoke lost devices again. An old
+`devices.json` alone brings nobody back, because `removed.json` and the host record know better, and `status` says whom
+they left out. When all files come from the backup, the hub itself knows nothing of a later removal. Joined hosts that had
+heard of it still refuse the device; the hub's own agents do not.
 
 ### Another host
 

@@ -71,6 +71,7 @@ u8(x), u64(x)              = the big-endian integer as a field; u8 of a flag is 
 | `yebisu-bell-session-v1` | hub, device, nonce | signature, `everyday`: start a session |
 | `yebisu-bell-session-v1` | hub, device, nonce, `elevate` | signature, `presence`: type into terminals |
 | `yebisu-bell-session-v1` | hub, device, nonce, `watch`, name, everyday point, seal point | signature, `presence`: pair this watch |
+| `yebisu-bell-watch-v1` | hub, watch, u64(`sent_ms`) | signature, `everyday` of a watch: ask its iPhone for the questions |
 | `yebisu-bell-pair-v1` | token, everyday point, presence point or empty, seal point, nonce | SHA-256: the six digits |
 | `yebisu-bell-endorse-v1` | hub, new device, its everyday point, presence point or empty, seal point | signature, `presence` of a known device: vouch for the new one |
 | `yebisu-bell-endorse-v1` | hub, everyday point, presence point or empty, seal point | SHA-256: the sixteen digits that people compare |
@@ -503,6 +504,24 @@ links and `refused_unsigned`. For a question of a satellite the hub also writes 
 `proved` into its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one
 `answer_decided` for each press. It writes both for a press on one of its own questions, too, when the press never
 reached its origin.
+
+## The watch
+
+A watch has no way of its own to the hub. It reads and answers through its iPhone, over WatchConnectivity, and both apps
+are this project's.
+
+- To read, the watch app sends its device identifier, its time `sent_ms` and a signature of its `everyday` key over
+  `framed("yebisu-bell-watch-v1", hub, watch, u64(sent_ms))`, new for every request.
+- The hub tells every phone which of the watches that it enrolled are still paired, and their keys: `watches` in
+  `GET /v1/state`. When one is enrolled or removed, `rev` changes, so a poll that waits ends at once.
+- The phone shows its questions only to a watch on that list whose signature is right and at most 2 minutes old. What the
+  hub said counts for 40 seconds, because pushes bring new questions without a word about watches. Before the hub has
+  said anything, or when it does not say `watches`, the phone shows the watch nothing.
+- A watch that is not on the list is told so. It then removes the questions it shows and says how to enrol it. So a
+  removed watch loses them at its next contact with its phone: its app asks when it is opened and then every 10 seconds.
+- **Not in our hands:** iOS itself mirrors the notices of the iPhone to the watch that is paired with it in Apple's Watch
+  app, enrolled here or not. A button pressed there runs in the iPhone app and counts as the iPhone's. Only unpairing
+  the watch there, or removing the iPhone as well, ends that.
 
 ## Hub and satellites
 

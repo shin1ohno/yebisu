@@ -121,6 +121,7 @@ actor Bell {
         followers.append(Task {
             var shown: Set<QuestionId>?
             for await state in await session.snapshots() {
+                guard state.status != .notPaired else { return await wasRemoved(session) }
                 let open = Set(state.inbox.open.map(\.question))
                 guard open != shown else { continue }
                 shown = open
@@ -216,6 +217,24 @@ actor Bell {
         ground.keepKeys(nil)
         if !ground.isSample { await NoticeBoard.clearAll() }
         return told
+    }
+
+    /// The owner removed this device at the hub, perhaps because somebody else has it
+    /// now. Nothing of the hub's may stay to be read: not the questions on disk, on the
+    /// Lock Screen, in the widgets and in the notices, and not the keys. They go first,
+    /// so that the extension cannot open what Apple still brings.
+    ///
+    /// A changed app does not do this. It is for whoever picks up the phone.
+    private func wasRemoved(_ session: HubSession) async {
+        // Paired again meanwhile: these keys belong to the new pairing.
+        guard let ground = try? standing(), hub?.session === session else { return }
+        log.notice("the hub has removed this device")
+        ground.keepKeys(nil)
+        await leave()
+        try? ground.stores.forget()
+        await NoticeBoard.clearAll()
+        WidgetCenter.shared.reloadAllTimelines()
+        await ActivityKeeper.shared.endAll()
     }
 
     /// Ends the session. Whoever asks from now on finds no hub, so nobody opens a

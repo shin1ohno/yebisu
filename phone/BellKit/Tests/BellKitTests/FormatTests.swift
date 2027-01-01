@@ -141,7 +141,10 @@ struct FormatTests {
         let envelope = try await AnswerSigning(signer: SoftwareSigner(presence: nil)).sign(
             #require(card.answer(picking: "c1")), for: card, on: .watchApp, gate: .unlockedWatch, nowMs: start
         )
-        let requests: [WatchRequest] = [.refresh, .enrol(name: "Watch", everyday: "a", seal: "b"), .answer(envelope)]
+        let proof = try await WatchProof.signed(by: SoftwareSigner(presence: nil), for: Sample.host, nowMs: start)
+        let requests: [WatchRequest] = [
+            .refresh, .refreshAs(proof), .enrol(name: "Watch", everyday: "a", seal: "b"), .answer(envelope),
+        ]
         for request in requests { #expect(try WatchWire.request(from: WatchWire.encode(request)) == request) }
 
         var inbox = QuestionInbox()

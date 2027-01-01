@@ -24,6 +24,9 @@ public actor HubFeed {
 
     /// The longest wait between two attempts.
     static let longestPause: Duration = .seconds(30)
+    /// How long a word about the watches counts: as long as a poll without news, and
+    /// some more. The hub ends the poll when one of them was removed.
+    static let wordCounts: Duration = HubAPI.longestWait + .seconds(15)
     /// The least time between two polls, however much news there is.
     private static let quickest: Duration = .milliseconds(250)
 
@@ -39,6 +42,8 @@ public actor HubFeed {
     private var current: Task<HubState?, any Error>?
     private var failures = 0
     private var clock: ClockSample?
+    /// What the hub said last about this phone's watches, and when.
+    private var told: (watches: [EnrolledWatch], at: Duration)?
 
     public init(client: HubClient, inbox: QuestionInbox = QuestionInbox(), pace: Pace = .system) {
         self.client = client
@@ -91,8 +96,29 @@ public actor HubFeed {
         }
         guard let state else { return }
         inbox.take(state, askedAt: number)
+        note(state)
         clock = await client.clock
         show()
+    }
+
+    // MARK: Watches
+
+    /// The watches of this phone that are paired, as far as the hub has said so
+    /// lately.
+    var watches: [EnrolledWatch]? {
+        guard let told, pace.elapsed() - told.at <= Self.wordCounts else { return nil }
+        return told.watches
+    }
+
+    /// The hub has just taken this watch. A state that is on its way may not have it.
+    func enrolled(_ watch: EnrolledWatch) {
+        let others = (watches ?? []).filter { $0.device != watch.device }
+        told = (others + [watch], pace.elapsed())
+        current?.cancel()
+    }
+
+    private func note(_ state: HubState) {
+        told = state.watches.map { ($0, pace.elapsed()) }
     }
 
     public func take(_ alert: PushAlert) {
@@ -129,6 +155,7 @@ public actor HubFeed {
             do {
                 guard let state = try await poll.value, !Task.isCancelled else { return }
                 inbox.take(state, askedAt: number)
+                note(state)
                 failures = 0
                 let took = pace.elapsed() - started
                 // A hub that answers at once without news does not hold polls.
@@ -142,6 +169,10 @@ public actor HubFeed {
                 // `start` may be tried again, for example after a new pairing.
                 runner = nil
                 status = .notPaired
+                told = nil
+                // The owner removed this device. Its questions are for nobody who holds
+                // it now, and the empty list takes the place of the one on disk.
+                inbox = QuestionInbox()
                 show()
                 return
             } catch {

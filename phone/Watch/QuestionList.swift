@@ -68,13 +68,15 @@ private struct EmptyList: View {
     }
 }
 
-/// Above a list from before the iPhone went away.
+/// Above a list from before the iPhone went away, and above the way to enrol.
 private struct ProblemRow: View {
     let problem: WatchDesk.Problem
 
+    private var symbol: String { problem == .refused(.notEnrolled) ? "applewatch.slash" : "iphone.slash" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label(problem.title, systemImage: "iphone.slash").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+            Label(problem.title, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(.orange)
             Text(problem.message).font(.caption2).foregroundStyle(.secondary)
         }
         .accessibilityIdentifier("phone-unreachable")

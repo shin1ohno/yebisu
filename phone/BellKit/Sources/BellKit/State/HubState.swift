@@ -154,10 +154,12 @@ public struct HubState: Hashable, Sendable {
     public let cut: Bool
     /// Cards this device could not verify and does not show.
     public let refusedCards: Int
+    /// The watches of this phone that are paired. `nil` from a hub that does not say.
+    public let watches: [EnrolledWatch]?
 
     public init(
         rev: UInt64, nowMs: UInt64, cards: [Card], hosts: [FleetHost], recent: [RecentQuestion] = [],
-        cut: Bool = false, refusedCards: Int = 0
+        cut: Bool = false, refusedCards: Int = 0, watches: [EnrolledWatch]? = nil
     ) {
         self.rev = rev
         self.nowMs = nowMs
@@ -166,12 +168,13 @@ public struct HubState: Hashable, Sendable {
         self.recent = recent
         self.cut = cut
         self.refusedCards = refusedCards
+        self.watches = watches
     }
 }
 
 extension HubState: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case v, rev, cards, hosts, recent, cut
+        case v, rev, cards, hosts, recent, cut, watches
         case nowMs = "now_ms"
     }
 
@@ -186,7 +189,8 @@ extension HubState: Decodable {
             hosts: try c.decode(Lossy<FleetHost>.self, forKey: .hosts).elements,
             recent: try c.decode(Lossy<RecentQuestion>.self, forKey: .recent).elements,
             cut: try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false,
-            refusedCards: cards.refused
+            refusedCards: cards.refused,
+            watches: try c.decodeIfPresent(Lossy<EnrolledWatch>.self, forKey: .watches)?.elements
         )
     }
 }
