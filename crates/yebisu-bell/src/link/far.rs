@@ -6,6 +6,7 @@ use super::{
     ALIVE, Error, Result,
     door::Inner,
     frames::{Reading, Writing},
+    held::Place,
     lane::Lane,
     wire::{Ask, BATCH, Copied, FromHub, FromSatellite, Reply, Trouble},
 };
@@ -15,7 +16,7 @@ use crate::{
     origin::{Changes, OriginEvent, OriginHandle, OriginRequest, Screen},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::{
@@ -81,6 +82,8 @@ struct Connection<'a> {
     /// This connection's number in the lane.
     number: u64,
     waiting: Mutex<HashMap<u64, Waiting>>,
+    /// The lists of devices that went over this connection.
+    held: Place<'a>,
 }
 
 pub(super) async fn run(
@@ -95,12 +98,14 @@ pub(super) async fn run(
     let name = door.book.name(&host).ok_or(Error::Gone)?;
     let attached = door.hub.attach_linked(handle, receiver, name);
     attached.map_err(|_| Error::Protocol("there are too many hosts or questions"))?;
+    let number = lane.number();
     let connection = Connection {
         door,
         host,
         lane: &lane,
-        number: lane.number(),
+        number,
         waiting: Mutex::default(),
+        held: door.held.enter(host, number),
     };
     let (batches, lines) = mpsc::channel(1);
     let (took, taken) = watch::channel(0);
@@ -121,7 +126,6 @@ pub(super) async fn run(
             let _ = reply.send(Outcome::HostUnreachable);
         }
     }
-    let number = connection.number;
     for (_, waiting) in connection.waiting().drain() {
         // These did leave: keys may have been typed.
         let error = match waiting {
@@ -130,6 +134,7 @@ pub(super) async fn run(
         };
         waiting.fail(error);
     }
+    drop(connection);
     lane.ended(number);
     ended
 }
@@ -159,6 +164,7 @@ impl Connection<'_> {
                     }
                     self.door.hub.refuses(&self.host, devices);
                 }
+                FromSatellite::Holds(number) => self.held.confirmed(number),
                 FromSatellite::Lines(lines) => {
                     if lines.is_empty() || lines.len() > BATCH || batches.try_send(lines).is_err() {
                         return Err(Error::Protocol("too many lines at once"));
@@ -196,12 +202,10 @@ impl Connection<'_> {
         let mut news = door.devices.news();
         let mut addresses = door.addresses()?;
         // Whatever changed since the greeting has to come before any answer.
-        let known = FromHub::Known(Box::new(door.known(&self.host)?));
-        writing.send(&door.sent(known)).await?;
-        for (id, answer) in self.lane.again(self.number, door.age_ms()) {
-            let ask = Ask::Answer(answer);
-            writing.send(&door.sent(FromHub::Ask { id, ask })).await?;
-        }
+        writing.send(&door.sent(self.known()?)).await?;
+        // The answer of a device that was removed meanwhile goes, too, but after
+        // the list without it: the satellite then only tells what became of it.
+        let mut again = VecDeque::from(self.lane.again(self.number, door.age_ms()));
         let mut quiet = Instant::now() + ALIVE;
         loop {
             // In this order: once a device is revoked, no answer goes out before
@@ -210,19 +214,26 @@ impl Connection<'_> {
                 biased;
                 changed = roster.changed() => {
                     changed.map_err(|_| Error::Gone)?;
-                    FromHub::Known(Box::new(door.known(&self.host)?))
+                    self.known()?
                 }
                 changed = news.changed() => {
                     changed.map_err(|_| Error::Gone)?;
-                    FromHub::Known(Box::new(door.known(&self.host)?))
+                    self.known()?
                 }
                 changed = addresses.changed() => {
                     changed.map_err(|_| Error::Gone)?;
-                    FromHub::Known(Box::new(door.known(&self.host)?))
+                    self.known()?
                 }
                 changed = taken.changed() => {
                     changed.map_err(|_| Error::Gone)?;
                     FromHub::Took(*taken.borrow_and_update())
+                }
+                () = std::future::ready(()), if !again.is_empty() => {
+                    let Some((id, answer)) = again.pop_front() else {
+                        continue;
+                    };
+                    let ask = Ask::Answer(answer);
+                    FromHub::Ask { id, ask }
                 }
                 request = requests.recv() => match self.ask(request.ok_or(Error::Gone)?) {
                     Some(ask) => ask,
@@ -235,12 +246,26 @@ impl Connection<'_> {
         }
     }
 
+    /// The list of devices as it is now, with the next number.
+    fn known(&self) -> Result<FromHub> {
+        let mut known = self.door.known(&self.host)?;
+        let devices = known.devices.iter().map(|listed| listed.device);
+        known.number = Some(self.held.leaves(devices.collect()));
+        Ok(FromHub::Known(Box::new(known)))
+    }
+
     /// Notes who waits before the request leaves.
     fn ask(&self, request: OriginRequest) -> Option<FromHub> {
         let id = self.lane.number();
         let (waiting, ask) = match request {
             OriginRequest::Answer { answer, reply } => {
                 if reply.is_closed() {
+                    return None;
+                }
+                // Removed while the answer waited behind something else. It has
+                // not left, and it never will.
+                if self.door.devices.get(&answer.device).is_none() {
+                    let _ = reply.send(Outcome::Unauthorized);
                     return None;
                 }
                 let now_ms = self.door.age_ms();
@@ -307,3 +332,7 @@ impl Connection<'_> {
         Err(Error::Gone)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

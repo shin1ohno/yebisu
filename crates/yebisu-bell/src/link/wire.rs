@@ -8,7 +8,8 @@
 //!                                          <- Verdict: welcome with Known, or refused
 //! Event 1: a snapshot, Event 2, ...        ->
 //! Refuses, whenever that changes           ->
-//!                                          <- Known, whenever something of it changes
+//!                                          <- Known 3, whenever something of it changes
+//! Holds 3                                  ->
 //!                                          <- Ask 7
 //! Reply 7                                  ->
 //! Lines                                    ->
@@ -114,7 +115,19 @@ pub(super) struct Known {
     /// `https://ADDRESS:PORT`, best first.
     pub addresses: Vec<String>,
     pub devices: Vec<Listed>,
+    /// Counts these lists in one connection. A satellite that gets one says
+    /// [`FromSatellite::Holds`]; an older hub could not read that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
+    /// The newest devices that the hub's owner removed, [`MAX_TOLD`] at most. A
+    /// satellite that was away may never have heard of one, and the hub's list
+    /// may one day come from a backup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<DeviceId>,
 }
+
+/// Removed devices in one [`Known`].
+pub(super) const MAX_TOLD: usize = 256;
 
 /// One paired device, as the hub lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +203,9 @@ pub(super) enum FromSatellite {
     /// The devices on the hub's list whose answers do not count at this host;
     /// replaces the last one.
     Refuses(Vec<DeviceId>),
+    /// From now on nobody counts here who is not on the hub's list of this
+    /// number, also after a restart.
+    Holds(u64),
     /// At most [`BATCH`] lines; the next ones come after `Took`.
     Lines(Vec<Copied>),
 }

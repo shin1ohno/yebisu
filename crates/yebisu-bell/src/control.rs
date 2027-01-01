@@ -154,6 +154,14 @@ pub struct Revoked {
     /// The disk does not have all of it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished: Option<Halfway>,
+    /// Linked hosts that were connected and did not confirm the removal in time.
+    /// An answer that was on its way there may still take effect.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silent: Vec<String>,
+    /// Linked hosts that are not connected. No answer counts there until they
+    /// have heard of the removal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

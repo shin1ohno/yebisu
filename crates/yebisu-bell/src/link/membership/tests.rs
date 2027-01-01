@@ -68,6 +68,8 @@ fn says(membership: &Membership, devices: Vec<Listed>) -> News {
         called: None,
         addresses: Vec::new(),
         devices,
+        number: None,
+        removed: Vec::new(),
     })
 }
 
@@ -81,6 +83,46 @@ fn a_file_of_the_build_before_this_one_can_be_read() {
     // Nothing is new the second time.
     let again = says(&membership, vec![phone(1), endorsed(phone(2), 1)]);
     assert_eq!(again, News::default());
+}
+
+/// A host that was away never trusted the device, so it has nothing of its own to
+/// remember. The hub tells it, and is not believed any more when it takes that
+/// back, as it does after a backup.
+#[test]
+fn a_removed_device_stays_out_where_it_never_counted() {
+    let hub = |devices: Vec<Listed>, removed: Vec<DeviceId>| Known {
+        name: "hub".to_owned(),
+        called: None,
+        addresses: Vec::new(),
+        devices,
+        number: Some(1),
+        removed,
+    };
+    let (folder, membership) = loaded(json!({}));
+    let lost = endorsed(phone(2), 1);
+    let _ = membership.known(hub(vec![phone(1)], vec![lost.device]));
+    let news = membership.known(hub(vec![phone(1), lost.clone()], Vec::new()));
+    assert_eq!(news.accepted, []);
+    assert!(!membership.roster().borrow().contains_key(&lost.device));
+
+    // Not even the first device of a hub that had none.
+    let (_other, empty) = loaded(json!({ "trusted": [], "awaits_first": true }));
+    let news = empty.known(hub(vec![lost.clone()], vec![lost.device]));
+    assert_eq!(news.accepted, []);
+    assert!(empty.roster().borrow().is_empty());
+    // One that the hub lists and calls removed at once has lost its right.
+    let _ = membership.known(hub(vec![phone(1)], vec![phone(1).device]));
+    assert!(membership.roster().borrow().is_empty());
+
+    // It is on disk, and only the owner at this host changes it.
+    membership.save().unwrap();
+    let state = StateDir::open(folder.path()).unwrap();
+    let membership = Membership::load(&state, "mini").unwrap();
+    let _ = membership.known(hub(vec![phone(1), lost.clone()], Vec::new()));
+    assert!(membership.roster().borrow().is_empty());
+    let check = digits(&HostId::from_bytes(HUB), &lost.keys, &lost.seal);
+    membership.accept(&lost.device, &check).unwrap();
+    assert!(membership.roster().borrow().contains_key(&lost.device));
 }
 
 /// When it can no longer remember everybody who was revoked, it believes no

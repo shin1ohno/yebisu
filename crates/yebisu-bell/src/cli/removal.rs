@@ -31,6 +31,22 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
             half.why
         ),
     }
+    if !revoked.silent.is_empty() {
+        line!(
+            out,
+            "NOT CONFIRMED by {}: an answer that was already on its way there may still take \
+             effect. Look at `yebisu-bell links` here and at `yebisu-bell status` there; once the \
+             host is connected it has heard of this.",
+            revoked.silent.join(", ")
+        );
+    }
+    if !revoked.away.is_empty() {
+        line!(
+            out,
+            "Not connected: {}. No device can answer there until it is, and it hears of this first.",
+            revoked.away.join(", ")
+        );
+    }
     let watches = revoked.devices.len().saturating_sub(1);
     if watches > 0 {
         line!(

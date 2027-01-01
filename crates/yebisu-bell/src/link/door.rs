@@ -8,9 +8,10 @@ use super::{
     book::{self, Book, Satellite},
     far,
     frames::{MAX_FROM_HUB, MAX_FROM_SATELLITE, MAX_GREETING, Reading, Writing},
+    held::{Heard, Held},
     lane::Lane,
     notes::Notes,
-    wire::{Hello, Known, Listed, PATH, PROTOCOL, Proof, Sent, VERSION, Verdict},
+    wire::{Hello, Known, Listed, MAX_TOLD, PATH, PROTOCOL, Proof, Sent, VERSION, Verdict},
 };
 use crate::{
     auth::{Age, decode, encode},
@@ -38,7 +39,10 @@ use tokio::{
     sync::watch,
     time::timeout,
 };
-use yebisu_bell_core::{id::HostId, session::verify_link};
+use yebisu_bell_core::{
+    id::{DeviceId, HostId},
+    session::verify_link,
+};
 
 type Addresses = watch::Receiver<Arc<Vec<String>>>;
 
@@ -65,10 +69,11 @@ pub(super) struct Inner {
     age: Mutex<Age>,
     addresses: OnceLock<Addresses>,
     lanes: Mutex<HashMap<HostId, Arc<Lane>>>,
+    pub(super) held: Held,
 }
 
 #[derive(Clone)]
-pub(crate) struct Door(Arc<Inner>);
+pub(crate) struct Door(pub(super) Arc<Inner>);
 
 impl Door {
     pub(crate) fn new(parts: DoorParts) -> Self {
@@ -82,6 +87,7 @@ impl Door {
             clock: parts.clock,
             addresses: OnceLock::new(),
             lanes: Mutex::default(),
+            held: Held::default(),
         }))
     }
 
@@ -95,6 +101,13 @@ impl Door {
     /// Lets hosts in, now that this hub can tell them where it is.
     pub(crate) fn open(&self, addresses: Addresses) {
         let _ = self.0.addresses.set(addresses);
+    }
+
+    /// Waits for a moment until no linked host lets `gone` answer any more, and
+    /// says which ones have not confirmed that.
+    pub(crate) async fn heard(&self, gone: &[DeviceId]) -> Heard {
+        let linked = self.0.book.list();
+        self.0.held.heard(linked, gone).await
     }
 }
 
@@ -146,7 +159,11 @@ impl Inner {
             voucher: device.voucher,
             endorsements: device.endorsements,
         });
+        let mut removed = self.devices.removed();
+        removed.drain(..removed.len().saturating_sub(MAX_TOLD));
         Ok(Known {
+            number: None,
+            removed,
             name: self.name.clone(),
             called: self.book.name(host),
             addresses: self.addresses()?.borrow().to_vec(),

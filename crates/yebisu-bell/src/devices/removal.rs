@@ -253,7 +253,6 @@ impl Devices {
     }
 
     /// Every device that was removed, oldest first.
-    #[cfg(test)]
     pub(crate) fn removed(&self) -> Vec<DeviceId> {
         lock(&self.live).removals.removed.ids.clone()
     }

@@ -38,7 +38,7 @@ use crate::{
     herdr::directory::Directory,
     http::{self, Server},
     hub::Hub,
-    link::{Book, JoinCode},
+    link::{Book, Door, JoinCode},
     origin::signs::Signs,
     paths::StateDir,
     random,
@@ -155,6 +155,7 @@ pub(crate) struct Program {
     pub(crate) hub: Hub,
     pub(crate) book: Arc<Book>,
     pub(crate) server: Server,
+    door: Door,
     pub(crate) sources: mpsc::Sender<SourceEvent>,
     signs: Arc<Signs>,
     /// The terminal servers of this host.
@@ -196,7 +197,15 @@ impl Program {
 
     /// Ends every right of a device and of its watches.
     pub(crate) async fn revoke(&self, device: &DeviceId) -> Result<Revoked> {
-        let removal = self.server.revoke(device).await?;
+        // Its watches go with it.
+        let known = self.devices.list().into_iter();
+        let mut gone: Vec<DeviceId> = known
+            .filter(|one| one.enrolled_by == Some(*device))
+            .map(|one| one.device)
+            .collect();
+        gone.push(*device);
+        let (removal, heard) = tokio::join!(self.server.revoke(device), self.door.heard(&gone));
+        let removal = removal?;
         let unfinished = removal.unfinished.map(|why| {
             let open = self.devices.unfinished();
             let mut ours = open
@@ -208,6 +217,8 @@ impl Program {
         Ok(Revoked {
             devices: removal.devices,
             unfinished,
+            silent: heard.silent,
+            away: heard.away,
         })
     }
 
@@ -327,6 +338,7 @@ async fn serve(
         hub: engine.hub.clone(),
         book: opened.book,
         server,
+        door: engine.door.clone(),
         sources: engine.home.sources.clone(),
         signs: engine.home.signs.clone(),
         terminals: engine.home.terminals(),

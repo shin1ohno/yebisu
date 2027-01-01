@@ -9,8 +9,9 @@
 //! - `code`: what `yebisu-bell link new` shows and `join` takes;
 //! - `wire`, `frames`: what is said, and how it is cut into frames;
 //! - the hub: `book` (which hosts are linked), `door` (who comes in), `far` (one
-//!   connection), `lane` (answers that outlive a connection), `notes` (lines of
-//!   satellites for the hub's record);
+//!   connection), `lane` (answers that outlive a connection), `held` (who has
+//!   confirmed the list of devices), `notes` (lines of satellites for the hub's
+//!   record);
 //! - the satellite: `dial` (to the pinned hub), `membership` (its hub, and the
 //!   devices it trusts), `mirror` (its state for the next snapshot), `satellite`
 //!   (dials again and again), `session` (one connection);
@@ -24,6 +25,7 @@ mod dial;
 mod door;
 mod far;
 mod frames;
+mod held;
 mod lane;
 mod mdns;
 mod membership;
