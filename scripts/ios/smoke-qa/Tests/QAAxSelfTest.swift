@@ -11,6 +11,11 @@ import XCTest
 /// Each timing is one `QAAX` line. Runs only with QA_AX_SELFTEST set (xcodebuild passes
 /// TEST_RUNNER_QA_AX_SELFTEST; scripts/ios/qa-ax-selftest.py), so no existing job runs it.
 final class QAAxSelfTest: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        _ = QAIdleGuard.missing
+    }
+
     private static let tap = "qa.p0.tap"
 
     private func launch(_ app: XCUIApplication) {

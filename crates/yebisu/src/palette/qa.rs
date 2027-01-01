@@ -1,6 +1,9 @@
-//! Simulator-gated evidence of the actual painted palette.
+//! Simulator-gated evidence of the actual painted palette. A device session
+//! records the palette's state from here too, without the painted bounds.
 use crate::app::Smoke;
-use gpui::{Bounds, Pixels, Window};
+use gpui::Window;
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+use gpui::{Bounds, Pixels};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
 
@@ -17,6 +20,7 @@ pub(crate) struct Paint {
     pub marked_len: usize,
 }
 
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
     [
         f32::from(bounds.origin.x),

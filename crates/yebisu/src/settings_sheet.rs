@@ -24,6 +24,7 @@ impl Smoke {
                     && this.shell.fit.too_small.is_none()
                     && this.terminal_focus.is_focused(window);
                 if this.actions.herdr_prefix && !terminal_receives_key {
+                    check_tap!(@command("settings"));
                     if !this.settings_modal {
                         this.open_settings_from_shortcut(window, cx);
                     }

@@ -1,6 +1,7 @@
 //! What a session leaves behind for every item.
 use crate::catalog::Source;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Where a result was produced. An item about a hand accepts `Device` only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -15,10 +16,15 @@ pub enum Environment {
 }
 
 impl Environment {
-    /// Whether a claim settled here is evidence at all (docs/device-session.md,
-    /// rule 1).
+    /// Whether a claim about the iPad settled here is evidence at all
+    /// (docs/device-session.md, rule 1). The app on a Mac has another keyboard,
+    /// another input method and no touch, so it proves Mac items only.
     pub fn proves(self, _source: Source) -> bool {
-        matches!(self, Self::Device | Self::Mac)
+        self == Self::Device
+    }
+    /// The same for an item about the app on a Mac.
+    pub fn proves_mac(self) -> bool {
+        self == Self::Mac
     }
 }
 
@@ -76,48 +82,72 @@ pub struct ItemResult {
     pub why: String,
 }
 
-/// The items' standing: the last attempt of each gesture counts, and an item
-/// passes only when every claim that names it passed.
+/// The items' standing. An attempt passes an item only when every claim of it
+/// that names the item passed. Of a gesture's attempts the last one that
+/// decided counts: an attempt that showed nothing does not take a failure
+/// back. An item passes only when every gesture that names it passed it.
 pub fn items(claims: &[ClaimResult]) -> Vec<ItemResult> {
-    let mut found: Vec<ItemResult> = Vec::new();
+    let mut order: Vec<&str> = Vec::new();
+    let mut found: BTreeMap<&str, Vec<&ClaimResult>> = BTreeMap::new();
     for claim in claims {
-        let last = claims
-            .iter()
-            .filter(|other| other.gesture == claim.gesture)
-            .map(|other| other.attempt)
-            .max()
-            .unwrap_or(claim.attempt);
         for item in &claim.items {
-            let at = found.iter().position(|result| result.item == *item);
-            let index = at.unwrap_or_else(|| {
-                found.push(ItemResult {
-                    item: item.clone(),
-                    status: Status::Pass,
-                    gestures: Vec::new(),
-                    earlier_failures: 0,
-                    why: String::new(),
-                });
-                found.len() - 1
-            });
-            let Some(result) = found.get_mut(index) else {
-                continue;
-            };
-            if claim.attempt < last {
-                result.earlier_failures += u32::from(claim.status == Status::Fail);
-                continue;
+            let results = found.entry(item).or_default();
+            if results.is_empty() {
+                order.push(item);
             }
-            if !result.gestures.contains(&claim.gesture) {
-                result.gestures.push(claim.gesture.clone());
-            }
-            if worse(claim.status, result.status) {
-                result.status = claim.status;
-                result.why.clone_from(&claim.why);
-            }
+            results.push(claim);
         }
     }
-    found
+    order
+        .into_iter()
+        .filter_map(|item| Some(standing(item, found.get(item)?)))
+        .collect()
 }
 
+fn standing(item: &str, claims: &[&ClaimResult]) -> ItemResult {
+    let mut result = ItemResult {
+        item: item.to_owned(),
+        status: Status::Pass,
+        gestures: Vec::new(),
+        earlier_failures: 0,
+        why: String::new(),
+    };
+    for claim in claims {
+        if result.gestures.contains(&claim.gesture) {
+            continue;
+        }
+        result.gestures.push(claim.gesture.clone());
+        // The worst claim of each attempt.
+        let mut attempts: BTreeMap<u32, &ClaimResult> = BTreeMap::new();
+        for other in claims.iter().filter(|c| c.gesture == claim.gesture) {
+            let worst = attempts.entry(other.attempt).or_insert(other);
+            if rank(other.status) > rank(worst.status) {
+                *worst = other;
+            }
+        }
+        let decided = |claim: &&&ClaimResult| matches!(claim.status, Status::Pass | Status::Fail);
+        let Some(counted) = attempts
+            .values()
+            .rev()
+            .find(decided)
+            .or_else(|| attempts.values().next_back())
+        else {
+            continue;
+        };
+        let failed = attempts
+            .range(..counted.attempt)
+            .filter(|(_, claim)| claim.status == Status::Fail)
+            .count();
+        result.earlier_failures += u32::try_from(failed).unwrap_or(u32::MAX);
+        if rank(counted.status) > rank(result.status) {
+            result.status = counted.status;
+            result.why.clone_from(&counted.why);
+        }
+    }
+    result
+}
+
+/// How far a status is from a pass.
 fn rank(status: Status) -> u8 {
     match status {
         Status::Pass => 0,
@@ -125,8 +155,4 @@ fn rank(status: Status) -> u8 {
         Status::NotObserved => 2,
         Status::Fail => 3,
     }
-}
-
-fn worse(new: Status, old: Status) -> bool {
-    rank(new) > rank(old)
 }

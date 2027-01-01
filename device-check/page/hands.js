@@ -70,7 +70,10 @@ export const HANDS = {
     const output = lines.filter(line => line === "M1-once").length;
     hand.choose("lines", output > 1 ? "output_twice" : output ? "one_each" : "no_output");
   },
-  "keys.text": async hand => type(hand, "fresh-156; Kilo (maru), ok?"),
+  "keys.text": async hand => {
+    await type(hand, "fresh-156; Kilo (maru), ok?");
+    hand.choose("typed", { drop: "missing", double: "doubled" }[hand.ipad.fault] ?? "each_once");
+  },
   "keys.emoji": async hand => {
     hand.ipad.insert("🌙");
     await hand.wait(300);

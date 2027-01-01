@@ -2,7 +2,10 @@
 //! `qa.state` on every frame from launch, on every screen, so a test never
 //! waits for a marked control to be drawn before it can read the state.
 use crate::app::Smoke;
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 use gpui::Window;
 use gpui::{AnyElement, Context};
 
@@ -37,8 +40,12 @@ impl Smoke {
 
     /// The root fields of `qa.state`: which screen is up, and what covers it
     /// (a test checks these before pressing, because `isHittable` does not
-    /// see a GPUI menu or sheet over a control).
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    /// see a GPUI menu or sheet over a control). The device session records
+    /// the same fields as they change (`device_check/recorder_state.rs`).
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(crate) fn qa_ax_fields(&self, window: &Window) -> Vec<(&'static str, serde_json::Value)> {
         use serde_json::{Value, json};
         let screen = if self.terminal.open {
@@ -163,6 +170,7 @@ impl Smoke {
                 ),
             ),
             ("second", json!(second)),
+            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
             ("peer", super::peer::field()),
             // #229: where the terminal keys show, the keyboard's placement,
             // the drawn latch and the keyboard bar's button count.
@@ -237,7 +245,10 @@ impl Smoke {
     /// in points (0 without one; above about 120 it is the software
     /// keyboard, `fit::SOFTWARE_KEYBOARD_MIN_HEIGHT`), the viewport
     /// (width, height) in points, and the app zoom shown in percent.
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(crate) fn qa_ax_window_fields(
         &self,
         window: &Window,

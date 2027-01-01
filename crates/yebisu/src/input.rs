@@ -124,6 +124,7 @@ impl EntityInputHandler for Smoke {
             sheet_ready: self.smoke_mode || !self.setup.busy,
         });
         self.text_gate.note(gate);
+        check_tap!(@gate(crate::device_check::recorder::whose(self), gate));
         gate.takes_text()
     }
 
@@ -175,6 +176,7 @@ impl EntityInputHandler for Smoke {
         }
         self.input_transition(|this| {
             if this.terminal_owns_text_input() {
+                check_tap!(@because("unmarked"));
                 this.terminal.input.discard();
             } else {
                 this.active_input_mut().marked = None;
@@ -184,6 +186,138 @@ impl EntityInputHandler for Smoke {
         })
     }
     fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        check_tap!(@typing(crate::device_check::recorder::whose(self), text, self.active_input()));
+        self.commit_text(range, text, window, cx);
+        check_tap!(@typed(self.active_input()));
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        check_tap!(@marking(
+            crate::device_check::recorder::whose(self),
+            text,
+            selected.as_ref(),
+            self.active_input()
+        ));
+        self.mark_text(range, text, selected, window, cx);
+        check_tap!(@marked(self.active_input()));
+    }
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        if self.settings_modal {
+            return None;
+        }
+        if !self.terminal_owns_text_input() {
+            let field = self.host_field()?;
+            let offered = field.bounds_for_range(&self.setup_input, range.clone());
+            check_tap!(@asked_line(
+                crate::device_check::recorder::whose(self),
+                &self.setup_input,
+                &range,
+                offered,
+                field.drawn_line()
+            ));
+            return offered;
+        }
+        self.refresh_terminal_input();
+        self.terminal.input.destination.as_ref()?;
+        let t = &self.terminal;
+        let area = t.geometry.area(t.live.surface.as_deref());
+        let offered = t.painter.composition_bounds(
+            &t.input.composition.text,
+            if t.input.options.caret_anchor {
+                range.start..range.start
+            } else {
+                range.clone()
+            },
+            t.geometry.cursor(t.live.surface.as_deref()),
+            area,
+            &gpui::font(t.font.family.clone()),
+            window,
+        );
+        check_tap!(@asked(
+            crate::device_check::recorder::whose(self),
+            &t.input.composition,
+            &range,
+            offered,
+            area,
+            t.painter.drawn().as_ref(),
+            t.input.options.caret_anchor
+        ));
+        Some(offered)
+    }
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.settings_modal {
+            return None;
+        }
+        if !self.terminal_owns_text_input() {
+            return self.host_field()?.index_for_point(&self.setup_input, point);
+        }
+        if !self.terminal.geometry.contains(point) {
+            return None;
+        }
+        let t = &self.terminal;
+        t.painter.composition_index(
+            &t.input.composition.text,
+            point,
+            t.geometry.cursor(t.live.surface.as_deref()),
+            t.geometry.area(t.live.surface.as_deref()),
+            &gpui::font(t.font.family.clone()),
+            window,
+        )
+    }
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        if self.settings_modal {
+            return None;
+        }
+        Some(self.active_input().text.encode_utf16().count())
+    }
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_modal
+            || (self.terminal_owns_text_input()
+                && (self.find.is_some() || self.find_handoff.paused))
+        {
+            return;
+        }
+        let start = self.active_input().byte(range.start);
+        let end = self.active_input().byte(range.end.max(range.start));
+        self.active_input_mut().selected = self.active_input().text[..start].encode_utf16().count()
+            ..self.active_input().text[..end].encode_utf16().count();
+        window.notify_text_selection_changed(self.active_focus());
+        cx.notify();
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Smoke {
+    /// `replace_text_in_range` without the session's taps around it.
+    fn commit_text(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
@@ -241,7 +375,8 @@ impl EntityInputHandler for Smoke {
         window.notify_text_input_changed(self.active_focus());
         cx.notify();
     }
-    fn replace_and_mark_text_in_range(
+    /// `replace_and_mark_text_in_range` without the session's taps around it.
+    fn mark_text(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
@@ -290,88 +425,6 @@ impl EntityInputHandler for Smoke {
         eprintln!("yebisu input marked chars={}", text.chars().count());
         self.observation.record(serde_json::json!({"kind":"input", "input":self.active_input().text, "marked":self.active_input().marked}));
         window.notify_text_input_changed(self.active_focus());
-        cx.notify();
-    }
-    fn bounds_for_range(
-        &mut self,
-        range: Range<usize>,
-        _: Bounds<Pixels>,
-        window: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        if self.settings_modal {
-            return None;
-        }
-        if !self.terminal_owns_text_input() {
-            return self
-                .host_field()?
-                .bounds_for_range(&self.setup_input, range);
-        }
-        self.refresh_terminal_input();
-        self.terminal.input.destination.as_ref()?;
-        let t = &self.terminal;
-        let range = if t.input.options.caret_anchor {
-            range.start..range.start
-        } else {
-            range
-        };
-        Some(t.painter.composition_bounds(
-            &t.input.composition.text,
-            range,
-            t.geometry.cursor(t.live.surface.as_deref()),
-            t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
-            window,
-        ))
-    }
-    fn character_index_for_point(
-        &mut self,
-        point: Point<Pixels>,
-        window: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<usize> {
-        if self.settings_modal {
-            return None;
-        }
-        if !self.terminal_owns_text_input() {
-            return self.host_field()?.index_for_point(&self.setup_input, point);
-        }
-        if !self.terminal.geometry.contains(point) {
-            return None;
-        }
-        let t = &self.terminal;
-        t.painter.composition_index(
-            &t.input.composition.text,
-            point,
-            t.geometry.cursor(t.live.surface.as_deref()),
-            t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
-            window,
-        )
-    }
-    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        if self.settings_modal {
-            return None;
-        }
-        Some(self.active_input().text.encode_utf16().count())
-    }
-    fn set_selected_text_range(
-        &mut self,
-        range: Range<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_modal
-            || (self.terminal_owns_text_input()
-                && (self.find.is_some() || self.find_handoff.paused))
-        {
-            return;
-        }
-        let start = self.active_input().byte(range.start);
-        let end = self.active_input().byte(range.end.max(range.start));
-        self.active_input_mut().selected = self.active_input().text[..start].encode_utf16().count()
-            ..self.active_input().text[..end].encode_utf16().count();
-        window.notify_text_selection_changed(self.active_focus());
         cx.notify();
     }
 }

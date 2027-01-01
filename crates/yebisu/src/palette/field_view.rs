@@ -46,6 +46,10 @@ impl Render for Field {
                                 &font("SauceCodePro Nerd Font Mono"),
                                 window,
                             );
+                            check_tap!(@painted(
+                                yebisu_check::event::Field::Palette,
+                                this.painter.drawn().as_ref()
+                            ));
                             if let Some(cursor) = this.cursor() {
                                 let caret = this.painter.composition_bounds(
                                     &this.input.text,

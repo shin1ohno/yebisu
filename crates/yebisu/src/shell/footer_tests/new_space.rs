@@ -50,11 +50,12 @@ fn new_space_sends_workspace_on_herdr1(cx: &mut TestAppContext) {
         "New space sent another command"
     );
     view.update(cx, |this, _| {
+        // The command ends with a frame that shows another pane (board.rs).
         let issued = this
             .terminal
             .navigating
             .as_ref()
-            .map(|n| matches!(n.target, crate::board::Target::Command));
+            .map(|n| matches!(n.target, crate::board::Target::Leaves(_)));
         assert_eq!(
             issued,
             Some(true),

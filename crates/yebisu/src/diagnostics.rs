@@ -219,6 +219,19 @@ fn allowed(value: &str) -> Option<&'static str> {
         .find(|code| *code == value)
 }
 
+/// Whether the log may hold `code`, for the device session's check of the
+/// file (`device_check/auto.rs`).
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn is_code(code: &str) -> bool {
+    allowed(code).is_some()
+}
+
+/// Where the log's older half is after a rotation, for the same check.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn rotated(path: &Path) -> PathBuf {
+    Writer::previous(path)
+}
+
 /// Callers may supply only program-owned static codes. The subscriber checks
 /// the allowlist again and ignores all other fields, messages and span data.
 pub(crate) fn record(code: &'static str) {
@@ -321,6 +334,7 @@ impl Subscriber for Capture {
         let mut code = Code(None);
         event.record(&mut code);
         if let Some(code) = code.0 {
+            check_tap!(@diagnostic(code));
             // A full/disconnected queue drops diagnostics; never stalls the UI.
             let _ = self.codes.try_send(code);
         }

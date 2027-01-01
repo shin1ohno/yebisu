@@ -198,6 +198,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         CardButton::CopyPaste => ("url-card-copy-paste", COPY_PASTE_LABEL),
         CardButton::Cancel => ("url-card-cancel", CANCEL_LABEL),
     };
+    check_tap!(@menu_row("link_card", label));
     // One `qa_ax::mark` call per identifier, as qa-ax-ids-check.py reads them.
     let mark = match kind {
         CardButton::Open => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_OPEN, OPEN_LABEL),

@@ -50,7 +50,9 @@ wait_for_port() {
 
 install_etserver() {
   local deb="$RUNNER_TEMP/et.deb"
-  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$deb" "$ET_DEB_URL"
+  # The PPA answers 503 now and then; the checksum decides what is accepted.
+  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+    --retry 6 --retry-delay 10 --retry-max-time 180 -o "$deb" "$ET_DEB_URL"
   echo "$ET_DEB_SHA256  $deb" | sha256sum --check --strict
   # The package's postinst would start et.service with the shipped et.cfg,
   # whose telemetry is on: keep it stopped until telemetry is off.

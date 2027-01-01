@@ -16,6 +16,15 @@ pub(crate) struct Destination {
     pub boot: String,
     pub target: InputTarget,
 }
+impl Destination {
+    /// The same pane or popup of the same connection, whatever was published
+    /// in between.
+    pub(crate) fn same_target(&self, other: &Self) -> bool {
+        self.generation == other.generation
+            && self.boot == other.boot
+            && self.target == other.target
+    }
+}
 
 pub(crate) fn destination(live: &Live, generation: u64) -> Option<Destination> {
     if !live.connected || live.version_mismatch.get().is_some() {
@@ -165,6 +174,10 @@ impl TerminalInput {
             self.reported.set(None);
         }
         if self.destination != next {
+            check_tap!(@because(crate::device_check::recorder::destination_change(
+                self.destination.as_ref(),
+                next.as_ref()
+            )));
             self.discard();
             self.held = HeldKeys::default();
             self.pending = None;
@@ -184,6 +197,7 @@ impl TerminalInput {
     /// Drop the destination and queued keys without inventing a composition.
     /// An actual discarded composition remains fenced across repeated detaches.
     pub fn detach(&mut self) {
+        check_tap!(@because("input taken away"));
         self.discard();
         // P13 owners compare this revision: any detach invalidates their ticket.
         let revision = self.retirement_revision.saturating_add(1);
@@ -218,6 +232,7 @@ impl TerminalInput {
     /// for `reason` (the closed field's status text). What is queued or held
     /// is dropped, so nothing typed before the hold leaves later either.
     pub fn hold_until_tap(&mut self, reason: &'static str) {
+        check_tap!(@because("held until a tap"));
         self.discard();
         self.pending = None;
         self.held = HeldKeys::default();
@@ -245,12 +260,14 @@ impl TerminalInput {
     }
     /// A rejected marked callback can still have a later native commit.
     pub fn reject_mark(&mut self, text: &str) {
+        check_tap!(@because("marked text refused"));
         self.discard();
         if !text.is_empty() {
             self.record_discard();
         }
     }
     pub fn discard(&mut self) {
+        check_tap!(@discarded(self));
         if !self.composition.text.is_empty() {
             self.record_discard();
         }
@@ -413,6 +430,7 @@ impl TerminalInput {
             }
             // The same discard as a remote pane change: the fence holds any
             // late native commit until the native client is retired.
+            check_tap!(@because("control key"));
             self.discard();
         }
         let mut mapped = event.clone();

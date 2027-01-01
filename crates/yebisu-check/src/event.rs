@@ -54,6 +54,67 @@ pub enum Field {
     Nowhere,
 }
 
+/// A key's name in one spelling: GPUI's names (`escape`, `enter`, `backspace`,
+/// `up`, `space`, `a`, `?`) after its modifiers in the order
+/// `ctrl- alt- shift- cmd- fn-`. The recorder and the practice hosts name keys
+/// apart from each other, so every comparison goes through here.
+pub fn chord(name: &str) -> String {
+    const ORDER: [&str; 5] = ["ctrl", "alt", "shift", "cmd", "fn"];
+    let mut held = [false; ORDER.len()];
+    let mut rest = name;
+    // A lone `-` is a key, and so is the last one in `ctrl--`.
+    while let Some((modifier, key)) = rest.split_once('-')
+        && !key.is_empty()
+    {
+        let modifier = match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => 0,
+            "alt" | "option" | "opt" => 1,
+            "shift" => 2,
+            "cmd" | "command" | "platform" | "super" => 3,
+            "fn" | "function" => 4,
+            _ => break,
+        };
+        if let Some(held) = held.get_mut(modifier) {
+            *held = true;
+        }
+        rest = key;
+    }
+    let key = match rest.to_ascii_lowercase().as_str() {
+        "esc" => "escape".to_owned(),
+        "return" => "enter".to_owned(),
+        "back" => "backspace".to_owned(),
+        " " => "space".to_owned(),
+        // `A` is the key `a` with Shift, but `Ctrl-C` is written so without it.
+        lower if rest.len() == 1 && lower != rest => {
+            held[2] |= !held[0] && !held[3];
+            lower.to_owned()
+        }
+        lower if rest.is_ascii() => lower.to_owned(),
+        _ => rest.to_owned(),
+    };
+    let mut spelled = String::new();
+    for (name, held) in ORDER.iter().zip(held) {
+        if held {
+            spelled.push_str(name);
+            spelled.push('-');
+        }
+    }
+    spelled + &key
+}
+
+/// The key of a chord without its modifiers. A key-up is matched by this
+/// part, because its modifiers may have been let go first.
+pub fn base(chord: &str) -> &str {
+    let mut rest = chord;
+    while let Some((modifier, key)) = rest.split_once('-')
+        && !key.is_empty()
+        && matches!(modifier, "ctrl" | "alt" | "shift" | "cmd" | "fn")
+    {
+        rest = key;
+    }
+    rest
+}
+
 /// Where a key came from. Only `Hardware` proves a hardware keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,7 +184,8 @@ impl fmt::Display for At {
 pub enum Received {
     /// Committed text.
     Text(String),
-    /// A key, as `ctrl-c`, `enter`, `up`, with its phase.
+    /// A key, spelled as in [`chord`], with its phase. A key event that
+    /// stands for several repeats is written as that many.
     Key { chord: String, phase: KeyPhase },
     /// A paste of text.
     Paste(String),
@@ -180,6 +242,11 @@ pub enum TouchPhase {
 }
 
 /// What happened. Field names are part of the file format.
+///
+/// A cause is recorded before its effect leaves the app: a key or a
+/// confirmation before it is sent to the host. The host notes its input on
+/// another thread, and input that comes before its cause looks like input
+/// that nobody typed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "snake_case")]
 pub enum Event {
@@ -188,19 +255,26 @@ pub enum Event {
         id: String,
         attempt: u32,
     },
-    /// The input method set marked text; `selected` is its clause, in UTF-16.
+    /// The marked text is now this, however it changed: the input method set
+    /// it, an edit inside it left the rest marked (then `text` is the rest and
+    /// `selected` the caret in it), or yebisu changed it by itself, which is
+    /// what a rotation must not do. Empty text ends the composition without
+    /// confirming it. `selected` is the clause, in UTF-16.
     Mark {
         field: Field,
         text: String,
         selected: Option<(usize, usize)>,
         accepted: bool,
     },
-    /// Text left the input method for good.
+    /// Text left the input method for good. Empty text while composing is a
+    /// cancelled composition, however UIKit reports it.
     Commit {
         field: Field,
         text: String,
         /// Whether marked text was open when it came.
         composing: bool,
+        /// Whether the field took it: for the terminal, whether it was queued
+        /// as text for the pane.
         accepted: bool,
     },
     /// yebisu threw marked text away.
@@ -209,7 +283,13 @@ pub enum Event {
         why: String,
     },
     /// UIKit asked where a range of the marked text is; it places the candidate
-    /// window there. `painted` is where the same range was last drawn.
+    /// window there. `painted` is where the same range of the same text was
+    /// last drawn, taken from the drawing and not computed again for the
+    /// answer; `None` while that text was not drawn yet, or not since the
+    /// terminal changed its size. UIKit often asks just before the drawing, so
+    /// the recorder repeats the event with `painted` once that is done, with
+    /// the `offered` that UIKit got. A question from before a change of size is
+    /// not repeated after it: that would look as if UIKit had asked again.
     Candidate {
         range: (usize, usize),
         offered: Rect,
@@ -217,11 +297,21 @@ pub enum Event {
         /// The area the terminal (or popup) may draw in.
         area: Rect,
     },
+    /// A key the app was told about, spelled as in [`chord`]. While marked
+    /// text is open UIKit keeps the press for the input method, so only the
+    /// `Up` shows; every `Up` is recorded, whoever took the press.
     Key {
         phase: KeyPhase,
         chord: String,
         origin: Origin,
         outcome: Outcome,
+    },
+    /// The modifier keys held now, after one went down or up.
+    Modifiers {
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        cmd: bool,
     },
     /// A practice host received input.
     Received {

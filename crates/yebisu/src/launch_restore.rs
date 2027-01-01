@@ -193,6 +193,11 @@ impl Smoke {
     }
 
     fn launch_inputs_ready(&self) -> bool {
+        // A device session says first whether it goes on, with its hosts.
+        #[cfg(any(test, feature = "device-check"))]
+        if self.device_check.deciding() {
+            return false;
+        }
         self.setup.loaded
             && !self.setup.busy
             && self

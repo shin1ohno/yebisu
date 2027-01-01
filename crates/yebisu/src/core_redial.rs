@@ -31,7 +31,7 @@ pub(crate) const GIVE_UP: u32 = SCHEDULE.len() as u32;
 /// A connection that lasts this long counts as recovered.
 pub(crate) const SETTLED: Duration = Duration::from_secs(30);
 /// The end code the redial never retries (`core::ended_code`).
-const INCOMPATIBLE: &str = "herdr2_incompatible";
+pub(crate) const INCOMPATIBLE: &str = "herdr2_incompatible";
 
 /// Whether the app redials at all. Off in host tests unless a test turns it
 /// on, and in Simulator QA launches, whose fixtures end links on purpose.

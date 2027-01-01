@@ -462,3 +462,26 @@ fn t10_after_a_card_command_click_and_plain_taps_are_unchanged(cx: &mut TestAppC
     assert_eq!(opened(&view, cx), 0, "the card path opened");
     assert_eq!(received(&view, cx, &wire), []);
 }
+
+/// The taps of a device session on the card.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    let files = [
+        "terminal_controls.rs@command(\"close_link_card\")",
+        "terminal_links/menu.rs",
+    ];
+    prove(&files, &[], || {
+        let (view, cx, _wire) = connected(cx);
+        let tape = Tape::start();
+        activate(&view, cx);
+        show(&view, cx, "plain");
+        activate(&view, cx);
+        cx.simulate_keystrokes("escape");
+        leave(cx, &tape)
+    });
+}

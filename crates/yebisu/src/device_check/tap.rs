@@ -20,6 +20,8 @@ const QUEUE: usize = 4096;
 struct Open {
     sender: SyncSender<(Instant, Event)>,
     id: u64,
+    #[cfg(test)]
+    thread: std::thread::ThreadId,
 }
 
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
@@ -42,7 +44,12 @@ impl Tape {
         let (sender, events) = sync_channel(QUEUE);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         LOST.store(0, Ordering::Release);
-        *open() = Some(Open { sender, id });
+        *open() = Some(Open {
+            sender,
+            id,
+            #[cfg(test)]
+            thread: std::thread::current().id(),
+        });
         Self { events, id }
     }
 
@@ -67,6 +74,24 @@ impl Drop for Tape {
     }
 }
 
+/// The tape that records now. A recorder compares it to learn that a new one
+/// began and wants every fact again.
+pub(crate) fn running() -> Option<u64> {
+    let open = open();
+    let open = open.as_ref()?;
+    // Tests share the process: the views of the others are none of its app.
+    #[cfg(test)]
+    if open.thread != std::thread::current().id() {
+        return None;
+    }
+    Some(open.id)
+}
+
+/// Whether a session records now, asked from any thread.
+pub(crate) fn recording() -> bool {
+    open().is_some()
+}
+
 /// Records what `event` returns while a session runs. Any thread; never blocks
 /// on a full queue.
 pub(crate) fn record(event: impl FnOnce() -> Event) {
@@ -84,4 +109,4 @@ pub(crate) fn record(event: impl FnOnce() -> Event) {
 
 #[cfg(test)]
 #[path = "tap_tests.rs"]
-mod tests;
+pub(crate) mod tests;

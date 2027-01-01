@@ -292,3 +292,27 @@ fn herdr2_link_codes_reach_the_log() {
     );
     assert_eq!(receiver.try_iter().collect::<Vec<_>>(), codes);
 }
+
+/// The codes are facts of a device session while one runs.
+#[test]
+fn a_session_misses_a_silent_code() {
+    use crate::device_check::{
+        recorder::tours::{prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    prove(&["diagnostics.rs"], &[], || {
+        let tape = Tape::start();
+        let (codes, _log) = sync_channel(QUEUE);
+        let capture = Capture {
+            codes,
+            receipts: false,
+        };
+        tracing::subscriber::with_default(capture, || {
+            record("keyboard_will_hide");
+            record("no such code");
+        });
+        let events = tape.take().into_iter().map(|(_, event)| event);
+        events.collect()
+    });
+}

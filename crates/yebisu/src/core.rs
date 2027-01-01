@@ -551,6 +551,8 @@ impl Session {
         std::thread::Builder::new()
             .name("yebisu-core".into())
             .spawn(move || {
+                #[cfg(any(test, feature = "device-check"))]
+                crate::device_check::recorder::core::worker(generation);
                 // Retires the key copy this thread's dial bound, on a panic too.
                 let authority =
                     crate::host_settings::authority::RetireOnDrop::new(retire_host, generation);
@@ -624,6 +626,10 @@ impl Session {
                         && std::env::var_os("YEBISU_CORE_QA").is_some();
                     #[cfg(all(target_os = "ios", not(test), not(target_abi = "sim")))]
                     let skip_discovery = skip_discovery || crate::history_device::active().is_some();
+                    // Discovery is SSH, and a practice host has none.
+                    #[cfg(all(target_os = "ios", not(test), feature = "device-check"))]
+                    let skip_discovery = skip_discovery
+                        || crate::device_check::practice::name(&target.host).is_some();
                     #[cfg(all(target_os = "ios", not(test)))]
                     let _discovery = if skip_discovery {
                         None

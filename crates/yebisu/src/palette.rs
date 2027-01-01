@@ -3,7 +3,10 @@ mod field;
 mod field_input;
 mod field_view;
 mod model;
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 pub(crate) mod qa;
 mod retirement;
 mod view;
@@ -54,7 +57,10 @@ pub(crate) struct PaletteSession {
     pub notice: Option<String>,
     pub retirement_prepared: bool,
     pub retirement_frame: Option<u64>,
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub qa: qa::PaintRef,
     pub _subscription: Subscription,
 }
@@ -78,7 +84,10 @@ pub(crate) struct PaletteState {
     pub last_close: Option<&'static str>,
     pub last_activation: Option<&'static str>,
     pub activations: u64,
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub next_session: u64,
 }
 

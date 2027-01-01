@@ -9,7 +9,10 @@ use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 mod hold_selection;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
-#[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+#[cfg(any(
+    test,
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check"))
+))]
 #[path = "handoff_view/touch_selection_qa.rs"]
 mod touch_selection_qa;
 impl Smoke {
@@ -76,8 +79,12 @@ impl Smoke {
             {
                 self.handoff.clipboard_writes += 1;
             }
+            check_tap!(@copying(crate::device_check::recorder::whose(self), &text));
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+            #[cfg(any(
+                test,
+                all(target_os = "ios", any(target_abi = "sim", feature = "device-check"))
+            ))]
             touch_selection_qa::record_copy(cx);
             self.terminal.live.status = "Selection copied".into();
         }
@@ -113,6 +120,7 @@ impl Smoke {
         }
         self.handoff.selection = None;
         self.handoff.select_mode = false;
+        check_tap!(@because("paste"));
         self.terminal.input.discard();
         // Explicit Paste resumes input (docs/p8-contract.md, settled P8).
         self.terminal.input.fresh_gesture();
@@ -462,9 +470,11 @@ impl Smoke {
 
     pub(crate) fn hold_for_paste(&mut self, event: GeneratedInput) -> bool {
         if !self.handoff.hold(event) {
+            check_tap!(@queued(Some("behind_paste")));
             self.terminal.live.status = "Input refused behind paste".into();
             false
         } else {
+            check_tap!(@queued(None));
             true
         }
     }

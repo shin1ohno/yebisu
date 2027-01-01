@@ -482,6 +482,7 @@ fn pane_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let label = format!("Pane {}{}", index + 1, if focused { " ·" } else { "" });
+    check_tap!(@menu_row("overflow", &label));
     div()
         .id(("shell-overflow-item", position))
         .debug_selector(move || format!("shell-overflow-item-Pane {}", index + 1))
@@ -539,6 +540,7 @@ fn overflow_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let item = entry.item;
+    check_tap!(@menu_row("overflow", label));
     // Split down has its own id; every other row its item's.
     let qa_mark = if command == Some(Command::SplitDown) {
         crate::qa_ax::mark(crate::qa_ax::ids::MENU_SPLIT_DOWN, label)

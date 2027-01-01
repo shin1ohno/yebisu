@@ -315,7 +315,9 @@ impl Render for PathField {
 
 impl EntityInputHandler for PathField {
     fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.live(cx) && self.focus.is_focused(window)
+        let takes = self.live(cx) && self.focus.is_focused(window);
+        check_tap!(@accepts(yebisu_check::event::Field::SettingsFile, takes));
+        takes
     }
     fn text_for_range(
         &mut self,
@@ -377,7 +379,9 @@ impl EntityInputHandler for PathField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@typing(yebisu_check::event::Field::SettingsFile, text, &self.input));
         self.edit(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -387,7 +391,14 @@ impl EntityInputHandler for PathField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@marking(
+            yebisu_check::event::Field::SettingsFile,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.edit(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
     fn bounds_for_range(
         &mut self,

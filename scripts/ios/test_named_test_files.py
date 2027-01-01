@@ -275,6 +275,9 @@ HELPER_USERS = {
     "shell/single_pane_tests/support.rs": [
         "shell/single_pane_tests/herdr2.rs", "shell/single_pane_tests/release.rs", "shell/single_pane_tests/rule.rs",
         "shell/single_pane_tests/split.rs", "shell/single_pane_tests/zoom.rs"],
+    "navigation_order_tests/peer.rs": [
+        "action_tests.rs", "board_tests.rs", "direct_text_recovery_tests.rs", "discard_connection_tests.rs",
+        "discard_recovery_tests.rs", "navigation_order_tests.rs"],
     # Built for tests and the Simulator QA app only (answer 1 of task 9b300954581f4554).
     "mock_peer.rs": [
         "action_tests.rs", "find/peer.rs", "mock_peer/kind.rs", "mock_peer/resize.rs", "native_menus_tests.rs",

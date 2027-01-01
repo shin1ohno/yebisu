@@ -283,6 +283,7 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
         EditBarItem::Cancel => "edit-bar-cancel",
     };
     let is_cancel = item == EditBarItem::Cancel;
+    check_tap!(@menu_row("edit_bar", item.label()));
     div()
         .id(id)
         .role(Role::Button)
