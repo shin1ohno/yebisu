@@ -400,6 +400,13 @@
    "what_the_user_saw": "Create in New space for a Herdr 2 host whose connection had ended closed the sheet, made no space and said nothing.",
    "fix": "fix(status): say why New space made none on an ended connection",
    "test": "shell::herdr2_frame::new_space::tests::new_space_create_says_why_an_ended_connection_made_none"
+  },
+  {
+   "id": "m19-held-press-keeps-the-reason",
+   "real": true,
+   "what_the_user_saw": "After `The screen changed; touch and hold the link again` the user holds the link again, and the text stayed over the terminal beside the new card. A finger that selects text, a swipe to the next pane and a dragged line between two panes left any reason as well: a finger sends a mouse press only for a tap.",
+   "fix": "fix(status): end a reason with a touch and hold and with a finger's drag",
+   "test": "reason::tests::orders::a_touch_and_hold_and_a_selecting_finger_end_a_reason"
   }
  ]
 }

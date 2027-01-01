@@ -162,9 +162,12 @@ fn herdr2_dot_swipe_focuses_the_other_pane(cx: &mut TestAppContext) {
         .unwrap_or_else(|| panic!("second dot"))
         .center();
     let end = at - point(px(60.0), px(0.0));
+    view.update(cx, |this, _| this.terminal.refuse("about the act before"));
     touch(cx, TouchPhase::Started, at);
     touch(cx, TouchPhase::Moved, end);
     touch(cx, TouchPhase::Ended, end);
+    let reason = view.read_with(cx, |this, _| this.terminal.reason().map(str::to_owned));
+    assert_eq!(reason, None, "the swipe is the next act");
     let target = &shown.panes.ids[1 - shown.panes.focused];
     wait_for(&view, cx, |this| {
         this.terminal

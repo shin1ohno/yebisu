@@ -123,6 +123,8 @@ impl Smoke {
                 this.abort_touch_selection(cx);
             }
         });
+        // No press came before this drag, and it is the user's next act.
+        self.terminal.end_reason();
         self.input_transition(|this| {
             this.handoff.cancel();
             this.handoff.passive_highlight = false;

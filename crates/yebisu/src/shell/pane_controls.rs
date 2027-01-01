@@ -210,7 +210,12 @@ impl Smoke {
             return false;
         }
         self.shell.panes.drag = self.divider_at(position);
-        self.shell.panes.drag.is_some()
+        let grabbed = self.shell.panes.drag.is_some();
+        if grabbed {
+            // A finger on a line sends no press that would have ended it.
+            self.terminal.end_reason();
+        }
+        grabbed
     }
 
     pub(crate) fn resize_move(&mut self, position: Point<Pixels>) {

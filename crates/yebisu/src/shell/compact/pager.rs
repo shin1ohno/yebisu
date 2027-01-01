@@ -255,6 +255,8 @@ impl Smoke {
         {
             return;
         }
+        // A swipe sends no press that would have ended it.
+        self.terminal.end_reason();
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {

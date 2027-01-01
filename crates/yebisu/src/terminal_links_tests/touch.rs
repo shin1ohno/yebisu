@@ -67,13 +67,13 @@ pub(super) fn touch(cx: &mut VisualTestContext, phase: TouchPhase, at: Point<Pix
 }
 
 /// A finger down at `at`, held past GPUI's long-press delay.
-pub(super) fn hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, TouchPhase::Started, at);
     cx.executor().advance_clock(Duration::from_millis(501));
     cx.run_until_parked();
 }
 
-pub(super) fn lift(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn lift(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, TouchPhase::Ended, at);
     cx.run_until_parked();
 }

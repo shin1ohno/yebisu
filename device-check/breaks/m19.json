@@ -258,5 +258,25 @@
    "shell::herdr2_frame::new_space::tests::new_space_create_says_why_an_ended_connection_made_none"
   ],
   "items": []
+ },
+ {
+  "id": "m19-a-held-press-keeps-the-reason",
+  "file": "crates/yebisu/src/shell/status_detail.rs",
+  "old": "event.phase != TouchPhase::Started {\n",
+  "new": "event.phase == TouchPhase::Started {\n",
+  "tests": [
+   "reason::tests::orders::a_touch_and_hold_and_a_selecting_finger_end_a_reason"
+  ],
+  "items": []
+ },
+ {
+  "id": "m19-a-selecting-finger-keeps-the-reason",
+  "file": "crates/yebisu/src/handoff_view/touch_selection.rs",
+  "old": "        self.terminal.end_reason();\n",
+  "new": "",
+  "tests": [
+   "reason::tests::orders::a_touch_and_hold_and_a_selecting_finger_end_a_reason"
+  ],
+  "items": []
  }
 ]

@@ -70,7 +70,7 @@ pub(super) fn connected(
 }
 
 /// The window point at the centre of fixture link `name`'s press cell.
-pub(super) fn target(
+pub(crate) fn target(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     name: &str,

@@ -6,7 +6,10 @@ use super::{
     style::{color, metric, radius, shadow},
 };
 use crate::{app::Smoke, layout::STATUS_BAR_HEIGHT, palette::drawn_text};
-use gpui::{AnyElement, Context, Role, deferred, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, DispatchPhase, LongPressEvent, Role, TouchPhase, canvas, deferred, div,
+    prelude::*, px, rgb,
+};
 
 /// The connection whose details a tap opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +104,30 @@ impl Smoke {
                     this.close_status_detail(by_itself);
                     cx.notify();
                 }))
+                .child(Self::held_press(by_itself, cx))
             })
+    }
+
+    /// A touch and hold anywhere in the window. It is a press like any other,
+    /// but no mouse press comes of it.
+    fn held_press(by_itself: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let entity = cx.entity().downgrade();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &LongPressEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture || event.phase != TouchPhase::Started {
+                        return;
+                    }
+                    let _ = entity.update(cx, |this, cx| {
+                        this.close_status_detail(by_itself);
+                        cx.notify();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     /// The whole text over the terminal's lower edge. It takes no press: the

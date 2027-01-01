@@ -9,9 +9,16 @@ use super::{
 use crate::{
     app::Smoke,
     shell::HerdrKind,
-    terminal_links::tests::changes_scene::{install, ready, settle, wait},
+    terminal_links::tests::{
+        changes_scene::{install, ready, settle, wait},
+        tap::target,
+        touch::{centre, hold, lift},
+    },
 };
-use gpui::{AppLifecyclePhase, EntityInputHandler as _, TestAppContext};
+use gpui::{
+    AppLifecyclePhase, EntityInputHandler as _, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    point, px,
+};
 
 /// Shows host b, whose core speaks a generation of its own.
 fn dial_incompatible(this: &mut Smoke) {
@@ -109,4 +116,59 @@ fn typing_into_find_ends_a_reason(cx: &mut TestAppContext) {
     }
     let typed = field.read_with(cx, |field, _| field.input.text.clone());
     assert_eq!(typed, "lかな", "the query");
+}
+
+/// A touch and hold, and a finger that selects, come as no mouse press. Both
+/// are the next act: the text that asks for a touch and hold would lie beside
+/// the card it brings, and any text over the last rows that are selected.
+#[gpui::test]
+fn a_touch_and_hold_and_a_selecting_finger_end_a_reason(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let _a = install(&view, cx, "a", options());
+    let link = target(&view, cx, "plain");
+    let tab = centre(cx, "shell-tab-body-0");
+    let space = centre(cx, "sidebar-space-a-w1");
+    let refuse = |cx: &mut gpui::VisualTestContext, what: &str| {
+        view.update(cx, |this, cx| {
+            this.terminal.refuse("why");
+            cx.notify();
+        });
+        assert_eq!(drawn(&view, cx, "why"), Ok(()), "before {what}");
+    };
+    for (what, at) in [("the link", link), ("the tab", tab), ("the space", space)] {
+        refuse(cx, what);
+        hold(cx, at);
+        assert!(
+            cx.debug_bounds(PANEL).is_none(),
+            "{what}: the reason stayed"
+        );
+        lift(cx, at);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    view.update(cx, |this, cx| {
+        this.toggle_selection();
+        cx.notify();
+    });
+    settle(&view, cx);
+    refuse(cx, "the selection");
+    for (phase, x) in [
+        (TouchPhase::Started, 0.),
+        (TouchPhase::Moved, 40.),
+        (TouchPhase::Moved, 90.),
+    ] {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(5),
+            phase,
+            position: point(link.x + px(x), link.y),
+            ..TouchEvent::default()
+        });
+    }
+    let selecting = view.read_with(cx, |this, _| this.handoff.selection.is_some());
+    assert!(selecting, "the finger selects nothing");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds(PANEL).is_none(),
+        "the selection: the reason stayed"
+    );
 }
