@@ -235,6 +235,26 @@ class Scopes(unittest.TestCase):
         rows[2]["state"] = "proven"
         self.assertEqual(status.complete(rows, {"d/r": ["d/"]})[0]["state"], "passed")
 
+    def test_what_holds_for_each_step_waits_for_every_step(self):
+        """One gesture of a section was done: that says nothing of the others."""
+        def gesture(item, *names):
+            return {"id": "g", "claims": [{"items": [item], "checks": [{"check": "auto", "name": name} for name in names]}]}
+        known = dict.fromkeys(["d/1.1", "d/1.2", "d/2.1", "d/r", "d/s", "d/t"])
+        about = status.sections([gesture("d/r", "keyboard:d/1."), gesture("d/s", "delays:h1/p1=10", "build"),
+                                 gesture("d/t", "key_same", "date:d/1.,d/2.1")], known)
+        self.assertEqual(about, {"d/r": ["d/1."], "d/t": ["d/1.", "d/2.1"]})
+        rows = [{"id": name, "state": "passed", "why": ""} for name in known]
+        rows[1]["state"] = "planned"
+        states = {row["id"]: row["state"] for row in status.complete(rows, about)}
+        self.assertEqual((states["d/r"], states["d/s"], states["d/t"]), ("automatic", "passed", "automatic"))
+
+    def test_every_header_of_the_session_waits_for_its_section(self):
+        known = inventory.items(inventory.load())
+        about = status.sections(status.gestures_of(), known)
+        for item in ("s156/ev-1.3", "dc-linkhold/record.1", "dc-p7/1.3", "grace/record.4", "dc-p9p10/p10-4.8"):
+            self.assertIn(item, about)
+        self.assertNotIn("dc-p5p6/p6-3.5", about, "`delays:h1/p1` names an agent and no item")
+
     def test_a_section_is_printed_with_its_results(self):
         build = {"model": "iPad16,6", "os": "26.1", "commit": SHA}
         rows = [{"id": "d/1", "state": "passed", "result": {"status": "pass", "date": "2027-01-02T00:30:00Z", "build": build}},

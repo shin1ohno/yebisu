@@ -66,8 +66,7 @@ ABOUT = {
 
 
 def names(about, item):
-    """The same rule as `review::names` in yebisu-check."""
-    return any(item == one or one.endswith((".", "-", "/")) and item.startswith(one) for one in about)
+    return any(status.named(one, item) for one in about)
 
 
 def scope(record, known, proofs, mac):

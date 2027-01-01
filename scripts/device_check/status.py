@@ -233,21 +233,39 @@ def state(item, proofs, gestures, results, platforms=("ipad",)):
     return ("host" if record["route"] == "real_host" else "planned"), ids, latest
 
 
+def sections(gestures, known):
+    """What the checks that read the record back are about, by the item they settle:
+    `keyboard:s156/` passes on the sequences that one session had, and its item is
+    about each of them."""
+    found = {}
+    for gesture in gestures:
+        for claim in gesture["claims"]:
+            names = [check["name"].partition(":")[2].split(",") for check in claim["checks"] if check["check"] == "auto"]
+            about = [one for of in names if all(one and any(named(one, item) for item in known) for one in of) for one in of]
+            for item in claim["items"] if about else []:
+                found[item] = list(dict.fromkeys([*found.get(item, []), *about]))
+    return found
+
+
+def named(one, item):
+    """The same rule as `review::names` in yebisu-check."""
+    return item == one or one.endswith((".", "-", "/")) and item.startswith(one)
+
+
 # Without a result of its own; what a machine proves or nobody has to see needs none.
 UNSETTLED = {"session", "automatic", "host", "planned", "open"}
 
 
 def complete(merged, about):
-    """A record that the results of a section are there says so of the items its
-    session had. What the Mac or another session settles may still be missing:
-    then the record waits with it."""
+    """What is about a whole section says so of the items its session had. What the Mac
+    or another session settles may still be missing: then it waits with them."""
     states = {item["id"]: item["state"] for item in merged}
     for item in merged:
         of = about.get(item["id"])
         if not of or item["state"] != "passed":
             continue
         open_ones = [name for name in states if name != item["id"] and name not in about
-                     and any(name == one or one.endswith((".", "-", "/")) and name.startswith(one) for one in of)
+                     and any(named(one, name) for one in of)
                      and states[name] in UNSETTLED]
         if open_ones:
             item["state"] = "automatic"
@@ -298,7 +316,8 @@ def merge(catalog=CATALOG):
                 "broken_by": source.get("break", "") if now == "proven" else "",
                 "decide": record.get("decide", ""), "result": result})
     import scopes  # It reads the proofs through this module.
-    return complete(merged, {name: about for name, (about, _) in scopes.ABOUT.items()})
+    about = {name: about for name, (about, _) in scopes.ABOUT.items()}
+    return complete(merged, {**sections(gestures_of(catalog), known), **about})
 
 
 def recorded(result):

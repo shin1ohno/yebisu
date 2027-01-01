@@ -633,9 +633,10 @@ about the dialogs of macOS, which no script can see. Enter means that he does no
 remember, and leaves the item open. It makes a directory like that of a session, and
 `ingest.py` takes it in.
 
-`status.py` counts a record item as passed only when nothing of its section waits
-for a result any more, and prints a section for a comment with
-`--section dc-ssh/`.
+`status.py` counts an item that is about a whole section ("recorded before each
+sequence", "every host of this run") as passed only when nothing of that section
+waits for a result any more: what it is about is the ITEMS of its checks. It prints
+a section for a comment with `--section dc-ssh/`.
 
 ## What still needs a person outside the hour
 
