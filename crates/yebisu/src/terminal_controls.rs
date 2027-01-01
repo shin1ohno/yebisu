@@ -771,15 +771,22 @@ impl Smoke {
             "up",
         );
         self.actions.pressed.remove(&event.keystroke.key);
-        if self.end_closing_press(&event.keystroke.key) {
-            cx.stop_propagation();
-            return;
-        }
+        let closing = self.end_closing_press(&event.keystroke.key);
         // SH1-156: the SDK refuses a retirement request while a key is held
         // (held-press ledger, herdr-uikit PR 16) and admits it again after the
-        // release, so a release submits the pending request once more.
-        if self.terminal.input.requires_gesture() && !self.input_modal() && self.find.is_none() {
+        // release, so a release submits the pending request once more. That of
+        // the key that closed the palette or a sheet too, or the next key
+        // would be lost; search retires its own field, held key or not.
+        if self.terminal.input.requires_gesture()
+            && !self.input_modal()
+            && self.find.is_none()
+            && !(closing && self.find_handoff.paused)
+        {
             self.request_text_retirement();
+        }
+        if closing {
+            cx.stop_propagation();
+            return;
         }
         if self.input_modal() {
             self.actions.consumed.remove(&event.keystroke.key);

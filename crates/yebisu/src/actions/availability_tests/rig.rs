@@ -97,6 +97,16 @@ impl<'a> Rig<'a> {
         document: Option<(&str, &[&str])>,
         width: f32,
     ) -> Self {
+        Self::herdr2_asking(cx, document, width, false)
+    }
+
+    /// `report_all`: its programs ask for every key and every release.
+    fn herdr2_asking(
+        cx: &'a mut TestAppContext,
+        document: Option<(&str, &[&str])>,
+        width: f32,
+        report_all: bool,
+    ) -> Self {
         let (view, cx) = window(cx, width);
         let (host, probe) = (Host::default(), Probe::default());
         if let Some((text, live)) = document {
@@ -105,7 +115,7 @@ impl<'a> Rig<'a> {
                 .set_silent(serde_json::from_str(text).unwrap_or_else(|e| panic!("fixture: {e}")));
         }
         let (backend, _) = host
-            .with_paste(false, probe.clone())
+            .with_paste(report_all, probe.clone())
             .unwrap_or_else(|e| panic!("peer: {e}"));
         let reads = document.is_some();
         view.update(cx, |this, cx| {
@@ -152,6 +162,23 @@ impl<'a> Rig<'a> {
             cx,
             mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}")),
         )
+    }
+
+    /// Either host, whose programs ask for every key and every release or not.
+    pub(crate) fn reporting(cx: &'a mut TestAppContext, herdr2: bool, report_all: bool) -> Self {
+        let mut rig = match (herdr2, report_all) {
+            (_, false) => return Self::on(cx, herdr2),
+            (true, true) => Self::herdr2_asking(cx, None, 1200., true),
+            (false, true) => {
+                let peer = crate::find::peer::connect_quiet(true);
+                Self::herdr1(cx, peer.unwrap_or_else(|e| panic!("peer: {e}")))
+            }
+        };
+        rig.pump("the host says which keys it wants", |this| {
+            this.refresh_terminal_input();
+            this.terminal.input.report_all
+        });
+        rig
     }
 
     fn connected(view: Entity<Smoke>, cx: &'a mut VisualTestContext, peer: Peer) -> Self {
@@ -251,6 +278,21 @@ impl<'a> Rig<'a> {
         let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
         self.cx.simulate_event(KeyUpEvent { keystroke });
         self.cx.run_until_parked();
+    }
+
+    /// `key` closes what covers the terminal, UIKit refuses to retire the old
+    /// text view while it is down, and its release may ask again.
+    #[track_caller]
+    pub(crate) fn release_asks_again(&mut self, key: &'static str) -> bool {
+        self.key_down(key, false);
+        self.view.update(self.cx, |this, _| {
+            assert!(this.terminal.input.requires_gesture(), "nothing to retire");
+            this.retirement.reason = None;
+        });
+        self.key_up(key);
+        // This build has no UIKit, so a request leaves only its reason.
+        self.view
+            .read_with(self.cx, |this, _| this.retirement.reason.is_some())
     }
 
     #[track_caller]
@@ -454,9 +496,20 @@ impl<'a> Rig<'a> {
     /// The host is back, and the app dials it as its redial does.
     #[track_caller]
     pub(crate) fn reconnect(&mut self) {
-        let fail = |error: crate::Error| -> ! { panic!("peer: {error}") };
+        self.host_returns();
         self.view.update(self.cx, |this, cx| {
-            self.peer = if this.terminal.core_mode {
+            this.start_host_connection("rig".into(), cx);
+        });
+        self.ready();
+    }
+
+    /// The host is back and answers the next dial. Returns the peer that was
+    /// lost.
+    #[track_caller]
+    pub(crate) fn host_returns(&mut self) -> Peer {
+        let fail = |error: crate::Error| -> ! { panic!("peer: {error}") };
+        self.view.update(self.cx, |this, _| {
+            let peer = if this.terminal.core_mode {
                 let (host, probe) = (Host::default(), Probe::default());
                 let dialed = host.with_paste(false, probe.clone());
                 let (backend, _) = dialed.unwrap_or_else(|e| fail(e));
@@ -469,9 +522,8 @@ impl<'a> Rig<'a> {
                 this.terminal.test_client = Some(client);
                 Peer::Herdr1(received)
             };
-            this.start_host_connection("rig".into(), cx);
-        });
-        self.ready();
+            std::mem::replace(&mut self.peer, peer)
+        })
     }
 
     /// The app's own redial one second after the loss, and a dial that hangs
@@ -598,7 +650,7 @@ impl Dial {
 /// build has no UIKit, so the answer comes here, and only when the app would
 /// ask (`submit_text_retirement`): the owner has the focus and there is
 /// something to retire for. Find asks for its own field (find/retirement.rs).
-fn uikit_answers(this: &mut Smoke, window: &Window) {
+pub(crate) fn uikit_answers(this: &mut Smoke, window: &Window) {
     let palette = this.local_palette_retirement().is_some();
     if this.terminal.input.requires_gesture()
         && this.retirement_owner_focused(palette, window)

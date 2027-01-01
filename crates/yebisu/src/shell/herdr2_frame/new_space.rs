@@ -501,6 +501,7 @@ impl Smoke {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close_new_space(window, cx);
+                    this.keep_closing_press("escape", window);
                 }
                 cx.stop_propagation();
                 window.prevent_default();

@@ -171,7 +171,7 @@ impl Smoke {
         size: Size,
         ime: &gpui::Edges<gpui::Pixels>,
     ) -> f32 {
-        match self.key_surface(size, ime) {
+        match self.laid_out_surface(size, ime) {
             key_band::bar::Surface::Bar => self.pager_band_now(size, ime),
             key_band::bar::Surface::None => 0.0,
         }
@@ -185,7 +185,7 @@ impl Smoke {
         ime: &gpui::Edges<gpui::Pixels>,
     ) -> bool {
         fit::software_keyboard_docked(size, ime, self.text_scale.in_force)
-            && self.key_surface(size, ime) == key_band::bar::Surface::Bar
+            && self.laid_out_surface(size, ime) == key_band::bar::Surface::Bar
     }
 
     /// The pager-only band's height: above such a keyboard

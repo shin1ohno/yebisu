@@ -57,15 +57,19 @@ impl Smoke {
         let (left, top, usable_width, usable_height) = self.palette_usable_viewport(window);
         let width = (usable_width - 32.).min(680.);
         let max_height = (usable_height - 32.).min(780.);
+        // The lowest the list gets: one whole row. In a narrow panel its
+        // reason takes three lines, in a wide one a single line. The lines
+        // below the list give way, so no more than that.
+        let least_list = if width < 480. { 108. } else { 64. };
         let rows = self.palette_catalog();
         let query = session.field.read(cx).query().map(str::to_owned);
         let selection = session.selected;
+        // Blocks, not a flex column: that would squeeze a row with a reason to
+        // its least height, and the next row would lie over the reason.
         let mut list = div()
             .id("palette-results")
-            .flex()
-            .flex_col()
             .flex_1()
-            .min_h_0()
+            .min_h(px(least_list))
             .track_scroll(&session.scroll)
             .overflow_y_scroll();
         if let Some(query) = query {
@@ -208,6 +212,89 @@ impl Smoke {
                     .shortcut_notice(&self.terminal, self.actions.use_server_keybindings)
             })
             .flatten();
+        // In a low window this scrolls by itself, so the row stays whole.
+        let footer = div()
+            .id("palette-footer")
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .debug_selector(|| "palette-footer-keys".into())
+                    .px_4()
+                    .min_h(px(metric::TOUCH))
+                    .text_color(rgb(color::MUTED))
+                    .child(
+                        drawn_text("palette-notice", notice.clone()).children(check_part!(
+                            "palette.notice",
+                            own(notice),
+                            None
+                        )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_x_4()
+                            .child(
+                                drawn_text(
+                                    "palette-counts",
+                                    format!(
+                                        "{available} / {total} commands available on {host_kind}"
+                                    ),
+                                )
+                                .min_w_0(),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .debug_selector(|| "palette-touch-hint".into())
+                                    .child(TOUCH_LINK_HINT),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "palette-footer-settings".into())
+                    .px_4()
+                    .min_h(px(metric::TOUCH))
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .child(
+                        drawn_text("palette-footer", settings_line.clone())
+                            .min_w_0()
+                            .children(check_part!(
+                                "palette.footer",
+                                of(&self.terminal.reconnect.target, settings_line),
+                                None
+                            )),
+                    )
+                    .children(
+                        key_notice
+                            .map(|text| drawn_text("palette-footer", text.to_owned()).min_w_0()),
+                    )
+                    .child(
+                        div()
+                            .id("palette-settings")
+                            .debug_selector(|| "palette-settings".into())
+                            .relative()
+                            .min_h(px(metric::TOUCH))
+                            .child("Change in Settings › Input")
+                            .children(crate::qa_ax::mark(
+                                crate::qa_ax::ids::PALETTE_SETTINGS,
+                                "Change in Settings › Input",
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.retire_palette_in_window(cx);
+                                this.actions.palette.last_close = Some("settings");
+                                this.settings_page = crate::settings_pages::Page::Input;
+                                this.begin_settings_modal(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+            );
         let panel = div()
             .id("action-palette")
             .debug_selector(|| "action-palette".into())
@@ -249,6 +336,7 @@ impl Smoke {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
+                    .flex_none()
                     .px_4()
                     .min_h(px(metric::TOUCH))
                     .flex()
@@ -274,72 +362,9 @@ impl Smoke {
                             })),
                     ),
             )
-            .child(field)
+            .child(div().flex_none().child(field))
             .child(list)
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .text_color(rgb(color::MUTED))
-                    .child(
-                        drawn_text("palette-notice", notice.clone()).children(check_part!(
-                            "palette.notice",
-                            own(notice),
-                            None
-                        )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_x_4()
-                            .child(format!(
-                                "{available} / {total} commands available on {host_kind}"
-                            ))
-                            .child(
-                                div()
-                                    .debug_selector(|| "palette-touch-hint".into())
-                                    .child(TOUCH_LINK_HINT),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        drawn_text("palette-footer", settings_line.clone()).children(check_part!(
-                            "palette.footer",
-                            of(&self.terminal.reconnect.target, settings_line),
-                            None
-                        )),
-                    )
-                    .children(key_notice.map(|text| drawn_text("palette-footer", text.to_owned())))
-                    .child(
-                        div()
-                            .id("palette-settings")
-                            .debug_selector(|| "palette-settings".into())
-                            .relative()
-                            .min_h(px(metric::TOUCH))
-                            .child("Change in Settings › Input")
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::PALETTE_SETTINGS,
-                                "Change in Settings › Input",
-                            ))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.retire_palette_in_window(cx);
-                                this.actions.palette.last_close = Some("settings");
-                                this.settings_page = crate::settings_pages::Page::Input;
-                                this.begin_settings_modal(window, cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .child(footer)
             .children(check_part!("palette", own(host_kind), None));
         Some(
             div()
@@ -424,6 +449,9 @@ impl Smoke {
             })
             .child(
                 div()
+                    // The rest of the row, or a long reason runs out of it.
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(drawn_text(
@@ -446,6 +474,7 @@ impl Smoke {
             .child(
                 div()
                     .debug_selector(move || format!("palette-keycap-{name}-{key_selector}"))
+                    .max_w(relative(0.5))
                     .when(!row.available, |keycap| keycap.line_through())
                     .child(keys),
             )
