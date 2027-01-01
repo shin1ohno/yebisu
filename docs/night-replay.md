@@ -45,10 +45,15 @@ or this file changes in the same commit.
   the core id, the address and the creation time. An address reused after `hc rm` is another uid.
   For a session record the address is its path below Claude's project directory, or the Codex thread
   id, and the creation time is its first date, or its file's date when it has none.
-- A **moment** is milliseconds since the Unix epoch on the recording host. When the wall clock
-  steps back, the recorder keeps the last value and writes a `Clock` event. It is at most 1 second off
-  for 99 of 100 outputs, and never more than 5. How long something has waited is measured with a clock that
-  nobody can set.
+- A **moment** is milliseconds since the Unix epoch on the recording host. It is at most 1 second off
+  for 99 of 100 outputs, and never more than 5, as long as the host's clock is right. How long something has
+  waited is measured with a clock that nobody can set.
+- Moments never step back. When the wall clock does, the recorder writes a `Clock` event, and time goes on from
+  the last moment at half its pace until the clock has caught up. Until then everything is dated too late, by as
+  much as the clock was ahead at first. A start of the recorder goes on in the same way, unless the recording is
+  more than a day ahead. The time between what the clock showed and that last moment has nothing in it: where that
+  is more than 5 seconds, the report and `terminals` show it as an `unexplained` gap. Who asks for everything until
+  now gets what has a later moment, too.
 - An **event** has a sequence number that starts at 0 per terminal and grows by one. The
   numbers have no holes: a missing number is a damaged recording, not a gap. Imported session records are
   the exception: the number of a line is the byte offset of its line in the record's file. These numbers
@@ -141,6 +146,11 @@ before it is recorded or in another gap. An audit's gap starts where the screens
   45 seconds or with the next output, because `read --lines` withholds what it draws, for up to 29 seconds.
 - **Herdr 1.** Everything before a poll that finds the same revision, or before a look whose events are recorded,
   less one second. What the start of a full-screen program may have cost is said when it ends, or after ten minutes.
+- A gap never begins before the terminal was made. After output that the core dropped it ends with the core's
+  drawing. History is asked for once more only when that drawing is read within a second: behind a flood that keeps
+  the recorder busy for longer, what the core still knows is next to nothing. When the recorder's own queue is full
+  (128 MB of one terminal), the next stream is asked for at once and not after what waits. 250 MB printed in 6 to 8
+  seconds cost a gap of 1.2 to 1.6 s (measured on 2027-01-01; 10.5 s before).
 - Nothing is proven of a terminal that is not attached, that is paused, or that has an interruption open.
 - `heard` keeps the moment for the next start. It is replaced every 10 seconds and at the stop, and says only what
   a crash of the host cannot take back: output that waits for the masks or for a sync holds the moment back.
@@ -148,7 +158,10 @@ before it is recorded or in another gap. An audit's gap starts where the screens
   without any word on it, the gap starts one second before the last event (four for Herdr 1). When the clock was
   set back since, the moment goes back as far; one set forward changes nothing.
 - What came after that moment is not known yet. Once it is two minutes old, the report and `terminals` show a gap
-  from there to now: `recorder_down` while no recorder runs, otherwise `unexplained`.
+  from there to now: `recorder_down` while no recorder runs, otherwise `unexplained`. The terminal keeps its row:
+  that gap stands at the place of the last entry, whose screen is the evidence.
+- When the recorder itself was held up for more than two seconds, the journal says so (`stood`). What was printed
+  then has the moment at which it went on, so a row that only stood then can be missing from the text.
 - Measured on 2026-12-25 with 0.1.13 on a loaded host: a gap starts 1.4 to 2.7 s before the fault; when the recorder
   is killed 12 to 17 s before, which the masks and the file cost; 47 to 57 s for a full-screen program that takes
   the mouse. An idle terminal on Linux with some text on its screen has no open gap, unless the core crashed. The
@@ -180,7 +193,11 @@ character of the same width and byte length (`*`, or `＊` for a wide one).
 3. Output waits in memory until every line it touched has settled, at most 10 seconds. Then the marks
    are applied to all of it, the drafts of a growing secret included, and only then is it stored.
 4. A value found by a rule with a known shape is remembered in memory, so that its fragments, and its copies
-   in base64 and hex, are masked wherever they appear later.
+   in base64 and hex, are masked wherever they appear later, in every terminal: nothing is stored before the masks
+   have read what all terminals had shown by then. Only output that is let go early, because more than 4 MiB wait
+   for one terminal, does not wait for that.
+5. A path can have a folder with a name like a secret. That name alone is covered and remembered: the folders
+   above it are those of everything else in the project.
 
 Rules are `ccs-redact` r1 of `session-search`, used as a pinned dependency, plus our own set for
 what terminals show and session records do not. The name of both, now `r1+t2`, is stored in every segment;
@@ -270,7 +287,8 @@ body   one zstd frame of entries (`event_code`); the first is a `Record`, the se
   imported record can be forgotten also after its file is gone, or before it was found, and is never read
   again. Forgetting a session forgets its sub-agents and tool outputs. Journal and file list say it before
   anything slow begins; what is interrupted is finished by the recorder or its next start.
-- Excluded paths apply to session records line by line, by the directory each line was written in. A tool
+- Excluded paths are compared without `.`, `..` and double slashes; links are not followed. They apply to session
+  records line by line, by the directory each line was written in. A tool
   output in a file of its own is left out when its session worked in an excluded path, and a record whose
   directory nobody knows is left out while any path is excluded.
 
@@ -314,6 +332,16 @@ appeared.
   where the text keeps changing). Lines leave when nothing was added to their neighbours for 15 s, after
   60 s, or at 64 KiB. `publish` hands out at once what is decided and keeps back a line that is growing;
   `flush` ends a recording and writes everything.
+- A row that only counts (a clock, a spinner with its seconds, a progress) is written in every state that stood for
+  100 ms. Its states leave together, sorted by row and not by time, up to 10 minutes late. All of them have the
+  turning sign of the first one that does not show an asterisk. Their `until` is rounded down, to at least half the time that they stood. Who reads
+  lines must therefore not take them to be in the order of their places.
+- The rows above and below a counting row are repeated only as far as a phrase can run from one into the other, and
+  once a minute while they stand together. So the place of such a phrase is at most about a minute before any moment
+  at which it was seen, and its `until` is that of the one state it was written with.
+- An asterisk that stands alone before the words of a row is a sign that turns (Claude Code draws `*` between `✢` and
+  `✶`) or a bullet. A row that differs in it only is not written again, and no line shows an asterisk that was not on
+  the screen at its place. So a phrase that begins with that asterisk may be found without it only.
 - Soft-wrapped rows are one line if they stood on the screen together, up to 16 KiB; otherwise they are
   parts. `joins_next` says that the next line stood directly below: search joins the two without a break,
   and puts a break between all others. The place of a match across lines is the latest of their places.
@@ -345,23 +373,29 @@ Text goes into immutable index files, newest first. Each is searched alone, so n
 file and files merge in the background on the host; the iPad only receives and reads them.
 
 - Every closed segment becomes a small file. Its lines come from a new extractor that first reads the segments
-  before it, at least 10 seconds of them, and leaves their lines out. At the end of each segment everything is
+  before it, at least 10 seconds of them, and leaves their lines out. In a full-screen program it follows the screen
+  and reads only the last two minutes. At the end of each segment everything is
   written that is decided; what may still grow comes with the next one. A segment that nothing has followed for
   20 seconds is written whole, for its screen may stand for days.
-- Sixteen files below 1 MiB become one, and 24 below 24 MiB, of at most about 64 MB of text. Text is thus written
-  three times. Files whose text lies between that of others go with them, so that a terminal's lines stay in order.
-  A match that runs over the end of a file is found once the files are merged.
-- An index file takes 70 to 95% of its text, small ones up to 150%: a year of 5 GB needs up to 4.8 GB on the iPad.
-- There is one hit for each line in which a match ends, and hits whose signs agree come first.
+- Sixteen files below 256 KiB become one, and 32 below 8 MiB, of at most 48 MiB and 128 MB of text. Text is thus
+  written three times. Files whose text lies between that of others go with them, so that a terminal's lines stay in
+  order.
+- An index file takes about 20% of its text where programs count (Claude Code at work), 37% for builds and tests, and
+  up to 95% for text that never repeats. An agent at work writes about 0.7 MB of text and 0.12 MB of index an hour
+  (measured on 2027-01-01 with 5.3 hours of Claude Code 2.1.358; single agents 0.09 to 0.15 MB).
+- A year on the iPad is 4.9 GB for 20 agents that work two thirds of 8 hours in 365 nights, and a person's shells for
+  3 hours a day. The two thirds are an assumption. With one third it is 2.5 GB, without a pause and with 12 hours of
+  shells 7.7 GB. Not measured: a real night, Codex, and agents that write mostly Japanese, which takes about 2 bytes
+  of index for each byte of text.
 - A file with the text of a forgotten terminal is written anew. In a recorder that runs this can take minutes; the
   search leaves the terminal out from the first moment on.
 
 - A result is a line with its place, the terminal's title and program, and the matched part.
-- One hit for each line in which a match ends. Hits whose signs `>` and `|` stand as typed come first, then the
-  newest. At equal words the caller puts a terminal's hit before an imported record's: the file does not.
-- A file holds at most 64 MB of text and takes 70 to 95% of it on disk, so a year of 5 GB needs up to 4.8 GB on the
-  iPad. A match that runs over the end of a file is found once the files are merged; a file therefore ends at a
-  line that does not go on.
+- One hit for each line in which a match ends, also when many lines came at once. The same words at the same place
+  are one line: a sentence in a frame is written with the frame and without it. Hits whose signs `>` and `|` stand
+  as typed come first, then the newest. At equal words the caller puts a terminal's hit before an imported record's: the file does not.
+- A match that runs over the end of a file is found once the files are merged; a file therefore ends at a line that
+  does not go on.
 - Budget: 100 ms per keystroke with a year of text on the iPad, at most 300 MB of memory.
 - Imported session records (Claude Code, Codex) are text with origin `claude_record` or `codex_record`.
   They open as text, not as a replay. When a terminal recording shows the same words, it comes first.
@@ -399,6 +433,12 @@ that it did. What happened inside a gap is given as a range.
   and silence are on no screen: `by` names that source, and the quote, which may be empty, only shows what
   stood there. A statement that fails is dropped; a row whose first statement fails is dropped and counted in
   the report's foot.
+- **Order**: lines come up to ten minutes late, so what they say is put in the order of its places before it is
+  given to a turn. Lines that are much older than what was read before them say nothing about the lines behind them.
+  A commit that only its command shows belongs to the group of commands that ended next after it.
+- **Memory**: lines are read one after the other, and at most 64 MB of them are in memory, so a program that
+  printed 20 million lines costs time and no memory. Files that the recorder puts together meanwhile are looked up
+  anew.
 - **Size**: at most 60 KiB of JSON. Finished rows go first and rows that wait for a person go last; rows left
   out are counted in `omitted` and stay in the counts.
 
@@ -411,7 +451,7 @@ and pulls. Frames are `length u32 LE, kind u8, payload`; requests are JSON, file
 | --- | --- |
 | `hello {version}` | host id, recorder version, now, state; `paused_terminals` names those that are paused |
 | `report {from, to}` | the report, first of all requests in the morning. Unfinished segments that it points into are closed, if they are older than 20 seconds, so that the next `list` has them |
-| `list {after}` | changes since the cursor: files added, files gone, terminals forgotten |
+| `list {after}` | changes since the cursor: files added, files gone, terminals forgotten; and `named`, what those are called whose text is in the index files among them: name, address, program, folder, origin, first and last moment. An older iPad does not read `named`, an older host does not send it. |
 | `get {file, offset, len}` | at most 256 KiB, in the clear inside SSH |
 | `control {pause, resume, forget, terminal}` | the new state |
 
@@ -427,13 +467,17 @@ and pulls. Frames are `length u32 LE, kind u8, payload`; requests are JSON, file
 - Every answer can be asked for again. The iPad's cursor counts the list, not the files: it moves only
   after what is gone or forgotten has left its disk and the list itself is on it. What the list names and
   the disk does not have is still to be fetched, so nothing is lost when the app is killed.
-- `serve` ends when stdin closes and after 120 seconds without a request.
+- `serve` ends when stdin closes and after 120 seconds without a request. A report that is being made then ends
+  within about a second.
+- A recorder that runs and does not answer is not waited for longer than 5 seconds: the greeting then says that
+  nothing is recorded, and the report is sent without closing segments.
 - The host answers one request after the other, so a report that takes long holds up everything. One that is
   not there after 20 seconds is given up on a new connection, and asked for again when all else is here,
   then with 10 minutes of patience, one host at a time. Something that the owner waits for ends that at once,
   and so does the selected host when it has waited 3 seconds for a worker.
-- `serve` goes on with a report whose line was cut, so one that was asked for and not received, whatever the
-  reason, is not asked for again for 2 minutes, then 4, up to 32 (5 seconds at first, for the common quick one).
+- A host with an older recorder goes on with a report whose line was cut, and a report that is asked for anew begins
+  at the start. So one that was asked for and not received, whatever the reason, is not asked for again for 2
+  minutes, then 4, up to 32 (5 seconds at first, for the common quick one).
   After one that came, the next is asked for only after 30 times as long as it took, unless the owner opens the
   report. A line that ends twice during a report, or an answer that does not read, counts as one that takes too
   long: the files still come.
@@ -494,7 +538,9 @@ recent                      the queries used last
   second, one at a time because of the memory that takes. 32 MB of such text stay in memory.
 - The extractor reads a framed screen by rows and by panes, so a sentence can be there twice, with the frame
   and without. The same words of one moment are one hit, shown without the frame.
-- A terminal keeps its name after its replay is over. What has no replay opens as text.
+- A terminal keeps its name after its replay is over. What has no replay opens as text. An imported record has
+  the name that the list tells, or that of its folder when nobody named it; files listed before the host told names
+  have none until the host puts them together with others.
 
 Three screens replace the terminal while they are open, so nothing is resized and no key reaches a
 host. Herdr 1 is told that nobody looks at the terminal, so its notices come. A connection that begins meanwhile
