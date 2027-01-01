@@ -1,0 +1,742 @@
+{
+ "package": "m01",
+ "records": [
+  {
+   "item": "dc-linkhold/D4.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after a tap on the sidebar row of host b, on its own Herdr 1 peer, no card is left in the view or on the screen once the app shows host b, nor after host a is shown again."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Two connected hosts and a tap on the painted sidebar row. Without the check at every draw (m01-card-stays) this row fails: host b has its own view, so the card cannot lie over it, but it is there again when host a is shown."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that switches to host b, and once more in an update that goes to b and back to a, before any draw; then it runs again and a finger taps where Open was, now and after host a is shown again: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The change is the board's own navigation to host b, and once to b and back within one update, where the shown view still holds the card."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after a tap on the other tab, on Herdr 1 (before the host answered and after) and on Herdr 2, no card is left in the view or on the screen once the app shows the other tab, nor after the first tab is shown again."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A tap on the painted tab on Herdr 1, before and after the host answered, and on Herdr 2. Without the check at every draw (m01-card-stays) this row fails: the card stays over the other tab and comes back."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that asks for the other tab (Herdr 1) or that brings it (Herdr 2), before any draw; then it runs again and a finger taps where Open was, now and after the first tab is shown again: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. Both kinds of Herdr are covered."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.7",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after Pane 2 chosen in the ... menu on Herdr 2, while the menu alone leaves the card, no card is left in the view or on the screen once the app gives Pane 2 the focus, nor after Pane 1 has the focus again."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Pane 2 is chosen in the real ... menu, which offers panes on Herdr 2 only, and the test shows that the menu alone does not close the card. Without the check at every draw (m01-card-stays) this row fails: the card stays over Pane 2."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that gives Pane 2 the focus, before any draw; then it runs again and a finger taps where Open was, now and after Pane 1 has the focus again: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The switch is the command that the ... menu sends, on Herdr 2, the only kind that has it."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.10",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after one more line on another row, sent by a Herdr 1 peer without and with a listed pane and by a Herdr 2 terminal, no card is left in the view or on the screen once the app shows the new output, nor after a second line arrived."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The line comes over the client wire, on another row than the link, from Herdr 1 with and without a listed pane and from Herdr 2; nothing is touched. Without the check at every draw (m01-card-stays) this row fails: the card stays over the new output."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.12",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that takes the new output, before any draw; then it runs again and a finger taps where Open was, now and after a second line arrived: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The address itself is unchanged in the new frame, so only the strict comparison refuses it."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.13",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after Find chosen in the ... menu, no card is left in the view or on the screen once the app opens the Find bar, nor after Find is closed again."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Find is opened from the real ... menu on Herdr 1, the only kind that has it, and the Find bar is open when the card is looked for. Without the check at every draw (m01-card-stays) this row fails: the card stays beside Find."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.15",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that opens Find, before any draw; then it runs again and a finger taps where Open was, now and after Find is closed again: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. Find is really open, not a flag set by hand."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.16",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after a tap on Settings in the sidebar, no card is left in the view or on the screen once the app opens the sheet, nor after the sheet is closed again."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays",
+    "m01-card-stays-under-a-sheet"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A tap on Settings in the sidebar. Both breaks leave the card under the sheet; with m01-card-stays-under-a-sheet only this row fails."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.18",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that opens Settings, before any draw; then it runs again and a finger taps where Open was, now and after the sheet is closed again: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The sheet is opened by the handler of the Settings button."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.19",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after a popup the host opens, no card is left in the view or on the screen once the app shows the popup, nor after the popup is closed again."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The popup is a frame from the Herdr 1 peer; this app shows none on Herdr 2. Without the check at every draw (m01-card-stays) this row fails: the card stays over the popup."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.21",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that takes the popup, before any draw; then it runs again and a finger taps where Open was, now and after the popup is closed again: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The popup arrives with the poll, and the tap is repeated after it closed."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.25",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+     "shows": "A waiting card is drawn; after the host ending the connection, no card is left in the view or on the screen once the app shows it lost, nor after a new connection shows the same address in the same cells."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The peer ends its socket and the app's own redial brings up a new link; the new link shows the same address in the same cells. Without the check at every draw (m01-card-stays) this row fails: the card stays while the link is down and after it is back. A host that goes away, not a lost network."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.27",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+     "shows": "The Open kept from the card runs in the update that sees the connection lost, before any draw; then it runs again and a finger taps where Open was, now and after a new connection shows the same address in the same cells: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. It is tried when the loss is seen and again on the new link, where the address lies in the same cells."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.28",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it",
+     "shows": "The window turns between 1376 x 1032 and 1032 x 1376 pt, both ways, with a host that answers the new size and with one that does not: no card is left without any further input, nor after the turn back."
+    }
+   ],
+   "breaks": [
+    "m01-card-stays",
+    "m01-turn-draws-once"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The window gets the other full-screen size and nothing else, both ways, also when the host sends no new frame. Both breaks leave the card after the turn. That a real turn reaches the app as a new size is dc-p3/5.10, as the reviewed plan says."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.30",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it",
+     "shows": "After exactly one draw of the turned window the kept Open runs, then again with a finger where Open was, also after the turn back: no address is opened and no card comes back."
+    }
+   ],
+   "breaks": [
+    "m01-old-open-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Open runs after exactly one draw of the turned window, when the card is still there and the paint has just measured the new cells, then again with a finger at its old place. m01-old-open-opens hands over the address in all four turns."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.31",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_late_answer_opens_nothing_on_a_changed_screen",
+     "shows": "Herdr's answer for a wrapped address is taken after the frame changed, with and without a draw between: it fills no card, and one second of polls and a tap where Open was open nothing."
+    }
+   ],
+   "breaks": [
+    "m01-late-answer-fills",
+    "m01-late-answer-opens"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The answer is taken after the new frame, with and without a draw between. m01-late-answer-fills only fills a card that the next draw closes, so it did not break this claim; I added m01-late-answer-opens from the reviewed plan, which opens the address in both cases and is caught in both."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_in_the_lowest_terminal",
+     "shows": "In windows of 340 x 520, 375 x 744, 507 x 1024 and 561 x 744 pt and in two that leave the terminal its minimum height of 206 pt, Open, Copy/Paste... and Cancel are each at least 44 x 44 pt, inside the card, the terminal and the window, and clear of each other, for an OSC 8 link and a refused address."
+    }
+   ],
+   "breaks": [
+    "m01-buttons-40",
+    "m01-card-ignores-a-low-terminal"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt, for a card with a label and a refused one, in four narrow windows and two that leave the terminal its minimum height. m01-buttons-40 fails in every window. How narrow iPadOS makes a window is D6.1, which a hand settles."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+     "shows": "The same measurements in windows of 375 x 1032, 507 x 1024, 561 x 744 and 678 x 1032 pt."
+    }
+   ],
+   "breaks": [
+    "m01-buttons-40"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt in four Split View sizes, both cards. m01-buttons-40 fails in every one of them."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.7",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_can_be_reached_and_works",
+     "shows": "After a turn to 1032 x 1376 pt and after the turn back, the card of a link at each corner and in the middle lies inside the terminal and off the pressed row; a tap on each button asks for the menu, closes the card or opens the exact address once."
+    }
+   ],
+   "breaks": [
+    "m01-card-leaves-the-terminal",
+    "m01-buttons-below-the-window"
+   ],
+   "review": {
+    "agree": true,
+    "note": "After each turn a finger taps each button of a card at every corner and in the middle, and the button does its own work. m01-card-leaves-the-terminal only moves the card over the sidebar, where its buttons still work, so I added m01-buttons-below-the-window: every button of the lower cards then answers nothing, after both turns."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+     "shows": "The three buttons are measured after the turn to 1032 x 1376 pt and after the turn back: at least 44 x 44 pt, inside card, terminal and window, clear of each other."
+    }
+   ],
+   "breaks": [
+    "m01-buttons-40"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt, measured after the turn and after the turn back, both cards. m01-buttons-40 fails in both."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.10",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_can_be_reached_and_works",
+     "shows": "In Standard density the card of a link at each corner and in the middle lies inside the terminal, and a tap on each button does that button's work once."
+    },
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::gates::t3_copy_paste_opens_the_native_menu_at_the_press",
+     "shows": "A finger on Copy/Paste... closes the card and asks for the native menu at the press."
+    }
+   ],
+   "breaks": [
+    "m01-card-leaves-the-terminal",
+    "m01-copy-paste-missing",
+    "m01-buttons-below-the-window"
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.7 in Standard density. m01-copy-paste-missing takes one button away, and the added m01-buttons-below-the-window leaves every button of the lower cards out of reach; both are caught."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.11",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+     "shows": "In Standard density the three buttons are each at least 44 x 44 pt (the literal number), for an OSC 8 link and a refused address."
+    },
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::t11_the_card_fits_the_terminal_and_reserves_no_layout",
+     "shows": "The three buttons of a card with a label have at least the touch size of the design, inside the terminal."
+    }
+   ],
+   "breaks": [
+    "m01-buttons-40"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt in Standard density, both cards. m01-buttons-40 fails for each button."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.12",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+     "shows": "In Standard density, with a fresh card for each tap, 1 pt inside the middle of each edge of each button runs exactly that button's action and 1 pt outside runs none and leaves the card."
+    }
+   ],
+   "breaks": [
+    "m01-only-the-label-answers"
+   ],
+   "review": {
+    "agree": true,
+    "note": "1 pt inside each edge the button acts and 1 pt outside nothing does, with a fresh card for every tap. m01-only-the-label-answers leaves all twelve inner points dead."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.13",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_can_be_reached_and_works",
+     "shows": "The same five links and three taps in Compact density, chosen in Settings."
+    }
+   ],
+   "breaks": [
+    "m01-card-leaves-the-terminal",
+    "m01-buttons-below-the-window"
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.10 after Compact was chosen in the Settings sheet, and the test asserts that the rows became lower. The added m01-buttons-below-the-window leaves every button of the lower cards out of reach."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.14",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+     "shows": "In Compact density, chosen in Settings, the three buttons are each at least 44 x 44 pt, inside card, terminal and window, clear of each other."
+    }
+   ],
+   "breaks": [
+    "m01-buttons-40"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt after Compact was chosen in the Settings sheet, both cards. m01-buttons-40 fails for each button."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.15",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+     "shows": "The same taps 1 pt inside and outside each edge in Compact density."
+    }
+   ],
+   "breaks": [
+    "m01-only-the-label-answers"
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.12 after Compact was chosen in the Settings sheet; the break leaves all twelve inner points dead."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.16",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_can_be_reached_and_works",
+     "shows": "Under an address of 1,500 characters the buttons of a card at the bottom lie whole inside the card, the terminal and the window; after a finger scrolled the address to its end inside the card they keep their places, each does its work once, Open hands over the whole address, and the terminal behind gets no input."
+    }
+   ],
+   "breaks": [
+    "m01-target-pushes-the-buttons"
+   ],
+   "review": {
+    "agree": true,
+    "note": "1,500 characters, scrolled to the end by a finger inside the card; the buttons keep their places and each does its work, Open with the whole address. Without the scrolling area the buttons lie below the window, and the test says so about the buttons, not about its own scroll."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.17",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_keeps_its_size_and_place_under_a_long_destination",
+     "shows": "The three buttons are each at least 44 x 44 pt before a finger scrolls the 1,500 characters, while it does and after it."
+    }
+   ],
+   "breaks": [
+    "m01-buttons-40"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt before, while and after a finger scrolls 1,500 characters. m01-buttons-40 fails in each of the three moments."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D6.18",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::menu::every_card_button_keeps_its_size_and_place_under_a_long_destination",
+     "shows": "With the address scrolled to its end in a fresh card for each tap, 1 pt inside each edge runs exactly that button's action and 1 pt outside runs none."
+    }
+   ],
+   "breaks": [
+    "m01-only-the-label-answers"
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.12 with the address scrolled to its end in a fresh card for every tap; the break leaves all twelve inner points dead."
+   },
+   "break_result": {
+    "killed": true
+   }
+  }
+ ],
+ "left_out": [
+  {
+   "item": "dc-linkhold/D4.2",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark and the text are there when the host whose card closed is shown again, and the other host does not show them. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.5",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after a tab switch on Herdr 1 and Herdr 2. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.8",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after a pane switch. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.11",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after new output, also after a second line. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.14",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after opening Find. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.17",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after opening Settings and closing it. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.20",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after a popup. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.23",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after the return, on the kept connection and on one dialed again. terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so asserts it, and the break m01-front-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.26",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after the host ended the connection, before the next one is up. terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line asserts it, and the break m01-closes-silently makes it fail."
+  },
+  {
+   "item": "dc-linkhold/D4.29",
+   "why": "The status line draws only its mark by itself, and the text after a tap on it, as docs/terminal-links.md describes. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as said here is not settled, so it is not claimed. The mark is drawn and the tap shows exactly the text after a turn of the window, in both directions. terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it asserts it, and the break m01-closes-silently makes it fail."
+  }
+ ],
+ "defects": [
+  {
+   "id": "d21",
+   "real": true,
+   "what_the_user_saw": "Two quick taps on Open opened the page once, but on the return one cell of the terminal was selected and typing was paused for it. Cancel, a tap beside the card and a tap that closed the ... menu did the same.",
+   "fix": "fix(links): keep the second of two quick taps off the terminal",
+   "test": "terminal_links::tests::menu::a_second_quick_tap_on_open_reaches_nothing_behind"
+  },
+  {
+   "id": "d24",
+   "real": true,
+   "what_the_user_saw": "In a very low window the card was higher than the terminal, and its three buttons hung 26 pt below the terminal, over the status line.",
+   "fix": "fix(links): fit the link card into a terminal lower than the card",
+   "test": "terminal_links::tests::menu::every_card_button_is_44_points_in_the_lowest_terminal"
+  },
+  {
+   "id": "d25",
+   "real": true,
+   "what_the_user_saw": "After turning the iPad the card stayed over the turned screen, without the message, until the host sent its next frame. Its Open did nothing.",
+   "fix": "fix(links): close the link card when the window turns",
+   "test": "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it"
+  },
+  {
+   "id": "d26",
+   "real": true,
+   "what_the_user_saw": "After a trip to the background, Control Center or the app switcher the card was gone without a word. The host switch half of the suspicion is no defect: the text belongs to the host whose card closed and is there when that host is shown again (docs/terminal-links.md), so nothing was changed for it.",
+   "fix": "fix(links): say why the link card is gone after a trip to the background",
+   "test": "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
+  },
+  {
+   "id": "m01-scroll",
+   "real": true,
+   "what_the_user_saw": "Found by the long-address test, not in the list: holding another link while a scrolled card was open showed the new address from the middle, with its host out of sight.",
+   "fix": "fix(links): start every link card at the beginning of its address",
+   "test": "terminal_links::tests::menu::every_card_button_keeps_its_size_and_place_under_a_long_destination"
+  }
+ ]
+}

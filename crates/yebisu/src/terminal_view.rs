@@ -342,8 +342,16 @@ impl Smoke {
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
+                    let before = terminal.geometry;
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
                     terminal.canvas_bounds = Some(bounds);
+                    // This draw checked the link card against the terminal as
+                    // measured before, and a paint does not draw again by
+                    // itself: a turned window kept the card until the host's
+                    // next frame.
+                    if terminal.url_actions.card.is_some() && !terminal.geometry.same_cells(&before) {
+                        cx.defer_in(window, |_, _, cx| cx.notify());
+                    }
                     let shown = terminal.coherent_frame();
                     let retained = terminal.retained_frame(selection);
                     terminal.presentation.present(shown.as_ref().map(|(_, surface)| surface));
@@ -599,6 +607,13 @@ impl Smoke {
                             if !this.front_layers.covers(event.position, window)
                                 && this.url_card_outside_down(cx)
                             {
+                                this.handoff.foreign_press = true;
+                                return;
+                            }
+                            // The second tap of a double tap whose first one
+                            // closed a card or a menu here: taken as the
+                            // terminal's own, it selects a cell and typing stops.
+                            if event.click_count > 1 && this.handoff.foreign_press {
                                 return;
                             }
                             // iPadOS treats a Control-click as a secondary click.
