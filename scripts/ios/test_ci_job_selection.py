@@ -620,11 +620,12 @@ class DispatchScopeTests(unittest.TestCase):
         job = re.search(r"^  device-session:\n(.*?)^  [a-z][a-z-]*:\n", WORKFLOW, re.S | re.M).group(1)
         # `inputs` is empty for every other event, so no push, pull request or nightly run has this job.
         self.assertTrue(job.startswith("    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'session'\n"
-                                       "    runs-on: xcode-27\n    timeout-minutes: 40\n"), job[:200])
+                                       "    runs-on: xcode-27\n    timeout-minutes: 52\n"), job[:200])
         self.assertNotIn("needs:", job)
         self.assertNotRegex(WORKFLOW, r"needs: .*device-session", "no other job waits for it")
         minutes = re.search(r'run: echo "DEVICE_SESSION_DEADLINE=\$\(\( \$\(date \+%s\) \+ (\d+) \* 60 \)\)" >> "\$GITHUB_ENV"', job)
-        self.assertLessEqual(int(minutes.group(1)), 36)
+        # Four minutes remain for the upload of the evidence.
+        self.assertLessEqual(int(minutes.group(1)), 52 - 4)
         for text in ("        run: just guarded python3 scripts/ios/session-check.py\n", "          name: device-session-evidence\n",
                      "            target/ios-device-session/\n"):
             self.assertEqual(job.count(text), 1, text)
