@@ -541,11 +541,13 @@ impl Herdr2 {
                 Some((screen.cols(), screen.rows()))
             };
             let (x, y) = self.docs.place(&address, &sizes).unwrap_or_default();
+            let text = self.terminals[index].pane.block_text();
             self.orders.block(Spot {
                 pane: address,
                 row: y + row,
                 column: x + column,
                 columns,
+                text,
             });
         }
     }

@@ -1,7 +1,7 @@
 //! Checks about how often, in which order and around what something happened.
 use super::{
     Fact, Pattern, Seen, Times, Verdict,
-    facts::{alike, before, carried, is_withheld, now, value},
+    facts::{alike, before, course, is_withheld, now},
 };
 use crate::{
     catalog::Question,
@@ -135,13 +135,13 @@ pub(super) fn kept(
         // Every value counts, not only the last: a terminal that shrinks and
         // grows again was not kept. The event itself may carry the fact (a
         // geometry with its rows).
-        for event in &seen.events[hit..end.unwrap_or(seen.events.len())] {
-            if let Some(new) = carried(fact, &event.event)
+        for (at, new) in course(seen, fact, hit, end.unwrap_or(seen.events.len())) {
+            if let Some(at) = at
                 && new != old
             {
                 return Verdict::fail(
                     format!("was {old}, became {new}"),
-                    [seen.seq(hit), event.seq],
+                    [seen.seq(hit), seen.seq(at)],
                 );
             }
         }
@@ -156,11 +156,17 @@ pub(super) fn kept(
     }
 }
 
+/// The last value that was told from the event at `from` on.
+fn since(seen: &Seen<'_>, fact: &Fact, from: usize) -> Option<Value> {
+    let last = course(seen, fact, from, seen.events.len()).pop();
+    last.filter(|(at, _)| at.is_some()).map(|(_, value)| value)
+}
+
 pub(super) fn changed(seen: &Seen<'_>, fact: &Fact, across: &Pattern) -> Verdict {
     let Some(hit) = seen.hits(across).last().copied() else {
         return Verdict::Pending;
     };
-    let (Some(old), Some(new)) = (before(seen, fact, hit), value(fact, &seen.events[hit..])) else {
+    let (Some(old), Some(new)) = (before(seen, fact, hit), since(seen, fact, hit)) else {
         return Verdict::Pending;
     };
     // It may still change: a contradiction is only what the gesture ends with.
@@ -212,7 +218,7 @@ pub(super) fn moved(seen: &Seen<'_>, fact: &Fact, fewer: bool, across: &Pattern)
         return Verdict::Pending;
     };
     let old = before(seen, fact, hit).and_then(|value| value.as_f64());
-    let new = value(fact, &seen.events[hit..]).and_then(|value| value.as_f64());
+    let new = since(seen, fact, hit).and_then(|value| value.as_f64());
     match (old, new) {
         (Some(old), Some(new)) if old == new => Verdict::Pending,
         (Some(old), Some(new)) if (new < old) == fewer => Verdict::Pass,

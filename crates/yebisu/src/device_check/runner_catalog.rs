@@ -2,7 +2,7 @@
 //! it is about, which options it sets, and whether it asks for a relaunch.
 use super::acts_run;
 use std::collections::BTreeSet;
-use yebisu_check::catalog::{Act, Catalog, Gesture};
+use yebisu_check::catalog::{Act, Catalog, Cycle, Gesture};
 
 /// The marker lines that the claims, questions and cues of a gesture name.
 pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
@@ -61,13 +61,9 @@ pub(super) fn parts(gesture: &Gesture) -> BTreeSet<String> {
 }
 
 pub(super) fn set_options(gesture: &Gesture) -> BTreeSet<String> {
-    let cued = gesture.cues.iter().map(|cue| &cue.act);
-    gesture
-        .prepare
-        .iter()
-        .chain(cued)
-        .filter_map(|act| option(act).map(str::to_owned))
-        .collect()
+    let acts = gesture.acts().filter_map(option);
+    let cycle = gesture.cycle.iter().flat_map(Cycle::options);
+    acts.chain(cycle).map(str::to_owned).collect()
 }
 
 /// The owner's setting that `act` changes.
@@ -79,14 +75,14 @@ pub(super) fn option(act: &Act) -> Option<&str> {
     }
 }
 
-/// Whether the gesture asks the owner to start the app again, so that the
-/// session goes on by itself afterwards.
+/// Whether the gesture asks the owner to start the app again, or on a Mac to close
+/// its window and to open it, so that the session goes on by itself afterwards.
 pub(super) fn expects_relaunch(gesture: &Gesture) -> bool {
     fn asks(value: &serde_json::Value) -> bool {
         match value {
             serde_json::Value::Object(fields) => {
-                fields.get("is").and_then(|is| is.as_str()) == Some("relaunched")
-                    || fields.values().any(asks)
+                let is = fields.get("is").and_then(|is| is.as_str());
+                matches!(is, Some("relaunched" | "reopened")) || fields.values().any(asks)
             }
             serde_json::Value::Array(values) => values.iter().any(asks),
             _ => false,
@@ -103,10 +99,7 @@ pub(super) fn opened_hosts(catalog: &Catalog, index: usize) -> Vec<String> {
         .gestures
         .iter()
         .take(index + 1)
-        .flat_map(|gesture| {
-            let cued = gesture.cues.iter().map(|cue| &cue.act);
-            gesture.prepare.iter().chain(cued)
-        })
+        .flat_map(Gesture::acts)
         .filter_map(|act| match act {
             Act::Open { host, .. } => Some(host.clone()),
             _ => None,

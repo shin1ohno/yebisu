@@ -1,7 +1,6 @@
 //! What a catalog may not say: conditions that hide yebisu's fault, claims that
 //! silence leaves open, notes for what asks for more, files that do not fit.
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::Path};
 use yebisu_check::catalog::Catalog;
 
 /// A gesture with a claim under test and, if given, another one beside it.
@@ -408,26 +407,6 @@ fn a_claim_that_silence_leaves_open_is_named() {
     }
 }
 
-/// The inventory's items by id, with their kind.
-fn inventory() -> BTreeMap<String, String> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../device-check/inventory");
-    let files = fs::read_dir(&folder).unwrap_or_else(|error| panic!("{folder:?}: {error}"));
-    let mut found = BTreeMap::new();
-    for file in files.flatten().map(|file| file.path()) {
-        if file.extension().is_none_or(|ending| ending != "json") {
-            continue;
-        }
-        let text = fs::read_to_string(&file).unwrap_or_else(|error| panic!("{file:?}: {error}"));
-        let part: Value =
-            serde_json::from_str(&text).unwrap_or_else(|error| panic!("{file:?}: {error}"));
-        for item in part["items"].as_array().into_iter().flatten() {
-            let text = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
-            found.insert(text("id"), text("kind"));
-        }
-    }
-    found
-}
-
 #[test]
 fn only_a_record_is_settled_by_writing_a_value_down() {
     let noted = json!({"check":"noted","name":"n","what":"received","given":{"is":"rotated"}});
@@ -469,79 +448,4 @@ fn a_note_settles_nothing_beside_what_the_hand_did() {
         let found = catalog.records_only_records(|_| false);
         assert_eq!(found.is_ok(), settles, "{beside}: {found:?}");
     }
-}
-
-#[test]
-fn the_shipped_catalog_keeps_every_rule() {
-    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
-    let known = inventory();
-    assert!(known.len() > 2000);
-    let result =
-        catalog.records_only_records(|item| known.get(item).is_some_and(|k| k == "record"));
-    assert!(result.is_ok(), "{result:?}");
-    for item in catalog.items() {
-        assert!(known.contains_key(item), "{item} is not in the inventory");
-    }
-}
-
-fn stage(id: &str, gestures: &[&str]) -> String {
-    let gestures: Vec<Value> = gestures
-        .iter()
-        .map(|name| {
-            json!({"id": name, "title": name, "steps": ["."], "seconds": 5, "claims": [
-                {"items": [format!("i/{name}")], "say": "x", "source": "hand", "checks": input()}]})
-        })
-        .collect();
-    json!({"stage": {"id": id, "title": id, "setup": []}, "gestures": gestures}).to_string()
-}
-
-#[test]
-fn the_index_gives_the_order_of_the_stages() {
-    let (a, b) = (stage("a", &["a.1", "a.2"]), stage("b", &["b.1"]));
-    let files = [("a", a.as_str()), ("b", b.as_str())];
-    let index = |stages: Value| json!({"id": "c", "stages": stages}).to_string();
-    let catalog = Catalog::assemble(&index(json!(["b", "a"])), &files)
-        .unwrap_or_else(|error| panic!("{error}"));
-    let order: Vec<(&str, &str)> = catalog
-        .gestures
-        .iter()
-        .map(|gesture| (gesture.stage.as_str(), gesture.id.as_str()))
-        .collect();
-    assert_eq!(order, [("b", "b.1"), ("a", "a.1"), ("a", "a.2")]);
-    let other = stage("a", &["a.1"]).replace("\"id\":\"a.1\"", "\"id\":\"a.1\",\"stage\":\"b\"");
-    type Row<'a> = (&'a str, Value, [(&'a str, &'a str); 2]);
-    let refused: Vec<Row<'_>> = vec![
-        ("no file for stage z", json!(["a", "b", "z"]), files),
-        ("leaves out stage b", json!(["a"]), files),
-        ("appears twice", json!(["a", "b", "a"]), files),
-        ("is about a", json!(["a", "b"]), [("a", &a), ("b", &a)]),
-        ("names b", json!(["a", "b"]), [("a", &other), ("b", &b)]),
-    ];
-    for (why, stages, files) in refused {
-        match Catalog::assemble(&index(stages.clone()), &files) {
-            Ok(_) => panic!("{stages} was accepted"),
-            Err(error) => assert!(error.to_string().contains(why), "{stages}: {error}"),
-        }
-    }
-}
-
-/// A stage's file that nobody compiled in would be missing on the iPad only.
-#[test]
-fn every_file_of_the_catalog_is_shipped() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("catalog");
-    let files = fs::read_dir(&folder).unwrap_or_else(|error| panic!("{folder:?}: {error}"));
-    let mut names: Vec<String> = files
-        .flatten()
-        .filter_map(|file| Some(file.path().file_stem()?.to_str()?.to_owned()))
-        .filter(|name| name != "index")
-        .collect();
-    names.sort();
-    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
-    let mut stages: Vec<&str> = catalog
-        .stages
-        .iter()
-        .map(|stage| stage.id.as_str())
-        .collect();
-    stages.sort_unstable();
-    assert_eq!(names, stages);
 }

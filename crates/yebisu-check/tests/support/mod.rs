@@ -2,10 +2,11 @@
 #![allow(dead_code)] // Each test binary uses its own part.
 use serde_json::{Value, json};
 use yebisu_check::{
+    catalog::Cycle,
     checks::{Check, Seen, Verdict},
     event::{
         Asker, At, Cell, Event, Field, KeyPhase, LinkState, Origin, Outcome, Phase, Placement,
-        Pointer, Received, Rect, Size, Stamped, TouchPhase, chord,
+        Pointer, Received, Rect, Size, Spot, Stamped, TouchPhase, chord,
     },
 };
 
@@ -107,7 +108,12 @@ impl Tape {
         self.ms
     }
     pub fn judge(&self, check: &Check) -> Verdict {
-        check.judge(&Seen::new(&self.events, self.start).at(self.ms))
+        self.judge_in(check, None)
+    }
+    /// The same in a gesture that has a cycle.
+    pub fn judge_in(&self, check: &Check, cycle: Option<&Cycle>) -> Verdict {
+        let seen = Seen::new(&self.events, self.start).at(self.ms);
+        check.judge(&seen.in_cycle(cycle))
     }
 
     // What a host received.
@@ -191,6 +197,48 @@ impl Tape {
             alt: false,
             shift: false,
             cmd: false,
+            origin: Some(Origin::Hardware),
+        })
+    }
+    /// Command goes down or up.
+    pub fn command(self, cmd: bool) -> Self {
+        self.wait(40).add(Event::Modifiers {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            cmd,
+            origin: Some(Origin::Hardware),
+        })
+    }
+    /// A practice host printed `text` from this cell of pane `p1` on, 20 columns wide.
+    pub fn prints(self, text: &str, row: u16, column: u16) -> Self {
+        self.add(Event::Host {
+            host: "h1".into(),
+            did: "block".into(),
+            spot: Some(Spot {
+                pane: "p1".into(),
+                row,
+                column,
+                columns: 20,
+                text: Some(text.into()),
+            }),
+        })
+    }
+    /// The card asks for a round of a cycle, or takes it as done.
+    pub fn round(self, step: usize, what: &str, over: bool) -> Self {
+        self.wait(10).add(Event::Round {
+            step,
+            what: what.into(),
+            left: 1,
+            over,
+        })
+    }
+    pub fn clipboard(self, change: i64, text: &str) -> Self {
+        self.add(Event::Clipboard {
+            change,
+            text: Some(text.into()),
+            types: Vec::new(),
+            own: Some(true),
         })
     }
 
@@ -444,13 +492,28 @@ pub fn kind(verdict: &Verdict) -> Want {
 /// A check with records that prove it, break it and say nothing about it.
 pub struct Table {
     pub check: Check,
+    /// The cycle that the gesture has.
+    pub cycle: Option<Cycle>,
     pub cases: Vec<(&'static str, Want, Tape)>,
 }
 
 pub fn table(check: Value, cases: Vec<(&'static str, Want, Tape)>) -> Table {
     Table {
         check: self::check(check),
+        cycle: None,
         cases,
+    }
+}
+
+/// The same for a check that reads the cycle of its gesture.
+pub fn table_in(cycle: &Value, check: Value, cases: Vec<(&'static str, Want, Tape)>) -> Table {
+    let cycle = match serde_json::from_value(cycle.clone()) {
+        Ok(cycle) => Some(cycle),
+        Err(error) => panic!("{cycle}: {error}"),
+    };
+    Table {
+        cycle,
+        ..table(check, cases)
     }
 }
 
@@ -459,7 +522,7 @@ impl Table {
         self.cases
             .iter()
             .filter_map(|(name, want, tape)| {
-                let verdict = tape.judge(&self.check);
+                let verdict = tape.judge_in(&self.check, self.cycle.as_ref());
                 (kind(&verdict) != *want).then(|| {
                     format!(
                         "{}: {name}: wanted {want:?}, got {verdict:?}",

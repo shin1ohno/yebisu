@@ -71,6 +71,9 @@ pub struct Spot {
     pub row: u16,
     pub column: u16,
     pub columns: u16,
+    /// The text itself, from that cell on, as far as the pane shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 /// Cells of one row, counted as in [`Cell`]: `[row, first, last]`.

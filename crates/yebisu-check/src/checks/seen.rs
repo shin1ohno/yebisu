@@ -1,7 +1,7 @@
 //! The part of a record that a check looks at.
-use super::{Pattern, pattern};
+use super::{Moment, Pattern, pattern};
 use crate::{
-    catalog::{QUIET_MS, Question},
+    catalog::{Cycle, QUIET_MS, Question},
     event::{Event, Received, Stamped},
 };
 
@@ -23,6 +23,9 @@ pub struct Seen<'a> {
     gesture: usize,
     questions: &'a [Question],
     quiet_ms: u64,
+    /// What earlier gestures left, and the cycle of this one.
+    kept: &'a [Moment],
+    cycle: Option<&'a Cycle>,
     /// A withheld text counts as the one that is asked for ([`Seen::maybe`]).
     guessing: bool,
 }
@@ -38,6 +41,8 @@ impl<'a> Seen<'a> {
             gesture: start,
             questions: &[],
             quiet_ms: QUIET_MS,
+            kept: &[],
+            cycle: None,
             guessing: false,
         }
     }
@@ -56,6 +61,20 @@ impl<'a> Seen<'a> {
             quiet_ms,
             ..self
         }
+    }
+    /// With what earlier gestures of the session left.
+    pub fn after(self, kept: &'a [Moment]) -> Self {
+        Self { kept, ..self }
+    }
+    /// With the cycle that the gesture has.
+    pub fn in_cycle(self, cycle: Option<&'a Cycle>) -> Self {
+        Self { cycle, ..self }
+    }
+    pub(super) fn kept(&self) -> &'a [Moment] {
+        self.kept
+    }
+    pub(crate) fn cycle(&self) -> Option<&'a Cycle> {
+        self.cycle
     }
     /// The events from `from` on and before `to`. A part that has an end is
     /// over: what did not come in it will not come any more.

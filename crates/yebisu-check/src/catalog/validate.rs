@@ -8,6 +8,8 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+mod linked;
+
 impl Catalog {
     pub(super) fn validate(&self) -> Result<()> {
         let refuse = |why: String| Err(Error::Catalog(why));
@@ -38,9 +40,11 @@ impl Catalog {
                 gesture.validate_alone()?;
             }
             // A right app would look dead while it waits for the host.
-            let acts = gesture.cues.iter().map(|cue| &cue.act);
-            let acts = gesture.prepare.iter().chain(acts);
-            let held = acts.map(Act::holds_back).max().unwrap_or_default();
+            let held = gesture
+                .acts()
+                .map(Act::holds_back)
+                .max()
+                .unwrap_or_default();
             if held >= gesture.settle_ms {
                 return refuse(format!(
                     "{id}: a host answers after {held} ms, and silence fails after {} ms",
@@ -52,7 +56,7 @@ impl Catalog {
             }
             gesture.validate_questions()?;
         }
-        Ok(())
+        self.validate_links()
     }
 
     /// Every claim about the hand or the eye can fail when yebisu does nothing

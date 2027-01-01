@@ -1,13 +1,13 @@
 //! What kind of check one is, for the catalog's validator and for input that no
 //! check judges.
-use super::{Check, Lines, Seen, Times, What, during, pattern::Need, stream};
+use super::{Check, Lines, Seen, Times, What, cycle, during, pattern::Need, stream};
 use crate::event::{self, Event, KeyPhase, Received, base};
 
 impl Check {
     /// The checks inside it.
     pub(crate) fn inner(&self) -> &[Self] {
         match self {
-            Self::During { checks, .. } => checks,
+            Self::During { checks, .. } | Self::InRound { checks, .. } => checks,
             _ => &[],
         }
     }
@@ -27,7 +27,14 @@ impl Check {
             }
             Self::EachPressOnce { min, .. }
             | Self::HardwareTyping { min }
+            | Self::Arrives { min, .. }
             | Self::RepeatsUntilRelease { min, .. } => *min == 0,
+            Self::InRound { checks, .. } => {
+                checks.is_empty() || checks.iter().any(Self::asks_nothing)
+            }
+            Self::Between {
+                at_least, at_most, ..
+            } => at_least.is_none() && at_most.is_none(),
             Self::During { times, checks, .. } => {
                 checks.is_empty()
                     || times.is_some_and(Times::is_none)
@@ -37,8 +44,14 @@ impl Check {
                 inside,
                 above,
                 clear_of,
+                below,
+                left_of,
+                spans,
+                centred_on,
                 ..
-            } => inside.is_none() && above.is_none() && clear_of.is_none(),
+            } => [inside, above, clear_of, below, left_of, spans, centred_on]
+                .iter()
+                .all(|other| other.is_none()),
             _ => false,
         }
     }
@@ -71,6 +84,11 @@ impl Check {
                 above: None,
                 ..
             } => Some("has a gap to nothing"),
+            Self::Arrives {
+                what: super::Arrival::ChordInPlace,
+                chord: None,
+                ..
+            } => Some("names no chord"),
             _ => None,
         }
     }
@@ -97,7 +115,11 @@ impl Check {
             | Self::Is { given, .. }
             | Self::NoStall { given, .. }
             | Self::Noted { given, .. }
+            | Self::Between { given, .. }
+            | Self::OnCells { given, .. }
+            | Self::JoinedEmoji { given, .. }
             | Self::Placed { given, .. } => given.is_start(),
+            Self::Was { moment, .. } => moment.is_start(),
             Self::Kept { across, .. } | Self::Changed { across, .. } => across.is_start(),
             Self::Moved { across, .. } => across.is_start(),
             Self::Seen { what, .. } => what.is_start(),
@@ -122,7 +144,38 @@ impl Check {
                 | Self::LineOnce { .. }
                 | Self::LandsIn { .. }
                 | Self::RepeatsUntilRelease { .. }
+                | Self::Arrives { .. }
+                | Self::ImageOfTheScreen
+                | Self::KeyCycle { .. }
         ) || self.inner().iter().any(Self::reads_input)
+    }
+
+    /// Whether it is about the rounds of a cycle.
+    pub(crate) fn is_of_a_cycle(&self) -> bool {
+        matches!(self, Self::KeyCycle { .. } | Self::InRound { .. })
+    }
+
+    /// Whether something that comes after it passed can still take that back, other
+    /// than input, which is known for the gesture's own also when it is over.
+    pub(crate) fn minds_what_comes_later(&self) -> bool {
+        match self {
+            Self::Seen { times, .. } => matches!(times, Times::Exactly(_)),
+            Self::During { times, .. } => matches!(times, Some(Times::Exactly(_))),
+            Self::Placed { always, .. } => *always,
+            Self::Never { .. }
+            | Self::ReceivesNothing { .. }
+            | Self::Kept { .. }
+            | Self::Between { .. }
+            | Self::OnCells { .. }
+            | Self::CompositionDiscarded { .. }
+            | Self::CancelledBy { .. }
+            | Self::RepeatsUntilRelease { .. }
+            | Self::NoStall { .. }
+            | Self::PaintedAsMarked { .. }
+            | Self::PanesResized { .. }
+            | Self::Noted { .. } => true,
+            _ => false,
+        }
     }
 
     /// Whether this check would have failed if the input at `index` of `seen`
@@ -153,6 +206,15 @@ impl Check {
                 _ => false,
             },
             Self::TextOnce { .. } => matches!(what, Received::Text(_)),
+            Self::Arrives { .. } => match what {
+                Received::Text(text) => text.is_ascii(),
+                Received::Key { .. } => !release,
+                _ => false,
+            },
+            Self::ImageOfTheScreen => matches!(what, Received::Image { .. }),
+            Self::KeyCycle { .. } => cycle::explains(seen, index),
+            Self::InRound { round, checks } => cycle::inside(seen, round, index)
+                .is_some_and(|(part, index)| checks.iter().any(|c| c.covers(&part, index))),
             Self::RepeatsUntilRelease { chord, .. } => {
                 let wanted = event::chord(chord);
                 matches!(what, Received::Key { chord: got, .. } if {
@@ -224,6 +286,11 @@ impl Check {
                 all.extend(given.needs());
                 Some(all)
             }
+            Self::Was {
+                fact,
+                moment,
+                value,
+            } => Some([about(fact, Some(value)), moment.needs()].concat()),
             Self::Kept {
                 fact,
                 across,

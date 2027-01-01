@@ -103,7 +103,8 @@ fn named(environment: Environment) -> &'static str {
 }
 
 /// The items that other gestures settle, and those that none asks for. What the
-/// asking gesture itself settles has no result before it is over.
+/// asking gesture itself settles has no result before it is over, and what only
+/// another session asks for has none here: status.py waits for that one.
 fn wanted<'a>(
     files: &Files<'a>,
     scope: &'a Scope,
@@ -129,7 +130,10 @@ fn wanted<'a>(
         return (asked, Vec::new());
     }
     let listed = listed.iter().map(String::as_str);
-    let others = listed.filter(|item| asked.contains(item) || !own.contains(item));
+    let others = listed.filter(|item| {
+        let here = own.contains(item) || files.catalog.elsewhere.contains(*item);
+        asked.contains(item) || !here
+    });
     others.partition(|item| asked.contains(item))
 }
 

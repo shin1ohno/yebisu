@@ -261,7 +261,9 @@ impl Run {
             }
         }
         run.tell_prompt();
-        run.launched(store, now);
+        if run.launched(store, now) {
+            run.record(store, Event::Reopened, now);
+        }
         // The app is on the screen again; an end from here on is a new one.
         run.save(store);
         run
@@ -320,8 +322,8 @@ impl Run {
     }
 
     /// Records the start of this process once: after a pause, or in a window
-    /// that was closed and opened again, it is not a new one.
-    fn launched(&mut self, store: &mut Store, now: Instant) {
+    /// that was closed and opened again, it is not a new one. Whether it was known.
+    fn launched(&mut self, store: &mut Store, now: Instant) -> bool {
         let pid = self.kit.pid;
         let known = self.session.saved().is_some_and(|saved| {
             let mut launches = saved.record.iter().rev();
@@ -333,6 +335,7 @@ impl Run {
         if !known {
             self.record(store, Event::Launch { pid }, now);
         }
+        known
     }
 
     /// What a check or a copy that runs on its own keeps of this attempt.
@@ -473,7 +476,18 @@ impl Run {
                     self.asked = ms;
                     self.acts.extend(self.session.due(ms));
                 }
-                let arranged = self.arrange(app, store, owner_safe, now, cx);
+                let mut arranged = self.arrange(app, store, owner_safe, now, cx);
+                // The round that is over, the setting for the next one and that one
+                // itself: the hand does not wait for three polls.
+                for _ in 0..3 {
+                    let Some(done) = arranged else {
+                        return;
+                    };
+                    if !self.turn_cycle(store, done, ms) {
+                        break;
+                    }
+                    arranged = self.arrange(app, store, owner_safe, now, cx);
+                }
                 if arranged.is_none() {
                     return;
                 }
@@ -482,12 +496,35 @@ impl Run {
                 } else {
                     self.judge_in_turn();
                 }
-                let may_end = self.standing == Standing::Settled || again && self.is_alone();
+                let settled = self.standing == Standing::Settled;
+                let may_end = settled || again && self.is_alone();
+                let (at, back) = (self.session.position().0, self.session.is_back());
                 if arranged == Some(true) && may_end && self.session.tick(ms) {
-                    self.arrive(store, now);
+                    let next = self.session.position().0 == at + 1 && !back;
+                    if settled && next && self.gesture().is_some_and(|one| one.goes_on) {
+                        self.go_on(store, now);
+                    } else {
+                        self.arrive(store, now);
+                    }
                 }
             }
         }
+    }
+
+    /// What a cycle does by itself: takes a round as done, sets up the next one and
+    /// asks for it. Whether it did anything.
+    fn turn_cycle(&mut self, store: &mut Store, arranged: bool, ms: u64) -> bool {
+        if self.gesture().is_none_or(|gesture| gesture.cycle.is_none()) {
+            return false;
+        }
+        let turned = self.session.turn_cycle(arranged, ms);
+        let moved = !turned.events.is_empty() || !turned.acts.is_empty();
+        for event in turned.events {
+            self.recorded(store, event);
+        }
+        self.acts.extend(turned.acts);
+        self.revision += u64::from(moved);
+        moved
     }
 
     /// The longest a cue of the gesture waits after its reason.
@@ -543,6 +580,24 @@ impl Run {
             self.start(store, now);
         }
         self.revision += 1;
+    }
+
+    /// The next gesture goes on where this one passed: nothing is arranged, no option
+    /// goes back and no sheet is closed until the last of them is over.
+    fn go_on(&mut self, store: &mut Store, now: Instant) {
+        self.acts.clear();
+        self.waiting = None;
+        self.undone = None;
+        self.new_turn(now);
+        self.tell_prompt();
+        let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
+        let autos = prepare.into_iter().flatten();
+        self.acts
+            .extend(autos.filter(|act| matches!(act, Act::Auto { .. })));
+        self.stirred = now;
+        self.events = 0;
+        self.judge();
+        self.save(store);
     }
 
     /// The session put another gesture (or the same one again) up.

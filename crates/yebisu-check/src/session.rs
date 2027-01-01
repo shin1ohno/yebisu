@@ -2,7 +2,7 @@
 use crate::{
     Error, Result,
     catalog::{Act, Catalog, Claim, Gesture, Question, Source},
-    checks::{Check, Note, Seen, Verdict, is_asked, stream},
+    checks::{Check, Moment, Note, Seen, Verdict, is_asked, stream},
     event::{Event, Received, Stamped},
     result::{ClaimResult, Status, not_reached},
 };
@@ -12,10 +12,13 @@ use std::collections::BTreeSet;
 mod away;
 mod back;
 mod carry;
+mod cycle;
+mod kept;
 mod pace;
 mod unsettled;
 pub use back::After;
 use carry::{early, state_of, stray, texts_of};
+pub use cycle::{Asked, Turned, signs};
 pub use pace::Pace;
 pub use unsettled::Unsettled;
 
@@ -69,6 +72,8 @@ pub struct Saved {
     pub after: Option<After>,
     #[serde(default)]
     pub pace: Pace,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Moment>,
 }
 
 /// The attempt that ended last, for input that arrives after its end.
@@ -104,6 +109,11 @@ pub struct Session {
     after: Option<After>,
     pace: Pace,
     results: Vec<ClaimResult>,
+    /// What gestures behind left for those ahead.
+    kept: Vec<Moment>,
+    /// The round of a cycle that the app sets up now, and since when. Not saved: after
+    /// a relaunch it is set up anew.
+    arranging: Option<(usize, u64)>,
     /// Not saved: the practice hosts end with the process, and what they had
     /// under way with them.
     closed: Option<Closed>,
@@ -125,6 +135,8 @@ impl Session {
             after: None,
             pace: Pace::default(),
             results: Vec::new(),
+            kept: Vec::new(),
+            arranging: None,
             closed: None,
         };
         session.begin();
@@ -157,6 +169,8 @@ impl Session {
             after: saved.after,
             pace: saved.pace,
             results: saved.results,
+            kept: saved.kept,
+            arranging: None,
             closed: None,
         })
     }
@@ -175,6 +189,7 @@ impl Session {
             void: self.void,
             after: self.after.clone(),
             pace: self.pace,
+            kept: self.kept.clone(),
         })
     }
 
@@ -231,6 +246,7 @@ impl Session {
             self.touched = self.ms;
         }
         self.record.push(stamped.clone());
+        self.forget();
         stamped
     }
 
@@ -326,7 +342,22 @@ impl Session {
         let end = self.void.unwrap_or(self.record.len());
         Seen::new(&self.record[..end], self.start)
             .at(self.ms)
-            .of(&gesture.questions, gesture.quiet_ms)
+            .of(&gesture.questions, gesture.quiet())
+            .after(&self.kept)
+            .in_cycle(gesture.cycle.as_ref())
+    }
+
+    /// The step of the running gesture that comes next: the first that the record does
+    /// not show as done. `None` where nothing says when the first one is.
+    pub fn step(&self) -> Option<usize> {
+        let gesture = self.gesture()?;
+        gesture.steps.first()?.done.as_ref()?;
+        let seen = self.seen(gesture);
+        let done = gesture.steps.iter().take_while(|step| {
+            let done = step.done.as_ref();
+            done.is_some_and(|done| seen.first(done).is_some())
+        });
+        Some(done.count().min(gesture.steps.len() - 1))
     }
 
     /// Every claim of the running gesture as the record stands.
@@ -440,7 +471,7 @@ impl Session {
     /// one that runs alone also when it did not pass.
     pub fn tick(&mut self, ms: u64) -> bool {
         self.ms = self.ms.max(ms);
-        let quiet = self.gesture().map_or(0, |gesture| gesture.quiet_ms);
+        let quiet = self.gesture().map_or(0, Gesture::quiet);
         let over = self.standing() == Standing::Settled || self.is_over_alone();
         if !over || self.ms < self.touched + quiet {
             return false;
@@ -537,6 +568,7 @@ impl Session {
     /// `open` is what becomes of a claim the record shows neither way.
     fn settle(&mut self, open: (Status, &str)) {
         let progress = self.progress();
+        self.keep(&progress, open.0 != Status::NotPossible);
         let Some(gesture) = self.catalog.gestures.get(self.index) else {
             return;
         };
@@ -599,6 +631,7 @@ impl Session {
     /// facts.
     fn begin_keeping(&mut self, keep: fn(&Event) -> bool) {
         self.cued.clear();
+        self.arranging = None;
         self.void = None;
         let kept: Vec<Stamped> = self.record[self.start..]
             .iter()

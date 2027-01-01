@@ -67,7 +67,7 @@ pub(crate) fn watch(root: AnyElement) -> AnyElement {
         .size_full()
         .capture_key_down(|event, _, _| keys::down(event))
         .capture_key_up(|event, window, cx| keys::up(event, window, cx))
-        .on_modifiers_changed(|_, window, _| keys::modifiers(window))
+        .on_modifiers_changed(|event, window, _| keys::modifiers(event, window))
         // Painted first, so its listeners hear a contact before any that ends
         // its journey.
         .child(

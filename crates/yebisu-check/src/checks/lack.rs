@@ -2,9 +2,10 @@
 //! nothing more comes, a missing effect is a failure of yebisu; a missing
 //! stimulus never is.
 use super::{
-    Change, Check, Fact, Pattern, Scrolling, Seen, Verdict, What, composition, during,
+    Change, Check, Fact, Pattern, Scrolling, Seen, Verdict, What, composition, course, cycle,
+    during,
     facts::{before, is_withheld, may_be, now},
-    painted, placed, scrolls, selects, words,
+    painted, panes, placed, scrolls, selects, shape, words,
 };
 use crate::event::{Event, KeyPhase, Origin};
 use serde_json::Value;
@@ -32,7 +33,7 @@ impl Lack {
     }
     /// An event that has not come. Of a sequence only the next step is missing:
     /// before the hand did its own yebisu owes nothing.
-    fn wanted(seen: &Seen<'_>, pattern: &Pattern) -> Self {
+    pub(super) fn wanted(seen: &Seen<'_>, pattern: &Pattern) -> Self {
         match pattern {
             Pattern::After { first, then }
             | Pattern::Lasted {
@@ -110,6 +111,18 @@ impl Check {
             Self::Changed { fact, across } => {
                 unmoved(seen, fact, seen.hits(across).last().copied(), across)
             }
+            Self::Was { moment, .. } => Lack::of(moment),
+            Self::Between { given, until, .. } => course::lack(seen, given, until.as_ref()),
+            Self::Grows { given, until, .. } => course::lack(seen, given, Some(until)),
+            Self::Faster { across, .. } => Lack::of(across),
+            Self::PanesResized { across, gone } => panes::lack(seen, across, gone.as_deref()),
+            Self::OnCells { part, given, .. } => match seen.first(given) {
+                None => Lack::of(given),
+                Some(_) => Lack::effect(format!("{part} was not painted")),
+            },
+            Self::ImageOfTheScreen => Lack::effect("no image arrived"),
+            Self::JoinedEmoji { fact, given } => shape::lack(seen, fact, given),
+            Self::InRound { round, checks } => cycle::lack(seen, round, checks),
             Self::Moved { fact, across, .. } => unmoved(seen, fact, seen.first(across), across),
             Self::Is { fact, given, .. } => {
                 if seen.first(given).is_none() {
@@ -201,7 +214,10 @@ impl Check {
             },
             // They count their own presses and notice by themselves what one of
             // them did not give.
-            Self::EachPressOnce { .. } | Self::RepeatsUntilRelease { .. } => Lack::Hand,
+            Self::EachPressOnce { .. }
+            | Self::RepeatsUntilRelease { .. }
+            | Self::Arrives { .. }
+            | Self::KeyCycle { .. } => Lack::Hand,
             Self::TextOnce { .. } => Lack::effect("the text did not arrive"),
             Self::LandsIn { at } => Lack::effect(format!("{at} received nothing")),
             Self::During {
@@ -250,9 +266,16 @@ impl Check {
             | Self::Is { given, .. }
             | Self::NoStall { given, .. }
             | Self::Noted { given, .. }
+            | Self::Between { given, .. }
+            | Self::Grows { given, .. }
+            | Self::OnCells { given, .. }
+            | Self::JoinedEmoji { given, .. }
             | Self::Placed { given, .. } => given,
+            Self::Was { moment, .. } => moment,
             Self::Follows { first, .. } => first,
             Self::Kept { across, .. }
+            | Self::Faster { across, .. }
+            | Self::PanesResized { across, .. }
             | Self::Changed { across, .. }
             | Self::Moved { across, .. } => across,
             Self::During { from, .. } => from,
@@ -274,6 +297,12 @@ impl Check {
         }
     }
 
+    /// Whether it is about a round of the cycle, which only the hand can do: then
+    /// silence after that is yebisu's.
+    pub(crate) fn is_a_round(&self) -> bool {
+        matches!(self, Self::InRound { .. })
+    }
+
     /// Whether it fails by itself when what the hand did gave nothing, also when
     /// yebisu refused it.
     pub(crate) fn notices_a_loss(&self) -> bool {
@@ -281,6 +310,9 @@ impl Check {
             self,
             Self::EachPressOnce { .. }
                 | Self::RepeatsUntilRelease { .. }
+                | Self::Arrives { .. }
+                | Self::KeyCycle { .. }
+                | Self::InRound { .. }
                 | Self::TextOnce { .. }
                 | Self::Follows { ms: Some(_), .. }
                 | Self::Scrolls {

@@ -300,6 +300,21 @@ pub enum Event {
         alt: bool,
         shift: bool,
         cmd: bool,
+        /// Only `hardware` is a hand on a keyboard. Missing in a record from before
+        /// it was kept, which then shows no hand.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Origin>,
+    },
+    /// The card asks for the next round of a cycle, or the hand did it (`over`).
+    Round {
+        /// Its place in the cycle (`catalog::Cycle::rounds`).
+        step: usize,
+        /// The key or the name of the text.
+        what: String,
+        /// Rounds still to do, this one included.
+        left: usize,
+        #[serde(default, skip_serializing_if = "is_false")]
+        over: bool,
     },
     /// A practice host received input.
     Received {
@@ -381,6 +396,8 @@ pub enum Event {
     },
     /// The app's process started; a relaunch shows as a second one.
     Launch { pid: u32 },
+    /// The window was closed, and the same process opened another one.
+    Reopened,
     Selection {
         /// The selected text, `None` when the selection ended.
         text: Option<String>,

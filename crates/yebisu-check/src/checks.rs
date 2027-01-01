@@ -5,10 +5,16 @@
 //! The catalog names checks with their arguments (`{"check":"receives", ...}`);
 //! every check here has a test that passes on a good record and deliberate
 //! breaks of that record that fail it (tests/breaks/).
-use crate::event::{Field, Origin, Pointer, Shape};
+use crate::{
+    catalog::cycle::State,
+    event::{Field, Origin, Pointer, Shape},
+};
 use serde::{Deserialize, Deserializer, Serialize};
 
+mod arrivals;
 mod composition;
+mod course;
+pub(crate) mod cycle;
 mod during;
 mod facts;
 mod judge;
@@ -17,15 +23,20 @@ mod lack;
 mod nature;
 mod noted;
 mod painted;
+mod panes;
 pub mod pattern;
 mod placed;
+mod printed;
 mod scrolls;
 mod seen;
 mod selects;
+mod shape;
 mod state;
 pub mod stream;
 
-pub use facts::Fact;
+pub use arrivals::Arrival;
+pub(crate) use facts::before as fact_before;
+pub use facts::{Fact, Moment};
 pub(crate) use lack::Lack;
 pub use noted::{Note, What};
 pub use pattern::Pattern;
@@ -158,6 +169,75 @@ pub enum Check {
         slack: f32,
         given: Pattern,
     },
+    /// The fact had this value right before the first `moment`: as a condition, under
+    /// what the hand did it.
+    Was {
+        fact: Fact,
+        #[serde(deserialize_with = "serde_json::Value::deserialize")]
+        value: serde_json::Value,
+        moment: Pattern,
+    },
+    /// From `given` (to `until`) the number never left these bounds.
+    Between {
+        fact: Fact,
+        #[serde(default)]
+        at_least: Option<f64>,
+        #[serde(default)]
+        at_most: Option<f64>,
+        given: Pattern,
+        #[serde(default)]
+        until: Option<Pattern>,
+    },
+    /// From `given` to `until` the number went on growing, such as
+    /// `mode.heard.HOST`, and never stood still for longer than `gap_ms`.
+    Grows {
+        fact: Fact,
+        gap_ms: u64,
+        given: Pattern,
+        until: Pattern,
+    },
+    /// `what` came in quicker succession after `across` than before it.
+    Faster { what: Pattern, across: Pattern },
+    /// After `across` one side of the panes has gained as many cells as the other
+    /// gave up, and every other pane is where it was. With `gone`, that pane closed
+    /// and its neighbours alone have its room.
+    PanesResized {
+        across: Pattern,
+        #[serde(default)]
+        gone: Option<String>,
+    },
+    /// Every time `part` was painted after `given`, its cells were those of `text` in
+    /// what the practice host had printed last: `underline` and an address.
+    OnCells {
+        part: String,
+        text: String,
+        given: Pattern,
+    },
+    /// Every image that a host received has the shape of the iPad's screen, whole or
+    /// scaled down, and there was one.
+    ImageOfTheScreen,
+    /// The fact is a text of one emoji that is joined out of several.
+    JoinedEmoji { fact: Fact, given: Pattern },
+    /// What at least `min` hardware presses, and as many of `chord` if it is given,
+    /// left at the hosts, in one of the three ways in which it can be wrong.
+    Arrives {
+        what: Arrival,
+        min: usize,
+        #[serde(default)]
+        chord: Option<String>,
+    },
+    /// Every round of the gesture's cycle for the key `press` (for every key without
+    /// it) whose state holds `in` was pressed exactly once in exactly that state, and
+    /// gave exactly what the cycle says.
+    KeyCycle {
+        #[serde(default)]
+        press: Option<String>,
+        #[serde(default, rename = "in")]
+        within: State,
+    },
+    /// `checks` hold on the round `round` of the gesture's cycle, where the hand did
+    /// it as the marks say.
+    InRound { round: String, checks: Vec<Check> },
     /// A numeric fact went down (`fewer`) or up across `across`.
     Moved {
         fact: Fact,
@@ -341,6 +421,20 @@ pub enum Check {
         /// The two do not share a point.
         #[serde(default)]
         clear_of: Option<String>,
+        /// Its top is not above the bottom of this.
+        #[serde(default)]
+        below: Option<String>,
+        /// Its right edge is not right of the left edge of this.
+        #[serde(default)]
+        left_of: Option<String>,
+        /// It reaches from the left to the right edge of this.
+        #[serde(default)]
+        spans: Option<String>,
+        /// Its middle is at most `off` points beside the middle of this, across.
+        #[serde(default)]
+        centred_on: Option<String>,
+        #[serde(default)]
+        off: f32,
         /// It ends at most this far above `above`.
         #[serde(default)]
         gap: Option<f32>,

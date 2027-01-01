@@ -114,12 +114,31 @@ class State(unittest.TestCase):
         shown = {name: (one["ipad"]["status"], one["ipad"]["date"]) for name, one in found.items()}
         self.assertEqual(shown, {"a": ("pass", "1"), "b": ("fail", "1"), "c": ("not_observed", "2"), "d": ("fail", "2")})
 
+    def test_an_item_of_two_sessions_has_passed_only_with_both(self):
+        def session(date, catalog, now, environment="device"):
+            return {"build": {"environment": environment}, "date": date, "catalog": catalog,
+                    "items": [{"item": "a", "status": now}]}
+        parts = {("a", "ipad"): ["hour", "visit"], ("a", "mac"): ["mac"]}
+        hour, visit = session("1", "hour", "pass"), session("2", "visit", "pass")
+        rows = ((("hour",), [hour], "not_observed"), (("both",), [hour, visit], "pass"), (("turned",), [visit, hour], "pass"),
+                (("a part failed",), [hour, session("2", "visit", "fail")], "fail"),
+                (("and passed again",), [hour, session("2", "visit", "fail"), session("3", "visit", "pass")], "pass"),
+                (("the other part failed since",), [hour, visit, session("3", "hour", "fail")], "fail"),
+                (("skipped",), [hour, session("2", "visit", "not_possible")], "not_observed"))
+        for what, found, wanted in rows:
+            self.assertEqual(status.latest(found, parts)["a"]["ipad"]["status"], wanted, what)
+        # Each platform has its own sessions.
+        both = status.latest([hour, visit, session("3", "mac", "fail", "mac")], parts)["a"]
+        self.assertEqual({platform: one["status"] for platform, one in both.items()}, {"ipad": "pass", "mac": "fail"})
+        self.assertIn("visit", status.latest([hour], parts)["a"]["ipad"]["why"])
+
 
 class SessionCatalog(unittest.TestCase):
     def folder(self, index, **stages):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        (Path(folder.name) / "index.json").write_text(json.dumps({"id": "c", "stages": index}), encoding="utf-8")
+        sessions = index if index and isinstance(index[0], dict) else [{"id": "hour", "for": "ipad", "stages": index}]
+        (Path(folder.name) / "index.json").write_text(json.dumps({"sessions": sessions}), encoding="utf-8")
         for name, gestures in stages.items():
             (Path(folder.name) / f"{name}.json").write_text(json.dumps({"stage": {"id": name}, "gestures": gestures}), encoding="utf-8")
         return Path(folder.name)
@@ -132,6 +151,17 @@ class SessionCatalog(unittest.TestCase):
         folder = self.folder(["z", "a"], a=[self.gesture("a.1", "i", "j")], z=[self.gesture("z.1", "i")])
         self.assertEqual([gesture["id"] for gesture in status.gestures_of(folder)], ["z.1", "a.1"])
         self.assertEqual(status.asked(folder, mac=()), {"i": ["z.1", "a.1"], "j": ["a.1"]})
+
+    def test_a_session_has_the_claims_of_its_device(self):
+        def claim(item, *devices):
+            return {"items": [item], "checks": [{"check": "receives", "stream": "x"}], **({"for": list(devices)} if devices else {})}
+        gestures = [{"id": "a.1", "claims": [claim("i"), claim("m", "mac"), claim("b", "ipad", "mac")]}, {"id": "a.2", "claims": [claim("j")]}]
+        folder = self.folder([{"id": "hour", "for": "ipad", "stages": ["a"]}, {"id": "visit", "for": "ipad", "stages": ["b"]},
+                              {"id": "mac", "for": "mac", "stages": ["a"]}], a=gestures, b=[self.gesture("b.1", "i")])
+        self.assertEqual(status.asked(folder, mac=()), {"i": ["a.1", "b.1"], "b": ["a.1"], "j": ["a.2"], "m": ["a.1"]})
+        self.assertEqual(status.parts_of(folder), {("i", "ipad"): ["hour", "visit"], ("b", "ipad"): ["hour"], ("j", "ipad"): ["hour"],
+                                                   ("b", "mac"): ["mac"], ("m", "mac"): ["mac"]})
+        self.assertEqual([one["id"] for one in status.sessions_of(folder)["mac"][1]], ["a.1"])
 
     def test_a_stage_without_a_file_and_a_file_without_a_stage_are_refused(self):
         for index in (["a", "b"], ["a", "a"], []):

@@ -1,12 +1,16 @@
 //! What a drag over a printed text selected. The expected cells and text come
 //! from the text and the two touched cells alone, never from what yebisu says it
 //! selected.
-use super::{Lack, Lines, Seen, Verdict, stream::JUST_NOW_MS};
+use super::{
+    Lack, Lines, Seen, Verdict,
+    printed::{
+        grid::{self, Row},
+        spot,
+    },
+    stream::JUST_NOW_MS,
+};
 use crate::event::{Cell, Cells, Event, Pointer, Spot, TouchPhase};
 use std::collections::{BTreeMap, BTreeSet};
-
-mod grid;
-use grid::Row;
 
 /// The drag that made the last selection.
 struct Drag<'a> {
@@ -60,19 +64,6 @@ fn drag<'a>(seen: &Seen<'a>, wanted: Pointer) -> Option<Drag<'a>> {
         }
     }
     found
-}
-
-/// Where the block was printed last before the drag.
-fn spot<'a>(seen: &Seen<'a>, before: usize) -> Option<&'a Spot> {
-    let all = seen.before.iter().chain(&seen.events[..before]);
-    all.rev().find_map(|event| match &event.event {
-        Event::Host {
-            did,
-            spot: Some(spot),
-            ..
-        } if did == "block" => Some(spot),
-        _ => None,
-    })
 }
 
 /// What has to be selected: the columns of each row, and its text.
@@ -150,8 +141,21 @@ fn expected(block: &str, spot: &Spot, drag: &Drag<'_>) -> Option<Expected> {
     Some(found)
 }
 
+/// All of `block` as it is copied out of the pane that `spot` names.
+pub(super) fn whole(block: &str, spot: &Spot, lines: Lines) -> String {
+    let rows = grid::rows(block, spot.columns);
+    let mut all = String::new();
+    for (index, row) in rows.iter().enumerate() {
+        if let Some(before) = index.checked_sub(1).and_then(|before| rows.get(before)) {
+            all.push_str(lines.between(before.wrapped));
+        }
+        all.extend(row.glyphs.iter().map(|glyph| glyph.text.as_str()));
+    }
+    all
+}
+
 /// Blanks at the end of a line are not a difference.
-fn trimmed(text: &str) -> String {
+pub(super) fn trimmed(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').map(str::trim_end).collect();
     lines.join("\n")
 }

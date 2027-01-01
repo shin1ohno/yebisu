@@ -2,13 +2,16 @@
 use super::{Pattern, touched::named};
 use crate::{
     checks::Seen,
-    event::{Event, KeyPhase, Outcome, Received, WITHHELD, base, chord},
+    event::{Event, KeyPhase, Origin, Outcome, Received, WITHHELD, base, chord},
 };
 use std::collections::BTreeMap;
 
 /// A pattern about a key-up means the key, whatever modifiers are still held.
 fn same_key(wanted: &str, phase: Option<KeyPhase>, found: &str) -> bool {
     let (wanted, found) = (chord(wanted), chord(found));
+    if base(&wanted) == "*" {
+        return wanted.strip_suffix('*') == found.strip_suffix(base(&found));
+    }
     wanted == found || (phase == Some(KeyPhase::Up) && base(&wanted) == base(&found))
 }
 
@@ -64,6 +67,7 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
             Pattern::Marked {
                 field,
                 contains,
+                text: whole,
                 refused_too,
                 retired,
                 at: offset,
@@ -83,6 +87,7 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
                 && known(offset.as_ref(), begins.as_ref())
                 && fits(field.as_ref(), at)
                 && contains.as_ref().is_none_or(|part| text.contains(part))
+                && fits(whole.as_ref(), text)
         }
         (
             Pattern::Committed {
@@ -246,10 +251,40 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
             },
         ) => key == at && (fits(value.as_ref(), now) || (guessing && now == WITHHELD)),
         (
+            Pattern::Modifiers {
+                ctrl,
+                alt,
+                shift,
+                cmd,
+            },
+            Event::Modifiers {
+                ctrl: c,
+                alt: a,
+                shift: s,
+                cmd: m,
+                origin,
+            },
+        ) => {
+            *origin == Some(Origin::Hardware)
+                && [(ctrl, c), (alt, a), (shift, s), (cmd, m)]
+                    .iter()
+                    .all(|(wanted, held)| fits(wanted.as_ref(), held))
+        }
+        (Pattern::Reopened, Event::Reopened) => true,
+        (
+            Pattern::Round { what, over },
+            Event::Round {
+                what: asked,
+                over: done,
+                ..
+            },
+        ) => what == asked && over == done,
+        (
             Pattern::Keyboard {
                 placement,
                 hardware,
                 language,
+                ..
             },
             Event::Keyboard {
                 placement: now,
@@ -368,7 +403,7 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
             let ours = got.as_ref().map(|got| got.own);
             fits(by.as_ref(), who) && known(own.as_ref(), ours.as_ref())
         }
-        (Pattern::Log { code }, Event::Log { code: wrote, .. }) => code == wrote,
+        (Pattern::Log { code }, Event::Log { code: wrote, .. }) => named(code, wrote),
         (Pattern::Picture { by, part }, Event::Picture { by: who, parts, .. }) => {
             fits(by.as_ref(), who) && part.as_ref().is_none_or(|part| parts.contains(part))
         }
