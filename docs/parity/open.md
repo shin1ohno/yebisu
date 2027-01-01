@@ -1,5 +1,9 @@
 # What is still open, and who must act
 
+**Written on 2026-12-25 and not brought up to date since.** All four branches under "Waits to land" have landed, and the fault
+named below is repaired. The owner answered on 2026-12-25: herdr-gpui may be changed for the SSH connection (F31, F33), if
+host-key checks are not weakened and passwords are neither stored nor logged. The list is made anew when the lanes are done.
+
 As of 2026-12-25, commit 0a733ba8, with the branches of 13:45 UTC. "Open" is a row of `issues.json` or `reviews.json` that
 applies and has no `state`, or a row of `features.json` whose `now` is not "yes". Numbers are issues of herdr-app, `R` is
 an App Store review, `F` is a row of `features.json`. Each open row is counted once, where the next step is; a second step
