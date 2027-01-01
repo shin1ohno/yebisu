@@ -1,7 +1,8 @@
 //! The shipped catalog against what the app can do: a name nobody knows would
 //! only show on the iPad, as a gesture that could not be arranged.
 use super::{acts, auto, practice};
-use crate::settings::Values;
+use crate::{settings::Values, shell::HerdrKind};
+use std::collections::BTreeMap;
 use yebisu_check::{
     catalog::{Act, Catalog, Claim, Gesture},
     checks::Check,
@@ -183,6 +184,7 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
     for claim in &gesture.claims {
         found.extend(unrecorded(claim));
     }
+    found.extend(strangers(gesture));
     let acts = gesture.prepare.iter();
     let acts: Vec<&Act> = acts
         .chain(gesture.cues.iter().map(|cue| &cue.act))
@@ -202,6 +204,129 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
         }
     }
     found
+}
+
+/// Commands of yebisu that only one Herdr has. `acts_run` shows that the table
+/// is whole.
+pub(super) const ONLY_ON: [(&str, HerdrKind); 7] = [
+    // keep-sorted start
+    ("find", HerdrKind::Herdr1),
+    ("focus_pane_1", HerdrKind::Herdr2),
+    ("focus_pane_2", HerdrKind::Herdr2),
+    ("focus_pane_3", HerdrKind::Herdr2),
+    ("focus_pane_4", HerdrKind::Herdr2),
+    ("new_workspace", HerdrKind::Herdr1),
+    ("resize_mode", HerdrKind::Herdr2),
+    // keep-sorted end
+];
+
+/// Where the two Herdrs differ: what an act or a claim names that its practice
+/// host does not have. The act would fail on the iPad, and the claim never see it.
+fn strangers(gesture: &Gesture) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut hosts: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut shown = None;
+    let first = gesture.prepare.iter().map(|act| (act, true));
+    let cued = gesture.cues.iter().map(|cue| (&cue.act, false));
+    for (act, first) in first.chain(cued) {
+        match act {
+            Act::Open { host, .. } | Act::Arrange { host, .. } => {
+                if let Act::Open { .. } = act {
+                    shown = acts::kind(host).ok();
+                }
+                hosts.insert(host, practice::tests::panes(act));
+            }
+            Act::Run { command, .. } => {
+                let only = ONLY_ON.iter().find(|(name, _)| name == command);
+                if let (Some((_, kind)), Some(shown)) = (only, shown)
+                    && *kind != shown
+                {
+                    found.push(format!("{command} is none of {shown:?}"));
+                }
+            }
+            Act::Shell { host, pane, .. } | Act::Print { host, pane, .. } => {
+                found.extend(missing(&hosts, host, pane.as_deref().filter(|_| first)));
+            }
+            Act::FocusPane { host, pane } | Act::Agent { host, pane, .. } => {
+                // The hand may have opened it before a cue.
+                found.extend(missing(&hosts, host, Some(pane.as_str()).filter(|_| first)));
+            }
+            _ => {}
+        }
+    }
+    let opened: Vec<&str> = hosts.keys().copied().collect();
+    for claim in &gesture.claims {
+        for check in claim.only_if.iter().chain(&claim.checks) {
+            strange_parts(&serde_json::json!(check), &opened, &mut found);
+        }
+    }
+    found
+}
+
+/// Why `pane` is none of `host`, if it is none.
+fn missing(hosts: &BTreeMap<&str, Vec<String>>, host: &str, pane: Option<&str>) -> Option<String> {
+    let (pane, panes) = (pane?, hosts.get(host)?);
+    let there = panes.iter().any(|one| one == pane);
+    (!there).then(|| format!("{host} has no pane {pane}"))
+}
+
+fn strange_parts(value: &serde_json::Value, opened: &[&str], found: &mut Vec<String>) {
+    use serde_json::Value;
+    match value {
+        Value::Object(parts) => {
+            let named = |name: &str| parts.get(name).and_then(Value::as_str);
+            let at = named("at").and_then(|at| at.split('/').next());
+            // Without a name it may be any host of the gesture.
+            let host = named("host").or(at);
+            let asked = host.map_or_else(|| opened.to_vec(), |host| vec![host]);
+            let known: Vec<_> = (asked.iter())
+                .filter_map(|host| practice::tests::vocabulary(host))
+                .collect();
+            let no = |has: &dyn Fn(&practice::tests::Vocabulary) -> bool| {
+                !known.is_empty() && !known.iter().any(|all| has(all))
+            };
+            let hosts = asked.join(" or ");
+            if let Some(host) = host.filter(|_| !known.is_empty())
+                && !opened.contains(&host)
+            {
+                found.push(format!("no act opens {host}"));
+            }
+            if named("is") == Some("request") {
+                let method = named("method").unwrap_or_default();
+                if no(&|all| all.requests.contains(&method)) {
+                    found.push(format!("{hosts} records no request {method}"));
+                }
+                let args = parts.get("args").and_then(Value::as_object);
+                for name in args.into_iter().flat_map(|args| args.keys()) {
+                    if no(&|all| all.arguments.contains(&name.as_str())) {
+                        found.push(format!("{hosts} records no argument {name}"));
+                    }
+                }
+            }
+            if named("is") == Some("host") {
+                let did = named("did").unwrap_or_default();
+                let (first, rest) = did.split_once(' ').unwrap_or((did, ""));
+                let does = |all: &practice::tests::Vocabulary| match first {
+                    "answered" | "refused" => all.requests.contains(&rest),
+                    _ => all.does.contains(&first),
+                };
+                if no(&does) {
+                    found.push(format!("{hosts} never does {did}"));
+                }
+            }
+            let bytes = parts.get("bytes").is_some_and(|bytes| !bytes.is_null());
+            if bytes && no(&|all| all.bytes) {
+                found.push(format!("{hosts} gets no bytes"));
+            }
+            parts
+                .values()
+                .for_each(|part| strange_parts(part, opened, found));
+        }
+        Value::Array(parts) => parts
+            .iter()
+            .for_each(|part| strange_parts(part, opened, found)),
+        _ => {}
+    }
 }
 
 /// Whether `act` has a host print `text` and say where it lies.
@@ -262,6 +387,94 @@ fn an_act_nobody_can_do_is_named() {
         with_acts(r#"{"do": "copy_image", "width": 6, "height": 4}, {"do": "open", "host": "h2"}"#),
         Vec::<String>::new()
     );
+}
+
+/// The two Herdrs have different names for what they get, and each has commands
+/// and receipts of its own.
+#[test]
+fn what_only_the_other_herdr_has_is_named() {
+    let of = |acts: &str, what: &str| {
+        let text = format!(
+            r#"{{"id": "m", "stages": [{{"id": "s", "title": "s", "setup": []}}], "gestures": [
+             {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5,
+              "prepare": [{acts}],
+              "claims": [{{"items": ["m/1"], "say": "x", "source": "auto",
+                  "checks": [{{"check": "seen", "what": {what}, "times": {{"at_least": 1}}}}]}}]}}]}}"#
+        );
+        let catalog = Catalog::parse(&text).unwrap_or_else(|error| panic!("{error}"));
+        mistakes(&catalog)
+    };
+    let open = |host: &str| format!(r#"{{"do": "open", "host": "{host}"}}"#);
+    let (h1, h2, any) = (open("h1"), open("h2"), r#"{"is": "any_input"}"#);
+    for (acts, what, says) in [
+        (
+            &h1,
+            r#"{"is": "request", "method": "terminal.run"}"#,
+            "no request terminal.run",
+        ),
+        (
+            &h2,
+            r#"{"is": "request", "method": "pane.split"}"#,
+            "no request pane.split",
+        ),
+        (
+            &h1,
+            r#"{"is": "request", "method": "pane.split", "args": {"history": 5}}"#,
+            "no argument history",
+        ),
+        (
+            &h2,
+            r#"{"is": "request", "method": "attach", "host": "h1"}"#,
+            "no act opens h1",
+        ),
+        (
+            &h2,
+            r#"{"is": "host", "did": "sent snapshot"}"#,
+            "never does sent snapshot",
+        ),
+        (
+            &h2,
+            r#"{"is": "host", "did": "answered pane.split"}"#,
+            "never does answered pane.split",
+        ),
+        (
+            &h2,
+            r#"{"is": "host", "did": "notified finished"}"#,
+            "never does notified finished",
+        ),
+        (&h1, r#"{"is": "received", "bytes": "0d"}"#, "gets no bytes"),
+    ] {
+        let found = of(acts, what);
+        assert_eq!(found.len(), 1, "{what}: {found:?}");
+        assert!(found[0].contains(says), "{what}: {found:?}");
+    }
+    for (acts, says) in [
+        (
+            format!(r#"{h1}, {{"do": "run", "command": "focus_pane_2"}}"#),
+            "focus_pane_2 is none of",
+        ),
+        (
+            format!(r#"{h2}, {{"do": "run", "command": "find"}}"#),
+            "find is none of",
+        ),
+        (
+            format!(r#"{h1}, {{"do": "print", "host": "h1", "text": "x", "pane": "p3"}}"#),
+            "h1 has no pane p3",
+        ),
+        (
+            format!(r#"{h2}, {{"do": "agent", "host": "h2", "pane": "p3", "state": "idle"}}"#),
+            "h2 has no pane p3",
+        ),
+    ] {
+        let found = of(&acts, any);
+        assert_eq!(found.len(), 1, "{acts}: {found:?}");
+        assert!(found[0].contains(says), "{acts}: {found:?}");
+    }
+    let arranged = r#"{"do": "arrange", "host": "h2", "panes": 3}"#;
+    let agent = r#"{"do": "agent", "host": "h2", "pane": "p3", "state": "idle"}"#;
+    let split = r#"{"is": "request", "method": "terminal.run", "host": "h2"}"#;
+    let none = of(&format!("{h1}, {h2}, {arranged}, {agent}"), split);
+    assert_eq!(none, Vec::<String>::new());
 }
 
 /// A drag over a text that no host printed would be open for good.

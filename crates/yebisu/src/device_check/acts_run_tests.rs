@@ -231,6 +231,42 @@ fn a_herdr_2_pane_is_focused_by_its_number(cx: &mut TestAppContext) {
     }
 }
 
+/// The catalog is read before the iPad is, so it has to know which commands one
+/// of the two Herdrs refuses whatever is on the screen.
+#[gpui::test]
+fn the_catalog_knows_the_commands_of_one_herdr_only(cx: &mut TestAppContext) {
+    use crate::actions::{availability::UnavailableReason as Reason, catalog, supported};
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    let mut found = Vec::new();
+    for (host, other) in [("h1", HerdrKind::Herdr2), ("h2", HerdrKind::Herdr1)] {
+        stage.act(&view, cx, &format!(r#"{{"do":"open","host":"{host}"}}"#));
+        wait(&view, cx, "the terminal", has_destination);
+        let refused = view.update(cx, |this, _| {
+            let all = catalog(&this.terminal).into_iter();
+            all.filter(|action| {
+                let never = [Some(Reason::Unsupported), Some(Reason::MissingMethod)];
+                supported(action.info.command) && never.contains(&action.unavailable_reason)
+            })
+            .map(|action| action.info.name)
+            .collect::<Vec<_>>()
+        });
+        found.extend(refused.into_iter().map(|name| (name, other)));
+        let second = r#"{"do":"run","command":"focus_pane_2"}"#;
+        let arrange = format!(r#"{{"do":"arrange","host":"{host}","panes":2}}"#);
+        stage.act(&view, cx, &arrange);
+        if stage.try_act(&view, cx, second).is_err() {
+            found.extend(
+                OWN.iter()
+                    .filter(|name| name.starts_with("focus_pane_"))
+                    .map(|name| (*name, other)),
+            );
+        }
+    }
+    found.sort_by_key(|(name, _)| *name);
+    assert_eq!(found, crate::device_check::catalog_tests::ONLY_ON);
+}
+
 /// The app remembers the space of a Herdr 2 host too, and starts there again.
 #[gpui::test]
 fn a_gesture_begins_in_the_first_space(cx: &mut TestAppContext) {

@@ -50,6 +50,8 @@ impl Rig {
 
     pub(in crate::device_check) fn events(&self) -> Vec<Event> {
         let new = self.tape.take().into_iter().map(|(_, event)| event);
+        let new: Vec<Event> = new.collect();
+        new.iter().for_each(in_vocabulary);
         self.seen.borrow_mut().extend(new);
         self.seen.borrow().clone()
     }
@@ -90,6 +92,179 @@ impl Rig {
     pub(super) fn received_events(&self, count: usize) -> Vec<Event> {
         self.wait("input", |events| inputs(events).len() >= count)
     }
+}
+
+/// What a host records of itself and of the app. `catalog_tests` refuses a claim
+/// about anything else: it would never be seen, or "never" be true of every app.
+pub(in crate::device_check) struct Vocabulary {
+    pub(in crate::device_check) requests: &'static [&'static str],
+    pub(in crate::device_check) arguments: &'static [&'static str],
+    /// The first words of what it does, besides `answered` and `refused`.
+    pub(in crate::device_check) does: &'static [&'static str],
+    /// Input has the bytes it came as.
+    pub(in crate::device_check) bytes: bool,
+}
+
+const OF_HERDR1: Vocabulary = Vocabulary {
+    requests: &[
+        // keep-sorted start
+        "attach",
+        "blur",
+        "client_shell.surface.set",
+        "detach",
+        "focus",
+        "pane.close",
+        "pane.copy_search",
+        "pane.focus",
+        "pane.focus_direction",
+        "pane.link.resolve",
+        "pane.rename",
+        "pane.resize",
+        "pane.scroll",
+        "pane.split",
+        "pane.swap",
+        "pane.wheel",
+        "pane.zoom",
+        "resize",
+        "tab.close",
+        "tab.create",
+        "tab.focus",
+        "tab.move",
+        "tab.rename",
+        "workspace.close",
+        "workspace.create",
+        "workspace.focus",
+        "workspace.rename",
+        // keep-sorted end
+    ],
+    arguments: &[
+        // keep-sorted start
+        "columns",
+        "direction",
+        "label",
+        "lines",
+        "link",
+        "mode",
+        "offset",
+        "query",
+        "rows",
+        // keep-sorted end
+    ],
+    does: &[
+        // keep-sorted start
+        "agent",
+        "arrange",
+        "block",
+        "delay",
+        "drop",
+        "failed",
+        "fault",
+        "focus_pane",
+        "incompatible",
+        "indent",
+        "notified",
+        "open",
+        "popup",
+        "print",
+        "refuse",
+        "report_keys",
+        "restart",
+        "restore",
+        "sent",
+        "shell",
+        "withheld",
+        // keep-sorted end
+    ],
+    bytes: false,
+};
+
+const OF_HERDR2: Vocabulary = Vocabulary {
+    requests: &[
+        // keep-sorted start
+        "attach",
+        "detach",
+        "doc.set",
+        "terminal.attach",
+        "terminal.blur",
+        "terminal.detach",
+        "terminal.facts",
+        "terminal.focus",
+        "terminal.kill",
+        "terminal.resize",
+        "terminal.run",
+        // keep-sorted end
+    ],
+    arguments: &["columns", "history", "link", "rows"],
+    does: &[
+        // keep-sorted start
+        "agent",
+        "arrange",
+        "block",
+        "delay",
+        "drop",
+        "failed",
+        "fault",
+        "gave",
+        "incompatible",
+        "indent",
+        "open",
+        "print",
+        "refuse",
+        "report_keys",
+        "restart",
+        "restore",
+        "shell",
+        // keep-sorted end
+    ],
+    bytes: true,
+};
+
+pub(in crate::device_check) fn vocabulary(host: &str) -> Option<&'static Vocabulary> {
+    if HERDR1.contains(&host) {
+        Some(&OF_HERDR1)
+    } else if HERDR2.contains(&host) {
+        Some(&OF_HERDR2)
+    } else {
+        None
+    }
+}
+
+/// The panes of a host that `act` arranges, or those of its start.
+pub(in crate::device_check) fn panes(act: &Act) -> Vec<String> {
+    match Plan::of(act) {
+        Some(Ok(plan)) => {
+            let panes = plan.greetings("").into_iter();
+            panes.map(|(pane, _)| pane).collect()
+        }
+        _ => ["p1", "p2"].map(str::to_owned).to_vec(),
+    }
+}
+
+/// Every test of a host keeps the vocabulary whole.
+#[track_caller]
+fn in_vocabulary(event: &Event) {
+    let (host, known) = match event {
+        Event::Request {
+            host, method, args, ..
+        } => (host, {
+            // The names of messages that the app never sends.
+            let foreign = method.starts_with(char::is_uppercase) || method.starts_with("endpoint.");
+            vocabulary(host).is_none_or(|all| {
+                foreign
+                    || all.requests.contains(&method.as_str())
+                        && args
+                            .keys()
+                            .all(|name| all.arguments.contains(&name.as_str()))
+            })
+        }),
+        Event::Host { host, did, .. } => (host, {
+            let first = did.split(' ').next().unwrap_or_default();
+            let answer = ["answered", "refused"].contains(&first);
+            vocabulary(host).is_none_or(|all| answer || all.does.contains(&first))
+        }),
+        _ => return,
+    };
+    assert!(known, "{host} has no {event:?} in its vocabulary");
 }
 
 pub(in crate::device_check) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
