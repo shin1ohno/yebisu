@@ -128,6 +128,13 @@ fn is_system_chord(keystroke: &Keystroke) -> bool {
         && matches!(keystroke.key.as_str(), "space" | "f")
 }
 
+/// Command-Period is Esc for a keyboard without that key, as elsewhere on an
+/// iPad. With Command as Ctrl it stays the program's.
+fn is_command_period(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    keystroke.key == "." && modifiers.platform && modifiers.number_of_modifiers() == 1
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {
@@ -571,6 +578,12 @@ impl TerminalInput {
             self.discard();
         }
         let mut mapped = event.clone();
+        if !self.options.command_control && is_command_period(&mapped.keystroke) {
+            mapped.keystroke = Keystroke {
+                key: "escape".into(),
+                ..Keystroke::default()
+            };
+        }
         if self.options.command_control
             && mapped.keystroke.modifiers.platform
             && !is_system_chord(&mapped.keystroke)
@@ -579,8 +592,10 @@ impl TerminalInput {
             mapped.keystroke.modifiers.control = true;
         }
         let alt_keys = named || self.options.option_alt;
+        // Held under its own name, which is what its release tells.
+        let pressed = &event.keystroke.key;
         let event = crate::terminal::key_input(&mapped, alt_keys)?;
-        let event = self.held.press(&mapped.keystroke.key, event, report_all);
+        let event = self.held.press(pressed, event, report_all);
         self.generated(event)
     }
     fn generated(&self, event: ClientPaneInputEvent) -> Option<GeneratedInput> {

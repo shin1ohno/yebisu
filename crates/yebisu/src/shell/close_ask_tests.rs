@@ -530,3 +530,35 @@ fn issue_1016_a_tab_with_a_working_agent_asks_before_it_ends(cx: &mut TestAppCon
         assert!(sent.iter().any(|kill| kill.contains(&format!("\"{id}\""))));
     }
 }
+
+/// An App Store review of a rival: with a long question the button that
+/// answers left the screen. Names are cut before a question has them, so the
+/// longest one, of a tab that hides panes, keeps its buttons in a small window.
+#[gpui::test]
+fn review_14982402568_the_longest_question_keeps_its_buttons(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx, true);
+    closes(&view, cx, &wire);
+    tap(&view, cx, "shell-tab-close-0");
+    let long = "a long name of a tab ".repeat(200);
+    view.update(cx, |this, cx| {
+        let ask = this.shell.close.ask.as_mut();
+        let ask = ask.unwrap_or_else(|| panic!("no question"));
+        ask.title = format!("Close tab {}?", super::menu_name(&long));
+        let hidden = super::hidden_detail(&vec![long.clone(); 9]);
+        let hidden = hidden.unwrap_or_else(|| panic!("no hidden panes"));
+        ask.detail = format!("{} {hidden}", ask.detail);
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(375.), px(420.)));
+    draw(&view, cx);
+    for id in ["close-ask-cancel", "close-ask-confirm"] {
+        let button = cx.debug_bounds(id);
+        let button = button.unwrap_or_else(|| panic!("{id} is not drawn"));
+        assert!(
+            button.top() >= px(0.) && button.bottom() <= px(420.),
+            "{id} is off the screen: {button:?}"
+        );
+    }
+    tap(&view, cx, "close-ask-confirm");
+    assert_eq!(closes(&view, cx, &wire).len(), 1, "the button answers");
+}
