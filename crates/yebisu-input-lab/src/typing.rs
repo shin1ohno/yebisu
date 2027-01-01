@@ -89,7 +89,9 @@ impl<M: Machine> Sim<M> {
             stroke.text = Some(format!("{ACCENT}{typed}"));
         }
         // The app takes a Space for the accent alone (E13).
-        let ended = key == Key::Space && !dead && self.accent_ended(cursor);
+        // Nor can it be said for one that may be the second key of a chord.
+        let sure = dead && self.ghost.accent_at(takes_accent(cursor));
+        let ended = key == Key::Space && !sure && self.accent_ended(cursor);
         if waits && key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
             // Tab selects what is in the field it goes to.
             self.ghost.loosen(ACCENT);
@@ -214,6 +216,12 @@ impl<M: Machine> Sim<M> {
                 } else {
                     self.ghost.typed(What::Char(char), takes_accent(cursor));
                     self.ghost.accent_waits();
+                    if self.uikit.queue.contains(&Job::Again) {
+                        // A held Delete repeats just now, and can take it (E4).
+                        self.ghost.loosen_keys("backspace");
+                        self.ghost.loosen_deletes(cursor);
+                        self.ghost.loosen_last();
+                    }
                 }
                 self.uikit.dead = self.uikit.timing == Timing::Pad;
                 if !self.latched && !self.uikit.responder && !self.input.strict() {
@@ -594,8 +602,11 @@ impl<M: Machine> Sim<M> {
                     }
                 }
                 if down.key == Key::Delete {
+                    let back = down.began.is_some() && down.began == cursor;
                     if expected {
                         self.expect_delete(cursor, down.control);
+                    } else if back {
+                        self.either(|sim| sim.expect_delete(cursor, down.control));
                     }
                     self.uikit.queue.push_back(Job::Again);
                 } else {

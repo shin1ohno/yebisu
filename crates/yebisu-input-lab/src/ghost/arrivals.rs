@@ -13,12 +13,17 @@ impl Ghost {
                 && matches!(token.state, State::Open | State::Loose)
                 && goes_to(token.spot, term)
         };
-        if let Some(at) = self.tokens.iter().position(here) {
-            let before = |token: &Token| {
-                let waits = token.state == State::Open && !token.anywhere;
-                waits && goes_to(token.spot, term)
-            };
-            let overtaken = self.tokens[..at].iter().any(before);
+        let before = |token: &Token| {
+            let waits = token.state == State::Open && !token.anywhere;
+            waits && goes_to(token.spot, term)
+        };
+        let waits = |at: usize| self.tokens[..at].iter().any(before);
+        // One that is due is meant, and not one of the same name that need not
+        // come, unless something else was typed before it.
+        let due = |token: &Token| here(token) && token.state == State::Open;
+        let due = self.tokens.iter().position(due).filter(|at| !waits(*at));
+        if let Some(at) = due.or_else(|| self.tokens.iter().position(here)) {
+            let overtaken = waits(at);
             if overtaken && !self.tokens[at].anywhere {
                 faults.push(Fault::Overtaken);
             }

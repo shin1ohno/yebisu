@@ -4,7 +4,7 @@ use yebisu_input::{Mods, Stroke};
 
 use crate::{
     app::{App, Open, Spot, Surface},
-    ghost::{Due, State, Token, What},
+    ghost::{Due, State, Token, What, Word},
     letters::{but_last, letters},
     machine::{Did, Machine},
     sim::{ACCENT, SYMBOL, Sim, takes_accent},
@@ -153,6 +153,8 @@ impl<M: Machine> Sim<M> {
             key => key.is_letter().then_some(char),
         };
         if let Some(char) = typed {
+            // Nor is it known whether it stands in a Korean word.
+            self.ghost.word = Word::Unknown;
             if self.input.strict() {
                 self.ghost.due.push(Due {
                     did: Did::Chord,
