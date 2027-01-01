@@ -102,6 +102,7 @@ pub(crate) struct Shared {
     pub(crate) read_contrast_full: Prior,
     pub(crate) read_floor_deg: Prior,
     pub(crate) read_full_deg: Prior,
+    pub(crate) reread_multiplier: Prior,
     pub(crate) resume_a_s: Prior,
     pub(crate) resume_b_s: Prior,
     pub(crate) resume_steady_s: Prior,

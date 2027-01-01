@@ -143,6 +143,8 @@ pub(crate) struct Person {
     pub(crate) hides_keyboard: bool,
     /// How often each line was read before.
     read: HashMap<u64, u32>,
+    /// What is read now was answered for somebody else a moment ago.
+    recognised: bool,
     /// How often each text was typed, so that one text meets one luck.
     typed: HashMap<u64, u32>,
     /// Points of the window, for the thumbs' reach.
@@ -197,6 +199,7 @@ impl Person {
             muted: stream("muted").chance(of.p_muted.value),
             hides_keyboard: stream("keyboard").chance(shared.hides_keyboard.value),
             read: HashMap::new(),
+            recognised: false,
             typed: HashMap::new(),
             window: (1376.0, 1032.0),
             thumbs: [None, None],
@@ -233,6 +236,23 @@ impl Person {
         let cv = self.cognitive();
         let seconds = self.luck.mental.lognormal(self.traits.mental_s, cv);
         self.slow(seconds)
+    }
+
+    /// The same for a question that was answered for another agent a moment
+    /// ago: whoever knows it again knows the answer, and only takes it from
+    /// among `n`. So the keystroke-level model drops a thought that the one
+    /// before has done (S7). Measured on judgements of half a second the second
+    /// time saves no more than a sixth (S41): this is the short end, and the
+    /// shorter it is, the less a design gains by asking once (judgement).
+    pub(crate) fn think_again(&mut self, n: usize) -> f64 {
+        let thought = self.think();
+        let again = self.slow(self.mean_choice(n)) / self.slow(self.traits.mental_s);
+        thought * again.min(1.0)
+    }
+
+    /// Whether what is read from here on is known from another agent.
+    pub(crate) fn recognises(&mut self, known: bool) {
+        self.recognised = known;
     }
 
     /// Choosing among `n` known options (Hick-Hyman, S10).

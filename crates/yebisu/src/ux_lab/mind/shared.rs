@@ -1,0 +1,159 @@
+//! A card for several agents that ask the same: everybody on it is looked at,
+//! and whoever must not have the answer of the others is left out.
+use super::{
+    Go, Mind,
+    act::Touched,
+    answer::Decision,
+    knows::Does,
+    picture::{Picture, Thing, Words, join},
+};
+use crate::ux_lab::goal::Meant;
+
+/// The agents on a card, from top to bottom.
+fn members(pic: &Picture, card: &Thing) -> Vec<Thing> {
+    let on = |t: &&Thing| card.at.holds(t.at.centre());
+    pic.doing(Does::Member).filter(on).cloned().collect()
+}
+
+/// What a row says of its agent: the name, or where it works.
+fn about(member: &Thing, name: bool) -> Vec<Words> {
+    let who = member.who().name;
+    let telling = |w: &&Words| w.text.chars().any(char::is_alphanumeric);
+    let words = member.words.iter().filter(telling);
+    words
+        .filter(|w| (w.text.trim() == who) == name)
+        .cloned()
+        .collect()
+}
+
+/// The words of an answer without those below it that say for whom it is.
+fn label(answer: &Thing) -> String {
+    let size = answer.words.iter().map(|w| w.size).fold(0.0, f32::max);
+    join(answer.words.iter().filter(|w| w.size > size - 0.5))
+}
+
+impl Mind<'_> {
+    pub(super) fn is_shared(&self, card: &Thing) -> bool {
+        card.does == Does::Card && !members(&self.pic, card).is_empty()
+    }
+
+    /// Reads a shared card from its answers upwards: first every agent on it,
+    /// then what they ask, until it is clear for each what to answer.
+    pub(super) fn answer_shared(&mut self, card: &Thing, meant: &[Meant]) -> Go {
+        self.search(card)?;
+        let all = members(&self.pic, card);
+        let answers: Vec<Thing> = self.pic.answers_on(card).into_iter().cloned().collect();
+        let options: Vec<String> = answers.iter().map(label).collect();
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        let lines: Vec<Words> = card.words.clone();
+        let whole = join(lines.iter());
+        self.recognise(self.is_familiar(&whole, meant));
+        // As on the card of one agent the names come last, if at all.
+        for member in all.iter().rev() {
+            self.read(&about(member, false), "read")?;
+        }
+        let mut read = String::new();
+        let mut decisions = Vec::new();
+        for line in lines.iter().rev() {
+            self.read(std::slice::from_ref(line), "read")?;
+            read = format!("{} {read}", line.text.trim());
+            let of = |member: &Thing| {
+                let text = format!("{read} {}", member.text());
+                self.decide(&text, options.iter().copied(), meant)
+            };
+            decisions = all.iter().map(of).collect();
+            let unclear = |d: &Decision| matches!(d, Decision::Unclear);
+            if !decisions.iter().any(unclear) {
+                break;
+            }
+        }
+        if decisions.iter().any(|d| matches!(d, Decision::Unclear)) {
+            for member in &all {
+                self.read(&about(member, true), "read")?;
+            }
+        }
+        self.look()?;
+        let Some(card) = self.pic.find(&card.name).cloned() else {
+            return Ok(());
+        };
+        if members(&self.pic, &card).len() != all.len() {
+            // Somebody came or went: it is another card now.
+            let seconds = self.person.react();
+            return self.spend(seconds, "look", "others ask it now");
+        }
+        self.habits.cards.1 += 1.0;
+        let chosen: Option<Vec<usize>> = decisions.iter().map(option).collect();
+        let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty()) else {
+            return self.one_by_one(&card);
+        };
+        // What most of them get; the others are left out.
+        let count = |index: &usize| chosen.iter().filter(|other| *other == index).count();
+        let index = chosen.iter().copied().max_by_key(count).unwrap_or(0);
+        self.habits.cards.0 += 1.0;
+        self.think_over(answers.len(), format!("answer {} agents", all.len()))?;
+        let mut given = Vec::new();
+        for (member, choice) in all.iter().zip(&chosen) {
+            if *choice == index {
+                given.push(member.clone());
+                continue;
+            }
+            self.search(member)?;
+            if self.tap(member)? == Touched::Gone {
+                return Ok(());
+            }
+            let out = |p: &Picture| p.find(&member.name).is_none_or(|t| !t.asks());
+            let patience = self.person.patience();
+            if !self.watch(patience, "it is left out", out)? {
+                return Ok(());
+            }
+        }
+        let Some(button) = self.pic.find(&answers[index].name).cloned() else {
+            return Ok(());
+        };
+        let words: Vec<Words> = answers.iter().flat_map(|a| a.words.clone()).collect();
+        self.read_options(&words, &options, &Decision::Option(index))?;
+        self.missed_tap = None;
+        let before = self.pic.clone();
+        if self.tap(&button)? != Touched::Down {
+            return Ok(());
+        }
+        if self.missed
+            && self
+                .sent_astray(&before)?
+                .is_none_or(|t| t.name != card.name)
+        {
+            return Ok(());
+        }
+        let seconds = (self.now() - self.since) / given.len().max(1) as f64;
+        self.habits.took(seconds, true);
+        for member in given {
+            let text = format!("{} {read}", member.text());
+            self.keep(&text, &member.who(), meant);
+            self.handled(member.who(), text, Some(card.name.clone()));
+        }
+        Ok(())
+    }
+
+    /// No answer of the card is for all: each asks for itself from now on.
+    fn one_by_one(&mut self, card: &Thing) -> Go {
+        self.recognise(false);
+        let on = |t: &&Thing| card.at.holds(t.at.centre());
+        let Some(button) = self.pic.doing(Does::OneByOne).find(on).cloned() else {
+            return Ok(());
+        };
+        self.search(&button)?;
+        if self.tap(&button)? == Touched::Down {
+            let patience = self.person.patience();
+            let gone = |p: &Picture| p.find(&button.name).is_none();
+            self.watch(patience, "each by itself", gone)?;
+        }
+        Ok(())
+    }
+}
+
+fn option(decision: &Decision) -> Option<usize> {
+    match decision {
+        Decision::Option(index) => Some(*index),
+        _ => None,
+    }
+}

@@ -71,6 +71,10 @@ pub(crate) enum Does {
     Harm,
     /// Shows the whole question of the card around it.
     Whole,
+    /// One of the agents of a card that several share: leaves it out.
+    Member,
+    /// Ends such a card: each of its agents asks for itself.
+    OneByOne,
     /// Takes an answer back that is not sent yet.
     Undo,
     /// Closes a page that no goal here needs, opened by a finger gone astray.
@@ -86,9 +90,11 @@ const CONTROLS: &[(&str, Does)] = &[
     // keep-sorted start
     ("agent-back", Does::Back),
     ("attention-answer-", Does::AnswerCard),
+    ("attention-apart-", Does::OneByOne),
     ("attention-card-", Does::Card),
     ("attention-close", Does::PutAside),
     ("attention-later", Does::Other),
+    ("attention-member-", Does::Member),
     ("attention-more-", Does::Whole),
     ("attention-next", Does::Next),
     ("attention-reply-", Does::Other),
@@ -248,6 +254,7 @@ pub(crate) fn calls(text: &str) -> bool {
 /// for every design.
 pub(crate) const FIXED: &[&str] = &[
     // keep-sorted start
+    "agents ask this",
     "Allow execution of [Shell]",
     "Allow for this session",
     "Allow once",
@@ -269,6 +276,7 @@ pub(crate) const FIXED: &[&str] = &[
     "No, and tell Claude what to do differently",
     "No, and tell Codex what to do differently",
     "No, suggest changes",
+    "One by one",
     "Open to reply",
     "Press enter to confirm or esc to cancel",
     "Ready to code",

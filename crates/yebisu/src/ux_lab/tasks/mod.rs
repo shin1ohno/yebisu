@@ -63,11 +63,13 @@ const DAY: Mix = Mix {
     finishing: true,
 };
 
-/// Makes the task `name`; `None` for a name that is no task.
-pub(crate) fn make(name: &str, seed: u64) -> Option<Setup> {
+/// Makes the task `name`; `None` for a name that is no task. Of the questions
+/// of a task with many, the share `repeats` is asked by two agents or more in
+/// the same words. Nobody knows how large it is in real work.
+pub(crate) fn make(name: &str, seed: u64, repeats: f64) -> Option<Setup> {
     Some(match name {
         "notice-one" => notice_one(seed),
-        "clear-ten" => clear_ten(seed),
+        "clear-ten" => clear_ten(seed, repeats),
         "morning" => morning(seed),
         "find-back" => find_back(seed),
         "compare" => compare(seed),
@@ -142,9 +144,37 @@ fn notice_one(seed: u64) -> Setup {
     setup(fleet, goal, from - WARM_UP + 120.0, truth)
 }
 
+/// The commands among the thirteen questions of `clear-ten`.
+const COMMANDS: usize = 5;
+
+/// The commands of `clear-ten` that are asked more than once: in groups of
+/// three and two, all of them from the start. In one group of four the
+/// command is wrong in the folder of its last agent (judgement).
+fn repeated(seed: u64, share: f64) -> Vec<Kind> {
+    let count = (13.0 * share).round().clamp(0.0, COMMANDS as f64) as usize;
+    let groups: &[usize] = match count {
+        0 | 1 => &[],
+        2 => &[2],
+        3 => &[3],
+        4 => &[2, 2],
+        _ => &[3, 2],
+    };
+    let mut rng = Rng::new(seed, "repeats");
+    let mut kinds = Vec::new();
+    for (group, size) in groups.iter().enumerate() {
+        let split = rng.chance(0.25);
+        kinds.extend((1..=*size).map(|at| Kind::Same {
+            group,
+            split,
+            right: !split || at < *size,
+        }));
+    }
+    kinds
+}
+
 /// Ten wait from the start, on several hosts and with every kind of question;
 /// three more begin while the owner works through them, and all are answered.
-fn clear_ten(seed: u64) -> Setup {
+fn clear_ten(seed: u64, repeats: f64) -> Setup {
     let mut fleet = Fleet::new(seed, &DAY);
     let mut deck = Deck::new(seed);
     let twin = fleet.rng.chance(0.5);
@@ -162,17 +192,34 @@ fn clear_ten(seed: u64) -> Setup {
             Kind::Choice
         },
     ];
+    // Those asked more than once take the place of other commands.
+    kinds.splice(0..0, repeated(seed, repeats));
     kinds.resize(13, Kind::Command);
     // At most three of the first ten on one host, so four hosts at least.
     let mut left = others(&mut fleet, |_, _| true);
     let mut on_host = [0; HOSTS.len()];
     let mut agents: Vec<usize> = Vec::new();
+    let mut groups: Vec<(usize, usize)> = Vec::new();
     let mut meant = Vec::new();
     for (order, kind) in kinds.into_iter().enumerate() {
         let folders: Vec<&str> = agents
             .iter()
             .map(|at| fleet.seats[*at].folder.as_str())
             .collect();
+        let others = groups
+            .iter()
+            .filter(|(group, _)| kind.group() == Some(*group));
+        let others: Vec<&content::Seat> = others.map(|(_, at)| &fleet.seats[*at]).collect();
+        // The same words are those of the same program; where the folder
+        // decides, each is in another one.
+        let same = |at: &usize| {
+            let seat = &fleet.seats[*at];
+            let splits = matches!(kind, Kind::Same { split: true, .. });
+            let apart = |other: &&content::Seat| other.folder != seat.folder;
+            others
+                .iter()
+                .all(|other| other.app == seat.app && (!splits || apart(other)))
+        };
         let fits = |at: &usize| {
             let seat = &fleet.seats[*at];
             let twin = matches!(kind, Kind::Twin(_));
@@ -180,9 +227,13 @@ fn clear_ten(seed: u64) -> Setup {
                 && kind.suits(seat.app)
                 && !(twin && folders.contains(&seat.folder.as_str()))
         };
-        let Some(at) = left.iter().position(fits).map(|at| left.remove(at)) else {
+        let found = left.iter().position(|at| fits(at) && same(at));
+        // Too few of this program: then it asks in the words of another.
+        let found = found.or_else(|| left.iter().position(fits));
+        let Some(at) = found.map(|at| left.remove(at)) else {
             continue;
         };
+        groups.extend(kind.group().map(|group| (group, at)));
         on_host[fleet.seats[at].host] += 1;
         let from = if order < 10 {
             0.0
@@ -488,4 +539,5 @@ fn recover(seed: u64) -> Setup {
     setup(fleet, goal, back - WARM_UP + 150.0, truth)
 }
 
+mod repeats_tests;
 mod tests;

@@ -373,7 +373,15 @@ impl Mind<'_> {
             .pic
             .things
             .iter()
-            .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space | Does::Next))
+            .filter(|t| {
+                // Of a card for several its rows say who they are.
+                let alone = t.does == Does::Card && !self.is_shared(t);
+                alone
+                    || matches!(
+                        t.does,
+                        Does::Agent | Does::Member | Does::Space | Does::Next
+                    )
+            })
             .filter(|t| t.asks() || t.words.iter().any(|w| knows::calls(&w.text)))
             .map(|t| (t.does, t.who()))
             .filter(|(_, who)| !who.name.is_empty() && !self.just_handled(who))
@@ -402,7 +410,8 @@ impl Mind<'_> {
             self.waiting.push((who, true));
         }
         let told = |w: &Words| knows::calls(&w.text).then(|| number(&w.text)).flatten();
-        let words = self.pic.things.iter().filter(|t| t.does != Does::Card);
+        let words = self.pic.things.iter();
+        let words = words.filter(|t| !matches!(t.does, Does::Card | Does::Member));
         let all = words.flat_map(|t| t.words.iter()).chain(&self.pic.loose);
         let count = all.filter_map(told).max().unwrap_or(0);
         // The count may still hold those answered a moment ago.

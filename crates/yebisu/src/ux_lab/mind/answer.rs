@@ -115,7 +115,8 @@ impl Mind<'_> {
         let mut gone = false;
         for _ in 0..5 {
             gone = self.watch(patience, "the answer goes through", |p| {
-                let asks = |t: &Thing| t.does == Does::Card && t.asks() && t.who().is(&last.who);
+                let on_card = |t: &Thing| matches!(t.does, Does::Card | Does::Member);
+                let asks = |t: &Thing| on_card(t) && t.asks() && t.who().is(&last.who);
                 let shown = question::asked(&p.lines)
                     .is_some_and(|q| question::same_question(&q.words(&p.lines), &last.question));
                 !shown && !held(p) && !p.things.iter().any(asks)
@@ -128,7 +129,8 @@ impl Mind<'_> {
         if !gone {
             // It still asks: the answer did not arrive.
             self.note("again", last.who.to_string());
-            self.handled.pop();
+            let same = |h: &Handled| h.at == last.at && h.card == last.card;
+            self.handled.retain(|h| !same(h));
         }
         Ok(gone)
     }
@@ -321,6 +323,7 @@ impl Mind<'_> {
             self.habits.follows = Some(self.now() - at);
             self.opened_at = self.now();
             self.opened = title(&self.pic).unwrap_or_default();
+            self.opened_in = None;
             self.watch(patience / 2.0, "the question", |p| {
                 p.turned(&page) && asks(p)
             })?;
@@ -364,6 +367,10 @@ impl Mind<'_> {
             self.past_asking += usize::from(goes_on(thing) && !asks);
         }
         if turned {
+            self.opened_in = match thing.does {
+                Does::Space => Some(before.place_of(thing)),
+                _ => who.place.clone(),
+            };
             self.opened = who;
         }
         Ok(turned)
@@ -461,7 +468,14 @@ impl Mind<'_> {
         let lines = self.pic.lines.clone();
         let options: Vec<&str> = asked.options.iter().map(|o| o.words.as_str()).collect();
         let mut read = String::new();
+        let all = join(lines[..asked.above].iter());
+        self.recognise(self.is_familiar(&all, meant));
         let mut decision = self.read_up(&lines[..asked.above], &mut read, &options, meant)?;
+        if matches!(decision, Decision::Unclear) {
+            self.recall_place(&mut read, meant)?;
+            self.recognise(self.is_familiar(&read, meant));
+            decision = self.decide(&read, options.iter().copied(), meant);
+        }
         // The rest stands above the edge of a low terminal.
         let mut seen = lines.clone();
         for _ in 0..3 {
@@ -510,6 +524,7 @@ impl Mind<'_> {
                 return self.think("what this asks");
             }
         }
+        self.keep(&read, &who, meant);
         self.handled(who, question, None);
         Ok(())
     }
@@ -611,7 +626,7 @@ impl Mind<'_> {
             let Some(button) = button else {
                 if !std::mem::replace(&mut read, true) {
                     self.read_options(&lines[asked.above..asked.below], &options, &decision)?;
-                    self.think(format!("answer {who}"))?;
+                    self.think_over(options.len(), format!("answer {who}"))?;
                 }
                 if self.ready_to_type()? {
                     for key in choice.key.chars() {
@@ -627,7 +642,7 @@ impl Mind<'_> {
                     self.read_options(&lines[asked.above..asked.below], &options, &decision)?;
                 }
                 self.look_at_pad(&pad, button, index)?;
-                self.think(format!("answer {who}"))?;
+                self.think_over(options.len(), format!("answer {who}"))?;
             }
             let before = self.pic.clone();
             if self.tap(&button.clone())? == Touched::Gone {

@@ -39,7 +39,7 @@ pub(super) fn habits(design: &Value, device: &Device) -> crate::Result<Habits> {
 
 fn practise(device: &Device) -> crate::Result<Habits> {
     let failed = || std::io::Error::other("no practice");
-    let setup = make("clear-ten", SEED).ok_or_else(failed)?;
+    let setup = make("clear-ten", SEED, 0.0).ok_or_else(failed)?;
     let Goal::Answer { meant, .. } = setup.goal else {
         return Err(failed().into());
     };

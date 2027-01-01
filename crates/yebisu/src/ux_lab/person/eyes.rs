@@ -97,6 +97,11 @@ impl Person {
             BY_HEART => f64::INFINITY,
             _ => self.shared.scan_multiplier.value,
         };
+        // A text read in full a moment ago is passed over more quickly (S40).
+        let times = match self.recognised {
+            true if *before > 0 => f64::max(times, self.shared.reread_multiplier.value),
+            _ => times,
+        };
         *before = before.saturating_add(1);
         let floor = self.shared.fixation_s.value;
         let mean = (self.reading_time(text) / times / ease.max(0.05)).max(floor);

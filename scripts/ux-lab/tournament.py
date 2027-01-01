@@ -88,7 +88,8 @@ def head_commit():
 
 
 def runner(arguments, programs):
-    return work.Runner(programs, arguments.workers, arguments.batch, arguments.job_seconds, arguments.minutes)
+    return work.Runner(programs, arguments.workers, arguments.batch, arguments.job_seconds, arguments.minutes,
+                       arguments.repeats)
 
 
 def programs_of(arguments):
@@ -266,6 +267,8 @@ def main():
             made.add_argument('--workers', type=int, help='lab processes at once (default: the cores)')
             made.add_argument('--batch', type=int, default=8, help='jobs a lab process gets')
             made.add_argument('--job-seconds', type=float, default=600, help='a job that takes longer has failed')
+            made.add_argument('--repeats', type=float, default=0.0,
+                              help='the share of questions that several agents ask in the same words (clear-ten)')
         if plans:
             made.add_argument('--space', default=HERE / 'space.json')
             made.add_argument('--no-rehearsal', action='store_true')

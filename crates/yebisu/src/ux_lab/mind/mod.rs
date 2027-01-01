@@ -14,10 +14,13 @@
 //! ways.rs      the ways towards the next answer, and what each costs
 //! answer.rs    the main chain: find who waits, read, answer
 //! cards.rs     questions answered on their card
+//! shared.rs    a card for several who ask the same
+//! again.rs     what was answered for another agent already, and whose it is
 //! find.rs      catching up, finding an agent and going back, a lost host
 //! chores.rs    starting, prompting, copying, following a link, comparing
 //! ```
 mod act;
+mod again;
 mod answer;
 mod attend;
 mod cards;
@@ -28,6 +31,7 @@ mod knows;
 mod label;
 mod picture;
 mod question;
+mod shared;
 mod ways;
 
 #[cfg(test)]
@@ -96,9 +100,15 @@ pub(crate) struct Mind<'a> {
     hid_keyboard_at: f64,
     /// The software keyboard shows its plane of digits.
     digits: bool,
-    /// The agent opened last, and when its terminal was there.
+    /// The agent opened last, the place read where it was opened, and when its
+    /// terminal was there.
     opened: Who,
+    opened_in: Option<String>,
     opened_at: f64,
+    /// What was decided for whom, by the words that decided it.
+    answered: Vec<(Vec<String>, Who)>,
+    /// The question at hand was answered for somebody else already.
+    familiar: bool,
     /// What was on the screen when a card was answered last, and whose it was.
     by_card: Option<(Picture, Who)>,
     /// How often a walk went on to an agent that asks nothing: it has those who
@@ -202,7 +212,10 @@ fn carry_out(
         hid_keyboard_at: 0.0,
         digits: false,
         opened: Who::default(),
+        opened_in: None,
         opened_at: 0.0,
+        answered: Vec::new(),
+        familiar: false,
         past_asking: 0,
         fruitless: Vec::new(),
         visited: HashSet::new(),

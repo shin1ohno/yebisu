@@ -36,6 +36,7 @@
   "read_contrast_full": {"value": 4.5, "source": "WCAG 2 AA as a rule, not a measurement"},
   "read_floor_deg": {"value": 0.08, "source": "judgement: x-height nobody reads below; acuity is near 5 minutes of arc"},
   "read_full_deg": {"value": 0.17, "source": "judgement: x-height of 13 pt at 264 ppi, taken as full speed"},
+  "reread_multiplier": {"value": 1.9, "source": "S40: 162 to 85 ms a word when a text just read is searched for something again; 1.6 in ordinary reading"},
   "resume_a_s": {"value": 1.032, "source": "S22"},
   "resume_b_s": {"value": 0.1894, "source": "S22"},
   "resume_steady_s": {"value": 0.949, "source": "S22"},
@@ -164,6 +165,8 @@
   "S35": "Woods et al. 2015 Factors influencing the latency of simple reaction time (Frontiers Hum. Neurosci.) https://www.frontiersin.org/articles/10.3389/fnhum.2015.00131/full",
   "S37": "Apple None UILongPressGestureRecognizer.minimumPressDuration https://developer.apple.com/documentation/uikit/uilongpressgesturerecognizer/minimumpressduration",
   "S38": "Causse, Imbert, Giraudet, Jouffrais, Tremblay 2016 The Role of Cognitive and Perceptual Loads in Inattentional Deafness (Frontiers Hum. Neurosci. 10:344) https://www.frontiersin.org/articles/10.3389/fnhum.2016.00344/full",
-  "S39": "Pielot, Church, de Oliveira 2014 An In-Situ Study of Mobile Phone Notifications (MobileHCI) https://ic.unicamp.br/~oliveira/doc/MHCI2014_An-in-situ-study-of-mobile-phone-notifications.pdf"
+  "S39": "Pielot, Church, de Oliveira 2014 An In-Situ Study of Mobile Phone Notifications (MobileHCI) https://ic.unicamp.br/~oliveira/doc/MHCI2014_An-in-situ-study-of-mobile-phone-notifications.pdf",
+  "S40": "Meiri, Berzak 2024 Déjà Vu: Eye Movements in Repeated Reading (CogSci 46), Figure 1a, 360 readers https://escholarship.org/uc/item/5fd0z5qs",
+  "S41": "Logan 1990 Repetition Priming and Automaticity (Cognitive Psychology 22), Figure 1: the second time 70 to 110 of 600 to 680 ms are saved http://www.psy.vanderbilt.edu/faculty/logan/1990LoganCP.pdf"
  }
 }

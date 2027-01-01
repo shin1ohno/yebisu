@@ -81,13 +81,15 @@ def reason(output):
 
 
 class Runner:
-    """`programs` maps a program's name to its lab folder."""
+    """`programs` maps a program's name to its lab folder; `repeats` is the
+    share of questions that several agents ask in the same words."""
 
-    def __init__(self, programs, workers=None, batch=8, job_seconds=600, minutes=None):
+    def __init__(self, programs, workers=None, batch=8, job_seconds=600, minutes=None, repeats=0.0):
         self.programs = {name: Path(folder).resolve() for name, folder in programs.items()}
         self.workers = workers or os.cpu_count() or 1
         self.batch = batch
         self.job_seconds = job_seconds
+        self.every = {'repeats': repeats} if repeats else {}
         self.deadline = time.monotonic() + minutes * 60 if minutes else None
 
     def left(self):
@@ -152,7 +154,7 @@ class Runner:
         with tempfile.TemporaryDirectory(prefix='ux-jobs-') as folder:
             path = Path(folder) / 'jobs.jsonl'
             path.write_text(''.join(
-                json.dumps({'design': one['design'], **dict(zip(SETTING, setting_of(one)))}) + '\n'
+                json.dumps({'design': one['design'], **dict(zip(SETTING, setting_of(one))), **self.every}) + '\n'
                 for one in jobs), encoding='utf-8')
             process = lab.start(self.programs[program], {'YEBISU_UX_JOBS': str(path)},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

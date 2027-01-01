@@ -28,7 +28,7 @@ fn describe() {
     if let Ok(wanted) = std::env::var("YEBISU_UX_SETUP") {
         let (task, seed) = wanted.split_once(':').unwrap_or((&wanted, "1"));
         let seed = seed.parse().unwrap_or_else(|e| panic!("seed: {e}"));
-        let setup = super::tasks::make(task, seed).unwrap_or_else(|| panic!("no task {task}"));
+        let setup = super::tasks::make(task, seed, 0.0).unwrap_or_else(|| panic!("no task {task}"));
         let setup = serde_json::to_string(&setup).unwrap_or_else(|e| panic!("setup: {e}"));
         println!("SETUP {setup}");
     }

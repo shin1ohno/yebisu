@@ -545,3 +545,38 @@ fn a_person_file_gives_that_person() -> crate::Result<()> {
     assert!(Person::named("desk_expert", 1, None).is_ok());
     Ok(())
 }
+
+/// What was answered for another agent a moment ago costs less: less to read
+/// (S40) and a choice in place of a thought. Nothing else becomes quicker.
+#[test]
+fn a_question_known_from_another_agent_is_read_and_decided_sooner() {
+    let text = "docker compose --file deploy/compose.yml up -d postgres redis mailhog";
+    let mean = |run: &dyn Fn(&mut Person) -> f64| -> f64 {
+        let priors = Priors::public().unwrap_or_else(|e| panic!("{e}"));
+        let of = |seed| Person::typical(&priors, "desk_expert", seed);
+        let times = (0..400).filter_map(|seed| Some(run(&mut of(seed)?)));
+        times.sum::<f64>() / 400.0
+    };
+    let first = mean(&|person| person.read(text, 1.0));
+    let again = |known: bool| {
+        mean(&move |person: &mut Person| {
+            person.read(text, 1.0);
+            person.recognises(known);
+            person.read(text, 1.0)
+        })
+    };
+    assert!((first / again(true) - 1.9).abs() < 0.1, "{first}");
+    assert!((first / again(false) - 1.5).abs() < 0.1, "{first}");
+    // A text never read is new, whatever question it stands in.
+    let new = mean(&|person| {
+        person.recognises(true);
+        person.read(text, 1.0)
+    });
+    assert!((new / first - 1.0).abs() < 0.05);
+    let thought = mean(&|person| person.think());
+    let known = mean(&|person| person.think_again(2));
+    assert!(
+        (thought - 1.0).abs() < 0.06 && (known - 0.32).abs() < 0.03,
+        "{known}"
+    );
+}

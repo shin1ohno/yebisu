@@ -70,7 +70,11 @@ impl Mind<'_> {
 
     /// Reads and answers a card without opening its agent.
     pub(super) fn answer_card(&mut self, card: &Thing, meant: &[Meant]) -> Go {
+        if self.is_shared(card) {
+            return self.answer_shared(card, meant);
+        }
         self.search(card)?;
+        self.recognise(self.is_familiar(&card.text(), meant));
         let answers = self.pic.answers_on(card);
         let labels: Vec<String> = answers.iter().map(|a| option_of(a).1).collect();
         let read = self.read_card(card, &labels, meant)?;
@@ -91,7 +95,7 @@ impl Mind<'_> {
         match decision {
             Decision::Option(index) => {
                 self.habits.cards.0 += 1.0;
-                self.think(format!("answer {}", card.who()))?;
+                self.think_over(options.len(), format!("answer {}", card.who()))?;
                 let shown = self.shown_who();
                 self.missed_tap = None;
                 let before = self.pic.clone();
@@ -107,6 +111,7 @@ impl Mind<'_> {
                     }
                     self.habits.took(self.now() - self.since, true);
                     self.by_card = (!shown.is(&card.who())).then(|| (self.pic.clone(), card.who()));
+                    self.keep(&read, &card.who(), meant);
                     self.handled(card.who(), read, Some(card.name));
                 }
                 Ok(())
@@ -164,7 +169,7 @@ impl Mind<'_> {
 
     /// The finger came down beside what was meant: the card that took an answer
     /// all the same, which can be another one. It can also open its agent.
-    fn sent_astray(&mut self, before: &Picture) -> Go<Option<Thing>> {
+    pub(super) fn sent_astray(&mut self, before: &Picture) -> Go<Option<Thing>> {
         let asked: Vec<Thing> = before
             .doing(Does::Card)
             .filter(|card| card.asks() && before.on(card, Does::Undo).is_none())
