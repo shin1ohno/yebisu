@@ -266,7 +266,7 @@ ones left out.
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
 | the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |
-| `focus`, `blur`, pastes, `set_text`, `select_in` | `focus:f1`, `blur`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT`, `caret:f1:3+2` |
+| `focus`, pastes, `set_text`, `select_in` | `focus:f1`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT`, `caret:f1:3+2` |
 
 Terminals, requests, surfaces, fields and pastes are numbered as they appear.
 A class is `letter`, `digit`, `sign`, `space`, `accent` (a sign some layout

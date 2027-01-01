@@ -167,7 +167,6 @@ impl Player {
         match word {
             Word::Sync => self.stage.shows(&before),
             Word::Focus(Id(field)) => self.stage.focus(FieldId(*field)),
-            Word::Blur => self.stage.blur(),
             _ => {}
         }
         let outcome = Outcome::of(&out, |effect| match effect {
@@ -292,7 +291,6 @@ impl Player {
                 core.select_in(FieldId(*field), range)
             }
             Word::Focus(Id(field)) => core.focus(FieldId(*field), keys),
-            Word::Blur => core.blur(keys),
             Word::Paste(Id(paste), ready) => {
                 let (taken, out) = core.paste((*paste).into(), *ready);
                 return (Some(taken), out);

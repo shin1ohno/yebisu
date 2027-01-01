@@ -25,7 +25,7 @@ use crate::{
     outbox::{Outbox, refuse},
     press::{Claim, Held},
     syllable::WORD,
-    world::{Arrival, Dest, FieldId, LayerId, Place, Slot, World},
+    world::{Arrival, Dest, FieldId, Layer, LayerId, Place, Slot, World},
 };
 
 /// A press that UIKit was given and whose text is still to come.
@@ -589,31 +589,11 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// The person tapped a field, or the terminal with no surface over it.
     pub fn focus<M: Keymap>(&mut self, field: FieldId, keys: &mut M) -> Out<T, M::Command> {
-        let layer = self
-            .world
-            .layers
-            .iter()
-            .find(|layer| layer.fields.iter().any(|open| open.id == field))
-            .map(|layer| layer.id);
-        self.put_cursor(layer, Some(field), keys)
-    }
-
-    /// Takes the cursor out of the top surface's field, which stays open.
-    pub fn blur<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
-        let layer = self.world.layers.last().map(|layer| layer.id);
-        self.put_cursor(layer, None, keys)
-    }
-
-    pub(crate) fn put_cursor<M: Keymap>(
-        &mut self,
-        layer: Option<LayerId>,
-        field: Option<FieldId>,
-        keys: &mut M,
-    ) -> Out<T, M::Command> {
         let mut out = Vec::new();
-        if let Some(layer) = layer {
+        let has = |layer: &&Layer| layer.fields.iter().any(|open| open.id == field);
+        if let Some(layer) = self.world.layers.iter().find(has).map(|layer| layer.id) {
             self.focus.retain(|(id, _)| *id != layer);
-            self.focus.extend(field.map(|field| (layer, field)));
+            self.focus.push((layer, field));
             self.settle_place(keys);
             self.ask(&mut out);
         }

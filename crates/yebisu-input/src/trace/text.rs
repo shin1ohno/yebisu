@@ -276,7 +276,6 @@ impl fmt::Display for Word {
             Self::Quiet => f.write_str("quiet"),
             Self::Tells => f.write_str("tells"),
             Self::Focus(Id(field)) => write!(f, "focus:f{field}"),
-            Self::Blur => f.write_str("blur"),
             Self::Paste(Id(paste), ready) => {
                 let ready = if ready { ":ready" } else { "" };
                 write!(f, "paste:p{paste}{ready}")
@@ -582,7 +581,6 @@ fn word(text: &str) -> Option<Word> {
         "quiet" => Word::Quiet,
         "tells" => Word::Tells,
         "focus" => Word::Focus(parts.id('f')?),
-        "blur" => Word::Blur,
         "paste" => Word::Paste(parts.id('p')?, parts.flag("ready")?),
         "pasted" => {
             let paste = parts.id('p')?;

@@ -314,13 +314,6 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
             |core, keys| (None, core.focus(field, keys)),
         )
     }
-    pub fn blur<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
-        self.keyed(
-            keys,
-            |_, _| Word::Blur,
-            |core, keys| (None, core.blur(keys)),
-        )
-    }
     pub fn set_text(&mut self, id: FieldId, text: &str) {
         self.call::<()>(
             |_, tape| Word::Fill(tape.field(id), tape::new_text(text)),
