@@ -188,6 +188,15 @@ fn a_run_on_herdr_2_met_no_other_host() {
             ),
             ("Herdr 1", Want::Bad, "not one of Herdr 2", done(plain())),
             (
+                "the prepared host",
+                Want::Open,
+                "no practice host",
+                done(two().header(|h| {
+                    h.host = "saved".into();
+                    h.kind = None;
+                })),
+            ),
+            (
                 "another host got input",
                 Want::Bad,
                 "h1 took part too",

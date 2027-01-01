@@ -597,6 +597,10 @@
     },
     {
      "do": "auto",
+     "name": "herdr2:dc-panes-enter/panes-"
+    },
+    {
+     "do": "auto",
      "name": "only_prepared:dc-p5p6/p5-"
     }
    ],
@@ -689,6 +693,10 @@
       {
        "check": "auto",
        "name": "only_prepared:dc-panes-enter/panes-"
+      },
+      {
+       "check": "auto",
+       "name": "herdr2:dc-panes-enter/panes-"
       }
      ]
     },

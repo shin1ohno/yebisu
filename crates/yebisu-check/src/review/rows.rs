@@ -18,6 +18,9 @@ const CLEARED_MS: u64 = 1000;
 /// The prompt, and the program that was started from it.
 const PROMPT_ROWS: u16 = 2;
 
+/// How the recorder names every host that is no practice host.
+const SAVED: &str = "saved";
+
 /// What a row is told about its attempt.
 pub(super) struct Row<'a, 'b> {
     pub(super) attempt: &'b Attempt<'a>,
@@ -89,7 +92,7 @@ pub(super) fn kind(row: &Row<'_, '_>) -> Found {
     let header = row.header;
     match header.host.as_str() {
         "none" => return Ok("no terminal".into()),
-        "" | "saved" => return bad("the terminal was not one of a practice host"),
+        "" | SAVED => return bad("the terminal was not one of a practice host"),
         _ => {}
     }
     let Some(kind) = header.kind else {
@@ -189,8 +192,12 @@ pub(super) fn system(row: &Row<'_, '_>) -> Found {
         .map_or_else(|| open("there are no results yet"), kept::system)
 }
 
-/// The host is a Herdr 2, connected, and all input went to it.
+/// The host is a Herdr 2, connected, and all input went to it. Of a host that is no
+/// practice host the record says nothing: it may be the prepared one.
 pub(super) fn herdr2(row: &Row<'_, '_>) -> Found {
+    if row.header.host == SAVED {
+        return open("the terminal was one of no practice host");
+    }
     if row.header.kind != Some(Kind::Herdr2) {
         return bad("the terminal was not one of Herdr 2");
     }
