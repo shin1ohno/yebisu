@@ -97,7 +97,11 @@ fn a_finished_range_is_still_there_after_the_app_switch(cx: &mut TestAppContext)
         let text = selected(&view, cx);
         assert!(text.is_some(), "fixture");
         away_and_back(&view, cx);
-        assert_eq!(range(&view, cx), Some(((1, 1), (8, 1), false)));
+        assert_eq!(
+            range(&view, cx),
+            Some(((1, 1), (8, 1), false)),
+            "Herdr 2: {core}"
+        );
         assert_eq!(selected(&view, cx), text);
     }
 }
