@@ -14,7 +14,7 @@ use super::{
     stop::Stop,
 };
 use crate::{
-    Error, Result,
+    Error, OWN_NOTICE, Result,
     apns::{DeviceToken, Host, Sender, Verdict},
     clock::SharedClock,
     random,
@@ -248,10 +248,13 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         {
             self.withdrawn.pop_front();
         }
+        // A host has one notice at a time, and the next one says something new.
+        let says_other = |earlier: &Card| card.agent == OWN_NOTICE && earlier.body != card.body;
         !card.takes_answers()
             && self.withdrawn.iter().any(|(earlier, _)| {
                 (earlier.host, &earlier.agent, &earlier.place)
                     == (card.host, &card.agent, &card.place)
+                    && !says_other(earlier)
             })
     }
 

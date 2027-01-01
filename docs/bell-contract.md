@@ -343,6 +343,8 @@ What the hub sends:
   Apple could be opened at all, the hub looks for one every 1 to 5 s, without a line, and they follow as soon as there is.
 - A question that only the terminal can answer, and that comes within 5 s after one of the same agent and place was
   withdrawn, is not pushed as an alert (`attempt` 0, `skipped`, `replaces`); it changes the state and the Live Activity.
+  A notice of the host itself with other words than the one before is pushed: that nothing can be delivered any more
+  must not pass for the earlier news that the disk is nearly full.
 - A source can withdraw a question although its agent waits on, and tell it again under another number: closing any Codex
   terminal does that to every open question of Codex on the host, up to twice. It then says which question it repeats.
   Every device that was alerted for that one, or for those before it, gets the `ask` `passive` and without `sound`, and
