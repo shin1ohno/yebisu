@@ -378,6 +378,28 @@ fn press_core(
         cx.notify();
     });
     cx.run_until_parked();
+    if !painted(cx, ITEM) {
+        let why = view.read_with(cx, |this, _| {
+            let groups = &this.shell.sidebar.groups;
+            let drawn: Vec<_> = groups
+                .drawn
+                .iter()
+                .map(|space| (space.entry.id.clone(), space.host.clone(), space.generation))
+                .collect();
+            let spaces = super::super::identity::spaces(&this.terminal);
+            format!(
+                "menu {}, pressed {}, editable {}, generation {}, epoch {}, drawn {drawn:?}, listed {}, connected {}",
+                this.shell.sidebar.long_press.is_some(),
+                groups.pressed.is_some(),
+                groups.store.editable(),
+                this.terminal.link.generation,
+                this.terminal.live.input_epoch,
+                spaces.len(),
+                this.terminal.live.connected,
+            )
+        });
+        panic!("{ITEM} is not drawn: {why}");
+    }
     center(cx, ITEM)
 }
 

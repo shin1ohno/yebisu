@@ -7,6 +7,7 @@ use crate::shell::{
     sidebar::tests::agent_menu::{self, H1_ROW, H2_ROW, Input, OPEN, end_herdr2, herdr2},
 };
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 fn viewed(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> usize {
     view.update(cx, |this, _| {
@@ -15,12 +16,23 @@ fn viewed(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> usize {
     })
 }
 
+/// As `viewed`, once the terminal's frame is there: a new size takes one.
+fn in_front(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while viewed(view, cx) == 0 && Instant::now() < end {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    viewed(view, cx) > 0
+}
+
 /// The drawer of a forced rail, then the window becomes compact.
 #[gpui::test]
 fn a_drawer_left_open_does_not_stop_reading_in_a_compact_window(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = peer::terminal_at(cx, "A", 420.);
     tick(&view, cx);
-    assert!(viewed(&view, cx) > 0, "seen before");
+    assert!(in_front(&view, cx), "seen before");
     tap(cx, "rail-inbox");
     assert!(cx.debug_bounds("inbox-drawer").is_some());
     cx.simulate_resize(size(px(320.), px(1000.)));
@@ -29,7 +41,7 @@ fn a_drawer_left_open_does_not_stop_reading_in_a_compact_window(cx: &mut TestApp
         cx.debug_bounds("inbox-drawer").is_none(),
         "not drawn when compact"
     );
-    assert!(viewed(&view, cx) > 0, "the terminal is in front");
+    assert!(in_front(&view, cx), "the terminal is in front");
 }
 
 /// The compact drawer, then the window becomes wide.
@@ -40,7 +52,7 @@ fn a_compact_drawer_left_open_does_not_stop_reading_when_wide(cx: &mut TestAppCo
     tap(cx, "shell-compact-menu");
     cx.simulate_resize(size(px(1200.), px(1000.)));
     tick(&view, cx);
-    assert!(viewed(&view, cx) > 0);
+    assert!(in_front(&view, cx));
 }
 
 /// Open in the row's menu shows the agent, as a tap on its row does.

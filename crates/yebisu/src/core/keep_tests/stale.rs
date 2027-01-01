@@ -191,6 +191,12 @@ pub(super) fn window<'a>(
     (view, wire, cx)
 }
 
+/// Until the worker heard that nobody looks any more, a pass of it that runs
+/// already may still give the terminal this iPad's size.
+fn told() {
+    std::thread::sleep(Duration::from_millis(200));
+}
+
 /// The app itself tells its session of the return.
 #[gpui::test]
 fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext) {
@@ -208,6 +214,7 @@ fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext)
     };
     poll(&view, cx, "this iPad's size", own);
     view.update(cx, |this, cx| this.lifecycle(Inactive, cx));
+    told();
     host.viewers().size_elsewhere("t1", THERE);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(host.viewers().size("t1"), Some(THERE));
@@ -265,6 +272,7 @@ fn issue_2155_the_host_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext
     };
     poll(&view, cx, "this iPad's size", own);
     view.update(cx, |this, _| this.select_host_kind("another", Herdr1));
+    told();
     host.viewers().size_elsewhere("t1", THERE);
     host.history().deliver_fixture(
         "t1",

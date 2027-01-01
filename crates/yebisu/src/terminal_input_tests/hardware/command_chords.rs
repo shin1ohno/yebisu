@@ -117,3 +117,46 @@ fn issue_1653_command_as_control_keeps_escape_and_its_neighbours(cx: &mut TestAp
         assert_eq!(bytes(&view, cx, &receipts), b"", "{chord}");
     }
 }
+
+/// An App Store review of a rival: Command-Period was Esc on a keyboard
+/// without that key and stopped being it. One press is one Esc, released with
+/// its key; with Command as Ctrl the chord is the program's.
+#[gpui::test]
+fn review_8578222960_command_period_is_escape(cx: &mut TestAppContext) {
+    let (view, cx, receipts) = herdr1(cx, true);
+    let chord = || keystroke("cmd-.", Some("."));
+    assert!(
+        press(&view, cx, chord(), false),
+        "UIKit would type a period"
+    );
+    lift(cx, chord());
+    let keys = events(&view, cx, &receipts);
+    let seen = keys.iter().map(|event| match event {
+        ClientPaneInputEvent::Key {
+            code,
+            modifiers,
+            kind,
+            ..
+        } => (code.clone(), *modifiers, *kind),
+        other => panic!("unexpected {other:?}"),
+    });
+    assert_eq!(
+        seen.collect::<Vec<_>>(),
+        [
+            (ClientKeyCode::Esc, 0, ClientKeyKind::Press),
+            (ClientKeyCode::Esc, 0, ClientKeyKind::Release),
+        ]
+    );
+    view.update(cx, |this, _| this.terminal.link.pause());
+
+    let (view, cx, receipts) = herdr2(cx, false);
+    press(&view, cx, chord(), false);
+    lift(cx, chord());
+    assert_eq!(bytes(&view, cx, &receipts), b"\x1b");
+    view.update(cx, |this, _| {
+        this.terminal.input.options.command_control = true;
+    });
+    press(&view, cx, chord(), false);
+    lift(cx, chord());
+    assert_ne!(bytes(&view, cx, &receipts), b"\x1b", "Command is Ctrl");
+}

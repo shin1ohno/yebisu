@@ -96,10 +96,10 @@ fn answer(
         std::thread::sleep(Duration::from_millis(20));
         stream.write_all(tail)?;
         if method == "terminal.attach" {
-            for part in paint.split_inclusive(|byte| *byte == b'|') {
-                stream.write_all(&frame(5, part))?;
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            // At once: a machine that lets this thread sleep for longer than
+            // the script's pause would end the paint between two parts.
+            let parts = paint.split_inclusive(|byte| *byte == b'|');
+            stream.write_all(&parts.flat_map(|part| frame(5, part)).collect::<Vec<_>>())?;
         }
     }
 }
