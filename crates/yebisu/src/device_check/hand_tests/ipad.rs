@@ -1,0 +1,286 @@
+//! The iPad between the hand and yebisu: its clock, its screen, and the places
+//! where a test bends it or the app ([`Moment`]).
+//!
+//! The app runs as on a device: its own 33 ms poll, the real view, recorder,
+//! runner and practice hosts. Time does not: [`Ipad::wait`] moves the record's
+//! clock and GPUI's on, after everything that was sent has arrived, so a
+//! gesture of a minute takes a second and a slow machine loses no input. What
+//! reads `Instant::now()` in the rest of the app, or waits in a practice host
+//! (`delay`), does not skip: wait for its effect with [`Ipad::until`].
+use super::eyes::Sight;
+use crate::{app::Smoke, device_check::tap};
+use gpui::{
+    Bounds, Context, Entity, Pixels, Point, TouchEvent, TouchId, TouchPhase, VisualTestContext,
+    Window, px, size,
+};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
+use yebisu_check::event::{Event, Field, Outcome, Received, Stamped};
+
+/// The app polls this often, and the SDK repeats a held key as often.
+const FRAME: Duration = Duration::from_millis(33);
+/// A 13-inch iPad, upright.
+const UPRIGHT: (f32, f32) = (1032., 1376.);
+
+/// When a [`Bend`] happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Moment<'a> {
+    /// The key is about to go down.
+    Pressing(&'a str),
+    /// The key is about to go up, or did.
+    Releasing(&'a str),
+    Released(&'a str),
+    /// A held key repeated so often.
+    Repeated(usize),
+    /// UIKit is about to hand a text over, or did: a letter it types or a
+    /// confirmation, counted from 1 within the gesture.
+    BeforeText(usize),
+    AfterText(usize),
+    /// iPadOS is about to ask where the clause is.
+    BeforeAsk,
+    /// The window has its new size, and yebisu drew into it.
+    Turned,
+    /// yebisu dropped the marked text, and iPadOS noticed.
+    Dropped,
+}
+
+/// A deliberate fault, in the app's state or in what UIKit does.
+pub(super) type Bend = fn(&mut Ipad<'_>);
+
+pub(super) type Bends = &'static [(Moment<'static>, Bend)];
+
+/// Input on its way to the practice hosts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Traffic {
+    sent: usize,
+    arrived: usize,
+}
+
+pub(super) struct Ipad<'a> {
+    pub(super) view: Entity<Smoke>,
+    pub(super) cx: &'a mut VisualTestContext,
+    pub(super) keyboard: super::keyboard::Keyboard,
+    /// What the input method composes, and its selected clause in UTF-16.
+    pub(super) composing: Option<(String, Range<usize>)>,
+    /// Where iPadOS put the candidate window: by the last answer it got.
+    pub(super) candidates: Option<Bounds<Pixels>>,
+    /// How the marked text looked at its worst since it began.
+    pub(super) marked_text: Sight,
+    /// How long the hand waits for something to show.
+    pub(super) patience: Duration,
+    pub(super) bends: Bends,
+    /// UIKit keeps to itself what it types, or does not ask for places.
+    pub(super) mute: bool,
+    pub(super) deaf: bool,
+    /// Something may be on its way, and what was given up as lost before.
+    pub(super) busy: bool,
+    lost: usize,
+    /// When the app's loop ran last, on the record's clock.
+    ticked: Instant,
+}
+
+impl<'a> Ipad<'a> {
+    pub(super) fn new(view: Entity<Smoke>, cx: &'a mut VisualTestContext, bends: Bends) -> Self {
+        Self {
+            view,
+            cx,
+            keyboard: super::keyboard::Keyboard::default(),
+            composing: None,
+            candidates: None,
+            marked_text: Sight::Whole,
+            // A fault often keeps what the hand waits for from ever coming.
+            patience: Duration::from_secs(if bends.is_empty() { 20 } else { 2 }),
+            bends,
+            mute: false,
+            deaf: false,
+            busy: false,
+            lost: 0,
+            ticked: tap::now(),
+        }
+    }
+
+    /// One callback of UIKit, and the frame after it.
+    pub(super) fn app<R>(
+        &mut self,
+        act: impl FnOnce(&mut Smoke, &mut Window, &mut Context<Smoke>) -> R,
+    ) -> R {
+        let view = self.view.clone();
+        let done = self
+            .cx
+            .update(|window, cx| view.update(cx, |this, cx| act(this, window, cx)));
+        self.cx.run_until_parked();
+        done
+    }
+
+    pub(super) fn bend(&mut self, now: Moment<'_>) {
+        for (at, bend) in self.bends {
+            if *at == now {
+                bend(self);
+            }
+        }
+    }
+
+    // ---- time
+
+    /// The hand rests for `ms` on every clock.
+    pub(super) fn wait(&mut self, ms: u64) {
+        for _ in 0..ms.div_ceil(33) {
+            self.arrive();
+            self.repeat_key();
+            let due = self.ticked + FRAME;
+            tap::tests::skip(due.saturating_duration_since(tap::now()));
+            self.tick();
+        }
+        self.arrive();
+    }
+
+    /// Nobody does anything for `ms`, and nothing is under way.
+    pub(super) fn idle(&mut self, ms: u64) {
+        self.arrive();
+        for _ in 0..ms.div_ceil(1000) {
+            tap::tests::skip(Duration::from_secs(1));
+            self.tick();
+        }
+    }
+
+    /// The app's own loop runs once.
+    fn tick(&mut self) {
+        self.ticked = tap::now();
+        self.cx.executor().advance_clock(FRAME);
+        self.cx.run_until_parked();
+        self.look();
+    }
+
+    /// Waits without skipping until `done`, or says that it never came.
+    pub(super) fn until(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
+        let end = Instant::now() + self.patience;
+        loop {
+            if done(self) {
+                return true;
+            }
+            if Instant::now() > end {
+                return false;
+            }
+            self.tick();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// [`Self::until`] for what no fault keeps away.
+    #[track_caller]
+    pub(super) fn must(&mut self, what: &str, done: impl FnMut(&mut Self) -> bool) {
+        let patience = std::mem::replace(&mut self.patience, Duration::from_secs(30));
+        let came = self.until(done);
+        self.patience = patience;
+        assert!(came, "timeout: {what}\n{}", self.rows().join("\n"));
+    }
+
+    /// Waits until the practice hosts have what yebisu sent, so no skipped time
+    /// falls between the two.
+    pub(super) fn arrive(&mut self) {
+        if !std::mem::take(&mut self.busy) {
+            return;
+        }
+        let lost = self.lost;
+        let arrived = self.until(|ipad| {
+            ipad.app(|this, _, cx| {
+                this.poll_device_check(cx);
+                this.poll_terminal(cx);
+            });
+            let now = traffic(&ipad.record());
+            now.arrived + lost >= now.sent
+        });
+        if !arrived {
+            let now = traffic(&self.record());
+            self.lost = now.sent.saturating_sub(now.arrived);
+        }
+    }
+
+    /// The running gesture's events so far.
+    pub(super) fn record(&mut self) -> Vec<Stamped> {
+        let saved = self.app(|this, _, _| {
+            let run = this.device_check.run();
+            run.and_then(|run| run.session.saved())
+        });
+        saved.map_or_else(Vec::new, |saved| saved.record[saved.start..].to_vec())
+    }
+
+    // ---- glass
+
+    /// A finger comes down and goes up at one place.
+    pub(super) fn touch(&mut self, at: Point<Pixels>) {
+        self.contact(TouchPhase::Started, at);
+        self.contact(TouchPhase::Ended, at);
+    }
+
+    pub(super) fn contact(&mut self, phase: TouchPhase, position: Point<Pixels>) {
+        self.cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    }
+
+    /// A finger taps the terminal where nothing lies over it.
+    pub(super) fn tap_terminal(&mut self) {
+        let area = self.app(|this, _, _| this.terminal.geometry.grid);
+        self.touch(Point::new(
+            area.center().x,
+            area.top() + area.size.height * 0.3,
+        ));
+    }
+
+    pub(super) fn upright(&mut self) {
+        let (width, height) = UPRIGHT;
+        self.cx.simulate_resize(size(px(width), px(height)));
+        self.cx.run_until_parked();
+    }
+
+    /// The hand turns the iPad by a quarter. iPadOS lays the window out, and
+    /// asks where the clause is once more when it is at rest.
+    pub(super) fn turn(&mut self) {
+        let now = self.cx.update(|window, _| window.viewport_size());
+        self.cx.simulate_resize(size(now.height, now.width));
+        self.cx.run_until_parked();
+        self.bend(Moment::Turned);
+        self.must("a frame of the new size", |ipad| {
+            ipad.app(|this, _, _| {
+                this.refresh_terminal_input();
+                this.terminal.input.ready
+            })
+        });
+        self.wait(500);
+        self.ask();
+        self.wait(1500);
+    }
+}
+
+fn traffic(record: &[Stamped]) -> Traffic {
+    let mut all = Traffic::default();
+    for event in record {
+        match &event.event {
+            Event::Commit {
+                field: Field::Terminal,
+                text,
+                accepted: true,
+                ..
+            } => all.sent += text.chars().count(),
+            Event::Key {
+                outcome: Outcome::Terminal,
+                ..
+            } => all.sent += 1,
+            Event::Received { what, .. } => {
+                all.arrived += match what {
+                    Received::Text(text) => text.chars().count(),
+                    _ => 1,
+                }
+            }
+            _ => {}
+        }
+    }
+    all
+}
