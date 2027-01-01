@@ -415,11 +415,10 @@ impl Mind<'_> {
                 }
                 self.note("no effect", "Open in Browser".into());
             }
-            let cancel = item(&self.pic, "Cancel").or_else(|| self.pic.first(Does::Cancel));
-            if let Some(cancel) = cancel {
-                self.tap(&cancel)?;
-                self.wait(0.3)?;
-            }
+            // A finger beside it leaves the card, and the line under it.
+            let cancel = |p: &Picture| item(p, "Cancel").or_else(|| p.first(Does::Cancel));
+            self.tap_until("the card goes", cancel, |p| !card(p))?;
+            self.wait(0.3)?;
         }
         Ok(())
     }
