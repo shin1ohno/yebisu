@@ -326,7 +326,7 @@ delivery cannot hide between two gestures.
 
 Conditions that need the owner's hands on something else come once each:
 hardware keyboard on, off and on again, software keyboard docked, floating and
-split, one or two windows, Wi-Fi off, lock, Home, force quit. The stages in the
+split, a full and a narrow window, Wi-Fi off, lock, Home, force quit. The stages in the
 catalog follow that order.
 
 ## Running it
