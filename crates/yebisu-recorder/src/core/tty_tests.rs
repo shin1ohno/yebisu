@@ -6,10 +6,12 @@ fn now() -> Moment {
     Moment(since.map_or(0, |since| since.as_millis() as u64))
 }
 
+#[cfg(target_os = "linux")]
 fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|e| panic!("{e}"))
 }
 
+#[cfg(target_os = "linux")]
 fn made_at(pid: u32) -> u64 {
     made(pid).map_or(0, |at| at.0)
 }

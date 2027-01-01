@@ -84,23 +84,14 @@ fn links_and_pipes_are_not_followed() {
     link(&outside, "-work/memory");
     link(&outside.join("agent-x.jsonl"), "-work/notes.md");
     link(&outside.join("agent-x.jsonl"), "-work/link.jsonl");
-    ok(rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        home.claude("-work/pipe.jsonl"),
-        Mode::from_raw_mode(0o600),
-    )
-    .or_else(|error| {
-        if cfg!(target_os = "macos") {
-            Ok(())
-        } else {
-            Err(error)
-        }
-    }));
+    // rustix has no call for it on macOS; both systems have the program.
+    let pipe = home.claude("-work/pipe.jsonl");
+    let made = ok(std::process::Command::new("mkfifo").arg(pipe).status());
+    assert!(made.success());
     let (found, walk) = walk(&home.claude(""), Agent::Claude);
     // A linked directory, a linked record and the pipe are told of; the two
     // that never held records are not.
-    let pipes = u64::from(!cfg!(target_os = "macos"));
-    assert_eq!((walk.partial, walk.unseen), (false, 2 + pipes));
+    assert_eq!((walk.partial, walk.unseen), (false, 3));
     assert_eq!(found.keys().collect::<Vec<_>>(), ["-work/real.jsonl"]);
 
     // Replaced after the walk.
