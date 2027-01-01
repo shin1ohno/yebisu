@@ -20,6 +20,9 @@ Standard library only; run with `python3 -I -B`.
     old-app TARGET BUNDLE_ID [BUNDLE]
         Say once which app yebisu replaces, and where its last signed bundle is.
         Kept in TARGET, which no commit holds.
+    mac TARGET --log LOG
+        On the owner's Mac, after `just mac`: what its runs did, and four
+        questions about the dialogs of macOS (mac_runs.py).
 
 What is kept are answers: yes, no, a status, a process number, a commit, the name
 of the iPad's model. No UDID, no name of a device, no team and no identifier of
@@ -38,6 +41,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devicectl  # noqa: E402
+import mac_runs  # noqa: E402
 
 YEBISU = "com.shin1ohno.yebisu"
 
@@ -99,21 +103,10 @@ def read(path):
 def logged(text):
     """What target/disk.log says of the last install of a session. Only the lines
     that are asked for are looked at, and only whether they are there is kept."""
-    start = None
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        if line.startswith("COMMAND ") and "device.sh" in line and "'--session'" in line:
-            start = index
-    if start is None:
+    found = [block for block in mac_runs.blocks(text) if "device.sh" in block[0] and "'--session'" in block[0]]
+    if not found:
         return {}
-    command, output, exit_status = lines[start], [], None
-    for line in lines[start + 1:]:
-        if line.startswith("EXIT "):
-            exit_status = int(line.split()[1])
-            break
-        if line.startswith("COMMAND "):
-            break
-        output.append(line)
+    command, output, exit_status = found[-1]
 
     def has(begins):
         return any(line.startswith(begins) for line in output)
@@ -334,6 +327,9 @@ def parser():
     one.add_argument("target", type=Path)
     one.add_argument("bundle_id")
     one.add_argument("bundle", nargs="?")
+    one = commands.add_parser("mac")
+    one.add_argument("target", type=Path)
+    one.add_argument("--log", required=True)
     return parsed
 
 
@@ -349,6 +345,13 @@ def main(argv):
         options.target.mkdir(parents=True, exist_ok=True)
         named = {"bundle_id": options.bundle_id, "bundle": options.bundle or ""}
         (options.target / OLD_APP).write_text(json.dumps(named) + "\n", encoding="utf-8")
+        return 0
+    if options.command == "mac":
+        folder = mac_runs.keep(options.target, options.log)
+        if folder is None:
+            print("error: the log has no run of just mac", file=sys.stderr)
+            return 1
+        print(folder)
         return 0
     copy, target = options.copy, options.target
     if not copy.is_dir():

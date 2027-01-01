@@ -168,7 +168,7 @@ def only_records(gestures, known):
                         raise StatusError(f"{gesture['id']}: {item} asks for more than a record")
 
 
-def asked(catalog=CATALOG, mac=mac_checks.ITEMS):
+def asked(catalog=CATALOG, mac=(*mac_checks.ITEMS, *mac_checks.OWNERS_MAC)):
     """The gestures that settle each item, and what the Mac settles when the
     results are collected."""
     found = {item: [mac_checks.GESTURE] for item in mac}

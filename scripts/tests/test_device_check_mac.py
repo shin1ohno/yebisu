@@ -53,6 +53,7 @@ class MacChecks(unittest.TestCase):
             "dc-p0p1/p0-box6.2": lambda r, e, m: m["install"]["apps"]["after"].update(old=False),
             "dc-p0p1/p0-box7.1": lambda r, e, m: m["install"]["entitlements"].update(same_but_identity=False),
             "dc-p0p1/p0-box7.2": lambda r, e, m: m["install"]["entitlements"].update(shared_groups=1),
+            "dc-p0p1/p0-setup.1": lambda r, e, m: m["install"].update(signed=False),
             "dc-p0p1/p0-setup.10": lambda r, e, m: m["install"]["apps"]["after"].update(old=False),
             "dc-p0p1/p0-setup.13": lambda r, e, m: m["install"].update(provisioned="failed"),
             "dc-p0p1/p0-setup.2": lambda r, e, m: m["install"].update(wanted=False),
@@ -89,6 +90,14 @@ class MacChecks(unittest.TestCase):
         }.items():
             self.assertEqual(settled(change)[item]["status"], "not_observed", item)
 
+    def test_a_cut_log_fails_nothing(self):
+        """Another guarded command wrote in between: a line that is missing says nothing."""
+        cut = {"exit": None, "recipe": False, "signed": False, "installed": False, "state": "", "log_path": False,
+               "provisioned": None, "wanted": False}
+        found = settled(lambda r, e, m: m["install"].update(cut))
+        self.assertEqual([name for name, one in found.items() if one["status"] == "fail"], [])
+        self.assertEqual(found["dc-p0p1/p1.4"]["status"], "not_observed")
+
     def test_a_dirty_build_is_no_exact_head(self):
         found = settled(lambda r, e, m: (r["build"].update(commit=SHA + "-dirty"), m["install"].update(commit=SHA + "-dirty")))
         self.assertEqual(found["dc-p11-154/P11-1.3"]["status"], "fail")
@@ -106,6 +115,86 @@ class MacChecks(unittest.TestCase):
         self.assertEqual(sorted(set(asked) & set(mac_checks.ITEMS)), [])
         known = inventory.items(inventory.load())
         self.assertEqual(sorted(set(mac_checks.ITEMS) - set(known)), [])
+
+
+def run(**more):
+    return {"register": False, "exit": 0, "failed_at": None, "signed": True, "moved": 1, "not_moved": 0,
+            "still_there": False, "not_allowed": False, "installed": True, **more}
+
+
+REGISTERED = run(register=True, signed=False, moved=0, installed=False, lists_this_mac=True)
+REFUSED = run(exit=3, failed_at="install", moved=0, not_moved=1, installed=False)
+ANSWERS = {"asked_first": True, "asked_again": False, "authenticated": True, "did_more": False}
+
+
+def on_the_mac(runs=(REGISTERED, run(), REFUSED, run()), trash=2, **answers):
+    facts = {"runs": list(runs), "trash": trash, "answers": {**ANSWERS, **answers}}
+    return {one["item"]: one for one in mac_checks.settle_mac(facts)}
+
+
+class OwnersMac(unittest.TestCase):
+    """`just mac` and what the owner saw while it ran."""
+
+    def test_right_runs_settle_every_item(self):
+        found = on_the_mac()
+        self.assertEqual({name: one["status"] for name, one in found.items()}, {name: "pass" for name in mac_checks.OWNERS_MAC})
+
+    def test_each_fault_fails_its_item(self):
+        unregistered = {**REGISTERED, "exit": 3, "lists_this_mac": None}
+        faults = {
+            "mac/owner-1.1": {"runs": [run(exit=1, failed_at="build", signed=False)]},
+            "mac/owner-2.1": {"runs": [unregistered]},
+            "mac/owner-2.2": {"runs": [{**REGISTERED, "lists_this_mac": False}]},
+            "mac/owner-3.1": {"runs": [run(), run(exit=4, failed_at="launch")]},
+            "mac/owner-4.1": {"runs": [run(), run(exit=3, still_there=True, moved=0, installed=False)]},
+            "mac/owner-4.13": {"runs": [REFUSED, run(moved=0)]},
+            "mac/owner-4.2": {"asked_first": False},
+            "mac/owner-4.20": {"runs": [REFUSED, run(exit=1, failed_at="install", installed=False)]},
+            "mac/owner-4.3": {"runs": [{**REFUSED, "not_allowed": True}]},
+            "mac/owner-4.4": {"asked_again": True},
+            "mac/owner-4.5": {"authenticated": False},
+            "mac/owner-4.6": {"did_more": True},
+        }
+        self.assertEqual(set(faults), set(mac_checks.OWNERS_MAC))
+        for item, fault in faults.items():
+            found = on_the_mac(**fault)[item]
+            self.assertEqual(found["status"], "fail", item)
+            self.assertTrue(found["why"], item)
+
+    def test_what_did_not_happen_is_no_pass(self):
+        nothing = on_the_mac(runs=[], trash=None)
+        self.assertEqual({one["status"] for one in nothing.values()}, {"not_observed"})
+        for item, change in {
+            "mac/owner-2.1": {"runs": [{**REGISTERED, "lists_this_mac": None}]},
+            "mac/owner-3.1": {"runs": [run(exit=None)]},
+            "mac/owner-4.1": {"trash": 0},
+            "mac/owner-4.13": {"runs": [REFUSED, REFUSED]},
+            "mac/owner-4.2": {"asked_first": None},
+            "mac/owner-4.3": {"runs": [REFUSED]},
+            "mac/owner-4.4": {"runs": [run()]},  # There was no second time.
+            "mac/owner-4.5": {"runs": [run(moved=0)]},
+            "mac/owner-4.6": {"runs": [run(exit=4, failed_at="launch", installed=False)]},
+        }.items():
+            self.assertEqual(on_the_mac(**change)[item]["status"], "not_observed", item)
+
+    def test_the_results_of_the_mac_are_taken_in(self):
+        build = {"environment": "mac", "commit": SHA, "model": "Macmini9,1", "os": "26.1"}
+        results = {**RESULTS, "build": build, "items": []}
+        facts = {"runs": [run()], "trash": 1, "answers": ANSWERS}
+        joined = ingest.with_the_mac(results, [], facts)
+        kept = ingest.check(joined, mac_checks.OWNERS_MAC, lambda commit: True)
+        self.assertEqual(len(kept["items"]), len(mac_checks.OWNERS_MAC))
+        # The app's own session on a Mac says nothing of these runs.
+        self.assertEqual(ingest.with_the_mac(results, [], {})["items"], [])
+        for name in ("Owner's Mac mini", "Macmini", "iPhone17,1"):
+            with self.assertRaises(ingest.IngestError):
+                ingest.check({**joined, "build": {**build, "model": name}}, mac_checks.OWNERS_MAC, lambda commit: True)
+
+    def test_they_are_items_of_the_mac(self):
+        known = inventory.items(inventory.load())
+        for item in mac_checks.OWNERS_MAC:
+            self.assertEqual(known[item]["platforms"], ["mac"], item)
+            self.assertEqual(status.asked()[item], [mac_checks.GESTURE], item)
 
 
 class Scopes(unittest.TestCase):

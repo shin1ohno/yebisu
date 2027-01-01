@@ -94,7 +94,7 @@ class DeviceSessionTests(unittest.TestCase):
         tree = self.root / "tree"
         scripts = tree / "scripts/ios"
         scripts.mkdir(parents=True)
-        for name in ("device.sh", "devicectl.py", "device_session.py"):
+        for name in ("device.sh", "devicectl.py", "device_session.py", "mac.py", "mac_runs.py", "profile.py"):
             shutil.copy(HERE / name, scripts / name)
         location = tree / "crates/yebisu/src/log-location.txt"
         location.parent.mkdir(parents=True)

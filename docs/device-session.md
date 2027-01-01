@@ -622,6 +622,17 @@ that yebisu replaces and its last signed bundle. Without it the items about the 
 app stay open, and so do those about its signature when the bundle is of another
 version than the iPad has.
 
+A log in which another guarded command wrote in between says nothing about the
+install: those items stay open.
+
+On the owner's Mac `just mac-results` does the same for `just mac` and
+`just mac-register` (`scripts/ios/mac_runs.py`): what each run in `target/disk.log`
+moved, signed and installed, whether the profile lists this Mac, how many things of
+yebisu's name Finder has in the Trash, and the owner's answers to four questions
+about the dialogs of macOS, which no script can see. Enter means that he does not
+remember, and leaves the item open. It makes a directory like that of a session, and
+`ingest.py` takes it in.
+
 `status.py` counts a record item as passed only when nothing of its section waits
 for a result any more, and prints a section for a comment with
 `--section dc-ssh/`.

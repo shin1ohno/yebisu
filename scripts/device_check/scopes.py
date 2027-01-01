@@ -92,7 +92,7 @@ def scope(record, known, proofs, mac):
 def scopes(known=None, proofs=None, mac=None):
     known = known or inventory.items(inventory.load())
     proofs = proofs or status.records()
-    mac = mac_checks.ITEMS if mac is None else mac
+    mac = {*mac_checks.ITEMS, *mac_checks.OWNERS_MAC} if mac is None else mac
     return {record: scope(record, known, proofs, mac) for record in sorted(ABOUT)}
 
 

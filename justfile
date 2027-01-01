@@ -64,6 +64,10 @@ ipad-session-results:
 ipad-session-old-app id bundle="":
     python3 -I -B scripts/ios/device_session.py old-app "$PWD/target/device-check" {{id}} {{bundle}}
 
+# On the Mac, after `just mac`: what its runs did, and four questions about the dialogs macOS showed.
+mac-results:
+    python3 -I -B scripts/ios/device_session.py mac "$PWD/target/device-check" --log "$PWD/target/disk.log"
+
 ipad-history $RUN_ID:
     python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$PWD/target/history-runs" --run-id "$RUN_ID" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
 
