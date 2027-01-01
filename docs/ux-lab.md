@@ -57,6 +57,7 @@ crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   trace.rs                       the touches of a run, and its film
   catchup.rs                     checks of the summary, the finder and lost hosts
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
+  design/new_screen.rs switch.rs    the proposed one in the app; Settings changes to it
 ```
 
 ### Rules for every part
@@ -430,6 +431,98 @@ and scrolls and 21 keys on today's design, 10 answers on cards):
 The pointer and the keyboards of these tests are drawings. No real iPad video, and
 no real pointer, has been read yet.
 
+## On the owner's iPad
+
+One TestFlight build has both screens: Settings › Sidebar › Screen, "As before"
+or "New". The choice is drawn at once, without a restart; connections,
+terminals and what is typed stay (`shell/design/switch.rs`). "New" is
+`shell/design/new_screen.rs`, and `ux_lab/switch.rs` holds it against its file
+in `designs/`.
+
+**Before the first round** the tasks, the drawn order and the limits below are
+written into the pull request. What changes them later starts another
+comparison. Whoever hands over the build tells the owner how to do it, and not
+which result is expected. That one screen is new cannot be hidden; the limits
+are fixed before because of it.
+
+**A round** is the same three tasks with the same agents, two and a half
+minutes. Four rounds are the ten minutes of a screen.
+
+| Task | From | To |
+|---|---|---|
+| Notice and answer one: the owner reads in another agent | the agent asks, 10 to 50 s after the start | its command runs |
+| Clear what waits: five agents on two hosts or more; `x` gets a No | the fifth one asks | the last command runs |
+| Find back: the agent on the round's line of the sheet, then the one before | the last answer | the one before is shown again |
+
+The rounds make four pairs with one round on each screen. Which one is first is
+drawn, each screen twice: `python3 -c "import random as r;
+print(r.sample(['New first'] * 2 + ['As before first'] * 2, 4))"`. iPad,
+orientation, text size, keyboard and open sidebar stay as they are all the
+time. One pair on the day before tries the preparation and does not count.
+
+**The questions** have to come alike on both screens, so they are ordered. Each
+host gets two scripts in `~/ux`. The agents may run the first without asking
+and not the second:
+
+```
+# ready ROUND NAME SECONDS     (an agent whose command ran out of time runs it again)
+until [ -e ~/ux/go-$1 ]; do sleep 1; done; sleep $3; echo "$1 $2 asks $(date +%s)" >> ~/ux/times
+# did ROUND NAME
+echo "$1 $2 runs $(date +%s)" >> ~/ux/times
+```
+
+Each agent is told its rounds at once: run `sh ~/ux/ready 1 a 75`, then `sh
+~/ux/did 1 a`, then the same with 2, up to 8. The one to notice has another
+time in every round, the others have 75, and `x` has 70: it waits longest, so
+that the round does not end with a No, which leaves no time behind. It stops
+there and gets its next round on the Mac. `touch ~/ux/go-1` on every host, from
+the Mac, starts round 1. `times` has rounds, names and seconds and no other
+word; the clocks of the hosts have to agree to the second.
+
+**The recording** is made as in "Fitting to the owner", steps 2 to 4, one for
+all rounds. What is said there of the finger holds here: iPadOS has no switch
+that shows touches, and AssistiveTouch does not draw them. So a touch is
+counted by what the app did.
+
+| Number | Comes from |
+|---|---|
+| seconds | `times`; for finding back, the recording |
+| touches | the recording, counted **by eye on both screens** at half speed: each answer, row, control, scroll and key that did something |
+| mistakes | `x runs` in `times`, or any answer twice; by eye, an agent opened in vain and a question left; the owner says after a round how often a tap did nothing |
+
+`uv run scripts/ux-lab/recording.py VIDEO --from A --to B --out round-1.json`
+reads one round: `watching.py` tells what moved and `touching.py` which of it
+were touches. It writes times and regions, no word and no picture. It gives the
+seconds of finding back (two `changes` of the terminal), says when the dock
+came and went, and checks the count by eye of the screen as before. **Its own
+count must not be compared between the screens**: on films of the lab it found
+48 of 51 touches on the one and none of 11 answers in the dock of the other, so
+it would show a gain that is none. The video is only looked at on the owner's
+Mac and deleted afterwards. What leaves it is `times`, the files of
+`recording.py` after they were read, and the counts.
+
+**What counts.** For each task and number the ratio of New to As before in each
+pair, and their geometric mean. The limits are judgement, not data; luck alone
+puts four pairs on one given side once in 16.
+
+| | Limit |
+|---|---|
+| better | at most 0.8, and below 1 in all four pairs |
+| worse | at least 1.25, and above 1 in all four pairs |
+| the same | everything else, whatever it feels like |
+
+**What refutes the new screen**, each alone: an answer that reached an agent it
+was not meant for, or `x runs`, on New; more mistakes in all on New; neither
+noticing nor clearing better in seconds; any task worse in seconds or touches.
+Then "As before" stays the default and the lab's person is wrong about this
+owner: the round that shows it is the next task for the lab. Better, but by
+less than a third of the time or half the touches, refutes the goal and not the
+screen.
+
+Twenty minutes of one person show a large difference or none. They say nothing
+of other days, of rare mistakes, or of how New is after a month: the owner has
+used the other one for longer.
+
 ## Contract between tasks, person and screen
 
 - `ux_lab/goal.rs` holds what a person sets out to do (`Goal`), what the person
@@ -530,8 +623,9 @@ opened while the other agent of the tab worked.
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs`, `ux_lab/facts.rs` and
 `ux_lab/whole.rs` test the cards against hosts, `ux_lab/docked.rs` the design of
-`facts-at-one-place.json` as it is; `ux_lab::whole::pictures` draws one command
-on a card.
+`facts-at-one-place.json` as it is, and `ux_lab/switch.rs` the change from one
+screen to the other in the running app; `ux_lab::whole::pictures` draws one
+command on a card.
 
 ## In a browser
 
