@@ -9,7 +9,7 @@ use crate::{
     machine::{Did, Machine},
     sim::{ACCENT, SYMBOL, Sim, takes_accent},
     step::{Key, Source, Tongue},
-    uikit::Job,
+    uikit::{Down, Job},
 };
 
 impl<M: Machine> Sim<M> {
@@ -253,8 +253,8 @@ impl<M: Machine> Sim<M> {
 
     /// Keys a program is told of again while they are held. The app's own
     /// and the input source's are not among them.
-    pub(crate) fn key_repeats(&self, key: Key, cursor: Option<Spot>) -> bool {
-        match key {
+    pub(crate) fn key_repeats(&self, down: Down, cursor: Option<Spot>) -> bool {
+        match down.key {
             Key::Arrow | Key::Delete => true,
             // A field and its surface hear of these once.
             Key::Return
@@ -265,6 +265,8 @@ impl<M: Machine> Sim<M> {
             | Key::Interrupt => {
                 matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
             }
+            // With a latch they are none of the app's.
+            Key::Open(_) | Key::Paste => down.control && self.app.command_is_control,
             _ => false,
         }
     }

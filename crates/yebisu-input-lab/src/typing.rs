@@ -147,6 +147,13 @@ impl<M: Machine> Sim<M> {
             Key::Letter | Key::Second if at_terminal && self.is_prefix(char, control) => {
                 self.armed = true;
             }
+            // UIKit may have it all the same (E4, E11).
+            Key::Prefix
+                if at_terminal && !waits && (self.uikit.unsure || self.uikit.dropped || comma) =>
+            {
+                self.armed = false;
+                self.maybe_armed = cursor;
+            }
             Key::Prefix => {
                 // In a composition it is the input source's.
                 if at_terminal && !waits && !app_marked {
@@ -326,6 +333,10 @@ impl<M: Machine> Sim<M> {
                 if self.input.strict() {
                     self.ghost.typed(What::Char(PASTED), cursor);
                 }
+            }
+            Key::Paste if self.latched && at_terminal && self.app.command_is_control => {
+                let name = crate::ghost::name(&stroke.key);
+                self.expect_key(name, cursor, true);
             }
             Key::Paste => self.ghost.paste_key(cursor),
             Key::Open(surface) => {
@@ -573,7 +584,7 @@ impl<M: Machine> Sim<M> {
                     if down.excused {
                         self.ghost.loosen_last();
                     }
-                } else if expected && self.key_repeats(down.key, cursor) {
+                } else if expected && self.key_repeats(down, cursor) {
                     let control = down.control || stroke.mods.has(Mods::CONTROL);
                     let name = crate::ghost::name(&stroke.key);
                     if down.excused {
@@ -858,9 +869,11 @@ impl<M: Machine> Sim<M> {
         } else if self.app.tongue == Tongue::Pinyin {
             self.accept(events, faults);
         } else {
-            // It says so three times (F87).
+            // One that changes nothing says so three times (F87).
+            let before = self.says();
             self.uikit.whole = true;
-            for _ in 0..3 {
+            let times = if self.says() == before { 3 } else { 1 };
+            for _ in 0..times {
                 let out = self.input.mark(&self.app, &self.says());
                 self.take(out, events, faults);
             }
