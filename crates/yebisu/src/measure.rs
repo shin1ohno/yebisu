@@ -14,7 +14,8 @@
 //! decides a time here: every connection hears its host's events whatever is
 //! drawn, and a status that only a list told of says since when it may have
 //! been so (`waits.rs`). The moment of an answer is that of the last touch
-//! that went to the agent, which no connection can delay (`hand.rs`).
+//! that went to the agent, which no connection can delay (`hand.rs`). When a
+//! connection ends, its agents stop to wait: nobody here can answer them.
 //!
 //! One `Recorder` serves the app, its connections' threads included. A worker
 //! writes (`writer.rs`); its queue is bounded, and what it cannot take is

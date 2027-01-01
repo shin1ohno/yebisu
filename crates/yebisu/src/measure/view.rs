@@ -4,7 +4,7 @@ use super::{
     Recorder, hand, here,
     line::{Device, Head, Keyboard, Kind, Line},
     now,
-    waits::Wait,
+    waits::{Wait, Watch},
 };
 use crate::{
     app::Smoke,
@@ -23,7 +23,7 @@ use gpui::{
 };
 use sheprd_client::protocol::{AgentStatus, ClientPaneInputEvent};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -268,7 +268,10 @@ impl Smoke {
     /// Herdr 1 tells of its agents with everything else it shows.
     fn hear_herdr_1(&self, recorder: &Recorder) {
         let first = |view: &&TerminalView| view.core.is_none() && view.live.connected;
+        let mut connected = BTreeSet::new();
         for view in self.board.terminals(&self.terminal).filter(first) {
+            let host = view.reconnect.target.as_str();
+            connected.insert(host);
             let Some(snapshot) = crate::board::snapshot(&view.live) else {
                 continue;
             };
@@ -276,10 +279,11 @@ impl Smoke {
                 let waits = agent.agent_status == AgentStatus::Blocked;
                 (agent.pane_id.as_str(), waits)
             });
-            let watch = super::Watch::new(recorder.clone(), &view.reconnect.target, HERDR_1);
+            let watch = Watch::looking(recorder.clone(), host, HERDR_1);
             watch.connected(&snapshot.boot_id);
             watch.says(now(), agents.collect());
         }
+        recorder.lost_but(&connected, HERDR_1);
     }
 
     /// What those who wait ask, and how many ask the same.

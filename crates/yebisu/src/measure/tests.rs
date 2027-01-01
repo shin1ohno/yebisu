@@ -88,6 +88,15 @@ fn every_line() -> Vec<Line> {
             when,
             end: End::Gone,
         },
+        Line::Stops {
+            agent: 1,
+            when,
+            end: End::Away,
+        },
+        Line::Asks {
+            agent: 1,
+            when: When::Back,
+        },
     ]
 }
 

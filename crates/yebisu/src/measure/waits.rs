@@ -6,6 +6,9 @@
 //! once a second says the same later; a change that only it told of happened
 //! after the list before it was asked for. An answer of a host that left it before
 //! an event did says what was true before that event, and is not believed.
+//!
+//! When a connection ends, nobody waits on that host as far as this app can
+//! help it: the file says so, and who waits once the host is back.
 use super::{
     Recorder,
     line::{End, Line, Ms, When},
@@ -15,7 +18,10 @@ use sheprd_core_client::{
     event::{Notice, TerminalChange},
     wire::{StatusState, Terminal},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// A question of an agent, as far as it can be told from its next one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +60,11 @@ pub(super) struct Host {
     others: BTreeSet<String>,
     /// The last time at which everything was as `agents` has it.
     told: Option<Ms>,
+    /// It was connected in this file before, and then was not.
+    back: bool,
+    /// The connection that came last, and the last one that ended.
+    link: u64,
+    ended: Option<u64>,
 }
 
 impl Host {
@@ -64,13 +75,22 @@ impl Host {
             _ => When::At,
         }
     }
-}
 
-impl Host {
+    /// The same of a list that is here now.
+    fn when_listed(&self) -> When {
+        match self.told {
+            Some(told) => When::After(told),
+            None if self.back => When::Back,
+            None => When::Before,
+        }
+    }
+
     /// For another file: its numbers are new, and nobody is known to wait.
     pub(super) fn anew(self) -> Self {
         Self {
             core: self.core,
+            link: self.link,
+            ended: self.ended,
             ..Self::default()
         }
     }
@@ -80,11 +100,17 @@ impl Host {
 /// late: the app was asleep, or the link stood still. Lists come every second.
 const SILENT: Ms = 3_000;
 
+/// The number of the connection that began last.
+static LINKS: AtomicU64 = AtomicU64::new(0);
+/// Of every host that is looked at instead (`Watch::looking`).
+const LOOKED_AT: u64 = 0;
+
 /// What a connection tells the recorder. It belongs to one session of one
 /// host and outlives neither.
 #[derive(Clone, Default)]
 pub(crate) struct Watch {
     of: Option<(Recorder, (String, String))>,
+    link: u64,
 }
 
 fn waits(state: Option<StatusState>) -> bool {
@@ -92,21 +118,49 @@ fn waits(state: Option<StatusState>) -> bool {
 }
 
 impl Watch {
+    /// For a connection that is about to begin.
     pub(crate) fn new(recorder: Recorder, host: &str, session: &str) -> Self {
         Self {
             of: Some((recorder, (host.to_owned(), session.to_owned()))),
+            link: LINKS.fetch_add(1, Ordering::Relaxed) + 1,
+        }
+    }
+
+    /// For one that the caller looks at again and again, each time with
+    /// another of these.
+    pub(super) fn looking(recorder: Recorder, host: &str, session: &str) -> Self {
+        Self {
+            of: Some((recorder, (host.to_owned(), session.to_owned()))),
+            link: LOOKED_AT,
         }
     }
 
     /// The connection stands. Addresses of another run of the host are other
     /// terminals.
     pub(crate) fn connected(&self, core: &str) {
-        self.with(|_, host, _| {
+        self.with(|news, host, at| {
             if host.core.as_deref() != Some(core) {
+                news.loses(host, at);
                 *host = Host {
                     core: Some(core.to_owned()),
+                    back: host.back,
                     ..Host::default()
                 };
+            }
+            host.link = self.link;
+            host.ended = None;
+        });
+    }
+
+    /// The connection ended, however it did. From the last list on nobody
+    /// could answer an agent of this host, until the next connection's first
+    /// list; who waits then is told anew. When another one stands already,
+    /// nothing was lost.
+    pub(crate) fn lost(&self) {
+        self.with(|news, host, at| {
+            if host.link == self.link {
+                news.loses(host, at);
+                host.ended = Some(self.link);
             }
         });
     }
@@ -130,6 +184,16 @@ impl Watch {
                 recorder.put(&mut state, at, line);
             }
         }
+    }
+
+    /// What the host told of itself. An answer that was under way when its
+    /// connection ended comes too late.
+    fn told(&self, work: impl FnOnce(&mut News, &mut Host, Ms)) {
+        self.with(|news, host, at| {
+            if host.ended != Some(self.link) {
+                work(news, host, at);
+            }
+        });
     }
 
     /// The moment before a list is asked for; `listed` wants it.
@@ -163,7 +227,7 @@ impl Watch {
             Some((terminal.address.as_str(), waits(Some(state))))
         });
         self.says(asked, agents.collect());
-        self.with(|_, host, _| {
+        self.told(|_, host, _| {
             host.others = others.into_iter().map(|t| t.address.clone()).collect();
             for terminal in own {
                 if let Some(known) = host.agents.get_mut(&terminal.address) {
@@ -175,8 +239,8 @@ impl Watch {
 
     /// Every agent of the host and whether it waits, as it was after `asked`.
     pub(super) fn says(&self, asked: Ms, agents: BTreeMap<&str, bool>) {
-        self.with(|news, host, at| {
-            let when = host.told.map_or(When::Before, When::After);
+        self.told(|news, host, at| {
+            let when = host.when_listed();
             let gone: Vec<String> = host
                 .agents
                 .iter()
@@ -212,7 +276,7 @@ impl Watch {
                     match &event.change {
                         TerminalChange::Status { status, .. } => {
                             let state = status.as_ref().map(|status| status.state);
-                            self.with(|news, host, at| {
+                            self.told(|news, host, at| {
                                 let known = host.agents.contains_key(address);
                                 let other = host.others.contains(address);
                                 if known || (state.is_some() && !other) {
@@ -223,7 +287,7 @@ impl Watch {
                         }
                         TerminalChange::Removed
                         | TerminalChange::Finished(_)
-                        | TerminalChange::Lost(_) => self.with(|news, host, at| {
+                        | TerminalChange::Lost(_) => self.told(|news, host, at| {
                             let when = host.when(at);
                             news.leaves(host, address, at, when);
                         }),
@@ -257,20 +321,13 @@ impl News {
         );
         let waited = known.and_then(|known| known.waits);
         if waited.is_some() != waits {
-            let line = if waits {
-                Line::Asks {
-                    agent: number,
-                    when,
+            match &known {
+                Some(known) if !waits => self.stops(known, at, when, End::On),
+                _ => {
+                    let agent = number;
+                    self.lines.push((at, Line::Asks { agent, when }));
                 }
-            } else {
-                let end = End::On;
-                Line::Stops {
-                    agent: number,
-                    when,
-                    end,
-                }
-            };
-            self.lines.push((at, line));
+            }
         }
         let changed = known.is_none() || waited.is_some() != waits || when == When::At;
         let since = known.filter(|_| !changed).map_or(at, |known| known.since);
@@ -288,11 +345,28 @@ impl News {
     }
 
     fn leaves(&mut self, host: &mut Host, address: &str, at: Ms, when: When) {
-        if let Some(known) = host.agents.remove(address)
-            && known.waits.is_some()
-        {
-            let end = End::Gone;
+        if let Some(known) = host.agents.remove(address) {
+            self.stops(&known, at, when, End::Gone);
+        }
+    }
+
+    /// The connection of `host` is no more: what it told last is not known to
+    /// be so any longer. The numbers of its agents stay theirs.
+    fn loses(&mut self, host: &mut Host, at: Ms) {
+        let when = host.told.map_or(When::At, When::After);
+        for known in host.agents.values_mut() {
+            self.stops(known, at, when, End::Away);
+            known.waits = None;
+            // Whatever the next list says is newer.
+            known.since = Ms::MIN;
+        }
+        host.back |= host.told.take().is_some();
+    }
+
+    fn stops(&mut self, known: &Known, at: Ms, when: When, end: End) {
+        if let Some(since) = known.waits {
             let agent = known.number;
+            let when = when.not_before(since);
             self.lines.push((at, Line::Stops { agent, when, end }));
         }
     }
@@ -328,6 +402,19 @@ impl Recorder {
         agents
             .filter_map(|(address, known)| Some((address.clone(), known.pid?)))
             .collect()
+    }
+
+    /// Of the hosts that are looked at, all but these are not connected.
+    pub(super) fn lost_but(&self, connected: &BTreeSet<&str>, session: &str) {
+        let state = self.state();
+        let hosts = state.hosts.iter().filter(|((host, of), known)| {
+            of == session && known.ended.is_none() && !connected.contains(host.as_str())
+        });
+        let lost: Vec<String> = hosts.map(|((host, _), _)| host.clone()).collect();
+        drop(state);
+        for host in lost {
+            Watch::looking(self.clone(), &host, session).lost();
+        }
     }
 
     /// The agents that wait, by host, session and address.

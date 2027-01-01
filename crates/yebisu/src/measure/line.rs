@@ -42,6 +42,19 @@ pub(crate) enum When {
     After(Ms),
     /// It was so when it was first looked at.
     Before,
+    /// It was so when its host was back, and nobody could answer it before.
+    Back,
+}
+
+impl When {
+    /// The same of something that cannot have been before `since`.
+    pub(super) fn not_before(self, since: Ms) -> Self {
+        match self {
+            Self::At => Self::At,
+            Self::After(after) => Self::After(after.max(since)),
+            Self::Before | Self::Back => Self::After(since),
+        }
+    }
 }
 
 /// How an agent ended to wait.
@@ -51,6 +64,8 @@ pub(crate) enum End {
     On,
     /// Its terminal is gone.
     Gone,
+    /// The connection to its host ended, and what it does is not known.
+    Away,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +180,9 @@ fn told(map: &mut Map<String, Value>, begin: Ms, when: When) {
         When::Before => {
             map.insert("after".into(), Value::Null);
         }
+        When::Back => {
+            map.insert("back".into(), true.into());
+        }
     }
 }
 
@@ -233,6 +251,9 @@ impl Line {
             Self::Stops { agent, when, end } => {
                 put("a", agent.into());
                 put("gone", (end == End::Gone).into());
+                if end == End::Away {
+                    put("away", true.into());
+                }
                 told(&mut map, begin, when);
             }
             Self::Question { agent, kind, same } => {

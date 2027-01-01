@@ -64,6 +64,8 @@ fn words(lines: &[serde_json::Value]) -> Vec<String> {
             serde_json::Value::Null => "before",
             _ => "after",
         });
+        let after = if line["back"] == true { "back" } else { after };
+        let after = if line["away"] == true { "away" } else { after };
         format!(
             "{} {} {after}",
             line["e"].as_str().unwrap_or("?"),
@@ -165,6 +167,116 @@ fn a_terminal_that_ends_waits_no_more_and_another_run_has_other_agents() {
     let gone: Vec<_> = told.iter().filter(|line| line["gone"] == true).collect();
     assert_eq!(gone.len(), 2, "{told:?}");
     assert_eq!(told.last().map(|line| line["a"].clone()), Some(4.into()));
+}
+
+/// Nobody can answer an agent of a host that is not connected: it stops to
+/// wait with the last list, and asks again when the host is back.
+#[test]
+fn a_connection_that_ends_takes_the_waiting_with_it() {
+    let (recorder, root) = recorder("waits-lost");
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(30));
+    let watch = Watch::new(recorder.clone(), "studio", "default");
+    watch.connected("one");
+    let before = ["blocked", "blocked", "idle"];
+    let after = ["blocked", "idle", "blocked"];
+    let list = |states: [&str; 3]| {
+        let states = ["t1", "t2", "t3"].into_iter().zip(states);
+        states
+            .map(|(address, state)| terminal(address, state))
+            .collect::<Vec<_>>()
+    };
+    watch.listed(watch.asks(), &list(["idle", "idle", "idle"]));
+    wait();
+    let last = watch.asks();
+    watch.listed(last, &list(before));
+    wait();
+    // Later than the last list, so it is known to have waited until then.
+    watch.heard(&[event("t1", "working"), event("t1", "blocked")]);
+    let begun = now();
+    wait();
+    // A list was under way, and it comes too late.
+    let late = watch.asks();
+    watch.lost();
+    watch.lost();
+    watch.listed(late, &list(before));
+    watch.heard(&[event("t3", "blocked")]);
+    assert_eq!(number(&recorder, "studio", "t1"), Some((1, false)));
+    assert!(recorder.waiting().is_empty());
+    wait();
+    let again = Watch::new(recorder.clone(), "studio", "default");
+    again.connected("one");
+    again.listed(again.asks(), &list(after));
+    let last = last.unwrap_or_else(|| panic!("nobody measures"));
+    let begin = recorder.state().begin;
+    let told = told(&recorder, &root);
+    let expected = [
+        "asks 1 after",
+        "asks 2 after",
+        "stops 1 at",
+        "asks 1 at",
+        "stops 1 away",
+        "stops 2 away",
+        "asks 1 back",
+        "asks 3 back",
+    ];
+    assert_eq!(words(&told), expected);
+    let until = |line: &serde_json::Value| line["after"].as_i64().map(|after| begin + after);
+    assert!(
+        until(&told[4]).is_some_and(|until| (begun - 2..=begun).contains(&until)),
+        "{told:?}"
+    );
+    // Since the last list it was a wait that no list told the end of.
+    assert!(
+        until(&told[5]).is_some_and(|until| until >= last),
+        "{told:?}"
+    );
+}
+
+/// Another connection of the same host can stand before the old one ends, and
+/// then nothing was lost; another run of the host has other agents.
+#[test]
+fn a_connection_that_was_replaced_loses_nothing() {
+    let (recorder, root) = recorder("waits-replaced");
+    let old = Watch::new(recorder.clone(), "studio", "default");
+    old.connected("one");
+    old.listed(old.asks(), &[terminal("t1", "blocked")]);
+    let new = Watch::new(recorder.clone(), "studio", "default");
+    new.connected("one");
+    old.lost();
+    new.listed(new.asks(), &[terminal("t1", "blocked")]);
+    let third = Watch::new(recorder.clone(), "studio", "default");
+    third.connected("two");
+    third.listed(third.asks(), &[terminal("t1", "blocked")]);
+    let expected = ["asks 1 before", "stops 1 away", "asks 2 back"];
+    assert_eq!(words(&told(&recorder, &root)), expected);
+}
+
+/// A host of Herdr 1 has no connection that tells of its end: it is looked at.
+#[test]
+fn a_host_that_is_only_looked_at_can_be_lost() {
+    let (recorder, root) = recorder("waits-looked-at");
+    let look = |waits: bool| {
+        let watch = Watch::looking(recorder.clone(), "box", "first");
+        watch.connected("boot");
+        watch.says(now(), BTreeMap::from([("p1", waits)]));
+        recorder.lost_but(&BTreeSet::from(["box"]), "first");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    };
+    let other = Watch::new(recorder.clone(), "studio", "default");
+    other.connected("one");
+    other.listed(other.asks(), &[terminal("t1", "blocked")]);
+    look(false);
+    look(true);
+    recorder.lost_but(&BTreeSet::new(), "first");
+    recorder.lost_but(&BTreeSet::new(), "first");
+    look(true);
+    let expected = [
+        "asks 1 before",
+        "asks 2 after",
+        "stops 2 away",
+        "asks 2 back",
+    ];
+    assert_eq!(words(&told(&recorder, &root)), expected);
 }
 
 /// A viewer has the status of the agent it shows: one agent waits, not two.

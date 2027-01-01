@@ -526,6 +526,57 @@ fn others_that_ask_and_go_on_do_not_count_the_letters() {
     }
 }
 
+/// A host goes away while two of its agents wait, one of them is answered at
+/// its own machine, and it comes back. The file says from when to when nobody
+/// could answer them here, on both screens.
+#[test]
+#[ignore = "UX lab"]
+fn a_host_that_goes_away_takes_its_questions_along() {
+    for new in [false, true] {
+        let asks = |at: f64| vec![work(at), Step::Ask(run(TESTS, None)), work(900.)];
+        let near = vec![agent("notes", vec![Step::Idle]), agent("a", asks(20.))];
+        let far = vec![
+            agent("more", vec![Step::Idle]),
+            agent("b", asks(6.)),
+            agent("c", asks(7.)),
+        ];
+        let fleet = FleetSpec {
+            hosts: vec![host("studio", 40, near), host("mini", 180, far)],
+        };
+        let mut screen = open(&fleet, Device::default(), new);
+        measure(&mut screen, true);
+        until(&mut screen, 10.);
+        screen.world.set_down("mini", true);
+        until(&mut screen, 30.);
+        screen.world.type_at("mini", "t2", "1");
+        until(&mut screen, 40.);
+        screen.world.set_down("mini", false);
+        until(&mut screen, 75.);
+        let lines = written(&mut screen);
+        let what = format!("new: {new}: {lines:#?}");
+        let (asks, stops) = (all(&lines, "asks"), all(&lines, "stops"));
+        let who = |line: &&(f64, Value)| line.1["a"].clone();
+        let (b, c, a) = (who(&asks[0]), who(&asks[1]), who(&asks[2]));
+        assert!(a != b && b != c, "{what}");
+        // Both waited until the last list, and nobody knows of them since.
+        assert_eq!(stops.len(), 2, "{what}");
+        let begin = lines[0].0;
+        for stop in &stops {
+            let after = stop.1["after"].as_f64().unwrap_or_default();
+            let until = begin + after / 1000.;
+            assert!((8.5..=10.2).contains(&until), "{until}: {what}");
+            assert_eq!(stop.1["away"], true, "{what}");
+            println!("new: {new}: away since {until:.2}, told at {:.2}", stop.0);
+        }
+        // The one that still waits asks again; the other one was answered.
+        assert_eq!(asks.len(), 4, "{what}");
+        let (at, line) = asks[3];
+        assert_eq!((who(&asks[3]), &line["back"]), (c, &true.into()), "{what}");
+        assert!((40. ..75.).contains(at), "{what}");
+        println!("new: {new}: back at {at:.2}");
+    }
+}
+
 /// The mark is the only thing that changes on the screen, and it lies where
 /// nothing else is drawn: no word, no mark, no edge, on any device and sheet.
 #[test]
