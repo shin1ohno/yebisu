@@ -198,6 +198,14 @@ faults! {
     the_candidates_are_at_the_first_clause: "ime.sentence",
         [Moment::BeforeAsk => |ipad| answer_beside(ipad, -3.),],
         fails ["dc-p4/5.2"], open [];
+    ipados_puts_the_candidates_elsewhere: "ime.sentence",
+        [Moment::Asked => |ipad| {
+            // yebisu said the right place, so only the eye can tell.
+            if let Some(window) = &mut ipad.candidates {
+                window.origin.y += px(200.);
+            }
+        },],
+        fails ["dc-p4/5.2"], open [];
     a_sentence_is_lost_at_the_rotation: "ime.rotate",
         [Moment::Turned => drop_composition,],
         fails ["dc-p4/6.1", "dc-p4/6.2", "dc-p4/6.7", "dc-p4/6.8", "dc-p4/6.9", "dc-p4/6.10"],

@@ -1,4 +1,35 @@
 //! A scripted hand plays the shipped catalog on the real app.
+//!
+//! The view, the recorder, the runner with its card, the practice hosts and the
+//! judge are those of a build with the session. Only the iPad is made: the hand
+//! presses keys, composes, touches and turns through the calls herdr-uikit
+//! makes, looks at what was drawn and answers the card with a finger. So these
+//! tests show that an owner who does what the card says can settle every claim,
+//! and that a fault fails the claim that names it. They show nothing of UIKit,
+//! of an input method or of a glyph, and their results say `host_test`.
+//!
+//! | File | What it stands for |
+//! |---|---|
+//! | `ipad` | the screen, its glass, time, and the moments where a fault comes in |
+//! | `keyboard` | the hardware keyboard and the Japanese input method |
+//! | `eyes` | what the hand sees |
+//! | `session` | the card, and the results the session writes |
+//! | `keys`, `ime` | the plays, one function a gesture |
+//! | `faults` | what goes wrong on purpose, one row a fault |
+//! | `alone` | a process for each test |
+//!
+//! # A new gesture
+//!
+//! 1. Write its play: a function that does what the card's steps say with
+//!    `hand.ipad` and answers each question with `hand.answer(question, choice)`
+//!    from what [`eyes`] sees, never from what it did.
+//! 2. Add a line to `plays!`. Every claim must pass there.
+//! 3. Add rows to `faults!`, until every claim has one that fails it
+//!    (`every_gesture_is_played_and_every_claim_can_fail`).
+//!
+//! Wait for what the hand would wait for with `ipad.until`, and rest with
+//! `ipad.wait`, which costs no real time. A failed test prints the session's
+//! log; `cargo test -p yebisu hand_tests::keys_cat` runs one gesture.
 use gpui::TestAppContext;
 use std::{collections::BTreeSet, process::Command};
 use yebisu_check::{
@@ -267,6 +298,26 @@ fn a_late_confirmation_reaches_no_pane(cx: &mut TestAppContext) {
             ..Player::default()
         };
         holds(&play(&["ime.pane_switch"], player, cx), &[], &[]);
+    }
+}
+
+/// The owner looks at another app in the middle of a word.
+#[gpui::test]
+fn the_home_screen_in_the_middle_of_a_gesture(cx: &mut TestAppContext) {
+    const AWAY: Bends = &[(Moment::AfterText(9), |ipad| {
+        ipad.leave();
+        ipad.wait(3000);
+        ipad.come_back();
+    })];
+    if alone(concat!(
+        module_path!(),
+        "::the_home_screen_in_the_middle_of_a_gesture"
+    )) {
+        let player = Player {
+            bends: AWAY,
+            ..Player::default()
+        };
+        holds(&play(&["keys.text"], player, cx), &[], &[]);
     }
 }
 

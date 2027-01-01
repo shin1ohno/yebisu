@@ -33,9 +33,19 @@ impl Ipad<'_> {
         }
     }
 
-    /// The row with the marked text, and whether all of it is visible.
+    /// The row with the marked text, and whether all of it is visible: inside the
+    /// terminal, and with the session's card beside it.
     pub(super) fn marked_row(&mut self) -> Option<(Bounds<Pixels>, bool)> {
-        let (_, _) = self.composing.as_ref()?;
+        self.composing.as_ref()?;
+        let card = ["device-check-card", "device-check-pill"]
+            .into_iter()
+            .find_map(|card| self.cx.debug_bounds(card));
+        let (row, whole) = self.painted_mark()?;
+        let covered = card.is_some_and(|card| card.intersects(&row));
+        Some((row, whole && !covered))
+    }
+
+    fn painted_mark(&mut self) -> Option<(Bounds<Pixels>, bool)> {
         self.cx.update(|window, _| {
             let scale = window.scale_factor();
             let points = |bounds: Bounds<gpui::ScaledPixels>| {

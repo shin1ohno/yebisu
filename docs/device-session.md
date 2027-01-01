@@ -39,6 +39,7 @@ happens and writes the result itself.
 | `crates/yebisu/src/device_check/acts`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run a check alone | acts | events | the same functions a tap or the settings sheet uses |
 | `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
+| `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
 | `scripts/device_check/*.py` | Merge results into the state of every item, plan the smallest session for a diff, turn a failure into a host test | inventory, proofs, results | `device-check/status.json`, the page | new |
 
 ## Events
@@ -117,6 +118,7 @@ On the card:
   「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
 - The first answer to a question counts. What a claim about it says is on the
   card only after the answer, so only 「もう一度」 asks again.
+- A touch on the card is not recorded, so it never passes for one on the app.
 - ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
   where text is being composed by itself, and becomes a pill when neither edge
   has room.

@@ -309,6 +309,7 @@ impl Ipad<'_> {
             let clause = marked.start + clause.start..marked.start + clause.end;
             input.bounds_for_range(clause, window, cx)
         });
+        self.bend(Moment::Asked);
     }
 
     /// A key the input method answers with new marked text.

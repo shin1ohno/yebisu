@@ -587,7 +587,7 @@ impl DeviceCheck {
         Some(format!("記録に問題があります：{why}"))
     }
 
-    fn lifecycle(&mut self, phase: AppLifecyclePhase) {
+    pub(super) fn lifecycle(&mut self, phase: AppLifecyclePhase) {
         let left = match phase {
             AppLifecyclePhase::Active => false,
             // On the way back, and `left` stays until the app is there.

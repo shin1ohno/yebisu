@@ -10,8 +10,8 @@
 use super::eyes::Sight;
 use crate::{app::Smoke, device_check::tap};
 use gpui::{
-    Bounds, Context, Entity, Pixels, Point, TouchEvent, TouchId, TouchPhase, VisualTestContext,
-    Window, px, size,
+    AppLifecyclePhase, Bounds, Context, Entity, Pixels, Point, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, Window, px, size,
 };
 use std::{
     ops::Range,
@@ -40,6 +40,8 @@ pub(super) enum Moment<'a> {
     AfterText(usize),
     /// iPadOS is about to ask where the clause is.
     BeforeAsk,
+    /// It has the answer, and the candidates are there.
+    Asked,
     /// The window has its new size, and yebisu drew into it.
     Turned,
     /// yebisu dropped the marked text, and iPadOS noticed.
@@ -243,6 +245,27 @@ impl<'a> Ipad<'a> {
         let (width, height) = UPRIGHT;
         self.cx.simulate_resize(size(px(width), px(height)));
         self.cx.run_until_parked();
+    }
+
+    /// The owner goes to the Home Screen, or comes back.
+    pub(super) fn leave(&mut self) {
+        self.lifecycle(&[AppLifecyclePhase::Inactive, AppLifecyclePhase::Background]);
+    }
+
+    pub(super) fn come_back(&mut self) {
+        self.lifecycle(&[AppLifecyclePhase::Foreground, AppLifecyclePhase::Active]);
+    }
+
+    /// GPUI's test platform has no lifecycle, so this calls what the app and the
+    /// session registered for it, in that order.
+    fn lifecycle(&mut self, phases: &[AppLifecyclePhase]) {
+        for phase in phases {
+            self.app(|this, _, cx| {
+                this.lifecycle(*phase, cx);
+                this.poll_device_check(cx);
+                this.device_check.lifecycle(*phase);
+            });
+        }
     }
 
     /// The hand turns the iPad by a quarter. iPadOS lays the window out, and
