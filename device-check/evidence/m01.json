@@ -12,7 +12,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Two connected hosts and a tap on the painted sidebar row. Without the check at every draw (m01-card-stays) this row fails: host b has its own view, so the card cannot lie over it, but it is there again when host a is shown."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.3",
@@ -25,7 +32,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The change is the board's own navigation to host b, and once to b and back within one update, where the shown view still holds the card."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.4",
@@ -38,7 +52,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "A tap on the painted tab on Herdr 1, before and after the host answered, and on Herdr 2. Without the check at every draw (m01-card-stays) this row fails: the card stays over the other tab and comes back."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.6",
@@ -51,7 +72,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. Both kinds of Herdr are covered."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.7",
@@ -64,7 +92,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Pane 2 is chosen in the real ... menu, which offers panes on Herdr 2 only, and the test shows that the menu alone does not close the card. Without the check at every draw (m01-card-stays) this row fails: the card stays over Pane 2."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.9",
@@ -77,7 +112,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The switch is the command that the ... menu sends, on Herdr 2, the only kind that has it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.10",
@@ -90,7 +132,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The line comes over the client wire, on another row than the link, from Herdr 1 with and without a listed pane and from Herdr 2; nothing is touched. Without the check at every draw (m01-card-stays) this row fails: the card stays over the new output."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.12",
@@ -103,7 +152,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The address itself is unchanged in the new frame, so only the strict comparison refuses it."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.13",
@@ -116,7 +172,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Find is opened from the real ... menu on Herdr 1, the only kind that has it, and the Find bar is open when the card is looked for. Without the check at every draw (m01-card-stays) this row fails: the card stays beside Find."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.15",
@@ -129,7 +192,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. Find is really open, not a flag set by hand."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.16",
@@ -143,7 +213,14 @@
    "breaks": [
     "m01-card-stays",
     "m01-card-stays-under-a-sheet"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "A tap on Settings in the sidebar. Both breaks leave the card under the sheet; with m01-card-stays-under-a-sheet only this row fails."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.18",
@@ -156,7 +233,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The sheet is opened by the handler of the Settings button."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.19",
@@ -169,7 +253,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The popup is a frame from the Herdr 1 peer; this app shows none on Herdr 2. Without the check at every draw (m01-card-stays) this row fails: the card stays over the popup."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.21",
@@ -182,7 +273,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. The popup arrives with the poll, and the tap is repeated after it closed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.25",
@@ -195,7 +293,14 @@
    ],
    "breaks": [
     "m01-card-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The peer ends its socket and the app's own redial brings up a new link; the new link shows the same address in the same cells. Without the check at every draw (m01-card-stays) this row fails: the card stays while the link is down and after it is back. A host that goes away, not a lost network."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.27",
@@ -208,7 +313,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The Open kept from the card runs in the very update of the change, where the test first asserts that the card is still there, and a finger taps its old place afterwards. Without the ticket check (m01-old-open-opens) this row hands over the address. It is tried when the loss is seen and again on the new link, where the address lies in the same cells."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.28",
@@ -222,7 +334,14 @@
    "breaks": [
     "m01-card-stays",
     "m01-turn-draws-once"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The window gets the other full-screen size and nothing else, both ways, also when the host sends no new frame. Both breaks leave the card after the turn. That a real turn reaches the app as a new size is dc-p3/5.10, as the reviewed plan says."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.30",
@@ -235,7 +354,14 @@
    ],
    "breaks": [
     "m01-old-open-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Open runs after exactly one draw of the turned window, when the card is still there and the paint has just measured the new cells, then again with a finger at its old place. m01-old-open-opens hands over the address in all four turns."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D4.31",
@@ -249,7 +375,14 @@
    "breaks": [
     "m01-late-answer-fills",
     "m01-late-answer-opens"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The answer is taken after the new frame, with and without a draw between. m01-late-answer-fills only fills a card that the next draw closes, so it did not break this claim; I added m01-late-answer-opens from the reviewed plan, which opens the address in both cases and is caught in both."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.2",
@@ -263,7 +396,14 @@
    "breaks": [
     "m01-buttons-40",
     "m01-card-ignores-a-low-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt, for a card with a label and a refused one, in four narrow windows and two that leave the terminal its minimum height. m01-buttons-40 fails in every window. How narrow iPadOS makes a window is D6.1, which a hand settles."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.5",
@@ -276,7 +416,14 @@
    ],
    "breaks": [
     "m01-buttons-40"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt in four Split View sizes, both cards. m01-buttons-40 fails in every one of them."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.7",
@@ -290,7 +437,14 @@
    "breaks": [
     "m01-card-leaves-the-terminal",
     "m01-buttons-below-the-window"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "After each turn a finger taps each button of a card at every corner and in the middle, and the button does its own work. m01-card-leaves-the-terminal only moves the card over the sidebar, where its buttons still work, so I added m01-buttons-below-the-window: every button of the lower cards then answers nothing, after both turns."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.8",
@@ -303,7 +457,14 @@
    ],
    "breaks": [
     "m01-buttons-40"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt, measured after the turn and after the turn back, both cards. m01-buttons-40 fails in both."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.10",
@@ -323,7 +484,14 @@
     "m01-card-leaves-the-terminal",
     "m01-copy-paste-missing",
     "m01-buttons-below-the-window"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.7 in Standard density. m01-copy-paste-missing takes one button away, and the added m01-buttons-below-the-window leaves every button of the lower cards out of reach; both are caught."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.11",
@@ -341,7 +509,14 @@
    ],
    "breaks": [
     "m01-buttons-40"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt in Standard density, both cards. m01-buttons-40 fails for each button."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.12",
@@ -354,7 +529,14 @@
    ],
    "breaks": [
     "m01-only-the-label-answers"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "1 pt inside each edge the button acts and 1 pt outside nothing does, with a fresh card for every tap. m01-only-the-label-answers leaves all twelve inner points dead."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.13",
@@ -368,7 +550,14 @@
    "breaks": [
     "m01-card-leaves-the-terminal",
     "m01-buttons-below-the-window"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.10 after Compact was chosen in the Settings sheet, and the test asserts that the rows became lower. The added m01-buttons-below-the-window leaves every button of the lower cards out of reach."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.14",
@@ -381,7 +570,14 @@
    ],
    "breaks": [
     "m01-buttons-40"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt after Compact was chosen in the Settings sheet, both cards. m01-buttons-40 fails for each button."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.15",
@@ -394,7 +590,14 @@
    ],
    "breaks": [
     "m01-only-the-label-answers"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.12 after Compact was chosen in the Settings sheet; the break leaves all twelve inner points dead."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.16",
@@ -407,7 +610,14 @@
    ],
    "breaks": [
     "m01-target-pushes-the-buttons"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "1,500 characters, scrolled to the end by a finger inside the card; the buttons keep their places and each does its work, Open with the whole address. Without the scrolling area the buttons lie below the window, and the test says so about the buttons, not about its own scroll."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.17",
@@ -420,7 +630,14 @@
    ],
    "breaks": [
     "m01-buttons-40"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The literal 44 pt before, while and after a finger scrolls 1,500 characters. m01-buttons-40 fails in each of the three moments."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-linkhold/D6.18",
@@ -433,7 +650,14 @@
    ],
    "breaks": [
     "m01-only-the-label-answers"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "As D6.12 with the address scrolled to its end in a fresh card for every tap; the break leaves all twelve inner points dead."
+   },
+   "break_result": {
+    "killed": true
+   }
   }
  ],
  "left_out": [
