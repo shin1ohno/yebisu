@@ -97,6 +97,22 @@ fn a_row_that_flashed_has_the_place_where_it_stands() {
     }
 }
 
+/// What passed just after a clear may pass once more, and waits for that. A search
+/// finds it all the same when the program has gone quiet, without an end of it.
+#[test]
+fn rows_that_passed_after_a_clear_do_not_wait_for_ever() {
+    let mut play = Play::new(60, 6);
+    play.show("before\r\n", 2_000);
+    play.show("\x1b[2J\x1b[Hstart\r\n", 30);
+    let rows: String = (0..40).map(|row| format!("step {row} of it\r\n")).collect();
+    play.show(rows, 60_000).publish();
+    let found = |row: &usize| {
+        let words = format!("step {row} of");
+        play.lines.iter().any(|line| line.text.contains(&words))
+    };
+    assert_eq!((0..40).filter(found).count(), 40);
+}
+
 /// An update that is held back changes the screen only when it ends. What it drew
 /// and wiped on the way stood in none of its pieces.
 #[test]

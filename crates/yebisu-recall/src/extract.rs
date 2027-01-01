@@ -666,8 +666,10 @@ impl Extractor {
             return;
         }
         let mut shown = std::mem::take(&mut self.shown);
-        // Rows above the screen can be seen later: they wait for that.
-        let mut from = if all { 1 } else { self.top };
+        // Rows above the screen can be seen later: they wait for that, but not for ever.
+        // One of them holds up all that came behind it.
+        let is_over = all || now.since(self.last.at) >= PATIENCE_MS;
+        let mut from = if is_over { 1 } else { self.top };
         while from < shown.len() {
             let mut to = from + 1;
             while goes_on(&shown, to - 1) {
