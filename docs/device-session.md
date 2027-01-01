@@ -9,19 +9,24 @@ happens and writes the result itself.
 
 ## Rules
 
-1. A result names its environment: `device`, `simulator`, `host-test` or
+1. A result names its environment: `device`, `mac`, `simulator`, `host_test` or
    `browser`. An observation about Japanese input, a hardware keyboard, touch
-   feel, the Pencil or a trackpad accepts `device` only. `report.py` refuses any
-   other environment for it, whatever the file says.
+   feel, the Pencil or a trackpad accepts `device` only, and one about the app
+   on a Mac `mac` only. `ingest.py` refuses every other environment, and
+   `status.py` counts none.
 2. A check answers `pass` only after it saw the stimulus it is about. Without
    the stimulus it stays `pending` and ends as `not_observed`, never as a pass.
 3. What a terminal received is read on the receiving side (the practice host),
    never from what the app meant to send.
 4. A question to the owner is a choice between descriptions and never says which
    one is right.
-5. The session records text only from its own practice hosts and from its own
-   prompts. A saved host is never recorded, and the log in `docs/logging.md`
-   keeps its rule of static codes only.
+5. The session records the text of a terminal only from its own practice hosts.
+   What is typed into one of yebisu's own fields is recorded too, unless it
+   names a saved host of the owner or begins to; in a form for a host's address
+   or a file only the session's own prompt and text without Latin letters and
+   digits are (`recorder_privacy.rs`). A saved host is never recorded by name or
+   content, and the log in `docs/logging.md` keeps its rule of static codes
+   only.
 6. The recorder, the practice hosts and the session screen exist only in builds
    with the `device-check` feature. TestFlight and `just ipad` builds have none
    of them.
@@ -40,15 +45,16 @@ happens and writes the result itself.
 | `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
-| `scripts/device_check/*.py` | Merge results into the state of every item, plan the smallest session for a diff, turn a failure into a host test | inventory, proofs, results | `device-check/status.json`, the page | new |
+| `scripts/device_check/*.py` | `inventory.py` checks the inventory against the documents, `breaks.py` runs the deliberate breaks, `ingest.py` takes a session's results into the repository, `status.py` merges everything into the state of every item | inventory, proofs, results | `device-check/results/`, the page | new |
 
 ## Events
 
 One JSON object per line: `ms` (monotonic, from the session's start), `seq`
 (grows by one) and `k` (the kind), then the fields of the kind in
-`crates/yebisu-check/src/event.rs`. The same file replays through
-`yebisu-check` and, for its input events, through the real app view in a host
-test, so a failure on the iPad can be worked on without asking the owner again.
+`crates/yebisu-check/src/event.rs`. `yebisu-check` reads the same file
+(`parse_record`) and can judge it again without the app, so a failure on the
+iPad can be worked on without asking the owner again. A Pencil is recorded as a finger, because GPUI
+does not tell them apart.
 
 ## A gesture
 
@@ -79,6 +85,15 @@ picture on the pasteboard), ends the attempt as something the app could not
 arrange: nothing of it passes, and only what had failed before in the owner's
 turn stays failed.
 
+Time alone can decide as well: a key that yebisu took and no host received
+within 1.5 s is lost. An open claim is therefore judged again every second,
+although nothing new was recorded, and once more when the owner ends the
+gesture.
+
+The card must not hide what a question asks about. It keeps clear of the row
+with the cursor, so a practice program shows what the owner has to read near
+it: `edit` has its mode on the first row, not on the last as vi does.
+
 A gesture ends when all its claims are settled and nothing more arrived for its
 quiet time. A text the practice host receives that the running gesture did not
 ask for fails the session's `no stray input` claim, so a late or doubled
@@ -104,7 +119,9 @@ On the Mac, with the iPad connected and unlocked:
    (「普通に使う」) until the next launch.
 3. `just ipad-session-results` copies every session on the iPad into
    `target/device-check/<start time>/` and prints one line for each. It can run
-   at any time, also in the middle of a session.
+   at any time, also in the middle of a session. A session's results then go
+   into the repository with
+   `python3 scripts/device_check/ingest.py target/device-check/<start time>`.
 4. `just ipad` puts the normal app back. Finish or pause the session first: only
    a build with the session can give back the settings one still holds.
 
@@ -124,14 +141,22 @@ On the card:
   has room.
 - 「今はできない」 also holds 「ここで中断する」: the owner's hosts and settings come
   back and the start page offers 「続きから」, which begins at the setup page of
-  the same gesture.
+  the same gesture. An attempt that had failed by then stays in the results,
+  also when the owner closes the app instead. What closing it does to an open
+  attempt, such as ending a composition, is no failure.
+- After the session, or a pause, the owner's own terminal takes no input before
+  a tap on it: the hand may still type, and a page lies over it.
+- The pasteboard is not given back. A gesture that puts something there replaces
+  what the owner had copied; iPadOS would ask before yebisu could read and keep
+  that.
 
 A gesture that asks for a relaunch (its catalog entry names `relaunched`) goes
 on by itself when the app is opened again within ten minutes, without the start
 page. After any other end of the process the start page asks: after a pause, or
 when the app ended while it was on the screen, which no owner does by closing
-it. Such an end is a crash: when the session goes on, the attempt is recorded as
-a failure of every claim that was still open, and the gesture begins again. A
+it. In the owner's turn such an end is a crash: when the session goes on, the
+attempt is recorded as a failure of every claim that was still open, and the
+gesture begins again. A
 window that is closed and opened again in the same process is no relaunch
 either. A new build never goes on in the old record: its results name one
 commit, so it begins a new session at the gesture where the old one stopped.
@@ -144,15 +169,17 @@ commit, so it begins a new session at the gesture where the old one stopped.
 |---|---|
 | `events.jsonl` | every event, in order, without a gap |
 | `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session`, `catalog`, `finished`, `claims`, `items`, and for the next launch `hands` (the running gesture had come to the owner's turn) and `left` (the app had left the screen) |
-| `owner/` | the owner's settings while the session changes them; removed when they are back, never collected |
+| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims`, `items`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS
 device target, `mac` when that build runs on a Mac, `simulator` from the
 Simulator target and `host_test` in tests. Nothing at run time can raise it.
 
 When the disk refuses, the card says so, and a session whose worker cannot keep
-up records `lost`, over which no claim passes.
+up records `lost`, over which no claim passes. Of several sessions the newest
+one that passed or failed an item counts; one that skipped the item takes
+nothing back.
 
 ### Checks the app runs alone
 
