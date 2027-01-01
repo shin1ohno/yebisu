@@ -30,11 +30,13 @@ correction and VoiceOver do not depend on pixels.
 `serve` runs once per user, on a private Unix socket. `yebisu-modhost attach --proto 2` starts it when none runs and
 relays its own stdin and stdout to it. `serve` starts the window program in an app home of its own
 (`~/.config/herdr-app-ipad`) and starts it again when it ends. The link stays open meanwhile, so `pong` and the answers
-of the gallery still come; input means nothing then. When the window is there again, `serve` closes the link without an
-`error`: the client keeps its picture and dials again. A client that comes while the window is still starting gets its
-last picture, if the size is the same, and is dialled anew in the same way. A window that ends five times within two
-minutes stays down until a client comes or something of the gallery is taken out: the client gets an `error`, and the
-link stays open for the gallery.
+of the gallery still come; input means nothing then. So that the picture does not look live, `serve` sends `closed` for
+every window that the client takes for open, once the client has acknowledged the last picture. When the window is
+there again, `serve` closes the link without an `error`: the client keeps its picture and dials again. A client that
+comes while the window is still starting gets its last picture, if the size is the same, then the same `closed`, and is
+dialled anew in the same way. A window that ends five times within two minutes stays down until a client comes or
+something of the gallery is taken out: the client gets an `error`, mostly after that `closed`, and the link stays open
+for the gallery.
 
 The host program builds the unmodified herdr-app source (a pinned git submodule) and replaces two of its
 dependencies through Cargo's `[patch]`: `gpui-pre-platform` (the remote window) and `gpui-pre` (two additions:
@@ -166,6 +168,10 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **Pickers.** `pick` asks for files, folders or the place of a new file on the host. The client browses with `browse`
   and `folder` (folders first, by name, in pages that fit a message) and answers `picked` with absolute paths, or none
   if the person cancelled. A picker stays open while no client is there and is asked for again on the next link.
+- **A folder to look at.** `browse` with the `id` 0 belongs to no picker. It is answered like the others, but only for
+  a folder that an `open_file` of this connection named (with `reveal` the one the thing lies in) and for what lies below
+  it. Links count as what they lead to, so none leads out. For any other path the `folder` has no entries and an `error`,
+  and `parent` is left out where asking for it would end like that. The last 64 folders count.
 - **Clipboard.** What the app or a program of the host copies goes to the client as `clipboard_write`. Programs that
   read the clipboard ask the client (`clipboard_read`). The app itself has to read at once and gets what was last
   copied on the host, answered or pasted. A picture, and a text above one message, comes as `clipboard_file`: the

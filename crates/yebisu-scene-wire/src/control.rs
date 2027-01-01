@@ -135,7 +135,8 @@ pub enum ClientControl {
     /// Asks for a part of a folder while the picker `id` is open. An empty
     /// path is the folder the picker starts in.
     Browse {
-        /// Of the `pick`.
+        /// Of the `pick`, or 0 for a folder that `open_file` named and what is
+        /// below it.
         id: u32,
         path: String,
         #[serde(default)]
