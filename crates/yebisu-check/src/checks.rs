@@ -5,16 +5,33 @@
 //! The catalog names checks with their arguments (`{"check":"receives", ...}`);
 //! every check here has a test that passes on a good record and deliberate
 //! breaks of that record that fail it (tests/breaks/).
-use crate::event::{self, Event, Field, KeyPhase, Origin, Received, Stamped, base};
-use serde::{Deserialize, Serialize};
+use crate::event::{Field, Origin, Pointer, Shape};
+use serde::{Deserialize, Deserializer, Serialize};
 
 mod composition;
+mod during;
+mod facts;
+mod judge;
 mod keys;
+mod lack;
+mod nature;
+mod noted;
+mod painted;
 pub mod pattern;
+mod placed;
+mod scrolls;
+mod seen;
+mod selects;
 mod state;
 pub mod stream;
 
+pub use facts::Fact;
+pub(crate) use lack::Lack;
+pub use noted::{Note, What};
 pub use pattern::Pattern;
+pub(crate) use pattern::{Need, words};
+pub use seen::Seen;
+pub(crate) use state::is_asked;
 
 /// Input that did not arrive after this long was lost: a practice host is in
 /// the same process and has it within a few frames.
@@ -31,6 +48,12 @@ pub enum Verdict {
         why: String,
         at: Vec<u64>,
     },
+    /// The record cannot answer, whatever comes: the condition of the claim was
+    /// not given, or what was seen is a question the owner has to decide first.
+    Undecided {
+        why: String,
+        at: Vec<u64>,
+    },
 }
 
 impl Verdict {
@@ -40,17 +63,25 @@ impl Verdict {
             at: at.into_iter().collect(),
         }
     }
-    /// The first failure wins, then the first pending answer.
+    pub(crate) fn undecided(why: impl Into<String>, at: impl IntoIterator<Item = u64>) -> Self {
+        Self::Undecided {
+            why: why.into(),
+            at: at.into_iter().collect(),
+        }
+    }
+    /// The first failure wins, then what cannot be decided, then what is still
+    /// to come.
     pub fn all(verdicts: impl IntoIterator<Item = Self>) -> Self {
-        let mut pending = false;
+        let mut open = Self::Pass;
         for verdict in verdicts {
-            match verdict {
-                Self::Fail { .. } => return verdict,
-                Self::Pending => pending = true,
-                Self::Pass => {}
+            match (&verdict, &open) {
+                (Self::Fail { .. }, _) => return verdict,
+                (Self::Undecided { .. }, Self::Pass | Self::Pending)
+                | (Self::Pending, Self::Pass) => open = verdict,
+                _ => {}
             }
         }
-        if pending { Self::Pending } else { Self::Pass }
+        open
     }
 }
 
@@ -60,26 +91,6 @@ impl Verdict {
 pub enum Times {
     Exactly(usize),
     AtLeast(usize),
-}
-
-/// A part of the state that can be compared before and after something.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Fact {
-    /// Terminal rows.
-    Rows,
-    /// Terminal columns.
-    Columns,
-    /// The marked text and its clause.
-    Composition,
-    /// Who takes text.
-    Focus,
-    /// The selected text.
-    Selection,
-    /// The link generation of a practice host.
-    Generation(String),
-    /// A named fact of the screen.
-    Screen(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,6 +106,9 @@ pub enum Check {
         /// Compare key releases too.
         #[serde(default)]
         releases: bool,
+        /// It came over this connection of the host.
+        #[serde(default)]
+        over: Option<Connection>,
     },
     /// No practice host received input after `given` happened (until `until`).
     ReceivesNothing {
@@ -123,10 +137,24 @@ pub enum Check {
     },
     /// The fact differs before and after the last `across`.
     Changed { fact: Fact, across: Pattern },
-    /// The fact had this value when the gesture ended.
+    /// The fact had this value when the gesture ended: `value`, the value of
+    /// another fact (`same_as`), or the one it had itself before the first
+    /// `as_before`.
     Is {
         fact: Fact,
-        value: serde_json::Value,
+        #[serde(
+            default,
+            deserialize_with = "given_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        value: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        same_as: Option<Fact>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_before: Option<Pattern>,
+        /// Numbers, such as a place, may differ by this much.
+        #[serde(default)]
+        slack: f32,
         given: Pattern,
     },
     /// A numeric fact went down (`fewer`) or up across `across`.
@@ -135,8 +163,8 @@ pub enum Check {
         fewer: bool,
         across: Pattern,
     },
-    /// Marked text with a selected clause that is neither all of it nor its
-    /// end was open in `field`.
+    /// UIKit handed over marked text with a selected clause that is neither all
+    /// of it nor its end, whether `field` took it or not.
     MiddleClause { field: Field },
     /// Each time UIKit asked for a place in the marked text, yebisu offered the
     /// place where it had drawn that range, inside the drawing area, and UIKit
@@ -145,6 +173,15 @@ pub enum Check {
     CandidateOnClause {
         #[serde(default = "slack")]
         slack: f32,
+        /// Only questions about this field; without it, about any.
+        #[serde(default)]
+        field: Option<Field>,
+        /// The option "Candidate" that has to be in force.
+        #[serde(default)]
+        shape: Option<Shape>,
+        /// Which ranges have to be asked about.
+        #[serde(default)]
+        range: Span,
         /// UIKit asked again after each of these (a rotation).
         #[serde(default)]
         after: Option<Pattern>,
@@ -156,28 +193,43 @@ pub enum Check {
     /// The marked text was not dropped or refused from its first character to
     /// its confirmation.
     StaysMarked { field: Field },
-    /// `across` happened `times` times over open marked text of the terminal,
-    /// which kept its text and clause and was confirmed afterwards.
+    /// `across` happened `times` times over open marked text of `field`, which
+    /// kept its text and clause and was confirmed afterwards.
     CompositionSurvives {
         across: Pattern,
         #[serde(default = "once")]
         times: usize,
+        #[serde(default = "terminal")]
+        field: Field,
     },
     /// yebisu dropped open marked text. Nothing of it reached a host, and no
     /// text at all did until the hand began something new.
-    CompositionDiscarded { field: Field },
+    CompositionDiscarded {
+        field: Field,
+        /// The hand typed the same text again: one copy, received after the new
+        /// marks.
+        #[serde(default)]
+        same_again: bool,
+    },
     /// `chord` ended the marked text without a text, and until it was pressed
     /// again no host received anything.
     CancelledBy { field: Field, chord: String },
     /// At least `times` confirmations, and the hosts received exactly their
-    /// text, each once, however the wire split it.
+    /// text, each once, however the wire split it. A text that yebisu had
+    /// dropped and then took from a late confirmation is none of them.
     CommitsArriveOnce { times: usize },
     /// Every confirmation was the text that was marked at that moment.
     ConfirmedAsMarked { field: Field },
-    /// A selected emoji clause in the middle of the marked text was deleted
-    /// and the rest stayed marked.
-    ClauseDeleted {
+    /// A selected clause of the marked text was deleted or replaced, and the
+    /// rest stayed marked as it was.
+    #[serde(alias = "clause_deleted")]
+    ClauseEdited {
         field: Field,
+        #[serde(default)]
+        change: Change,
+        /// Only an emoji in the middle counts, which UTF-16 splits in two.
+        #[serde(default)]
+        emoji: bool,
         /// The caret stood where the clause was.
         #[serde(default)]
         caret: bool,
@@ -189,7 +241,15 @@ pub enum Check {
     /// hosts exactly one character or key, in the same order. It compares the
     /// app with the host, so a mistyped letter does not fail it. A press that
     /// UIKit never delivered is not in the record: only the owner knows of it.
-    EachPressOnce { min: usize },
+    ///
+    /// With `composing`, for marked text and yebisu's own fields: each of at
+    /// least `min` presses gave a mark, a confirmation, text in a field or a
+    /// receipt. Chords with Option or Command are left out.
+    EachPressOnce {
+        min: usize,
+        #[serde(default)]
+        composing: bool,
+    },
     /// At least `min` keys of the hardware keyboard were let go. While marked
     /// text is open nothing else shows that a hand typed it there.
     HardwareTyping { min: usize },
@@ -227,6 +287,131 @@ pub enum Check {
     Auto { name: String },
     /// No frame took longer than `ms` after `given`.
     NoStall { ms: u64, given: Pattern },
+    /// `checks` hold on the part of the gesture from `from` to the next
+    /// `until`; what came before is the state the part started from. With
+    /// `each`, every `from` opens a part of its own, which ends at the next one
+    /// at the latest. What is still missing when a part ends is a failure.
+    During {
+        from: Pattern,
+        #[serde(default)]
+        until: Option<Pattern>,
+        #[serde(default)]
+        each: bool,
+        /// How many parts there must be.
+        #[serde(default)]
+        times: Option<Times>,
+        checks: Vec<Check>,
+    },
+    /// Whatever `what` was once `given` had happened and the quiet time was
+    /// over goes into the result. It proves only that somebody looked, so it is
+    /// for inventory items of the kind `record` alone.
+    Noted {
+        name: String,
+        what: What,
+        given: Pattern,
+        /// Answers that leave it open.
+        #[serde(default)]
+        unsure: Vec<String>,
+    },
+    /// A drag over `block`, a text the practice host had printed, selected the
+    /// text from its first to its last cell, wide characters whole: what is
+    /// painted, what is selected and, if asked, what was copied.
+    Selects {
+        pointer: Pointer,
+        block: String,
+        #[serde(default)]
+        clipboard: Option<Lines>,
+    },
+    /// The history moved as the finger says.
+    Scrolls {
+        how: Scrolling,
+        #[serde(default = "two_rows")]
+        slack_rows: f32,
+    },
+    /// Where `part` was painted after `given`. The other places are `window`,
+    /// `keyboard`, `terminal` or a painted part.
+    Placed {
+        part: String,
+        #[serde(default)]
+        inside: Option<String>,
+        /// Its bottom is not below the top of this.
+        #[serde(default)]
+        above: Option<String>,
+        /// The two do not share a point.
+        #[serde(default)]
+        clear_of: Option<String>,
+        /// It ends at most this far above `above`.
+        #[serde(default)]
+        gap: Option<f32>,
+        #[serde(default = "one_point")]
+        slack: f32,
+        given: Pattern,
+        /// In every frame after `given`, not only the last.
+        #[serde(default)]
+        always: bool,
+    },
+    /// While text is marked in `field`, the painted composition and clause are
+    /// the marked ones. Once it is confirmed or dropped, or after `gone_after`,
+    /// nothing of it is painted.
+    PaintedAsMarked {
+        field: Field,
+        #[serde(default)]
+        gone_after: Option<Pattern>,
+    },
+}
+
+/// Which connection of the host input has to come over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Connection {
+    /// The one that was there before.
+    Same,
+    /// A later one.
+    New,
+}
+
+/// A range of the marked text that the candidate window belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Span {
+    /// A clause that touches neither end: at an end a wrong place may be right
+    /// by accident.
+    #[default]
+    Middle,
+    /// The one clause that is all of the text.
+    Whole,
+    /// The caret between two characters, which GPUI asks about.
+    Empty,
+}
+
+/// What the hand did to a clause.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    #[default]
+    Deleted,
+    Replaced,
+}
+
+/// How a selection of several rows is copied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lines {
+    /// One line a row.
+    Lines,
+    /// A line that the pane wrapped is one line again.
+    OneLine,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scrolling {
+    /// By as many rows as the finger went, the same way.
+    Follows,
+    /// It goes on after the lift and slows down.
+    Coasts,
+    /// A touch stops a coast that was seen.
+    Caught,
 }
 
 fn slack() -> f32 {
@@ -241,193 +426,21 @@ fn hardware() -> Origin {
     Origin::Hardware
 }
 
-/// The events of one gesture attempt, with what came before it for the state
-/// it started from.
-#[derive(Clone, Copy, Debug)]
-pub struct Seen<'a> {
-    pub before: &'a [Stamped],
-    pub events: &'a [Stamped],
-    /// The time of the judgement, for what should have come by now.
-    pub now: u64,
+fn terminal() -> Field {
+    Field::Terminal
 }
 
-impl<'a> Seen<'a> {
-    pub fn new(record: &'a [Stamped], start: usize) -> Self {
-        let start = start.min(record.len());
-        Self {
-            before: &record[..start],
-            events: &record[start..],
-            now: record.last().map_or(0, |event| event.ms),
-        }
-    }
-    /// The same events judged at `ms`.
-    pub fn at(self, ms: u64) -> Self {
-        Self {
-            now: self.now.max(ms),
-            ..self
-        }
-    }
-    /// Positions of the events `pattern` matches.
-    pub(crate) fn hits(&self, pattern: &Pattern) -> Vec<usize> {
-        pattern::hits(self, pattern)
-    }
-    pub(crate) fn first(&self, pattern: &Pattern) -> Option<usize> {
-        self.hits(pattern).first().copied()
-    }
-    pub(crate) fn seq(&self, index: usize) -> u64 {
-        self.events.get(index).map_or(0, |event| event.seq)
-    }
-    fn lost(&self) -> bool {
-        self.events
-            .iter()
-            .any(|event| matches!(event.event, Event::Lost { .. }))
-    }
+fn two_rows() -> f32 {
+    2.0
 }
 
-impl Check {
-    /// Whether it asks for no occurrence at all, so nothing could settle it.
-    pub(crate) fn asks_nothing(&self) -> bool {
-        matches!(
-            self,
-            Self::Seen {
-                times: Times::Exactly(0) | Times::AtLeast(0),
-                ..
-            } | Self::CommitsArriveOnce { times: 0 }
-                | Self::CompositionSurvives { times: 0, .. }
-                | Self::EachPressOnce { min: 0 }
-                | Self::HardwareTyping { min: 0 }
-                | Self::RepeatsUntilRelease { min: 0, .. }
-        )
-    }
+fn one_point() -> f32 {
+    1.0
+}
 
-    /// Whether it can pass although nobody did anything: an answer can be given
-    /// at once, and the start of the gesture is no stimulus.
-    pub(crate) fn needs_no_stimulus(&self) -> bool {
-        match self {
-            Self::Answer { .. } => true,
-            Self::Never { given, .. }
-            | Self::ReceivesNothing { given, .. }
-            | Self::Is { given, .. }
-            | Self::NoStall { given, .. } => given.is_start(),
-            Self::Kept { across, .. } | Self::Changed { across, .. } => across.is_start(),
-            Self::Moved { across, .. } => across.is_start(),
-            Self::Seen { what, .. } => what.is_start(),
-            _ => false,
-        }
-    }
-
-    /// Whether this check compares what the hosts received.
-    pub(crate) fn reads_input(&self) -> bool {
-        matches!(
-            self,
-            Self::Receives { .. }
-                | Self::ReceivesNothing { .. }
-                | Self::CompositionDiscarded { .. }
-                | Self::CancelledBy { .. }
-                | Self::CommitsArriveOnce { .. }
-                | Self::EachPressOnce { .. }
-                | Self::TextOnce { .. }
-                | Self::LineOnce { .. }
-                | Self::LandsIn { .. }
-                | Self::RepeatsUntilRelease { .. }
-        )
-    }
-
-    /// Whether this check would have failed if this input were wrong. What no
-    /// check of a gesture covers is stray. A release counts too: a program that
-    /// did not ask for releases must not get one.
-    pub(crate) fn covers(&self, what: &Received) -> bool {
-        let release = matches!(
-            what,
-            Received::Key {
-                phase: KeyPhase::Up,
-                ..
-            }
-        );
-        match self {
-            Self::Receives { releases, .. } => *releases || !release,
-            Self::CommitsArriveOnce { .. } => {
-                matches!(what, Received::Text(_)) || stream::types(what)
-            }
-            Self::EachPressOnce { .. } => match what {
-                Received::Text(text) => text.is_ascii(),
-                Received::Key { .. } => !release,
-                _ => false,
-            },
-            Self::TextOnce { .. } => matches!(what, Received::Text(_)),
-            Self::RepeatsUntilRelease { chord, .. } => {
-                let wanted = event::chord(chord);
-                matches!(what, Received::Key { chord: got, .. } if {
-                    let got = event::chord(got);
-                    got == wanted || (release && base(&got) == base(&wanted))
-                })
-            }
-            _ => false,
-        }
-    }
-
-    pub fn judge(&self, seen: &Seen<'_>) -> Verdict {
-        // Rule 2: nothing passes over a hole in the record.
-        if seen.lost() {
-            return Verdict::Pending;
-        }
-        match self {
-            Self::Receives {
-                stream,
-                at,
-                releases,
-            } => stream::receives(seen, stream, at.as_deref(), *releases),
-            Self::ReceivesNothing { given, until } => {
-                stream::receives_nothing(seen, given, until.as_ref())
-            }
-            Self::Seen { what, times } => state::seen(seen, what, *times),
-            Self::Never { what, given } => state::never(seen, what, given),
-            Self::Follows { first, then, ms } => state::follows(seen, first, then, *ms),
-            Self::Kept {
-                fact,
-                across,
-                until,
-            } => state::kept(seen, fact, across, until.as_ref()),
-            Self::Changed { fact, across } => state::changed(seen, fact, across),
-            Self::Is { fact, value, given } => state::is(seen, fact, value, given),
-            Self::Moved {
-                fact,
-                fewer,
-                across,
-            } => state::moved(seen, fact, *fewer, across),
-            Self::MiddleClause { field } => composition::middle_clause(seen, *field),
-            Self::CandidateOnClause { slack, after, edge } => {
-                composition::candidate_on_clause(seen, *slack, after.as_ref(), *edge)
-            }
-            Self::StaysMarked { field } => composition::stays_marked(seen, *field),
-            Self::CompositionSurvives { across, times } => {
-                composition::survives(seen, across, *times)
-            }
-            Self::CompositionDiscarded { field } => composition::discarded(seen, *field),
-            Self::CancelledBy { field, chord } => composition::cancelled_by(seen, *field, chord),
-            Self::CommitsArriveOnce { times } => composition::commits_once(seen, *times),
-            Self::ConfirmedAsMarked { field } => composition::confirmed_as_marked(seen, *field),
-            Self::ClauseDeleted {
-                field,
-                caret,
-                then_edited,
-            } => composition::clause_deleted(seen, *field, *caret, *then_edited),
-            Self::EachPressOnce { min } => keys::each_press_once(seen, *min),
-            Self::HardwareTyping { min } => keys::hardware_typing(seen, *min),
-            Self::ModifierFirst { chord } => keys::modifier_first(seen, chord),
-            Self::TextOnce { text } => stream::text_once(seen, text.as_deref()),
-            Self::LineOnce { line } => stream::line_once(seen, line),
-            Self::LandsIn { at } => stream::lands_in(seen, at),
-            Self::RepeatsUntilRelease { chord, min, origin } => {
-                keys::repeats_until_release(seen, chord, *min, *origin)
-            }
-            Self::Answer {
-                question,
-                is,
-                unsure,
-            } => state::answer(seen, question, is, unsure),
-            Self::Auto { name } => state::auto(seen, name),
-            Self::NoStall { ms, given } => state::no_stall(seen, *ms, given),
-        }
-    }
+/// `"value": null` asks for null; only a missing `value` is none.
+fn given_value<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(Some)
 }

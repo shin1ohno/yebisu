@@ -13,6 +13,8 @@ pub enum Error {
     Finished,
     #[error("the running gesture has no question {0}")]
     UnknownQuestion(String),
+    #[error("question {0} is not asked now")]
+    NotAsked(String),
     #[error("question {question} has no choice {choice}")]
     UnknownChoice { question: String, choice: String },
     #[error("the saved session belongs to catalog {found}, not {expected}")]

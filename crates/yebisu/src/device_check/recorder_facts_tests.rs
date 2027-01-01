@@ -272,6 +272,7 @@ fn the_keyboard_is_told_from_what_a_hardware_one_leaves(cx: &mut TestAppContext)
                 placement,
                 frame,
                 hardware,
+                ..
             } => Some((placement, (frame.y, frame.h), hardware)),
             _ => None,
         })

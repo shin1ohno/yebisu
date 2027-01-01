@@ -48,6 +48,9 @@ pub fn tables() -> Vec<Table> {
                         text: TEXT.into(),
                         selected: Some(MIDDLE),
                         accepted: true,
+                        at: None,
+                        client: None,
+                        retired: false,
                     }),
                 ),
             ],
@@ -73,6 +76,9 @@ pub fn tables() -> Vec<Table> {
                                 ..drawn(11, 11)
                             }),
                             area: AREA,
+                            asked_by: yebisu_check::event::Asker::Uikit,
+                            field: None,
+                            shape: None,
                         })
                         .confirm(TEXT),
                 ),
@@ -144,6 +150,9 @@ pub fn tables() -> Vec<Table> {
                             ..drawn(3, 7)
                         }),
                         area: AREA,
+                        asked_by: yebisu_check::event::Asker::Uikit,
+                        field: None,
+                        shape: None,
                     }),
                 ),
                 (
@@ -164,6 +173,9 @@ pub fn tables() -> Vec<Table> {
                             },
                             painted: None,
                             area: AREA,
+                            asked_by: yebisu_check::event::Asker::Uikit,
+                            field: None,
+                            shape: None,
                         })
                         .wait(500),
                 ),
@@ -199,6 +211,9 @@ pub fn tables() -> Vec<Table> {
                             offered: drawn(3, 7),
                             painted: None,
                             area: AREA,
+                            asked_by: yebisu_check::event::Asker::Uikit,
+                            field: None,
+                            shape: None,
                         })
                         .wait(900),
                 ),
@@ -304,6 +319,9 @@ pub fn tables() -> Vec<Table> {
                             text: String::new(),
                             composing: true,
                             accepted: true,
+                            client: None,
+                            retired: false,
+                            via: None,
                         })
                         .clause(&"字".repeat(45), (34, 38)),
                 ),
@@ -340,6 +358,9 @@ pub fn tables() -> Vec<Table> {
                         text: "か".into(),
                         selected: None,
                         accepted: false,
+                        at: None,
+                        client: None,
+                        retired: false,
                     }),
                 ),
                 (
@@ -551,6 +572,9 @@ pub fn tables() -> Vec<Table> {
                             text: "古い文".into(),
                             selected: None,
                             accepted: false,
+                            at: None,
+                            client: None,
+                            retired: false,
                         })
                         .got_text("x"),
                 ),
@@ -774,7 +798,7 @@ pub fn tables() -> Vec<Table> {
             ],
         ),
         table(
-            json!({"check":"clause_deleted", "field":"terminal", "caret":true, "then_edited":true}),
+            json!({"check":"clause_deleted", "field":"terminal", "emoji":true, "caret":true, "then_edited":true}),
             clause_deleted(),
         ),
     ]

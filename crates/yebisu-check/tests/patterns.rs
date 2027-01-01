@@ -21,6 +21,7 @@ fn request(tape: Tape, method: &str, target: Option<&str>) -> Tape {
         host: "h1".into(),
         method: method.into(),
         target: target.map(str::to_owned),
+        args: serde_json::Map::new(),
     })
 }
 
@@ -28,6 +29,8 @@ fn focus(tape: Tape, field: Field) -> Tape {
     tape.add(Event::Focus {
         field,
         takes_text: true,
+        client: None,
+        responder: None,
     })
 }
 
@@ -42,6 +45,8 @@ fn clipboard(tape: Tape, text: Option<&str>) -> Tape {
     tape.add(Event::Clipboard {
         change: 1,
         text: text.map(str::to_owned),
+        own: None,
+        types: Vec::new(),
     })
 }
 
@@ -49,6 +54,9 @@ fn menu(tape: Tape, name: &str, items: &[&str]) -> Tape {
     tape.add(Event::Menu {
         name: name.into(),
         items: items.iter().map(|item| (*item).to_owned()).collect(),
+        ended: None,
+        id: None,
+        picked: None,
     })
 }
 
@@ -58,6 +66,9 @@ fn touch(tape: Tape, pointer: Pointer, phase: TouchPhase) -> Tape {
         pointer,
         x: 1.0,
         y: 1.0,
+        button: None,
+        cell: None,
+        on: None,
     })
 }
 
@@ -67,6 +78,9 @@ fn marked(field: Field, text: &str, accepted: bool) -> Tape {
         text: text.into(),
         selected: None,
         accepted,
+        at: None,
+        client: None,
+        retired: false,
     })
 }
 
@@ -76,6 +90,9 @@ fn committed(field: Field, text: &str, composing: bool, accepted: bool) -> Tape 
         text: text.into(),
         composing,
         accepted,
+        client: None,
+        retired: false,
+        via: None,
     })
 }
 
@@ -88,6 +105,8 @@ fn text_rows() -> Vec<Row> {
             chord: chord.into(),
             origin,
             outcome,
+            characters: None,
+            usage: None,
         })
     };
     use KeyPhase::{Down, Repeat, Up};

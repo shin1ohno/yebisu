@@ -132,6 +132,9 @@ fn good(id: &str) -> Tape {
                     offered: shifted(4, 8),
                     painted: Some(shifted(4, 8)),
                     area: support::AREA,
+                    asked_by: yebisu_check::event::Asker::Uikit,
+                    field: None,
+                    shape: None,
                 })
                 .wait(1500)
                 .confirm("右端まで長い文を変換してみる")
@@ -218,7 +221,7 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
     for gesture in &shipped().gestures {
         let good = good(&gesture.id);
         for (index, event) in good.events.iter().enumerate() {
-            let Event::Received { at, what } = &event.event else {
+            let Event::Received { at, what, .. } = &event.event else {
                 continue;
             };
             let mut broken: Vec<(&str, Tape)> = Vec::new();
@@ -235,6 +238,8 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
             elsewhere.events[index].event = Event::Received {
                 at: support::at("h1/p3"),
                 what: what.clone(),
+                bytes: None,
+                link: None,
             };
             broken.push(("in another pane", elsewhere));
             if let Received::Text(text) = what {
@@ -243,6 +248,8 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
                 changed.events[index].event = Event::Received {
                     at: at.clone(),
                     what: Received::Text(less),
+                    bytes: None,
+                    link: None,
                 };
                 broken.push(("without its first character", changed));
             }
@@ -313,6 +320,8 @@ fn no_input_too_much_lets_a_gesture_pass() {
                 added.event = Event::Received {
                     at: pane.clone(),
                     what: what.clone(),
+                    bytes: None,
+                    link: None,
                 };
                 tape.events.insert(index + 1, added);
                 assert!(
@@ -723,6 +732,8 @@ fn a_late_return_in_the_new_pane_fails_only_the_step_that_forbids_it() {
             chord: "enter".into(),
             phase: KeyPhase::Down,
         },
+        bytes: None,
+        link: None,
     };
     tape.events.insert(index + 1, arrived);
     let catalog = shipped();

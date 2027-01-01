@@ -115,6 +115,50 @@ class State(unittest.TestCase):
         self.assertEqual(shown, {"a": ("pass", "1"), "b": ("fail", "1"), "c": ("not_observed", "2"), "d": ("fail", "2")})
 
 
+class SessionCatalog(unittest.TestCase):
+    def folder(self, index, **stages):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        (Path(folder.name) / "index.json").write_text(json.dumps({"id": "c", "stages": index}), encoding="utf-8")
+        for name, gestures in stages.items():
+            (Path(folder.name) / f"{name}.json").write_text(json.dumps({"stage": {"id": name}, "gestures": gestures}), encoding="utf-8")
+        return Path(folder.name)
+
+    @staticmethod
+    def gesture(name, *items, checks=({"check": "receives", "stream": "x"},)):
+        return {"id": name, "claims": [{"items": list(items), "checks": list(checks)}]}
+
+    def test_the_stages_come_in_the_order_of_the_index(self):
+        folder = self.folder(["z", "a"], a=[self.gesture("a.1", "i", "j")], z=[self.gesture("z.1", "i")])
+        self.assertEqual([gesture["id"] for gesture in status.gestures_of(folder)], ["z.1", "a.1"])
+        self.assertEqual(status.asked(folder), {"i": ["z.1", "a.1"], "j": ["a.1"]})
+
+    def test_a_stage_without_a_file_and_a_file_without_a_stage_are_refused(self):
+        for index in (["a", "b"], ["a", "a"], []):
+            with self.assertRaises(status.StatusError, msg=index):
+                status.asked(self.folder(index, a=[]))
+
+    def test_the_shipped_catalog_is_about_the_inventory(self):
+        found = status.asked()
+        self.assertGreater(len(found), 50)
+        self.assertEqual(sorted(set(found) - set(inventory.items(inventory.load()))), [])
+
+    def test_only_a_record_is_settled_by_writing_a_value_down(self):
+        noted = {"check": "noted", "name": "n", "what": "received"}
+        known = {"r": {"kind": "record"}, "o": {"kind": "observe"}}
+        inside = {"check": "during", "checks": [noted]}
+        status.only_records([self.gesture("g", "r", checks=[noted]), self.gesture("h", "o")], known)
+        for check in (noted, inside):
+            with self.assertRaises(status.StatusError):
+                status.only_records([self.gesture("g", "r", "o", checks=[check])], known)
+
+    def test_a_recorded_value_is_shown_as_one(self):
+        notes = [{"name": "first key", "value": "none"}, {"name": "status", "value": {"times": 2}}]
+        self.assertEqual(status.recorded({"notes": notes}), 'recorded: first key: none, status: {"times": 2}')
+        self.assertEqual(status.recorded({"status": "pass"}), "")
+        self.assertEqual(status.recorded(None), "")
+
+
 class Evidence(unittest.TestCase):
     BREAK = {"id": "k", "file": "f", "old": "o", "new": "n", "tests": ["t"], "items": ["a"]}
     RECORD = {"item": "a", "evidence": [{"name": "t", "shows": "s"}], "breaks": ["k"],

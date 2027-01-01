@@ -13,15 +13,13 @@
 //!   owner may pick another spelling than ours; `{commits}`: all of them;
 //! - `{repeats}`: one or more repeats of the key right before it;
 //! - `{maybe:LINE}`: LINE or nothing.
-use super::{LOST_MS, Pattern, Seen, Verdict};
+use super::{Connection, Fact, LOST_MS, Pattern, Seen, Verdict, facts::before, seen::RACE_MS};
 use crate::event::{At, Event, Field, KeyPhase, Received, Stamped, base, chord};
 use std::collections::BTreeSet;
 
 /// A host may note its input a moment before the app notes what it did, so
 /// input without a cause is judged after this time.
 pub(super) const JUST_NOW_MS: u64 = 100;
-/// The two notes of one input are this close.
-pub(super) const RACE_MS: u64 = 20;
 
 /// The character a key types by itself, without Control, Option or Command.
 /// Shift with a symbol key types what the layout says, which its name does not.
@@ -122,7 +120,7 @@ pub fn line(events: &[Stamped], releases: bool) -> String {
 
 pub(super) fn received(events: &[Stamped]) -> impl Iterator<Item = (&Stamped, &At, &Received)> {
     events.iter().filter_map(|event| match &event.event {
-        Event::Received { at, what } => Some((event, at, what)),
+        Event::Received { at, what, .. } => Some((event, at, what)),
         _ => None,
     })
 }
@@ -299,6 +297,7 @@ pub(super) fn receives(
                 text,
                 composing: true,
                 accepted: true,
+                ..
             } if !text.is_empty() => Some(text.as_str()),
             _ => None,
         })
@@ -354,6 +353,36 @@ pub(super) fn receives_nothing(
         return Verdict::Pending;
     }
     Verdict::Pass
+}
+
+/// Every input came over the connection that was there before, or over a later
+/// one, as the host counts them.
+pub(super) fn came_over(seen: &Seen<'_>, wanted: Connection) -> Verdict {
+    let mut any = false;
+    for (event, at, _) in received(seen.events) {
+        let old = before(seen, &Fact::Connection(at.host.clone()), 0).and_then(|old| old.as_u64());
+        let Event::Received {
+            link: Some(link), ..
+        } = &event.event
+        else {
+            return Verdict::Pending;
+        };
+        let Some(old) = old else {
+            return Verdict::Pending;
+        };
+        let right = match wanted {
+            Connection::Same => *link == old,
+            Connection::New => *link > old,
+        };
+        if !right {
+            return Verdict::fail(
+                format!("it came over connection {link}, the one before was {old}"),
+                [event.seq],
+            );
+        }
+        any = true;
+    }
+    if any { Verdict::Pass } else { Verdict::Pending }
 }
 
 /// Every input went to this pane.

@@ -71,6 +71,8 @@ impl<C> Orders<C> {
                 pane: pane.to_owned(),
             },
             what,
+            bytes: None,
+            link: None,
         });
     }
     pub(super) fn requested(&self, method: &str, target: Option<String>) {
@@ -78,6 +80,7 @@ impl<C> Orders<C> {
             host: self.host.to_owned(),
             method: method.to_owned(),
             target,
+            args: serde_json::Map::new(),
         });
     }
     /// Called right before the change goes out, so everything the app does
@@ -86,6 +89,7 @@ impl<C> Orders<C> {
         tap::record(|| Event::Host {
             host: self.host.to_owned(),
             did: what.to_owned(),
+            spot: None,
         });
     }
 }

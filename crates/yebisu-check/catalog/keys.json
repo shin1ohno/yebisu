@@ -1,0 +1,409 @@
+{
+  "stage": {
+    "id": "keys", "title": "外付けキーボードで英字と記号を打つ",
+    "setup": [
+      "iPad に外付けキーボードをつなぎます。",
+      "入力を英字に切り替えます。",
+      "「\\」のキーがない配列では、Option を押しながら「¥」で打ちます。",
+      "Esc キーのないキーボードでは、Esc を使う手順で「今はできない」を選びます。"
+    ],
+    "needs": ["hardware_keyboard"]
+  },
+  "gestures": [
+    {
+      "id": "keys.printf", "title": "コマンドを1行打つ",
+      "steps": [
+        "端末を指で1回タップします。",
+        "下の行を打ちます。打ち間違えたら Backspace で直します。",
+        "行の最後に「z」を余分に打ち、Backspace を1回押します。",
+        "Return を1回押します。"
+      ],
+      "text": "printf 'M1-once\\n'", "seconds": 50,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "set", "option": "option_key", "value": "native" }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/2.3"],
+          "say": "打ったコマンドの行の数", "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": {
+                "is": "after",
+                "first": { "is": "touched", "pointer": "finger", "phase": "ended" },
+                "then": { "is": "any_key", "origin": "hardware" }
+              }
+            },
+            { "check": "each_press_once", "min": 20 },
+            { "check": "line_once", "line": "printf 'M1-once\\n'" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "lines", "is": ["one_each", "no_output"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/2.4"],
+          "say": "コマンドの出力の行の数", "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": {
+                "is": "after",
+                "first": { "is": "touched", "pointer": "finger", "phase": "ended" },
+                "then": { "is": "any_key", "origin": "hardware" }
+              }
+            },
+            { "check": "each_press_once", "min": 20 },
+            { "check": "line_once", "line": "printf 'M1-once\\n'" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "lines", "is": ["one_each", "z_left"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.4"],
+          "say": "プロンプトでの Backspace", "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "backspace", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 20 },
+            { "check": "line_once", "line": "printf 'M1-once\\n'" },
+            { "check": "answer", "question": "lines", "is": ["one_each", "output_twice"], "unsure": ["unseen"] }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "lines", "ask": "画面に出ている行はどれですか",
+          "choices": [
+            { "id": "command_twice", "label": "printf の行が2行以上ある" },
+            { "id": "output_twice", "label": "M1-once だけの行が2行以上ある" },
+            { "id": "one_each", "label": "printf の行と、M1-once だけの行が1行ずつある" },
+            { "id": "z_left", "label": "printf の行の終わりに z がある" },
+            { "id": "no_output", "label": "M1-once だけの行がない" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.text", "title": "英字、記号、空白を打つ",
+      "steps": ["下の文字を、画面を見ながら打ちます。打ち間違えたら Backspace で直します。", "Return は押しません。"],
+      "text": "fresh-156; Kilo (maru), ok?", "seconds": 45,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/2.5"],
+          "say": "1回の打鍵で出た文字の数（英字、記号、空白）", "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 24 },
+            { "check": "text_once", "text": "; Kilo (maru), ok?" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "typed", "is": ["each_once", "missing"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/2.6"],
+          "say": "打った文字のうち届いたもの（英字、記号、空白）", "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 24 },
+            { "check": "text_once", "text": "; Kilo (maru), ok?" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "typed", "is": ["each_once", "doubled"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["s156/mx-1.1"],
+          "say": "fresh-156 が届いた回数", "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 9 },
+            { "check": "text_once", "text": "fresh-156" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "typed", "is": ["each_once"], "unsure": ["unseen"] }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "typed", "ask": "打ち間違いを別にすると、文字の出方はどうでしたか",
+          "choices": [
+            { "id": "missing", "label": "押したのに出ない文字があった" },
+            { "id": "doubled", "label": "1回押したのに2つ出た文字があった" },
+            { "id": "each_once", "label": "押したとおりに1つずつ出た" },
+            { "id": "both", "label": "出ない文字も、2つ出た文字もあった" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.emoji", "title": "絵文字を1つ入れる",
+      "steps": [
+        "地球儀キーを押しながら E を押し、絵文字の一覧を開きます。",
+        "好きな絵文字を1つだけ、1回タップします。"
+      ],
+      "seconds": 15,
+      "prepare": [{ "do": "open", "host": "h1" }],
+      "claims": [
+        {
+          "items": ["dc-p4/2.7", "dc-p4/2.8"],
+          "say": "選んだ絵文字が届いた回数", "source": "hand",
+          "checks": [{ "check": "text_once" }, { "check": "lands_in", "at": "h1/p1" }]
+        }
+      ]
+    },
+    {
+      "id": "keys.arrow_held", "title": "矢印キーを押し続ける",
+      "steps": ["上の矢印キーを2秒ほど押し続けます。", "離して、そのまま待ちます。"],
+      "seconds": 20,
+      "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
+      "claims": [
+        {
+          "items": ["dc-p4/3.8", "dc-p4/4.4"],
+          "say": "押している間のくり返し", "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "up", "min": 15 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.9"],
+          "say": "離したあとのくり返し", "source": "hand",
+          "checks": [{ "check": "repeats_until_release", "chord": "up", "min": 15 }]
+        },
+        {
+          "items": ["dc-p4/4.3", "s156/hw-7.27", "dc-p4/4.5", "s156/hw-7.28"],
+          "say": "押したことと離したことが届いた回数", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "up", "phase": "down", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            { "check": "repeats_until_release", "chord": "up", "min": 15 },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<up>{repeats}<up:up>" },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "up", "phase": "up", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.ctrl_held", "title": "Control を先に離す",
+      "steps": [
+        "Control キーと G キーを一緒に、1秒ほど押し続けます。",
+        "Control だけを先に離し、次に G を離します。",
+        "J キーを1回押します。"
+      ],
+      "seconds": 25,
+      "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
+      "claims": [
+        {
+          "items": ["dc-p4/4.7"],
+          "say": "Control+G のくり返し", "source": "hand",
+          "checks": [
+            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/4.6", "dc-p4/4.8"],
+          "say": "Control+G を押したことと離したことが届いた回数", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "ctrl-g", "phase": "down", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            { "check": "repeats_until_release", "chord": "ctrl-g", "min": 5 },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "j", "phase": "up", "origin": "hardware" }
+            }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.10"],
+          "say": "Control を先に離したあとの J", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "ctrl-g", "phase": "down", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            { "check": "modifier_first", "chord": "ctrl-g" },
+            { "check": "receives", "at": "h1/p1", "releases": true, "stream": "<ctrl-g>{repeats}<ctrl-g:up>j" },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "j", "phase": "up", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.cat", "title": "cat の中で行を直す",
+      "steps": [
+        "「neko」と打ちます。",
+        "続けて「x」を打ち、Backspace を1回押し、Return を1回押します。",
+        "左、右、上、下の矢印キーを1回ずつ押します。",
+        "Control を押しながら C を1回押します。"
+      ],
+      "text": "neko", "seconds": 50,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "report_keys", "host": "h1", "on": false },
+        { "do": "shell", "host": "h1", "line": "cat" }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p4/3.1"],
+          "say": "cat の中での Backspace", "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "backspace", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 12 },
+            { "check": "line_once", "line": "neko" },
+            { "check": "lands_in", "at": "h1/p1" },
+            { "check": "answer", "question": "neko", "is": ["two"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.2"],
+          "say": "1打鍵ごとに届いた矢印キー", "source": "hand",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "left", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "right", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "up", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "down", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 12 },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.3"],
+          "say": "cat が返した行の数", "source": "eye",
+          "checks": [
+            { "check": "each_press_once", "min": 12 },
+            { "check": "line_once", "line": "neko" },
+            { "check": "answer", "question": "neko", "is": ["two"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["dc-p4/3.6"],
+          "say": "Control+C のあとの端末", "source": "eye",
+          "only_if": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "ctrl-c", "phase": "up", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "ctrl-c", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "seen", "times": { "exactly": 1 },
+              "what": { "is": "key_received", "chord": "ctrl-c", "phase": "down" }
+            },
+            { "check": "answer", "question": "after", "is": ["prompt"], "unsure": ["unseen"] }
+          ]
+        },
+        {
+          "items": ["s156/hw-7.29"],
+          "say": "キーの報告を止めた相手に届いた打鍵の数", "source": "hand",
+          "checks": [{ "check": "each_press_once", "min": 12 }, { "check": "lands_in", "at": "h1/p1" }]
+        },
+        {
+          "items": ["s156/hw-7.30"],
+          "say": "キーの報告を止めた相手に、離したことが届かないこと", "source": "hand",
+          "checks": [
+            { "check": "hardware_typing", "min": 12 },
+            {
+              "check": "never", "what": { "is": "key_received", "phase": "up" },
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "neko", "ask": "「neko」だけの行は、打った行も入れて何行ありますか",
+          "choices": [
+            { "id": "one", "label": "1行" },
+            { "id": "two", "label": "2行" },
+            { "id": "more", "label": "3行以上" },
+            { "id": "none", "label": "ない" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        },
+        {
+          "id": "after", "ask": "Control+C のあと、いちばん下の行はどうなりましたか",
+          "choices": [
+            { "id": "cat", "label": "何も変わらなかった" },
+            { "id": "other", "label": "別の表示になった" },
+            { "id": "prompt", "label": "新しいプロンプトが1つ出た" },
+            { "id": "prompts", "label": "新しいプロンプトが2つ以上出た" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keys.escape", "title": "エディタで Esc を押す",
+      "steps": ["I キーを1回押します。", "K キーを1回押します。", "Esc を1回押します。"],
+      "seconds": 25,
+      "prepare": [{ "do": "open", "host": "h1" }, { "do": "shell", "host": "h1", "line": "edit" }],
+      "claims": [
+        {
+          "items": ["dc-p4/3.7"],
+          "say": "Esc のあとのエディタのモード", "source": "eye",
+          "checks": [
+            {
+              "check": "seen", "times": { "at_least": 1 },
+              "what": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+            },
+            { "check": "each_press_once", "min": 3 },
+            { "check": "receives", "at": "h1/p1", "stream": "ik<escape>" },
+            { "check": "answer", "question": "mode", "is": ["normal"], "unsure": ["unseen"] }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "mode", "ask": "エディタの画面に出ているモードの表示はどれですか",
+          "choices": [
+            { "id": "insert", "label": "INSERT" },
+            { "id": "normal", "label": "NORMAL" },
+            { "id": "neither", "label": "どちらもない" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    }
+  ]
+}

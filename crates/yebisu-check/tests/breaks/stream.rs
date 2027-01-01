@@ -180,6 +180,9 @@ pub fn tables() -> Vec<Table> {
                             text: "今日".into(),
                             composing: true,
                             accepted: true,
+                            client: None,
+                            retired: false,
+                            via: None,
                         })
                         .got_text("今日"),
                 ),

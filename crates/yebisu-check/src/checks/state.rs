@@ -1,7 +1,13 @@
 //! Checks about how often, in which order and around what something happened.
-use super::{Fact, Pattern, Seen, Times, Verdict};
-use crate::event::{Event, Stamped};
-use serde_json::{Value, json};
+use super::{
+    Fact, Pattern, Seen, Times, Verdict,
+    facts::{alike, before, carried, now, value},
+};
+use crate::{
+    catalog::Question,
+    event::{Event, Stamped},
+};
+use serde_json::Value;
 
 pub(super) fn seen(seen: &Seen<'_>, what: &Pattern, times: Times) -> Verdict {
     let hits = seen.hits(what);
@@ -72,51 +78,6 @@ pub(super) fn follows(
     Verdict::Pass
 }
 
-/// The value of a fact that `event` carries, as JSON.
-fn carried(fact: &Fact, event: &Event) -> Option<Value> {
-    match (fact, event) {
-        (Fact::Rows, Event::Geometry { rows, .. }) => Some(json!(rows)),
-        (Fact::Columns, Event::Geometry { columns, .. }) => Some(json!(columns)),
-        (
-            Fact::Composition,
-            Event::Mark {
-                text,
-                selected,
-                accepted: true,
-                ..
-            },
-        ) if !text.is_empty() => Some(json!([text, selected])),
-        (Fact::Composition, Event::Mark { .. } | Event::Commit { .. } | Event::Discard { .. }) => {
-            Some(json!(["", null]))
-        }
-        (Fact::Focus, Event::Focus { field, takes_text }) => Some(json!([field, takes_text])),
-        (Fact::Selection, Event::Selection { text, .. }) => Some(json!(text)),
-        (
-            Fact::Generation(host),
-            Event::Link {
-                host: at,
-                generation,
-                ..
-            },
-        ) if host == at => Some(json!(generation)),
-        (Fact::Screen(key), Event::Screen { key: at, value }) if key == at => Some(value.clone()),
-        _ => None,
-    }
-}
-
-/// The last value of a fact in `events`; `None` when never recorded.
-fn value(fact: &Fact, events: &[Stamped]) -> Option<Value> {
-    events
-        .iter()
-        .rev()
-        .find_map(|event| carried(fact, &event.event))
-}
-
-/// The fact before the event at `index` of the gesture.
-fn before(seen: &Seen<'_>, fact: &Fact, index: usize) -> Option<Value> {
-    value(fact, &seen.events[..index]).or_else(|| value(fact, seen.before))
-}
-
 pub(super) fn kept(
     seen: &Seen<'_>,
     fact: &Fact,
@@ -178,12 +139,35 @@ pub(super) fn changed(seen: &Seen<'_>, fact: &Fact, across: &Pattern) -> Verdict
     }
 }
 
-pub(super) fn is(seen: &Seen<'_>, fact: &Fact, wanted: &Value, given: &Pattern) -> Verdict {
+/// What a fact is compared with.
+#[derive(Clone, Copy)]
+pub(super) struct Wanted<'a> {
+    pub(super) value: Option<&'a Value>,
+    pub(super) same_as: Option<&'a Fact>,
+    pub(super) as_before: Option<&'a Pattern>,
+    pub(super) slack: f32,
+}
+
+impl Wanted<'_> {
+    /// `None` while the record does not hold it.
+    pub(super) fn of(&self, seen: &Seen<'_>, fact: &Fact) -> Option<Value> {
+        match (self.value, self.same_as, self.as_before) {
+            (Some(value), _, _) => Some(value.clone()),
+            (None, Some(other), _) => now(seen, other),
+            (None, None, Some(pattern)) => before(seen, fact, seen.first(pattern)?),
+            (None, None, None) => None,
+        }
+    }
+}
+
+pub(super) fn is(seen: &Seen<'_>, fact: &Fact, wanted: Wanted<'_>, given: &Pattern) -> Verdict {
     if seen.first(given).is_none() {
         return Verdict::Pending;
     }
-    match value(fact, seen.events).or_else(|| value(fact, seen.before)) {
-        Some(found) if found == *wanted => Verdict::Pass,
+    match (wanted.of(seen, fact), now(seen, fact)) {
+        (Some(wanted_now), Some(found)) if alike(&wanted_now, &found, f64::from(wanted.slack)) => {
+            Verdict::Pass
+        }
         _ => Verdict::Pending,
     }
 }
@@ -204,28 +188,66 @@ pub(super) fn moved(seen: &Seen<'_>, fact: &Fact, fewer: bool, across: &Pattern)
     }
 }
 
+/// Where in `seen` the question is asked now: from its `when` to the next
+/// `holds_until`, positions of the gesture. A question without `when` is asked
+/// all the time. Once it holds no more, the next `when` asks it anew.
+fn asked(seen: &Seen<'_>, question: &Question) -> Option<(usize, Option<usize>)> {
+    let Some(when) = &question.when else {
+        return Some((0, None));
+    };
+    let ends = question
+        .holds_until
+        .as_ref()
+        .map(|until| seen.hits(until))
+        .unwrap_or_default();
+    let mut last: Option<(usize, Option<usize>)> = None;
+    for begin in seen.hits(when) {
+        if last.is_some_and(|(_, end)| end.is_none_or(|end| begin < end)) {
+            continue;
+        }
+        last = Some((begin, ends.iter().copied().find(|end| *end > begin)));
+    }
+    last
+}
+
+/// Whether an answer given now would count.
+pub(crate) fn is_asked(seen: &Seen<'_>, question: &Question) -> bool {
+    asked(seen, question).is_some_and(|(_, end)| end.is_none())
+}
+
+/// The owner's last answer that counts: given while the question was asked, for
+/// the last time it was.
+pub(super) fn answered<'a>(seen: &Seen<'a>, question: &str) -> Option<&'a Stamped> {
+    let all = seen.whole_gesture();
+    let (from, to) = match seen.question(question) {
+        Some(question) => asked(&all, question)?,
+        None => (0, None),
+    };
+    let first = seen.events.first()?.seq;
+    all.events[from..to.unwrap_or(all.events.len())]
+        .iter()
+        .rev()
+        .find(|event| {
+            event.seq >= first
+                && matches!(&event.event, Event::Answer { question: to, .. } if to == question)
+        })
+}
+
 pub(super) fn answer(
     seen: &Seen<'_>,
     question: &str,
     wanted: &[String],
     unsure: &[String],
 ) -> Verdict {
-    let last = seen
-        .events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.event {
-            Event::Answer {
-                question: to,
-                choice,
-            } if to == question => Some((event.seq, choice)),
-            _ => None,
-        });
-    match last {
-        None => Verdict::Pending,
-        Some((_, choice)) if wanted.contains(choice) => Verdict::Pass,
-        Some((_, choice)) if unsure.contains(choice) => Verdict::Pending,
-        Some((seq, choice)) => Verdict::fail(format!("the owner saw: {choice}"), [seq]),
+    let Some(stamped) = answered(seen, question) else {
+        return Verdict::Pending;
+    };
+    match &stamped.event {
+        Event::Answer { choice, .. } if wanted.contains(choice) => Verdict::Pass,
+        Event::Answer { choice, .. } if !unsure.contains(choice) => {
+            Verdict::fail(format!("the owner saw: {choice}"), [stamped.seq])
+        }
+        _ => Verdict::Pending,
     }
 }
 

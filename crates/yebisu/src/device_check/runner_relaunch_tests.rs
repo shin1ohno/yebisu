@@ -420,6 +420,9 @@ fn what_leaving_does_to_an_attempt_is_no_failure(cx: &mut TestAppContext) {
             text: "に".into(),
             selected: None,
             accepted: true,
+            at: None,
+            client: None,
+            retired: false,
         });
         poll_ahead(&view, cx, Duration::ZERO);
         // The app's own handler comes first.
@@ -521,6 +524,9 @@ fn an_end_after_the_app_gave_up_fails_nothing(cx: &mut TestAppContext) {
             text: "に".into(),
             selected: None,
             accepted: true,
+            at: None,
+            client: None,
+            retired: false,
         });
         poll_ahead(&view, cx, Duration::ZERO);
         assert!(matches!(phase(&view, cx), Phase::Broken(_)));

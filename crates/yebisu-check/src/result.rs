@@ -1,5 +1,8 @@
 //! What a session leaves behind for every item.
-use crate::catalog::Source;
+use crate::{
+    catalog::{Catalog, Source},
+    checks::Note,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -68,6 +71,10 @@ pub struct ClaimResult {
     /// First and last event of the attempt.
     pub events: (u64, u64),
     pub ms: u64,
+    /// What the claim had written down. Such a pass says that the value was
+    /// recorded, not that it is a good one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
 }
 
 /// An item's standing after a session.
@@ -80,6 +87,39 @@ pub struct ItemResult {
     pub earlier_failures: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+}
+
+/// Why a claim has no result: the session ended before its gesture.
+pub const NOT_REACHED: &str = "not reached";
+
+/// A result for every claim of the gestures that have none. It is made by the
+/// claim and not by the item: an item that another gesture settled as well
+/// passed only half of what it asks for.
+pub fn not_reached(catalog: &Catalog, claims: &[ClaimResult], ms: u64) -> Vec<ClaimResult> {
+    let reached = |id: &str| claims.iter().any(|claim| claim.gesture == id);
+    catalog
+        .gestures
+        .iter()
+        .filter(|gesture| !reached(&gesture.id))
+        .flat_map(|gesture| {
+            gesture.claims.iter().map(|claim| ClaimResult {
+                items: claim.items.clone(),
+                gesture: gesture.id.clone(),
+                // No attempt was made.
+                attempt: 0,
+                say: claim.say.clone(),
+                source: claim.source,
+                status: Status::NotObserved,
+                why: NOT_REACHED.to_owned(),
+                at: Vec::new(),
+                events: (0, 0),
+                ms,
+                notes: Vec::new(),
+            })
+        })
+        .collect()
 }
 
 /// The items' standing. An attempt passes an item only when every claim of it
@@ -111,6 +151,7 @@ fn standing(item: &str, claims: &[&ClaimResult]) -> ItemResult {
         gestures: Vec::new(),
         earlier_failures: 0,
         why: String::new(),
+        notes: Vec::new(),
     };
     for claim in claims {
         if result.gestures.contains(&claim.gesture) {
@@ -139,6 +180,14 @@ fn standing(item: &str, claims: &[&ClaimResult]) -> ItemResult {
             .filter(|(_, claim)| claim.status == Status::Fail)
             .count();
         result.earlier_failures += u32::try_from(failed).unwrap_or(u32::MAX);
+        let mine = claims
+            .iter()
+            .filter(|other| other.gesture == counted.gesture && other.attempt == counted.attempt);
+        for note in mine.flat_map(|claim| &claim.notes) {
+            if !result.notes.contains(note) {
+                result.notes.push(note.clone());
+            }
+        }
         if rank(counted.status) > rank(result.status) {
             result.status = counted.status;
             result.why.clone_from(&counted.why);

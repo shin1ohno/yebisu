@@ -495,7 +495,7 @@ impl Run {
                 Ok(true) => Ok(()),
                 Ok(false) => acts::perform(app, &act, &self.turn(), cx).map(|copying| {
                     let wait = match &act {
-                        Act::Open { host } => {
+                        Act::Open { host, .. } => {
                             if !self.opened.contains(host) {
                                 self.opened.push(host.clone());
                             }
@@ -836,7 +836,7 @@ fn opened_hosts(catalog: &Catalog, index: usize) -> Vec<String> {
             gesture.prepare.iter().chain(cued)
         })
         .filter_map(|act| match act {
-            Act::Open { host } => Some(host.clone()),
+            Act::Open { host, .. } => Some(host.clone()),
             _ => None,
         })
         .collect();

@@ -85,6 +85,65 @@ fn an_act_no_host_took_is_an_error(cx: &mut TestAppContext) {
     });
 }
 
+/// Acts of the vocabulary that the app has no hands for yet, and what the
+/// refusal names.
+pub(in crate::device_check) const NOT_YET: &[(&str, &str)] = &[
+    (r#"{"do": "arrange", "host": "h1", "tabs": 3}"#, "arrange"),
+    (
+        r#"{"do": "fault", "host": "h1", "kind": {"slow_dial": 900}}"#,
+        "fault",
+    ),
+    (
+        r#"{"do": "fault", "host": "h2", "kind": "ack_only"}"#,
+        "fault",
+    ),
+    (r#"{"do": "run", "command": "zoom"}"#, "zoom"),
+    (
+        r#"{"do": "agent", "host": "h1", "pane": "p1", "state": "done"}"#,
+        "agent",
+    ),
+    (
+        r#"{"do": "open", "host": "h1", "prefix": "ctrl-a"}"#,
+        "prefix",
+    ),
+    (
+        r#"{"do": "copy_image", "width": 6, "height": 4, "noise": true}"#,
+        "noise",
+    ),
+    (
+        r#"{"do": "copy_image", "width": 6, "height": 4, "text": "beside"}"#,
+        "text beside",
+    ),
+    (
+        r#"{"do": "focus_pane", "host": "h2", "pane": "p2"}"#,
+        "pane focus",
+    ),
+    (r#"{"do": "popup", "host": "h2", "show": true}"#, "popup"),
+];
+
+/// None of them is skipped in silence, in the order the runner asks: first the
+/// hosts, then the app.
+#[gpui::test]
+fn an_act_that_cannot_be_done_yet_is_refused(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let hosts = practice::Practice::start();
+    let (turn, _alive) = turn();
+    for (text, says) in NOT_YET {
+        let act: Act = serde_json::from_str(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+        let refused = match hosts.act(&act) {
+            Ok(true) => panic!("{text}: a host did it"),
+            Ok(false) => view.update(cx, |this, cx| perform(this, &act, &turn, cx).err()),
+            Err(error) => Some(error),
+        };
+        let refused = refused.unwrap_or_else(|| panic!("{text}: nobody refused it"));
+        assert!(
+            matches!(refused, Error::DeviceCheck(_) | Error::Practice(_)),
+            "{text}: {refused:?}"
+        );
+        assert!(refused.to_string().contains(says), "{text}: {refused}");
+    }
+}
+
 #[gpui::test]
 fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -104,6 +163,8 @@ fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContex
     let copy_picture = Act::CopyImage {
         width: 60,
         height: 40,
+        noise: false,
+        text: None,
     };
     let copied = act(&view, cx, copy_picture.clone());
     assert_eq!(copied, Some(true), "it says when it is there");
@@ -122,7 +183,12 @@ fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContex
     assert_ne!(pixels.get_pixel(30, 1), pixels.get_pixel(30, 38));
     view.update(cx, |this, cx| {
         for (width, height) in [(0, 1), (1, 0), (MAX_SIDE + 1, 1)] {
-            let act = Act::CopyImage { width, height };
+            let act = Act::CopyImage {
+                width,
+                height,
+                noise: false,
+                text: None,
+            };
             assert!(perform(this, &act, &turn, cx).is_err());
         }
     });
@@ -143,7 +209,10 @@ fn a_practice_host_stays_in_memory_and_the_owners_hosts_are_not_dialed(cx: &mut 
     let own = "owner@own-host".to_owned();
     let (turn, _alive) = turn();
     view.update(cx, |this, cx| {
-        let act = Act::Open { host: "h1".into() };
+        let act = Act::Open {
+            host: "h1".into(),
+            prefix: None,
+        };
         perform(this, &act, &turn, cx).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(this.setup.hosts, [own.clone(), practice::address("h1")]);
         assert_eq!(this.terminal.reconnect.target, practice::address("h1"));
@@ -161,7 +230,10 @@ fn a_host_that_spoke_another_version_is_opened_anew(cx: &mut TestAppContext) {
     let (view, cx) = bench.launch(catalog(), cx);
     let (turn, _alive) = turn();
     let open = |this: &mut Smoke, cx: &mut Context<Smoke>| {
-        let act = Act::Open { host: "h1".into() };
+        let act = Act::Open {
+            host: "h1".into(),
+            prefix: None,
+        };
         perform(this, &act, &turn, cx).unwrap_or_else(|error| panic!("{error}"));
     };
     view.update(cx, |this, cx| {

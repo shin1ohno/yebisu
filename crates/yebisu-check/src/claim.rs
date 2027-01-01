@@ -1,0 +1,125 @@
+//! How a claim is judged: its conditions first, then its checks, and silence
+//! after the hand did its part.
+use crate::{
+    catalog::Claim,
+    checks::{Check, Lack, Note, Seen, Verdict, words},
+    event::{Event, Phase},
+};
+
+impl Claim {
+    /// The claim as the record stands. `settle_ms` is how long yebisu has for
+    /// its part once the hand did its own.
+    pub fn judge(&self, seen: &Seen<'_>, settle_ms: u64) -> Verdict {
+        if seen.has_hole() {
+            return Verdict::Pending;
+        }
+        if let Some(unmet) = self.unmet(seen) {
+            return unmet;
+        }
+        match Verdict::all(self.checks.iter().map(|check| check.judge(seen))) {
+            verdict @ Verdict::Fail { .. } => verdict,
+            verdict => self.silence(seen, settle_ms).unwrap_or(verdict),
+        }
+    }
+
+    /// The values its checks only write down.
+    pub fn notes(&self, seen: &Seen<'_>) -> Vec<Note> {
+        let checks = self.checks.iter().flat_map(Check::all);
+        checks.filter_map(|check| check.note(seen)).collect()
+    }
+
+    /// The condition that is not a pass. The claim is about something that did
+    /// not happen then, so nothing in the record speaks for or against it.
+    fn unmet(&self, seen: &Seen<'_>) -> Option<Verdict> {
+        self.only_if.iter().find_map(|check| {
+            let (why, at) = match check.judge(seen) {
+                Verdict::Pass => return None,
+                Verdict::Pending => (String::new(), Vec::new()),
+                Verdict::Fail { why, at } | Verdict::Undecided { why, at } => {
+                    (format!(" ({why})"), at)
+                }
+            };
+            Some(Verdict::undecided(
+                format!("not given: {}{why}", words(check)),
+                at,
+            ))
+        })
+    }
+
+    /// Whether it names an act after which silence is yebisu's.
+    pub(crate) fn names_an_act(&self) -> bool {
+        self.only_if.iter().any(Check::is_act)
+            || self.checks.iter().any(|check| check.stimulus().is_some())
+    }
+
+    /// Silence is a failure: an app that does nothing after the hand did its
+    /// part has failed, also when it wakes up later. So every time nothing
+    /// happened for `settle_ms`, the claim is judged as it stood then.
+    fn silence(&self, seen: &Seen<'_>, settle_ms: u64) -> Option<Verdict> {
+        if !self.names_an_act() {
+            return None;
+        }
+        pauses(seen, settle_ms)
+            .into_iter()
+            .find_map(|(end, now)| self.gave_nothing(&seen.so_far(end, now)))
+    }
+
+    /// Why the claim failed by the end of `seen`, where nothing more came.
+    fn gave_nothing(&self, seen: &Seen<'_>) -> Option<Verdict> {
+        if self.unmet(seen).is_some() {
+            return None;
+        }
+        let acted = self.only_if.iter().any(Check::is_act);
+        let mut missing = None;
+        for check in &self.checks {
+            if check.judge(seen) != Verdict::Pending {
+                continue;
+            }
+            match check.lack(seen) {
+                // The hand is not through.
+                Lack::Hand => return None,
+                Lack::Effect(why) if acted || check.stimulus().is_some() => {
+                    missing.get_or_insert(why);
+                }
+                Lack::Effect(_) | Lack::Unknown => {}
+            }
+        }
+        let last = seen.events.iter().rev().find(|e| !e.event.is_passive());
+        missing.map(|why| Verdict::fail(why, last.map(|last| last.seq)))
+    }
+}
+
+/// The moments when nothing had happened for `settle_ms`, or when the owner said
+/// that nothing did: how many events there were, and the time. While yebisu is
+/// not on the screen it owes nothing.
+fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
+    let phase = |event: &Event| match event {
+        Event::Lifecycle { phase, .. } => Some(*phase),
+        _ => None,
+    };
+    let mut before = seen.before.iter().rev();
+    let mut now = before.find_map(|event| phase(&event.event));
+    let mut last = seen.events.first().map_or(seen.now, |event| event.ms);
+    let mut found = Vec::new();
+    let mut note = |end: usize, ms: u64, last: u64, now: Option<Phase>| {
+        let there = now.is_none_or(|now| matches!(now, Phase::Active | Phase::Foreground));
+        if there && ms.saturating_sub(last) >= settle_ms {
+            found.push((end, last + settle_ms));
+        }
+    };
+    for (index, event) in seen.events.iter().enumerate() {
+        if event.event == Event::NothingHappened {
+            // At once: no time has to pass.
+            note(index + 1, last + settle_ms, last, now);
+            continue;
+        }
+        if event.event.is_passive() {
+            continue;
+        }
+        note(index, event.ms, last, now);
+        last = event.ms;
+        now = phase(&event.event).or(now);
+    }
+    note(seen.events.len(), seen.now, last, now);
+    found
+}

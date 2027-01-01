@@ -17,6 +17,7 @@ pub fn tables() -> Vec<Table> {
             host: "h1".into(),
             method: method.into(),
             target: None,
+            args: serde_json::Map::new(),
         })
     };
     // The window as it was before the gesture.

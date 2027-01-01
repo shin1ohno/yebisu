@@ -1,9 +1,11 @@
 //! Checks about the hand on a keyboard: what each press gave on the receiving
 //! side. They compare both ends, so a key lost or doubled anywhere between
 //! UIKit and the host shows, and a slip of the finger does not look like one.
-use super::{LOST_MS, Seen, Verdict, stream};
+use super::{LOST_MS, Seen, Verdict, lack::is_release, seen::RACE_MS, stream};
 use crate::event::{Event, KeyPhase, Origin, Outcome, Received, Stamped, base, chord};
 use std::collections::VecDeque;
+
+pub(super) mod composing;
 
 /// A repeat that left before the release may still arrive this long after it.
 const IN_FLIGHT_MS: u64 = 250;
@@ -35,7 +37,7 @@ struct Press {
 pub(super) fn causal<'a>(seen: &Seen<'a>) -> Vec<&'a Stamped> {
     let mut events: Vec<&Stamped> = seen.events.iter().collect();
     events.sort_by_key(|event| match event.event {
-        Event::Received { .. } => event.ms + stream::RACE_MS,
+        Event::Received { .. } => event.ms + RACE_MS,
         _ => event.ms,
     });
     events
@@ -112,6 +114,7 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                 chord: name,
                 origin: Origin::Hardware,
                 outcome,
+                ..
             } => {
                 let name = chord(name);
                 if *phase == KeyPhase::Up {
@@ -250,6 +253,7 @@ pub(super) fn repeats_until_release(
                 chord: name,
                 origin,
                 outcome,
+                ..
             } if *origin == from => {
                 let name = chord(name);
                 match phase {
@@ -365,16 +369,7 @@ pub(super) fn hardware_typing(seen: &Seen<'_>, min: usize) -> Verdict {
     let released = seen
         .events
         .iter()
-        .filter(|event| {
-            matches!(
-                event.event,
-                Event::Key {
-                    phase: KeyPhase::Up,
-                    origin: Origin::Hardware,
-                    ..
-                }
-            )
-        })
+        .filter(|event| is_release(&event.event))
         .count();
     if min > 0 && released >= min {
         Verdict::Pass

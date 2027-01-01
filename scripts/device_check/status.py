@@ -35,7 +35,7 @@ ROOT = inventory.ROOT
 PROOFS = ROOT / "device-check" / "proofs"
 EVIDENCE = ROOT / "device-check" / "evidence"
 RESULTS = ROOT / "device-check" / "results"
-CATALOG = ROOT / "crates" / "yebisu-check" / "catalog" / "session.json"
+CATALOG = ROOT / "crates" / "yebisu-check" / "catalog"
 STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned", "to_prove", "decision", "retired", "open")
 # What only a real device can show, and the platform it shows it for. A result
 # from anywhere else is ignored, and a Mac says nothing about an iPad.
@@ -139,10 +139,37 @@ def latest(found):
     return results
 
 
+def gestures_of(catalog=CATALOG):
+    """Every gesture in the order of the session. `index.json` names the stages,
+    each in a file of its own; a file it leaves out would be asked by nobody."""
+    stages = json.loads((catalog / "index.json").read_text(encoding="utf-8"))["stages"]
+    files = {path.stem for path in catalog.glob("*.json")} - {"index"}
+    if files != set(stages) or len(files) != len(stages):
+        raise StatusError(f"the catalog's index and its files differ: {sorted(files ^ set(stages)) or stages}")
+    return [gesture for stage in stages
+            for gesture in json.loads((catalog / f"{stage}.json").read_text(encoding="utf-8"))["gestures"]]
+
+
+def notes(check):
+    """Whether a check, or one inside it, only writes a value down."""
+    return check["check"] == "noted" or any(notes(inner) for inner in check.get("checks", []))
+
+
+def only_records(gestures, known):
+    """What `noted` settles is an item of the kind `record`: a value that was
+    written down says nothing about whether it is right."""
+    for gesture in gestures:
+        for claim in gesture["claims"]:
+            if any(notes(check) for check in claim["checks"]):
+                for item in claim["items"]:
+                    if known.get(item, {}).get("kind") != "record":
+                        raise StatusError(f"{gesture['id']}: {item} asks for more than a record")
+
+
 def asked(catalog=CATALOG):
     """The gestures that settle each item."""
     found = {}
-    for gesture in json.loads(catalog.read_text(encoding="utf-8"))["gestures"]:
+    for gesture in gestures_of(catalog):
         for claim in gesture["claims"]:
             for item in claim["items"]:
                 found.setdefault(item, [])
@@ -210,6 +237,7 @@ def merge(catalog=CATALOG):
     for name in [*proofs, *gestures]:
         if name not in known:
             raise StatusError(f"{name} is not in the inventory")
+    only_records(gestures_of(catalog), known)
     results = latest(sessions())
     merged = []
     for part in parts:
@@ -233,6 +261,14 @@ def merge(catalog=CATALOG):
     return merged
 
 
+def recorded(result):
+    """What a session wrote down for the item: never a bare pass, or a lost first
+    key would read as good."""
+    values = [f"{note['name']}: {note['value'] if isinstance(note['value'], str) else json.dumps(note['value'], ensure_ascii=False)}"
+              for note in (result or {}).get("notes", [])]
+    return f"recorded: {', '.join(values)}" if values else ""
+
+
 def page(merged):
     """Short keys and no names: what the public page loads."""
     rows = []
@@ -247,7 +283,8 @@ def page(merged):
                 ("e", [f"{one['name']} — {one['shows']}" for one in item["evidence"]]),
                 ("w", item["why"] if item["state"] not in ("proven",) else ""),
                 ("r", item["result"] and f"{item['result']['date'][:10]} {item['result']['build']['model']} "
-                                         f"{item['result']['build']['os']} {item['result']['build']['commit'][:7]}")):
+                                         f"{item['result']['build']['os']} {item['result']['build']['commit'][:7]}"),
+                ("n", recorded(item["result"]))):
             if value:
                 row[key] = value
         rows.append(json.loads(redact(json.dumps(row, ensure_ascii=False))))

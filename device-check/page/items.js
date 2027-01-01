@@ -62,7 +62,7 @@ export async function showItems() {
   const entry = row => {
     const facts = [["原文", row.q], ["出典", `${row.f}　${row.h}`],
       row.e && ["証拠", row.e.join("\n")], row.b && ["壊し方", row.b], row.g && ["確かめる動作", row.g.join("、")],
-      row.a && ["同じ内容の項目", row.a], row.d && ["決めてほしいこと", row.d], row.r && ["実機の結果", row.r], row.w && ["理由", row.w]].filter(Boolean);
+      row.a && ["同じ内容の項目", row.a], row.d && ["決めてほしいこと", row.d], row.r && ["実機の結果", row.r], row.n && ["記録した値", row.n], row.w && ["理由", row.w]].filter(Boolean);
     const details = make("details", { className: "item" }, make("summary", {},
       make("span", { className: `tag t-${row.s}`, textContent: STATES[row.s] }), make("span", { textContent: row.j }), make("small", { textContent: row.i })));
     details.addEventListener("toggle", () => {

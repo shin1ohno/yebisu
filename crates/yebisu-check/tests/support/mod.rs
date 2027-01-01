@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use yebisu_check::{
     checks::{Check, Seen, Verdict},
     event::{
-        At, Event, Field, KeyPhase, LinkState, Origin, Outcome, Phase, Placement, Pointer,
-        Received, Rect, Stamped, TouchPhase, chord,
+        Asker, At, Cell, Event, Field, KeyPhase, LinkState, Origin, Outcome, Phase, Placement,
+        Pointer, Received, Rect, Size, Stamped, TouchPhase, chord,
     },
 };
 
@@ -102,6 +102,10 @@ impl Tape {
         self
     }
 
+    /// The time of the record.
+    pub fn ms(&self) -> u64 {
+        self.ms
+    }
     pub fn judge(&self, check: &Check) -> Verdict {
         check.judge(&Seen::new(&self.events, self.start).at(self.ms))
     }
@@ -109,7 +113,12 @@ impl Tape {
     // What a host received.
     pub fn got(self, what: Received) -> Self {
         let at = at(&self.pane);
-        self.add(Event::Received { at, what })
+        self.add(Event::Received {
+            at,
+            what,
+            bytes: None,
+            link: None,
+        })
     }
     pub fn got_text(self, text: &str) -> Self {
         self.got(Received::Text(text.into()))
@@ -128,6 +137,8 @@ impl Tape {
             chord: chord.into(),
             origin: Origin::Hardware,
             outcome,
+            usage: None,
+            characters: None,
         })
     }
     /// The app sees a key go down; nothing follows by itself.
@@ -190,6 +201,9 @@ impl Tape {
             text: text.into(),
             selected: Some(clause),
             accepted: true,
+            at: None,
+            client: None,
+            retired: false,
         })
     }
     pub fn commit(self, text: &str, composing: bool, accepted: bool) -> Self {
@@ -198,6 +212,9 @@ impl Tape {
             text: text.into(),
             composing,
             accepted,
+            via: None,
+            client: None,
+            retired: false,
         })
     }
     pub fn discard(self) -> Self {
@@ -217,6 +234,9 @@ impl Tape {
             offered,
             painted: Some(drawn(start, end)),
             area: AREA,
+            field: Some(Field::Terminal),
+            shape: None,
+            asked_by: Asker::Uikit,
         })
     }
     /// Typing a reading: it grows and the caret stays at its end.
@@ -253,6 +273,8 @@ impl Tape {
             columns: 100,
             rows,
             terminal: AREA,
+            screen: None,
+            cell: Some(Size { w: CELL, h: 20.0 }),
         })
     }
     pub fn portrait(self) -> Self {
@@ -265,6 +287,7 @@ impl Tape {
         self.add(Event::Host {
             host: "h1".into(),
             did: did.into(),
+            spot: None,
         })
     }
     pub fn tap(self) -> Self {
@@ -273,6 +296,9 @@ impl Tape {
             pointer: Pointer::Finger,
             x: 500.0,
             y: 300.0,
+            cell: None,
+            button: None,
+            on: None,
         };
         self.wait(400)
             .add(touch(TouchPhase::Began))
@@ -290,6 +316,7 @@ impl Tape {
             placement,
             frame: Rect::default(),
             hardware: false,
+            language: None,
         })
     }
     pub fn screen(self, key: &str, value: Value) -> Self {
@@ -299,7 +326,7 @@ impl Tape {
         })
     }
     pub fn lifecycle(self, phase: Phase) -> Self {
-        self.add(Event::Lifecycle { phase })
+        self.add(Event::Lifecycle { phase, utc: None })
     }
     pub fn link(self, state: LinkState, generation: u64) -> Self {
         self.add(Event::Link {
@@ -317,6 +344,86 @@ impl Tape {
     }
 }
 
+/// What the paint pass and a finger leave behind.
+impl Tape {
+    /// A part is painted at `rect` with this text.
+    pub fn part(self, part: &str, text: &str, rect: Rect) -> Self {
+        self.add(painted(part, Some(text), Some(rect)))
+    }
+    /// A part is painted no more.
+    pub fn gone(self, part: &str) -> Self {
+        self.add(painted(part, None, None))
+    }
+    /// Marked text and its clause, as the terminal paints them a frame later.
+    pub fn paints(self, text: &str, clause: Option<(usize, usize)>) -> Self {
+        let tape = self.wait(10).part("composition", text, drawn(0, 4));
+        let units: Vec<u16> = text.encode_utf16().collect();
+        match clause.filter(|(start, end)| start < end) {
+            Some((start, end)) => {
+                let clause = String::from_utf16_lossy(&units[start..end]);
+                tape.part("clause", &clause, drawn(start, end))
+            }
+            None => tape.gone("clause"),
+        }
+    }
+    pub fn clears(self) -> Self {
+        self.wait(10).gone("composition").gone("clause")
+    }
+    pub fn touch(self, pointer: Pointer, phase: TouchPhase, x: f32, y: f32) -> Self {
+        self.add(Event::Touch {
+            phase,
+            pointer,
+            x,
+            y,
+            cell: None,
+            button: None,
+            on: None,
+        })
+    }
+    /// A finger on a cell of pane `p1`.
+    pub fn on_cell(self, pointer: Pointer, phase: TouchPhase, row: u16, column: u16) -> Self {
+        self.wait(120).add(Event::Touch {
+            phase,
+            pointer,
+            x: AREA.x + f32::from(column) * CELL + 1.0,
+            y: AREA.y + f32::from(row) * 20.0 + 1.0,
+            cell: Some(Cell {
+                pane: "p1".into(),
+                row,
+                column,
+            }),
+            button: None,
+            on: None,
+        })
+    }
+    /// A practice host received a command with these arguments.
+    pub fn request(self, method: &str, args: Value) -> Self {
+        self.add(Event::Request {
+            host: "h1".into(),
+            method: method.into(),
+            target: None,
+            args: args.as_object().cloned().unwrap_or_default(),
+        })
+    }
+}
+
+pub fn painted(part: &str, text: Option<&str>, rect: Option<Rect>) -> Event {
+    Event::Drawn {
+        part: part.into(),
+        field: None,
+        text: text.map(str::to_owned),
+        on: None,
+        rect,
+        whole: true,
+        covered: false,
+        cells: Vec::new(),
+    }
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
+}
+
 /// What a case expects of a verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Want {
@@ -328,7 +435,7 @@ pub enum Want {
 pub fn kind(verdict: &Verdict) -> Want {
     match verdict {
         Verdict::Pass => Want::Pass,
-        Verdict::Pending => Want::Pending,
+        Verdict::Pending | Verdict::Undecided { .. } => Want::Pending,
         Verdict::Fail { .. } => Want::Fail,
     }
 }

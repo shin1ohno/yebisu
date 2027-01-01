@@ -5,8 +5,13 @@
 mod support;
 
 mod composition;
+mod during;
+mod finger;
 mod keys;
+mod marks;
+mod painted;
 mod state;
+mod state_facts;
 mod stream;
 
 use std::collections::BTreeMap;
@@ -35,7 +40,7 @@ fn name(check: &Check) -> (&'static str, bool) {
         Check::CancelledBy { .. } => ("cancelled_by", false),
         Check::CommitsArriveOnce { .. } => ("commits_arrive_once", false),
         Check::ConfirmedAsMarked { .. } => ("confirmed_as_marked", false),
-        Check::ClauseDeleted { .. } => ("clause_deleted", false),
+        Check::ClauseEdited { .. } => ("clause_edited", false),
         Check::EachPressOnce { .. } => ("each_press_once", false),
         Check::HardwareTyping { .. } => ("hardware_typing", true),
         Check::ModifierFirst { .. } => ("modifier_first", true),
@@ -46,9 +51,15 @@ fn name(check: &Check) -> (&'static str, bool) {
         Check::Answer { .. } => ("answer", false),
         Check::Auto { .. } => ("auto", false),
         Check::NoStall { .. } => ("no_stall", false),
+        Check::During { .. } => ("during", false),
+        Check::Noted { .. } => ("noted", true),
+        Check::Selects { .. } => ("selects", false),
+        Check::Scrolls { .. } => ("scrolls", false),
+        Check::Placed { .. } => ("placed", false),
+        Check::PaintedAsMarked { .. } => ("painted_as_marked", false),
     }
 }
-const CHECKS: usize = 28;
+const CHECKS: usize = 34;
 
 fn tables() -> Vec<Table> {
     [
@@ -56,6 +67,11 @@ fn tables() -> Vec<Table> {
         keys::tables(),
         composition::tables(),
         state::tables(),
+        during::tables(),
+        finger::tables(),
+        marks::tables(),
+        painted::tables(),
+        state_facts::tables(),
     ]
     .into_iter()
     .flatten()

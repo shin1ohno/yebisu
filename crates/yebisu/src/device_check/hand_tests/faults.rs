@@ -167,7 +167,7 @@ faults! {
         [Moment::Releasing("up") => |ipad| {
             ipad.app(|this, _, _| this.terminal.input.held = Default::default());
         },],
-        fails [], open ["dc-p4/4.3"];
+        fails ["dc-p4/4.3"], open [];
     a_held_chord_repeats_after_its_release: "keys.ctrl_held",
         [Moment::Released("g") => |ipad| repeat_on(ipad, "ctrl-g"),],
         fails ["dc-p4/4.7", "dc-p4/4.6", "dc-p4/3.10"], open [];
