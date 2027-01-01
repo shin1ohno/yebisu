@@ -350,8 +350,10 @@ impl Smoke {
                 true => (color::DISABLED, color::DISABLED),
                 false => (color::TEXT, color::MUTED),
             };
-            // The folder decides; without one the name tells them apart.
-            let name_ink = if folder.is_empty() { ink } else { aside };
+            // The folder and the host decide; without them the name tells one
+            // from the other.
+            let only = folder.is_empty() && host.is_empty();
+            let name_ink = if only { ink } else { aside };
             let said = match (out, &to.sent) {
                 _ if !open => Some(match to.sent {
                     Some(Sent::Sending) => ("Sending…", color::MUTED),
@@ -406,16 +408,13 @@ impl Smoke {
                                 .font_weight(weight::SEMIBOLD)
                                 .child(folder)
                         }))
+                        .children((!host.is_empty()).then(|| div().child(format!("on {host}"))))
                         .child(
                             div()
                                 .max_w_full()
                                 .truncate()
                                 .text_color(rgb(name_ink))
                                 .child(to.line.shown.clone()),
-                        )
-                        .children(
-                            (!host.is_empty())
-                                .then(|| div().text_color(rgb(aside)).child(format!("on {host}"))),
                         ),
                 )
                 .children(
