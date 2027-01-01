@@ -31,6 +31,9 @@ pub(crate) const STALL: Duration = Duration::from_millis(50);
 /// often, and at once after a copy of yebisu's own.
 const PASTEBOARD: Duration = Duration::from_millis(200);
 
+/// A pick closes UIKit's edit menu too, and may come after its views are gone.
+const PICKS: Duration = Duration::from_millis(500);
+
 /// Facts whose value is a number, a switch or one of yebisu's own names. Every
 /// other fact is recorded for a practice host only.
 const OWN_FACTS: &[&str] = &[
@@ -111,6 +114,9 @@ pub(super) struct Last {
     /// The entry that was picked from a menu still open.
     picked: BTreeMap<&'static str, String>,
     edits: Vec<String>,
+    /// UIKit showed the open edit menu, and since when it shows none.
+    edit_shown: bool,
+    edit_gone: Option<Instant>,
     pasteboard: Option<i64>,
     pasteboard_read: Option<Instant>,
     /// The gate's last answer, for a key nothing takes.
@@ -189,6 +195,7 @@ pub(crate) fn edits(allowed: Option<Availability>) {
 pub(crate) fn edit_menu(id: u64) {
     with(|state| {
         let items = state.last.edits.clone();
+        (state.last.edit_shown, state.last.edit_gone) = (false, None);
         state.opens("edit", items, id);
     });
 }
@@ -580,6 +587,7 @@ pub(crate) fn pulse() {
         state.settle_history(now);
         state.settle_heard(now);
         state.settle_page(now);
+        state.settle_edit_menu(now);
         state.settle_keyboard();
     });
     if let Some(Some(window)) = with(|state| state.last.window.filter(|_| !state.last.away)) {
@@ -795,6 +803,28 @@ impl State {
             id: Some(id),
             picked: None,
         });
+    }
+
+    /// UIKit closes its edit menu on a touch beside it and tells nobody: the
+    /// SDK's delegate hears of no end, and its status stays `Current`
+    /// (`window/edit_menu/delegate.rs`). The number of its views tells.
+    pub(super) fn settle_edit_menu(&mut self, now: Instant) {
+        if !self.last.menus.contains_key("edit") {
+            return;
+        }
+        match self.native.last.edit_menus {
+            Some(0) if self.last.edit_shown => {
+                let since = *self.last.edit_gone.get_or_insert(now);
+                if now.duration_since(since) >= PICKS {
+                    self.closes("edit", "gone");
+                }
+            }
+            Some(0) | None => {}
+            Some(_) => {
+                self.last.edit_shown = true;
+                self.last.edit_gone = None;
+            }
+        }
     }
 
     fn closes(&mut self, name: &'static str, why: &str) {

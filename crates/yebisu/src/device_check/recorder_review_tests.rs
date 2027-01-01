@@ -418,3 +418,64 @@ fn a_key_of_uikits_row_is_named_as_one_of_yebisus(cx: &mut TestAppContext) {
     wanted.sort();
     assert_eq!(named, wanted);
 }
+
+/// UIKit closes its edit menu on a touch beside it and tells nobody: the SDK's
+/// delegate hears of no end, and its status stays `Current`.
+#[gpui::test]
+fn an_edit_menu_that_uikit_closed_is_over(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.ui(|this, _, _| this.edit_menu.presenter = Box::new(tours::EditMenu));
+    rig.events();
+    let at = point(px(500.), px(400.));
+    let open = |rig: &mut Rig<'_>| {
+        rig.ui(|this, window, cx| this.present_edit_menu(at, window, cx));
+    };
+    // As many views of a menu as UIKit has now, and some time later.
+    let shows = |rig: &mut Rig<'_>, menus: usize| {
+        pretend::uikit(Some(Sample {
+            edit_menus: Some(menus),
+            ..Sample::default()
+        }));
+        let window = rig.cx.update(|window, _| window.window_handle());
+        native::look(window, true);
+        with(|state| state.settle_edit_menu(tap::now()));
+    };
+    let later = || with(|state| state.settle_edit_menu(tap::now() + Duration::from_secs(1)));
+    let ends = |rig: &mut Rig<'_>| -> Vec<(Option<String>, Option<String>)> {
+        let menus = rig.events().into_iter().filter_map(|event| match event {
+            Event::Menu {
+                name,
+                picked,
+                ended: Some(ended),
+                ..
+            } if name == "edit" => Some((picked, Some(ended))),
+            _ => None,
+        });
+        menus.collect()
+    };
+    let some = |text: &str| Some(text.to_owned());
+    open(&mut rig);
+    shows(&mut rig, 0);
+    later();
+    assert_eq!(ends(&mut rig), [], "it is not on the screen yet");
+    shows(&mut rig, 3);
+    later();
+    assert_eq!(ends(&mut rig), [], "it shows");
+    shows(&mut rig, 0);
+    assert_eq!(ends(&mut rig), [], "a pick may still come");
+    later();
+    assert_eq!(ends(&mut rig), [(None, some("gone"))]);
+    // A pick closes it too, and UIKit's views may go first.
+    open(&mut rig);
+    shows(&mut rig, 3);
+    shows(&mut rig, 0);
+    rig.ui(|this, window, cx| {
+        let token = Some(crate::edit_menu::MenuToken::Recorded(1));
+        let action = crate::edit_menu::EditAction::Paste;
+        this.native_menu_action(action, token, window, cx);
+        this.dismiss_edit_menu(window);
+    });
+    later();
+    assert_eq!(ends(&mut rig), [(some("paste"), some("picked"))]);
+    pretend::uikit(None);
+}
