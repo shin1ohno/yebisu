@@ -366,9 +366,9 @@ impl Smoke {
         let single = selection.anchor == selection.end;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.
-            // Its one cell stays as a passive, copyable highlight (the "Keep
-            // highlight" state); input resumes as after a tap with Start:
-            // Select, and UIKit is asked for the text responder again.
+            // Its one cell stays as a passive, copyable highlight; input
+            // resumes as after a tap with Start: Select, and UIKit is asked
+            // for the text responder again.
             self.handoff.passive_highlight = true;
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
@@ -394,14 +394,6 @@ impl Smoke {
                             "Select: On"
                         } else {
                             "Select"
-                        },
-                    ),
-                    (
-                        "typing-highlight",
-                        if self.handoff.keep_highlight_on_key {
-                            "Typing: Keep highlight"
-                        } else {
-                            "Typing: Clear highlight"
                         },
                     ),
                     ("copy", "Copy"),
@@ -441,9 +433,6 @@ impl Smoke {
                                         this.terminal_focus.focus(window, cx);
                                         window.request_virtual_keyboard();
                                     }
-                                }
-                                "typing-highlight" => {
-                                    this.handoff.keep_highlight_on_key ^= true;
                                 }
                                 "copy" => this.copy_selection(cx),
                                 "paste" => this.start_paste(false, cx),
