@@ -102,7 +102,6 @@ plays! {
     alone_row_two: "alone.row_two" => app_alone,
     alone_row_one: "alone.row_one" => app_alone,
     alone_board: "alone.board" => app_alone,
-    alone_board_behind: "alone.board_behind" => app_alone,
     alone_image: "alone.image" => app_alone,
     keys_printf: "keys.printf" => keys::printf,
     keys_text: "keys.text" => keys::text,
@@ -155,7 +154,6 @@ const ALONE_HERE: &[&str] = &[
     "dc-p5p6/p6-2.1",
     "dc-p5p6/p6-2.5",
     "dc-p5p6/p6-3.5",
-    "dc-p5p6/p6-3.7",
     "dc-panes-enter/enter-1.1",
     "dc-r3r4/r3-4.1",
     "dc-r3r4/r4-2.1",
@@ -310,7 +308,7 @@ fn every_gesture_is_played_and_every_claim_can_fail() {
 
 /// A debug build needs ten seconds for the large picture, and ten changes take
 /// their time. Each has a test of its own.
-const SLOW: &[&str] = &["alone.board", "alone.board_behind", "alone.image"];
+const SLOW: &[&str] = &["alone.board", "alone.image"];
 
 /// From the start page to the summary, as the owner goes through it. Then the
 /// script that takes a session's results in refuses them.
