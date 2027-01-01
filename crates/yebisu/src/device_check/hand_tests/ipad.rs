@@ -2,11 +2,13 @@
 //! where a test bends it or the app ([`Moment`]).
 //!
 //! The app runs as on a device: its own 33 ms poll, the real view, recorder,
-//! runner and practice hosts. Time does not: [`Ipad::wait`] moves the record's
-//! clock and GPUI's on, after everything that was sent has arrived, so a
-//! gesture of a minute takes a second and a slow machine loses no input. What
-//! reads `Instant::now()` in the rest of the app, or waits in a practice host
-//! (`delay`), does not skip: wait for its effect with [`Ipad::until`].
+//! runner and practice hosts. Time does not: the record's clock stands, and the
+//! hand moves it on. [`Ipad::wait`] does that, and GPUI's clock with it, after
+//! everything that was sent has arrived, so a gesture of a minute takes a second,
+//! and however slow the machine is, a key repeats every 33 ms of the record.
+//! What reads `Instant::now()` in the rest of the app, or waits in a practice
+//! host (`delay`), does not skip: wait for its effect with [`Ipad::until`], in
+//! which the record's clock stands. Only [`Ipad::settles`] lets it run.
 use super::eyes::Sight;
 use crate::{app::Smoke, device_check::tap};
 use gpui::{
@@ -21,6 +23,9 @@ use yebisu_check::event::{Event, Field, Outcome, Received, Stamped};
 
 /// The app polls this often, and the SDK repeats a held key as often.
 const FRAME: Duration = Duration::from_millis(33);
+/// The hand looks at least this often before it gives up: on a busy machine the
+/// threads of the practice hosts are as slow as its eyes.
+const LOOKS: usize = 300;
 /// A 13-inch iPad, upright.
 const UPRIGHT: (f32, f32) = (1032., 1376.);
 
@@ -81,12 +86,11 @@ pub(super) struct Ipad<'a> {
     /// Something may be on its way, and what was given up as lost before.
     pub(super) busy: bool,
     lost: usize,
-    /// When the app's loop ran last, on the record's clock.
-    ticked: Instant,
 }
 
 impl<'a> Ipad<'a> {
     pub(super) fn new(view: Entity<Smoke>, cx: &'a mut VisualTestContext, bends: Bends) -> Self {
+        tap::tests::stop();
         Self {
             view,
             cx,
@@ -102,7 +106,6 @@ impl<'a> Ipad<'a> {
             deaf: false,
             busy: false,
             lost: 0,
-            ticked: tap::now(),
         }
     }
 
@@ -134,8 +137,7 @@ impl<'a> Ipad<'a> {
         for _ in 0..ms.div_ceil(33) {
             self.arrive();
             self.repeat_key();
-            let due = self.ticked + FRAME;
-            tap::tests::skip(due.saturating_duration_since(tap::now()));
+            tap::tests::skip(FRAME);
             self.tick();
         }
         self.arrive();
@@ -171,32 +173,53 @@ impl<'a> Ipad<'a> {
 
     /// The app's own loop runs once.
     fn tick(&mut self) {
-        self.ticked = tap::now();
         self.cx.executor().advance_clock(FRAME);
         self.cx.run_until_parked();
         self.look();
     }
 
-    /// Waits without skipping until `done`, or says that it never came.
-    pub(super) fn until(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
-        let end = Instant::now() + self.patience;
-        loop {
+    /// Waits until `done`, or says that it never came. The record's clock stands.
+    pub(super) fn until(&mut self, done: impl FnMut(&mut Self) -> bool) -> bool {
+        self.waits(Duration::ZERO, done)
+    }
+
+    /// Waits until `done` while the record's clock goes on for `pace` at most with
+    /// each look, and never faster than time itself.
+    fn waits(&mut self, pace: Duration, mut done: impl FnMut(&mut Self) -> bool) -> bool {
+        let began = Instant::now();
+        let mut looked = began;
+        for look in 0.. {
             if done(self) {
                 return true;
             }
-            if Instant::now() > end {
-                return false;
+            let now = Instant::now();
+            if look >= LOOKS && now > began + self.patience {
+                break;
             }
+            tap::tests::skip(pace.min(now - looked));
+            looked = now;
             self.tick();
             std::thread::sleep(Duration::from_millis(1));
         }
+        false
     }
 
     /// [`Self::until`] for what no fault keeps away.
     #[track_caller]
     pub(super) fn must(&mut self, what: &str, done: impl FnMut(&mut Self) -> bool) {
-        let patience = std::mem::replace(&mut self.patience, Duration::from_secs(30));
-        let came = self.until(done);
+        self.comes(what, Duration::ZERO, done);
+    }
+
+    /// [`Self::must`] for what comes only after the app was at rest for a while.
+    #[track_caller]
+    pub(super) fn settles(&mut self, what: &str, done: impl FnMut(&mut Self) -> bool) {
+        self.comes(what, FRAME, done);
+    }
+
+    #[track_caller]
+    fn comes(&mut self, what: &str, pace: Duration, done: impl FnMut(&mut Self) -> bool) {
+        let patience = std::mem::replace(&mut self.patience, Duration::from_secs(60));
+        let came = self.waits(pace, done);
         self.patience = patience;
         assert!(came, "timeout: {what}\n{}", self.rows().join("\n"));
     }

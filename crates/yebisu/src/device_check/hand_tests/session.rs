@@ -105,12 +105,12 @@ impl<'a> Hand<'a> {
     /// Goes on to the next turn of the hand and returns its gesture; `None`
     /// at the end of the session.
     pub(super) fn turn(&mut self) -> Option<Gesture> {
-        self.ipad.must("the next card", |ipad| {
+        self.ipad.settles("the next card", |ipad| {
             doing(ipad) || matches!(card(ipad), Some(Card::Setup(_) | Card::Summary(_)))
         });
         if matches!(card(&mut self.ipad), Some(Card::Setup(_))) {
             self.finger_on("device-check-ready");
-            self.ipad.must("the hand's turn", doing);
+            self.ipad.settles("the hand's turn", doing);
         }
         let gesture = gesture(&mut self.ipad)?;
         self.ipad.count_texts_anew();

@@ -4,8 +4,9 @@ use std::{process::Command, time::Duration};
 
 /// Names the one test a child process runs.
 const ALONE: &str = "YEBISU_HAND_ALONE";
-/// Far longer than any gesture takes here. A hand that hangs must fail.
-const STUCK: Duration = Duration::from_secs(150);
+/// Far longer than a whole session takes on a busy machine. A hand that hangs must
+/// fail.
+const STUCK: Duration = Duration::from_secs(600);
 
 /// Runs the test `name` (its path with the crate) again in a process of its
 /// own. `true` in that process; in the first one it returns `false` once the
