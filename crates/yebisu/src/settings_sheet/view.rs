@@ -40,6 +40,7 @@ pub(crate) fn button(
 ) -> Stateful<Div> {
     let id = id.into();
     let label = label.into();
+    let mark = check_part!(button_part(&id), own(label.to_string()), None);
     div()
         .id(ElementId::Name(id.clone()))
         .debug_selector(move || id.to_string())
@@ -58,6 +59,7 @@ pub(crate) fn button(
         .bg(rgb(color::SURFACE))
         .text_color(rgb(if enabled { color::TEXT } else { color::MUTED }))
         .child(label)
+        .children(mark)
 }
 impl Smoke {
     pub(crate) fn settings_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -346,7 +348,8 @@ impl Smoke {
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::SETTINGS_CLOSE,
                         DONE_LABEL,
-                    )),
+                    ))
+                    .children(check_part!("settings.done", own(DONE_LABEL), None)),
             );
         let mut notices = Vec::new();
         if let Some((reason, retry)) = failure {
@@ -534,18 +537,7 @@ impl Smoke {
                 .font_weight(weight::SEMIBOLD)
         })
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.key_ticket = None;
-            if let Some(host) = &mut this.settings {
-                host.keys.view_open();
-            }
-            this.settings_page = page;
-            this.read_key_on_page_open(cx);
-            if page == Page::Appearance {
-                this.open_host_entry(cx);
-            } else {
-                this.retire_host_entry(cx);
-            }
-            cx.notify();
+            this.show_settings_page(page, cx);
         }))
         .children(section_mark(section))
     }
@@ -692,7 +684,8 @@ impl Smoke {
                 })))
                 .child(button("settings-key-confirm","Confirm replacement",idle).on_click(cx.listener(move|this,_,_,cx|{
                     let visible=this.settings_modal && this.settings_page==Page::DeviceKey && this.key_ticket==Some(ticket);
-                    this.confirm_device_key(ticket,visible);this.key_ticket=None;cx.notify();
+                    if !check_guard!(keeps_the_key()){this.confirm_device_key(ticket,visible);}
+                    this.key_ticket=None;cx.notify();
                 })));
         }
         view.into_any_element()

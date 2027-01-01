@@ -10,6 +10,7 @@
 //! first run on a Simulator or an iPad has to confirm.
 use super::{State, parts, tap, with};
 use gpui::AnyWindowHandle;
+use serde_json::json;
 use std::time::{Duration, Instant};
 use yebisu_check::event::{Rect, Size};
 
@@ -57,6 +58,15 @@ pub(crate) struct Sample {
     pub(crate) inline: Option<NativeField>,
     /// The key row, with its views that have an identifier.
     pub(crate) key_row: Option<(Rect, Vec<NativeKey>)>,
+    /// What the text input puts into the keyboard's own shortcuts bar
+    /// (`inputAssistantItem`): its groups, and the items in them.
+    pub(crate) assistant: Option<(usize, usize)>,
+    /// The corner that UIKit keeps free for iPadOS's window buttons.
+    pub(crate) controls: Option<Rect>,
+    /// The buttons of the search panel, by their part's name.
+    pub(crate) buttons: Vec<(&'static str, Rect)>,
+    /// How UIKit shows the panel that lies over the app, and whether it goes.
+    pub(crate) panel: Option<(&'static str, bool)>,
 }
 
 /// What the identifier of a key begins with (`key_band::bar::bar_id`).
@@ -74,6 +84,18 @@ pub(super) fn named(class: &str) -> &'static str {
         .iter()
         .find(|(part, _)| class.contains(part))
         .map_or("other", |(_, name)| name)
+}
+
+/// A `UIModalPresentationStyle` by its name.
+#[cfg(any(test, target_os = "ios"))]
+pub(super) fn style(style: isize) -> &'static str {
+    match style {
+        0 | 5 => "full_screen",
+        1 => "page_sheet",
+        2 => "form_sheet",
+        7 => "popover",
+        _ => "other",
+    }
 }
 
 /// Whether a view of this class is part of UIKit's edit menu. The Simulator's QA
@@ -101,7 +123,8 @@ pub(super) fn look(window: AnyWindowHandle, frame: bool) {
     let now = tap::now();
     let due = with(|state| {
         let at = state.native.at;
-        frame || at.is_none_or(|at| now.duration_since(at) >= AGAIN)
+        // While a finger is down a menu of UIKit's must not come and go unseen.
+        frame || state.touches() || at.is_none_or(|at| now.duration_since(at) >= AGAIN)
     });
     if due != Some(true) {
         return;
@@ -112,11 +135,32 @@ pub(super) fn look(window: AnyWindowHandle, frame: bool) {
         if state.native.last != sample {
             state.native.last = sample;
             state.place_native_parts();
+            state.native_facts();
         }
     });
 }
 
 impl State {
+    /// What of it lasts, at once: UIKit changes it without a frame of yebisu's.
+    pub(super) fn native_facts(&mut self) {
+        let sample = &self.native.last;
+        let (groups, items) = sample.assistant.unzip();
+        let (style, going) = sample.panel.unzip();
+        let keys = sample.key_row.as_ref().map(|(_, keys)| {
+            let keys = keys.iter().filter(|key| key.id.starts_with(KEYS));
+            keys.count()
+        });
+        let facts = [
+            ("mode.key_row", json!(keys)),
+            ("mode.native_menus", json!(sample.edit_menus)),
+            ("mode.assistant.groups", json!(groups)),
+            ("mode.assistant.items", json!(items)),
+            ("search.style", json!(style)),
+            ("search.going", json!(going)),
+        ];
+        self.facts(facts.map(|(name, fact)| (name.to_owned(), fact)).into());
+    }
+
     fn place_native_parts(&mut self) {
         let sample = self.native.last.clone();
         let of = |name: &str, words, rect| parts::Found {
@@ -130,6 +174,12 @@ impl State {
         if let Some(field) = &sample.search {
             let text = parts::words::typed(yebisu_check::event::Field::Search, &field.text);
             found.push(of("search.field", text, field.place));
+        }
+        if let Some(corner) = sample.controls {
+            found.push(of("window_controls", parts::words::none(), corner));
+        }
+        for (name, rect) in &sample.buttons {
+            found.push(of(name, parts::words::none(), *rect));
         }
         if let Some((row, keys)) = &sample.key_row {
             for key in keys {
@@ -192,7 +242,7 @@ mod uikit {
         unsafe_code,
         reason = "reads public UIKit properties through Objective-C on the main thread"
     )]
-    use super::{NativeField, NativeKey, Sample};
+    use super::{super::observer, NativeField, NativeKey, Sample};
     use gpui::AnyWindowHandle;
     use objc2::{
         MainThreadMarker, Message, class, msg_send,
@@ -331,6 +381,82 @@ mod uikit {
         keys.collect()
     }
 
+    /// As far as UIKit moves content aside, and down, to clear the window buttons. It
+    /// draws them in another process, so nothing tells more. Without them it still keeps
+    /// a few points for the round corner, which are none.
+    fn controls(canvas: &AnyObject) -> Option<Rect> {
+        use objc2_ui_kit::{UIView, UIViewLayoutRegion, UIViewLayoutRegionAdaptivityAxis as Axis};
+        const CORNER: f64 = 20.0;
+        let view = canvas.downcast_ref::<UIView>()?;
+        let insets = |axis| {
+            let region = UIViewLayoutRegion::safeAreaLayoutRegionWithCornerAdaptation(axis);
+            view.edgeInsetsForLayoutRegion(&region)
+        };
+        let (aside, down) = (insets(Axis::Horizontal), insets(Axis::Vertical));
+        let kept = aside.left - view.safeAreaInsets().left;
+        (kept > CORNER && down.top > 0.0).then_some(Rect {
+            x: 0.0,
+            y: 0.0,
+            w: aside.left as f32,
+            h: down.top as f32,
+        })
+    }
+
+    /// The two buttons of the search panel, by the names that herdr-uikit gives them.
+    fn buttons(views: &[(String, View)], canvas: &AnyObject) -> Vec<(&'static str, Rect)> {
+        const NAMES: [(&str, &str); 2] = [
+            ("native-search-cancel", "search.cancel"),
+            ("native-search-clear", "search.clear"),
+        ];
+        let named = views.iter().filter_map(|(_, view)| {
+            // SAFETY: `accessibilityIdentifier` is a getter of every UIView.
+            let id: Option<Retained<NSString>> =
+                unsafe { msg_send![&**view, accessibilityIdentifier] };
+            let id = text(id)?;
+            let (_, name) = NAMES.iter().find(|(known, _)| *known == id)?;
+            Some((*name, place(view, canvas)?))
+        });
+        named.collect()
+    }
+
+    /// The groups of yebisu's in the keyboard's own bar, and their items.
+    fn assistant(view: &AnyObject) -> (usize, usize) {
+        let mut found = (0, 0);
+        // SAFETY: `inputAssistantItem` is a property of every UIResponder, and both
+        // its lists hold UIBarButtonItemGroups, whose items are an array.
+        unsafe {
+            let item: View = msg_send![view, inputAssistantItem];
+            let leading: Retained<NSArray<AnyObject>> = msg_send![&*item, leadingBarButtonGroups];
+            let trailing: Retained<NSArray<AnyObject>> = msg_send![&*item, trailingBarButtonGroups];
+            for group in leading.iter().chain(trailing.iter()) {
+                let items: Retained<NSArray<AnyObject>> = msg_send![&*group, barButtonItems];
+                found = (found.0 + 1, found.1 + items.count());
+            }
+        }
+        found
+    }
+
+    /// The style that UIKit shows the topmost presented controller in.
+    fn panel(window: &AnyObject) -> Option<(&'static str, bool)> {
+        // SAFETY: nullable properties of UIWindow and UIViewController, and two
+        // methods of UIPresentationController without an effect, on the main thread.
+        unsafe {
+            let root: Option<View> = msg_send![window, rootViewController];
+            let shown: Option<View> = msg_send![&*root?, presentedViewController];
+            let shown = shown?;
+            let presenter: Option<View> = msg_send![&*shown, presentationController];
+            let presenter = presenter?;
+            let asked: isize = msg_send![&*presenter, presentationStyle];
+            let adapted: isize = msg_send![&*presenter, adaptivePresentationStyle];
+            let going: bool = msg_send![&*shown, isBeingDismissed];
+            // -1 is none: it keeps the style that was asked for.
+            Some((
+                super::style(if adapted < 0 { asked } else { adapted }),
+                going,
+            ))
+        }
+    }
+
     fn pointer() -> Option<bool> {
         let class = AnyClass::get(c"GCMouse")?;
         // SAFETY: `GCMouse.current` is a class property with a nullable object.
@@ -394,6 +520,9 @@ mod uikit {
         let field_of = |part: &str| of(part).and_then(|(_, view)| field(view, &canvas));
         sample.search = field_of("HerdrNativeSearchField");
         sample.inline = field_of("HerdrNativeInlineField");
+        if sample.search.is_some() {
+            sample.buttons = buttons(&views, &canvas);
+        }
         // The row is the text view's accessory view, in the keyboard's window,
         // which `windows` may leave out.
         let row = of("GPUITextInputView").and_then(|(_, view)| {
@@ -401,7 +530,18 @@ mod uikit {
             let row: Option<View> = unsafe { msg_send![&**view, inputAccessoryView] };
             row
         });
+        if let Some(row) = &row {
+            observer::watch(row, &canvas, observer::On::KeyRow);
+        }
         sample.key_row = row.and_then(|row| Some((place(&row, &canvas)?, keys(&row, &canvas))));
+        sample.assistant = of("GPUITextInputView").map(|(_, view)| assistant(view));
+        sample.controls = controls(&canvas);
+        // SAFETY: a nullable property of UIView.
+        let window: Option<View> = unsafe { msg_send![&*canvas, window] };
+        if let Some(window) = window {
+            observer::watch(&window, &canvas, observer::On::Window);
+            sample.panel = panel(&window);
+        }
         Some(sample)
     }
 }

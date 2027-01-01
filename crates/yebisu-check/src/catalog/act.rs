@@ -1,5 +1,6 @@
 //! What a gesture has done without the owner.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Something the app or a practice host does without the owner.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -9,11 +10,15 @@ pub enum Act {
     /// every gesture starts: an empty prompt in pane `p1`, which has the
     /// focus, no key reports, no popup and no fault left from before. A
     /// repeated gesture opens it again. With `prefix` the host's own
-    /// configuration names that key instead of Herdr's default (`ctrl-a`).
+    /// configuration names that key instead of Herdr's default (`ctrl-a`). With
+    /// `away` nobody answers the dial until `restore`, and yebisu has never been
+    /// connected to it: the act is done when the failure is on the screen.
     Open {
         host: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        away: bool,
     },
     /// Types a line into the practice shell from the host's side, in front or in
     /// `pane`.
@@ -30,6 +35,9 @@ pub enum Act {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
+        /// Where; without it below what is there already.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Where>,
     },
     /// Moves the prompt right until `left` columns remain before the edge of
     /// the pane, so a short text reaches the edge on every iPad.
@@ -90,10 +98,16 @@ pub enum Act {
         agents: u8,
         #[serde(default)]
         lines: u32,
+        /// Other names for a space (`s1`), a tab (`t2`) or a pane (`p3`).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        names: BTreeMap<String, String>,
     },
     /// The host answers in an order, or after a delay, that a correct app
     /// survives. Recorded as `fault KIND` when it takes effect.
     Fault { host: String, kind: FaultKind },
+    /// A dial that `slow_dial` holds back, and the answer to an upload that
+    /// `hold_upload` holds back, go on now.
+    LetGo { host: String },
     /// The app runs one of its own commands, or opens one of its own sheets, by
     /// itself: recorded as `synthetic`, so it never proves a hand.
     Run {
@@ -101,6 +115,20 @@ pub enum Act {
         #[serde(default)]
         after_ms: u64,
     },
+    /// Puts a text into one of yebisu's own fields, as if it had been typed and
+    /// confirmed there, with the caret at its end. The field is open and gets the
+    /// focus.
+    Fill { field: Fillable, text: String },
+    /// Selects all of `text`, which the host in front printed last, as a pointer
+    /// that was let go does.
+    Select { host: String, text: String },
+    /// Once yebisu leaves the screen, iPadOS shows a notification after `after_ms`,
+    /// by its own clock, so the owner need not count. Opening yebisu with it does
+    /// nothing else.
+    CallBack { after_ms: u64 },
+    /// In this gesture an address that yebisu opens is recorded (`opened`) and not
+    /// handed to iPadOS, so the owner stays in yebisu.
+    StayHere,
     /// An agent on the board changes its state.
     Agent {
         host: String,
@@ -115,12 +143,100 @@ impl Act {
         match self {
             Self::Delay { ms, .. }
             | Self::Fault {
-                kind: FaultKind::SlowDial(ms),
+                kind: FaultKind::SlowDial(ms) | FaultKind::HoldUpload(ms),
                 ..
             } => *ms,
             _ => 0,
         }
     }
+
+    /// The host that an act is about.
+    pub fn host(&self) -> Option<&str> {
+        match self {
+            Self::Open { host, .. }
+            | Self::Shell { host, .. }
+            | Self::Print { host, .. }
+            | Self::Indent { host, .. }
+            | Self::FocusPane { host, .. }
+            | Self::Popup { host, .. }
+            | Self::Delay { host, .. }
+            | Self::Refuse { host }
+            | Self::Drop { host }
+            | Self::Restore { host }
+            | Self::Restart { host }
+            | Self::Incompatible { host, .. }
+            | Self::ReportKeys { host, .. }
+            | Self::Arrange { host, .. }
+            | Self::Fault { host, .. }
+            | Self::LetGo { host }
+            | Self::Select { host, .. }
+            | Self::Agent { host, .. } => Some(host),
+            Self::Set { .. }
+            | Self::CopyText { .. }
+            | Self::CopyImage { .. }
+            | Self::Auto { .. }
+            | Self::Run { .. }
+            | Self::Fill { .. }
+            | Self::CallBack { .. }
+            | Self::StayHere => None,
+        }
+    }
+}
+
+/// One of yebisu's own fields that the app can fill without a hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fillable {
+    Find,
+    Palette,
+    /// The fields of the host form (`add_host`, `edit_host`).
+    FormHost,
+    FormName,
+    FormSshOptions,
+}
+
+/// Where a text is printed. The screen is cleared first, and the text can be
+/// selected.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Where {
+    #[serde(default)]
+    pub row: Row,
+    #[serde(default)]
+    pub column: Column,
+    /// What is on the screen stays, and so does the text to be selected that was
+    /// printed before: for marks beside it, or other words over a row of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Row {
+    /// The first one that the edit bar leaves free.
+    #[default]
+    Free,
+    First,
+    Middle,
+    /// The text ends on the last one above the prompt, so more output moves it.
+    Last,
+    /// Right above the software keyboard, or below a floating one that lies at the
+    /// top: the place that it leaves free nearest to it.
+    BesideKeyboard,
+    /// This row, counted from 0.
+    At(u16),
+    /// The one that shows this.
+    Over(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Column {
+    #[default]
+    Left,
+    Centre,
+    /// The text ends in the last one.
+    Right,
 }
 
 fn one() -> u8 {
@@ -138,4 +254,12 @@ pub enum FaultKind {
     Burst,
     /// A reply without a snapshot.
     AckOnly,
+    /// A Herdr 2 answers the next image after this many milliseconds, or at
+    /// `let_go`; the path that yebisu types waits for that.
+    HoldUpload(u64),
+    /// It never answers the next image. Later ones, and all else, it does.
+    LoseUpload,
+    /// It answers nothing any more on the connections it has, and keeps them
+    /// open. New ones are as ever.
+    Silent,
 }

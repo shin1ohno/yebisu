@@ -88,3 +88,111 @@ fn no_other_saved_host_shares_the_pin() {
     assert!(practice.contains("no saved host"), "{practice}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Writes a file of saved hosts, and returns where.
+fn hosts_in(name: &str, hosts: &[&str]) -> PathBuf {
+    let root = scratch(name);
+    let text = serde_json::json!({"version": 1, "targets": hosts, "selected": hosts[0],
+        "names": {}});
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(root.join("yebisu-hosts.json"), text.to_string())
+        .unwrap_or_else(|e| panic!("{e}"));
+    root
+}
+
+/// The rows of the sheet are the saved hosts, one for one, and all that is told of
+/// them is a mark.
+#[test]
+fn the_rows_of_the_sheet_are_the_saved_hosts() {
+    let of = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).into()).collect() };
+    let root = hosts_in("listed", &["me@one.example", "me@two.example"]);
+    let painted = of(&["me@one.example", "h1@practice.invalid", "me@two.example"]);
+    let good = listed(&root, Some(&painted), None);
+    let good = good.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        good.starts_with(MARK) && !good.contains("example"),
+        "{good}"
+    );
+    for (wrong, why) in [
+        (Some(of(&["me@one.example"])), "one is missing"),
+        (
+            Some(of(&["me@two.example", "me@one.example"])),
+            "another order",
+        ),
+        (
+            Some(of(&["me@one.example", "me@two.example", "me@x"])),
+            "one too many",
+        ),
+        (None, "no sheet"),
+    ] {
+        let found = listed(&root, wrong.as_deref(), None);
+        let found = found.err().unwrap_or_else(|| panic!("{why}"));
+        assert!(!found.to_string().contains("example"), "{found}");
+    }
+    // Another list has another mark.
+    let other = hosts_in("listed-other", &["me@one.example"]);
+    let other = saved(&other).map(|saved| told(&saved, None));
+    assert_ne!(other.ok(), Some(good));
+}
+
+/// The sheet on the screen, and its rows as they are painted.
+#[gpui::test]
+fn the_sheet_tells_which_hosts_it_paints(cx: &mut gpui::TestAppContext) {
+    use crate::device_check::recorder::rig::{Rig, h1};
+    let mut rig = Rig::new(cx, &h1());
+    rig.ui(|this, _, cx| {
+        this.setup.hosts = vec!["me@one.example".into(), h1()];
+        cx.notify();
+    });
+    rig.frame();
+    assert_eq!(
+        recorder::listed_hosts(),
+        None,
+        "the sidebar is no such list"
+    );
+    rig.ui(|this, _, cx| {
+        this.open_hosts(cx);
+    });
+    rig.frame();
+    assert_eq!(
+        recorder::listed_hosts(),
+        Some(vec!["me@one.example".to_owned(), h1()])
+    );
+    let record = serde_json::to_string(&rig.events()).unwrap_or_default();
+    assert!(!record.contains("one.example"), "{record}");
+}
+
+/// Only the key that the host was made with is the right one, and none is open.
+#[test]
+fn the_trusted_key_is_the_prepared_hosts() {
+    let root = hosts_in("trusted", &["me@192.168.1.9:4022"]);
+    let made = |key: &str| {
+        Some(prepared::Prepared {
+            x1: "me@192.168.1.9:4022".into(),
+            x1_key: key.into(),
+            ..Default::default()
+        })
+    };
+    assert!(matches!(trusted(&root, None, true), Finding::Open(_)));
+    assert!(matches!(
+        trusted(&root, made("SHA256:abc"), true),
+        Finding::Open(_)
+    ));
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIETrj0/ZWvA5iEtyjf3fzDfKvK98dOM28JCS8Cq5uKYg";
+    let name = hosts::routes::pin_name(
+        &hosts::Store { root: root.clone() }
+            .load_hosts()
+            .unwrap_or_else(|e| panic!("{e}")),
+        "me@192.168.1.9:4022",
+    );
+    let name = name.unwrap_or_else(|e| panic!("{e}"));
+    let pins = root.join("ssh/known_hosts");
+    std::fs::create_dir_all(root.join("ssh")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&pins, format!("{} {key}\n", name.as_str())).unwrap_or_else(|e| panic!("{e}"));
+    let pinned = hosts::Store { root: root.clone() }.fingerprints("me@192.168.1.9:4022");
+    let pinned = pinned.unwrap_or_else(|e| panic!("{e}"));
+    let own = pinned.split_whitespace().last().unwrap_or_default();
+    assert!(trusted(&root, made(own), true).is_good());
+    bad(&trusted(&root, made("SHA256:other"), true), "another key");
+    bad(&trusted(&root, made(""), true), "another key");
+}

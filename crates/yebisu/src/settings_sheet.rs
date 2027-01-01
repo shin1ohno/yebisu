@@ -95,6 +95,26 @@ impl Smoke {
         cx.notify();
     }
 
+    /// Shows `page`, as a tap on its section does.
+    pub(crate) fn show_settings_page(
+        &mut self,
+        page: crate::settings_pages::Page,
+        cx: &mut Context<Self>,
+    ) {
+        self.key_ticket = None;
+        if let Some(host) = &mut self.settings {
+            host.keys.view_open();
+        }
+        self.settings_page = page;
+        self.read_key_on_page_open(cx);
+        if page == crate::settings_pages::Page::Appearance {
+            self.open_host_entry(cx);
+        } else {
+            self.retire_host_entry(cx);
+        }
+        cx.notify();
+    }
+
     /// The page with the iPad's SSH public key reads it when it opens, as
     /// Add host does (shell/hosts_sheet/actions.rs): on the device-key
     /// worker, never this thread, with the page's usual failure line. The

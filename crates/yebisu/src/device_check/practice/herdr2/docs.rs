@@ -110,7 +110,7 @@ fn tab(tab: &Tab) -> Value {
         }
         few => few.to_vec(),
     };
-    json!({"id": id, "name": tab.id, "root": {"id": id, "type": "row", "children": children}})
+    json!({"id": id, "name": tab.name, "root": {"id": id, "type": "row", "children": children}})
 }
 
 /// The digits of `p3` or `t2`.

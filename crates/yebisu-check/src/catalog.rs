@@ -16,7 +16,7 @@ mod line;
 mod program;
 mod validate;
 
-pub use act::{Act, FaultKind};
+pub use act::{Act, Column, FaultKind, Fillable, Row, Where};
 pub use cycle::Cycle;
 pub use keep::{Keep, Keepable};
 pub use line::Line;

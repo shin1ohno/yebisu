@@ -268,6 +268,7 @@ fn a_practice_host_stays_in_memory_and_the_owners_hosts_are_not_dialed(cx: &mut 
         let act = Act::Open {
             host: "h1".into(),
             prefix: None,
+            away: false,
         };
         perform(this, &act, &turn, cx).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(this.setup.hosts, [own.clone(), practice::address("h1")]);
@@ -289,6 +290,7 @@ fn a_host_that_spoke_another_version_is_opened_anew(cx: &mut TestAppContext) {
         let act = Act::Open {
             host: "h1".into(),
             prefix: None,
+            away: false,
         };
         perform(this, &act, &turn, cx).unwrap_or_else(|error| panic!("{error}"));
     };

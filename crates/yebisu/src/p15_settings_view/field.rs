@@ -296,6 +296,7 @@ impl Render for PathField {
                 crate::qa_ax::ids::SETTINGS_HOST_FILE_PATH,
                 "Settings file path",
             ))
+            .children(check_part!("settings.path", none(), None))
             .on_key_down(cx.listener(Self::key))
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.live(cx) {

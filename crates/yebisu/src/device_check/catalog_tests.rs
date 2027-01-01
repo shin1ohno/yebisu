@@ -198,7 +198,7 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
 
 /// Commands of yebisu that only one Herdr has. `acts_run` shows that the table
 /// is whole.
-pub(super) const ONLY_ON: [(&str, HerdrKind); 7] = [
+pub(super) const ONLY_ON: [(&str, HerdrKind); 8] = [
     // keep-sorted start
     ("find", HerdrKind::Herdr1),
     ("focus_pane_1", HerdrKind::Herdr2),
@@ -207,6 +207,7 @@ pub(super) const ONLY_ON: [(&str, HerdrKind); 7] = [
     ("focus_pane_4", HerdrKind::Herdr2),
     ("new_workspace", HerdrKind::Herdr1),
     ("resize_mode", HerdrKind::Herdr2),
+    ("toggle_split_direction", HerdrKind::Herdr2),
     // keep-sorted end
 ];
 

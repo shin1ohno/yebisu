@@ -47,11 +47,24 @@ impl Screen {
         -count(self.history())..count(self.term.screen_lines())
     }
 
+    /// The lowest row of the view that shows `text`.
+    pub(in super::super) fn row_of(&self, text: &str) -> Option<u16> {
+        let top = i64::try_from(self.history().saturating_sub(self.offset())).ok()?;
+        let found = self.search(text);
+        let mut rows = found.iter().rev().filter_map(|range| {
+            let row = i64::from(range.start.row) - top;
+            u16::try_from(row).ok().filter(|row| *row < self.rows())
+        });
+        rows.next()
+    }
+
     /// Where the lines of `text` stand one below the other in the view, each
-    /// from the first column on, and wrapped where the pane ends. The lowest
+    /// from the column `indent` on, and wrapped where the pane ends. The lowest
     /// place counts: it was printed last.
-    pub(in super::super) fn find(&self, text: &str) -> Option<(u16, u16)> {
-        let wanted: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+    pub(in super::super) fn find(&self, text: &str, indent: u16) -> Option<(u16, u16)> {
+        let blank = " ".repeat(usize::from(indent));
+        let lines = text.trim_end_matches('\n').split('\n');
+        let wanted: Vec<String> = lines.map(|line| format!("{blank}{line}")).collect();
         let top = -i32::try_from(self.offset()).unwrap_or(0);
         let end = top + i32::from(self.rows());
         (top..end).rev().find_map(|first| {
@@ -76,7 +89,7 @@ impl Screen {
                     return None;
                 }
             }
-            Some((u16::try_from(first - top).ok()?, 0))
+            Some((u16::try_from(first - top).ok()?, indent))
         })
     }
 

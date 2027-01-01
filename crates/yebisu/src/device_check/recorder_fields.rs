@@ -4,7 +4,12 @@
 //!
 //! They say what yebisu believes, so they are conditions. What is painted of a
 //! field is `drawn`, and the text of a native field is read from UIKit.
-use super::{State, core, parts::ROWS, state::WITHHELD, system, tap, with};
+use super::{
+    State, core,
+    parts::{ROWS, Words},
+    state::WITHHELD,
+    system, tap, with,
+};
 use crate::{
     app::Smoke,
     device_check::{acts, practice},
@@ -136,7 +141,7 @@ impl State {
     /// A form's text only when the session named it; any other is `other`, which
     /// fails a claim about it instead of leaving it open.
     fn form_text(&self, text: &str) -> Value {
-        if self.asked_for(text) {
+        if self.asked_for(text) || self.edited(text) {
             json!(text)
         } else {
             json!("other")
@@ -145,6 +150,28 @@ impl State {
 
     fn asked_for(&self, text: &str) -> bool {
         text.is_empty() || self.shown.iter().any(|shown| shown.starts_with(text))
+    }
+
+    /// The session's own text with one part replaced by the letter that the gesture asks
+    /// for. What is left of it is too long to be the owner's by chance, and a letter
+    /// makes no address of it.
+    fn edited(&self, text: &str) -> bool {
+        const LEFT: usize = 5;
+        let typed: Vec<char> = text.chars().collect();
+        let own = |shown: &String| {
+            let shown: Vec<char> = shown.chars().collect();
+            let same = |(a, b): &(&char, &char)| a == b;
+            let before = shown.iter().zip(&typed).take_while(same).count();
+            let rest = shown.len().min(typed.len()) - before;
+            let ends = shown.iter().rev().zip(typed.iter().rev());
+            let after = ends.take(rest).take_while(same).count();
+            let letter = match typed.get(before..typed.len() - after) {
+                Some([letter]) => letter.is_alphabetic(),
+                _ => false,
+            };
+            before + after >= LEFT && letter
+        };
+        self.shown.iter().any(own) && !self.names_saved(text)
     }
 
     fn forms(&mut self) {
@@ -157,7 +184,7 @@ impl State {
             let marked = form.marked.as_deref().map(|marked| self.form_text(marked));
             facts.push((named("marked"), json!(marked)));
             // Where the caret is tells how long the text is.
-            let selection = if self.asked_for(&form.query) {
+            let selection = if self.asked_for(&form.query) || self.edited(&form.query) {
                 json!(form.selection)
             } else {
                 json!(WITHHELD)
@@ -431,16 +458,21 @@ fn mode(app: &Smoke) -> Vec<(String, Value)> {
         ("mode.settings.section".into(), json!(page)),
         ("mode.settings.status".into(), json!(saved(app))),
     ]);
+    let status = app.terminal_status();
+    let host = app.terminal.reconnect.target.clone();
     with(|state| {
+        // What the status line says, which is drawn in full only when it is open.
+        let status = app
+            .terminal
+            .open
+            .then(|| state.words(Words::Of(host, status)));
+        facts.push(("mode.status".into(), json!(status.flatten())));
         state.fields.page = page.map(|_| f64::from(f32::from(-scroll.y)).round());
         let uikit = &state.native.last;
-        facts.extend([
-            ("mode.native_menus".into(), json!(uikit.edit_menus)),
-            (
-                "mode.attached".into(),
-                json!({"keyboard": keyboard, "pointer": uikit.pointer}),
-            ),
-        ]);
+        facts.extend([(
+            "mode.attached".into(),
+            json!({"keyboard": keyboard, "pointer": uikit.pointer}),
+        )]);
     });
     facts
 }
@@ -459,6 +491,7 @@ pub(super) fn note(app: &Smoke, _: &Window, cx: &App) {
     ];
     with(|state| {
         state.settle_page(tap::now());
+        state.native_facts();
         for (prefix, facts) in groups {
             // A group without a prefix names every fact each time.
             if prefix.is_empty() {

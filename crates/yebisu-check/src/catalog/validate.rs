@@ -40,8 +40,14 @@ impl Catalog {
                 gesture.validate_alone()?;
             }
             // A right app would look dead while it waits for the host.
+            // One that a cue lets go after the hand did its part holds nobody up.
+            let let_go = |act: &&Act| {
+                let mut cues = gesture.cues.iter();
+                cues.any(|cue| matches!(&cue.act, Act::LetGo { host } if Some(host.as_str()) == act.host()))
+            };
             let held = gesture
                 .acts()
+                .filter(|act| !let_go(act))
                 .map(Act::holds_back)
                 .max()
                 .unwrap_or_default();

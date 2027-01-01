@@ -118,6 +118,8 @@ pub(super) struct Link {
     stream: UnixStream,
     /// What waits for [`Link::release`].
     held: Option<Vec<u8>>,
+    /// Nothing more goes out, as from a machine that hangs.
+    mute: bool,
 }
 
 impl Link {
@@ -125,15 +127,24 @@ impl Link {
     /// write to an app that does not read would never return.
     pub(super) fn new(id: LinkId, stream: UnixStream) -> io::Result<Self> {
         stream.set_write_timeout(Some(WRITE_LIMIT))?;
-        let held = None;
-        Ok(Self { id, stream, held })
+        Ok(Self {
+            id,
+            stream,
+            held: None,
+            mute: false,
+        })
     }
     pub(super) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         match &mut self.held {
+            _ if self.mute => {}
             Some(held) => held.extend_from_slice(bytes),
             None => self.stream.write_all(bytes)?,
         }
         Ok(())
+    }
+    /// Keeps the connection and sends nothing on it any more.
+    pub(super) fn silence(&mut self) {
+        self.mute = true;
     }
     /// Collects what is written from here on.
     pub(super) fn hold(&mut self) {

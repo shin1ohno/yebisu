@@ -5,7 +5,7 @@
 //! The owner's hosts and settings are only borrowed. A practice host is an
 //! entry of the list in memory, never of the saved hosts' file; the options
 //! are given back when the session ends or the app starts without it.
-use super::{acts_run, practice};
+use super::{acts_fill, acts_run, guard, practice};
 use crate::{
     Error, Result,
     actions::current_core_session,
@@ -92,6 +92,11 @@ pub(super) fn unable(act: &Act) -> Option<Error> {
         Act::Run { command, .. } if !acts_run::known(command) => {
             format!("yebisu has no command {command} to run by itself")
         }
+        Act::CallBack { after_ms } if !(1000..=guard::LONGEST_CALL).contains(after_ms) => {
+            format!("nobody is called back after {after_ms} ms")
+        }
+        Act::Fill { .. } | Act::CallBack { .. } | Act::StayHere => return None,
+        Act::Select { host, .. } => return kind(host).err(),
         // The pixels of another size would fit, and the app would refuse it.
         Act::CopyImage { width, height, .. } if !is_size(*width, *height) => {
             format!("no image {width} x {height}")
@@ -151,6 +156,14 @@ pub(super) fn perform(
             return Ok(Some(acts_run::start(command, *after_ms, turn, cx)));
         }
         Act::Auto { name } => super::auto::start(app, name, turn, cx)?,
+        Act::Fill { field, text } => {
+            return Ok(Some(acts_fill::fill(*field, text, turn, cx)?));
+        }
+        Act::Select { host, text } => {
+            return Ok(Some(acts_run::select(host, text, turn, cx)));
+        }
+        Act::CallBack { after_ms } => guard::call_back(*after_ms),
+        Act::StayHere => guard::stay(),
         other => return Err(Error::DeviceCheck(format!("no host did {}", name(other)))),
     }
     Ok(None)
@@ -164,6 +177,8 @@ pub(super) fn undone(act: &Act) -> &'static str {
         Act::CopyText { .. } | Act::CopyImage { .. } => "クリップボードに入れられませんでした",
         Act::Auto { .. } => "アプリだけの確認を始められませんでした",
         Act::Run { .. } => "アプリの画面やコマンドを自動で開けませんでした",
+        Act::Fill { .. } => "入力欄に文字を入れられませんでした",
+        Act::Select { .. } => "端末の文字を自動で選べませんでした",
         _ => "練習用のホストが動きませんでした",
     }
 }
@@ -199,7 +214,9 @@ pub(super) fn open(
     // after one about that must not find the host as it was left there.
     let view = app.terminal_for(&address, kind);
     let stopped = view.is_some_and(|view| view.link.stop_reason.get().is_some());
-    if stopped || kind == HerdrKind::Herdr2 && !at_start(app, host) {
+    // A host that hangs, and one that yebisu must never have been connected to.
+    let strange = practice::was_silent(host) || practice::is_away(host);
+    if stopped || strange || kind == HerdrKind::Herdr2 && !at_start(app, host) {
         forget_view(app, &address, kind);
     }
     if kind == HerdrKind::Herdr2 && app.terminal_for(&address, kind).is_none() {
@@ -321,9 +338,12 @@ pub(super) fn shown(app: &Smoke, host: &str) -> bool {
     // Until its config is read, a prefix of its own would be a plain key.
     let keys = &app.actions.host_keys;
     let keys_known = !app.actions.herdr_prefix || keys.is_read(&app.terminal);
-    app.terminal.open
-        && app.terminal.reconnect.target == practice::address(host)
-        && (live.connected && live.surface.is_some() && current && keys_known || refused)
+    let here = app.terminal.open && app.terminal.reconnect.target == practice::address(host);
+    if practice::is_away(host) {
+        // Nobody answered, and the app says so.
+        return here && !live.connected && super::recorder::gave_up(&app.terminal);
+    }
+    here && (live.connected && live.surface.is_some() && current && keys_known || refused)
 }
 
 /// The board of a Herdr 1 host: as it is drawn, or as the sidebar has it while

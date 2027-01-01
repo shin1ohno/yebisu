@@ -79,6 +79,15 @@ pub(super) struct OptionsField {
 }
 
 impl OptionsField {
+    #[cfg(any(test, feature = "device-check"))]
+    pub(super) fn held(&self) -> &str {
+        &self.input.text
+    }
+    #[cfg(any(test, feature = "device-check"))]
+    pub(super) fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     pub(super) fn new(text: String, cx: &mut Context<Self>) -> Self {
         Self::of(FieldKind::SshOptions, text, cx)
     }
@@ -251,6 +260,11 @@ impl Render for OptionsField {
                 )
                 .size_full(),
             )
+            .children(check_part!(
+                format!("dialog:add_host.{}", kind.form()),
+                none(),
+                None
+            ))
             .children(kind.qa_mark())
     }
 }

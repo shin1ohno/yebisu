@@ -3,7 +3,7 @@
 //! 33 ms poll and from the card's buttons.
 use super::{
     acts::{self, Copying, Turn},
-    acts_run, auto, recorder,
+    acts_run, auto, guard, recorder,
     runner_catalog::{marks, opened_hosts, option, parts, set_options},
     store::{self, At, Store},
 };
@@ -255,9 +255,12 @@ impl Run {
                     Err(error) => run.fail(store, &act, &error, now),
                 }
             }
-            // The recorder is new as well.
-            if let Act::CopyText { text } = &act {
-                recorder::shows(text);
+            // The recorder and the guards are new as well.
+            match &act {
+                Act::CopyText { text } | Act::Fill { text, .. } => recorder::shows(text),
+                Act::CallBack { after_ms } => guard::call_back(*after_ms),
+                Act::StayHere => guard::stay(),
+                _ => {}
             }
         }
         run.tell_prompt();
@@ -606,6 +609,7 @@ impl Run {
         self.waiting = None;
         self.told.clear();
         self.undone = None;
+        guard::lift();
         self.revert.append(&mut self.touched);
         self.untidy |= std::mem::take(&mut self.ran);
         self.new_turn(now);

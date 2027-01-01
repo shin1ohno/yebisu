@@ -15,6 +15,8 @@ const TAG: &str = "herdr-ssh";
 const KIND: &str = "ecdsa-sha2-nistp256";
 /// The old app's public key, which the owner copies once.
 const OLD_KEY: &str = "old-key.pub";
+/// This installation's own, for the Mac.
+const OWN_KEY: &str = "key.pub";
 /// The key owner has read the key and the sheet shows it within this time.
 pub(super) const READ: Duration = Duration::from_secs(10);
 
@@ -101,7 +103,7 @@ fn fingerprint(blob: &[u8]) -> String {
 }
 
 /// Tells two readings of one session apart and says nothing anywhere else.
-fn mark(session: &str, blob: &[u8]) -> String {
+pub(super) fn mark(session: &str, blob: &[u8]) -> String {
     let digest = Sha256::new()
         .chain_update(session.as_bytes())
         .chain_update(blob)
@@ -161,6 +163,7 @@ fn about(name: &str, reading: &Reading, place: Option<&files::Place>) -> Finding
         std::fs::read_to_string(place.dir.join(OLD_KEY)).map_err(|_| "no old key was copied yet")
     };
     match name {
+        "key_file" => file(reading, place),
         "key_line" => line(reading, &session),
         "key_comment" => comment(reading),
         "key_enclave" => enclave(reading),
@@ -190,7 +193,7 @@ fn again(label: Label, provider: Arc<dyn Provider>, cx: &mut Context<Smoke>) {
         .detach();
 }
 
-fn session_of(place: &files::Place) -> String {
+pub(super) fn session_of(place: &files::Place) -> String {
     let name = place.dir.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
@@ -209,6 +212,25 @@ fn own<'a>(reading: &'a Reading) -> std::result::Result<(Parsed<'a>, &'a KeyItem
         Ok(Some(item)) => Ok((parsed, item)),
         Ok(None) => Err(Finding::Bad("the Keychain has no such key".into())),
         Err(error) => Err(Finding::Bad(error.to_string())),
+    }
+}
+
+/// The line goes into the session's folder, where the Mac compares it with the one
+/// that the prepared host accepts. It is public, and it stays in `target/`.
+fn file(reading: &Reading, place: Option<&files::Place>) -> Finding {
+    let Some(place) = place else {
+        return Finding::Open("no session runs".into());
+    };
+    match (own(reading), &reading.line) {
+        (Ok(_), Ok(line)) => {
+            let text = format!("{}\n", line.trim_end());
+            match std::fs::write(place.dir.join(OWN_KEY), text) {
+                Ok(()) => Finding::Good(format!("written as {OWN_KEY}")),
+                Err(error) => Finding::Bad(format!("the line was not written: {}", error.kind())),
+            }
+        }
+        (Err(why), _) => why,
+        (_, Err(why)) => Finding::Bad(format!("the key could not be read: {why}")),
     }
 }
 

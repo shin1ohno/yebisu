@@ -123,9 +123,12 @@ pub(super) fn only_practice(files: &Files<'_>, of: &str) -> Finding {
     })
 }
 
-/// The same where the prepared host may take part too. The app does not know
-/// it from any other, so only the log of `host.sh` can settle those.
+/// The same where the prepared host may take part too. A record from before the app
+/// knew it from any other leaves another dial open.
 pub(super) fn only_prepared(files: &Files<'_>, of: &str) -> Finding {
+    if count(files.events, "dialed.prepared").is_some() {
+        return only_practice(files, of);
+    }
     dialed(files, of, |others| {
         open(format!(
             "{others} dials of a host that is no practice host: only the prepared host may be that"

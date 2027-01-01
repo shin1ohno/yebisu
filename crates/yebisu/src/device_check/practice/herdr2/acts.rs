@@ -47,14 +47,29 @@ impl Herdr2 {
                     pane.run_from_host(line)
                 });
             }
+            Act::Print {
+                text,
+                pane,
+                at: Some(at),
+                ..
+            } => {
+                let name = pane.clone().or_else(|| Some(self.shown()));
+                let found =
+                    name.and_then(|name| self.live(&name).ok().map(|terminal| &terminal.pane));
+                if found.is_some_and(|pane| !pane.has_room(at)) {
+                    return self.orders.did("failed print: no such row");
+                }
+                self.on_pane(pane.as_deref(), "print", |pane| pane.print_at(text, at));
+            }
             Act::Print { text, pane, .. } => {
                 self.on_pane(pane.as_deref(), "print", |pane| pane.print(text));
             }
             Act::Indent { left, .. } => {
                 self.on_pane(None, &format!("indent {left}"), |pane| pane.indent(*left));
             }
-            Act::Open { .. } => {
+            Act::Open { away, .. } => {
                 self.anew();
+                self.orders.up = !away;
                 self.shared.started((String::new(), self.docs.version()));
             }
             Act::Arrange { .. } => {
@@ -76,10 +91,20 @@ impl Herdr2 {
                 self.orders.refuse_next();
             }
             // Recorded once it takes effect.
-            Act::Fault {
-                kind: FaultKind::SlowDial(ms),
-                ..
-            } => self.orders.set_slow_dial(*ms),
+            Act::Fault { kind, .. } => match kind {
+                FaultKind::SlowDial(ms) => self.orders.set_slow_dial(*ms),
+                FaultKind::HoldUpload(ms) => self.orders.hold_upload(*ms),
+                FaultKind::LoseUpload => self.orders.lose_upload(),
+                FaultKind::Silent => {
+                    self.orders.did("fault silent");
+                    for seat in &mut self.seats {
+                        seat.link.silence();
+                    }
+                }
+                // `practice::unable` refuses them.
+                FaultKind::SnapshotFirst | FaultKind::Burst | FaultKind::AckOnly => {}
+            },
+            Act::LetGo { .. } => self.orders.let_go(),
             Act::Drop { .. } => {
                 self.orders.did("drop");
                 self.orders.up = false;
@@ -105,7 +130,10 @@ impl Herdr2 {
             // `practice::unable` refuses what a herdr-core cannot do.
             Act::FocusPane { .. }
             | Act::Popup { .. }
-            | Act::Fault { .. }
+            | Act::Fill { .. }
+            | Act::Select { .. }
+            | Act::CallBack { .. }
+            | Act::StayHere
             | Act::Run { .. }
             | Act::Set { .. }
             | Act::CopyText { .. }

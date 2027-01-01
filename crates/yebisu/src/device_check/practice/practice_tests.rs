@@ -162,6 +162,7 @@ const OF_HERDR1: Vocabulary = Vocabulary {
         "focus_pane",
         "incompatible",
         "indent",
+        "let_go",
         "notified",
         "open",
         "popup",
@@ -207,6 +208,7 @@ const OF_HERDR2: Vocabulary = Vocabulary {
         "gave",
         "incompatible",
         "indent",
+        "let_go",
         "open",
         "print",
         "refuse",
@@ -667,6 +669,7 @@ fn a_slow_dial_ends_with_its_gesture_and_with_the_session() {
         let open = Act::Open {
             host: host.into(),
             prefix: None,
+            away: false,
         };
         assert!(rig.practice.act(&open).is_ok());
     }

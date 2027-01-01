@@ -89,9 +89,22 @@ pub(super) fn printf(format: &str, values: &[String]) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// How a terminal in line mode echoes a key that is no text.
-pub(super) fn caret(chord: &str) -> &'static str {
-    match chord {
+/// How a terminal in line mode echoes a key that is no text. Option is an Escape
+/// before the key, or the modifier in an arrow's own sequence.
+pub(super) fn caret(chord: &str) -> String {
+    if let Some(key) = chord.strip_prefix("alt-") {
+        return match key {
+            "up" => "^[[1;3A".to_owned(),
+            "down" => "^[[1;3B".to_owned(),
+            "right" => "^[[1;3C".to_owned(),
+            "left" => "^[[1;3D".to_owned(),
+            "backspace" => "^[^?".to_owned(),
+            "enter" => "^[^M".to_owned(),
+            key if key.chars().count() == 1 => format!("^[{key}"),
+            key => format!("^[{}", caret(key)),
+        };
+    }
+    let echo = match chord {
         "up" => "^[[A",
         "down" => "^[[B",
         "right" => "^[[C",
@@ -104,7 +117,8 @@ pub(super) fn caret(chord: &str) -> &'static str {
         "escape" => "^[",
         "tab" => "    ",
         _ => "^?",
-    }
+    };
+    echo.to_owned()
 }
 
 /// Text that shows whether every font and width is right.
@@ -144,6 +158,7 @@ pub(crate) fn link(kind: &str) -> Option<String> {
     let page = |path: &str| format!("{}{path}", super::super::pages::BASE);
     Some(match kind {
         // keep-sorted start
+        "kana" => page("/かな/練習"),
         "long" => page(&format!("/long/{}/end", "0123456789".repeat(30))),
         "mailto" => "mailto:practice@practice.invalid".to_owned(),
         "osc8" => page("/osc8"),
@@ -154,8 +169,22 @@ pub(crate) fn link(kind: &str) -> Option<String> {
     })
 }
 
+/// The page whose address has this many characters, for one that wraps on the iPad
+/// at hand, or is longer than the card shows at once.
+pub(crate) fn long_of(length: usize) -> Option<String> {
+    let (start, end) = (format!("{}/long/", super::super::pages::BASE), "/end");
+    let digits = length.checked_sub(start.len() + end.len())?;
+    (1..=LONGEST_LINK).contains(&digits).then(|| {
+        let digits: String = "0123456789".chars().cycle().take(digits).collect();
+        format!("{start}{digits}{end}")
+    })
+}
+
+/// A browser takes longer ones, and no plan asks for them.
+pub(crate) const LONGEST_LINK: usize = 1600;
+
 /// What an OSC 8 link of `links` shows instead of its address.
-pub(super) const LABEL: &str = "practice page";
+pub(crate) const LABEL: &str = "practice page";
 
 /// A line with the link of `kind`, or one of each. The plain one stands in a
 /// sentence, so its end has to be found; the long one is longer than any row
@@ -168,19 +197,39 @@ pub(super) fn links(kind: Option<&str>) -> Option<String> {
     let address = link(kind)?;
     Some(match kind {
         "osc8" => format!("\x1b]8;;{address}\x1b\\{LABEL}\x1b]8;;\x1b\\\n"),
+        "kana" => format!("見て {address} この文は続きます\n"),
         "plain" => format!("見て {address}. この文は続きます\n"),
         "wide" => format!("日本語の文の中の {address} を見る\n"),
         _ => format!("{address}\n"),
     })
 }
 
-/// Numbered lines; with `linked` every third one holds the plain address.
-pub(super) fn numbered(count: u32, linked: bool) -> String {
-    let address = link("plain").filter(|_| linked).unwrap_or_default();
+/// How often every third numbered line holds the plain address.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Linked {
+    /// With two, the second begins in the middle of the pane, where the card of the
+    /// first does not cover it.
+    pub(super) links: u8,
+    pub(super) cols: u16,
+}
+
+/// Numbered lines, some with an address.
+pub(super) fn numbered(count: u32, linked: Linked) -> String {
+    let address = link("plain")
+        .filter(|_| linked.links > 0)
+        .unwrap_or_default();
+    let mut line = format!(" {address}");
+    if linked.links > 1 {
+        // Behind the number, which takes five columns.
+        let gap = usize::from(linked.cols / 2)
+            .saturating_sub(5 + line.len())
+            .max(1);
+        line.push_str(&format!("{}{address}", " ".repeat(gap)));
+    }
     (1..=count)
         .map(|number| {
-            if linked && number % 3 == 0 {
-                format!("{number:05} {address}\n")
+            if linked.links > 0 && number % 3 == 0 {
+                format!("{number:05}{line}\n")
             } else {
                 format!("{number:05} 番号の行\n")
             }
@@ -193,9 +242,13 @@ pub(super) fn numbered(count: u32, linked: bool) -> String {
 pub(crate) fn block(name: &str) -> Option<String> {
     // Longer than two rows of the widest iPad and without a blank in it.
     let path = || format!("/practice/{}end.txt", "long-folder-name/".repeat(21));
+    let wide = || "折り返しを確かめる全角の長い行です。".repeat(9);
     let emoji = "会議 😀 と 👩\u{200d}💻 と 🇯🇵 の行です";
     Some(match name {
         // keep-sorted start
+        // One of the two Japanese lines leaves the last column of a row blank on
+        // every width, because they begin one column apart.
+        "all" => format!("{}\n{emoji}\n{}\na{}\n短い行\n", path(), wide(), wide()),
         "emoji" => format!("{emoji}\n"),
         "mixed" => format!("{}\n{emoji}\n短い行\n", path()),
         "numbers" => (1..=5)
@@ -210,4 +263,4 @@ pub(crate) fn block(name: &str) -> Option<String> {
 
 /// Rows left free above a block: the edit bar lies over the top 48 pt of the
 /// terminal, and the smallest font has rows of about 10 pt.
-pub(super) const ROOM: u16 = 5;
+pub(crate) const ROOM: u16 = 5;

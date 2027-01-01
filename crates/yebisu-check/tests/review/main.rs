@@ -6,6 +6,7 @@ mod place;
 mod results;
 mod runs;
 mod story;
+mod told;
 use story::{Want, story, table};
 use yebisu_check::{result::Status, review::knows};
 
@@ -62,6 +63,9 @@ fn what_nobody_did_stays_open() {
         "kind",
         "language",
         "only_practice",
+        "copies",
+        "destinations",
+        "devices",
         "only_prepared",
         "prefix",
         "protocol",

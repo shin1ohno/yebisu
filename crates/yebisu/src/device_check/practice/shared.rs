@@ -25,6 +25,11 @@ struct Inner {
     changed: AtomicBool,
     /// The `open` asked for last starts a new core.
     replaced: AtomicBool,
+    /// Nobody answers a dial, since the `open` asked for last; and a connection of
+    /// the host from before that hangs.
+    away: AtomicBool,
+    silent: AtomicBool,
+    was_silent: AtomicBool,
     /// What `open` or `arrange` made; `None` until the host has done it.
     start: Mutex<Option<Mark>>,
     /// The panes whose program asked for every key as a key.
@@ -55,8 +60,21 @@ impl Shared {
     }
     /// The session asked for `open`. The host's thread clears `changed` when it
     /// does it, so this is noted before.
-    pub(super) fn opening(&self) {
+    pub(super) fn opening(&self, away: bool) {
         self.0.replaced.store(self.changed(), Ordering::Release);
+        self.0.away.store(away, Ordering::Release);
+        let silent = self.0.silent.swap(false, Ordering::AcqRel);
+        self.0.was_silent.store(silent, Ordering::Release);
+    }
+    pub(super) fn away(&self) -> bool {
+        self.0.away.load(Ordering::Acquire)
+    }
+    pub(super) fn was_silent(&self) -> bool {
+        self.0.was_silent.load(Ordering::Acquire)
+    }
+    /// The host hangs from now on.
+    pub(super) fn silence(&self) {
+        self.0.silent.store(true, Ordering::Release);
     }
     pub(super) fn replaced(&self) -> bool {
         self.0.replaced.load(Ordering::Acquire)

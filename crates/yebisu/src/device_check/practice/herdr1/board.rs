@@ -120,7 +120,7 @@ impl Board {
         };
         let tab = |tab: &super::super::arrange::Tab| Tab {
             id: tab.id.clone(),
-            name: automatic(&tab.id),
+            name: automatic(&tab.name),
             root: Node::arranged(&tab.panes),
             focused: tab.panes.first().cloned().unwrap_or_default(),
             zoomed: false,
@@ -139,7 +139,7 @@ impl Board {
         Self {
             spaces: spaces.collect(),
             active: 0,
-            pane_names: BTreeMap::new(),
+            pane_names: plan.pane_names.clone(),
             changes: plan.agents.len() as u64,
             agents: agents.collect(),
             next,

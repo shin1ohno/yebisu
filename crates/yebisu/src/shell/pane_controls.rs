@@ -345,7 +345,11 @@ impl Smoke {
                         cx.notify();
                     })),
             )
-            .children(check_part!("dialog:close_pane", none(), None));
+            .children(check_part!(
+                "dialog:close_pane",
+                own(format!("Close pane {}?", ask.number)),
+                None
+            ));
         let layer =
             crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
         deferred(anchored().position(at).snap_to_window().child(layer))
@@ -463,7 +467,12 @@ impl Smoke {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(bar.bg(rgb(ink)).rounded(px(2.))),
+                            .child(bar.bg(rgb(ink)).rounded(px(2.)))
+                            .children(check_part!(
+                                divider_part(&divider.path, divider.index),
+                                none(),
+                                dragged.is_some()
+                            )),
                     ),
                 ));
             }
@@ -571,6 +580,7 @@ fn button(id: &'static str, label: &'static str, ink: u32) -> gpui::Stateful<gpu
         .px(px(metric::SIDE))
         .text_color(rgb(ink))
         .child(label)
+        .children(check_part!(button_part(id), own(label), None))
 }
 
 #[cfg(test)]

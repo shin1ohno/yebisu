@@ -1,6 +1,6 @@
 //! Whose text may be written down (docs/device-session.md, rule 5).
 use super::State;
-use crate::device_check::practice;
+use crate::device_check::{practice, prepared};
 use yebisu_check::event::Field;
 
 /// Whether an event may carry a text of `field` while the terminal on the
@@ -29,7 +29,7 @@ pub(crate) fn may_record(
         || saved.is_some_and(|saved| !names_saved(content, saved) && !begins_saved(content, saved));
     match field {
         Field::Terminal | Field::Find | Field::Rename | Field::Nowhere => {
-            practice::name(target).is_some()
+            prepared::named(target).is_some()
         }
         Field::Palette | Field::Search | Field::Settings => asked() || nameless(),
         Field::HostForm | Field::SettingsFile => {
@@ -115,7 +115,7 @@ fn begins_saved(text: &str, saved: &[String]) -> bool {
 
 /// Every name of the saved hosts in small letters: the address, the host in
 /// it, its first label and the name shown for it. Practice hosts are not the
-/// owner's.
+/// owner's; the prepared one is on his machine, so its address stays a name.
 pub(super) fn saved_names<'a>(hosts: impl Iterator<Item = (&'a str, String)>) -> Vec<String> {
     let mut names = Vec::new();
     for (address, display) in hosts.filter(|(address, _)| practice::name(address).is_none()) {

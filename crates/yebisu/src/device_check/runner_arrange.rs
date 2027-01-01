@@ -105,7 +105,7 @@ impl Run {
                             }
                             Some(Wait::Host(host.clone()))
                         }
-                        Act::Run { .. } => {
+                        Act::Run { .. } | Act::Fill { .. } | Act::Select { .. } => {
                             self.ran = true;
                             copying.map(Wait::Done)
                         }

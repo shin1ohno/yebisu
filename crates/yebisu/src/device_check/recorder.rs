@@ -48,6 +48,8 @@ mod canvas;
 pub(crate) mod core;
 #[path = "recorder_fields.rs"]
 mod fields;
+#[path = "recorder_find.rs"]
+mod find;
 #[path = "recorder_header.rs"]
 mod header;
 #[path = "recorder_hosts.rs"]
@@ -56,6 +58,8 @@ mod hosts;
 mod keys;
 #[path = "recorder_native.rs"]
 mod native;
+#[path = "recorder_observer.rs"]
+mod observer;
 #[path = "recorder_parts.rs"]
 mod parts;
 #[path = "recorder_place.rs"]
@@ -75,6 +79,7 @@ mod watch;
 
 pub(crate) use canvas::{looks_for, painted_row, surface};
 pub(crate) use fields::{closing, form, rename_closed, search_closed};
+pub(crate) use find::{cells_of, gave_up, place_of_address, row_beside_keyboard};
 pub(crate) use header::header;
 pub(crate) use hosts::dialed;
 #[cfg(test)]
@@ -84,17 +89,18 @@ pub(crate) use keys::{
     menu_command, menu_refused, native_edit, prefix_key, queued, refused, released, sending,
     typed_key,
 };
-pub(crate) use parts::{caret, ends, paints, part, tinted, underlined, words};
+pub(crate) use parts::{caret, ends, listed_hosts, paints, part, tinted, underlined, words};
 pub(crate) use place::{Drawn, asked, asked_line, painted};
 #[cfg(all(test, not(target_os = "ios")))]
 pub(crate) use state::snapshot;
 pub(crate) use state::{
-    accepts, diagnostic, edit_menu, edit_menu_over, edits, gate, geometry, lifecycle, menu_row,
-    picked, pulse, whose,
+    accepts, diagnostic, edit_menu, edit_menu_over, edits, gate, geometry, key_kept, lifecycle,
+    menu_row, picked, pulse, whose,
 };
 pub(crate) use system::{notified, opened, pasted, pasted_text, put_on_the_pasteboard};
 pub(crate) use text::{
-    because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
+    because, client_asked, client_kept, client_replaced, copying, destination_change, discarded,
+    dropped, marked, marking, typed, typing,
 };
 #[cfg(all(test, not(target_os = "ios")))]
 pub(crate) use watch::frame_done;
@@ -135,6 +141,7 @@ struct State {
     parts: parts::Picture,
     canvas: canvas::Canvas,
     native: native::Native,
+    observer: observer::Observer,
     fields: fields::Fields,
     hosts: hosts::Hosts,
     /// The pasteboard's count right after the session wrote to it.
@@ -173,6 +180,7 @@ impl State {
             parts: parts::Picture::default(),
             canvas: canvas::Canvas::default(),
             native: native::Native::default(),
+            observer: observer::Observer::default(),
             fields: fields::Fields::default(),
             hosts: hosts::Hosts::default(),
             put: None,
@@ -240,6 +248,8 @@ pub(crate) fn shows(text: &str) {
 /// Forgets which facts of the screen are recorded, so the next frame records
 /// them all: a session begins, or some were lost.
 pub(crate) fn afresh() {
+    #[cfg(any(test, target_os = "ios"))]
+    system::network::afresh();
     with(|state| {
         state.last = state::Last::default();
         state.last_place = None;
@@ -258,6 +268,9 @@ pub(crate) const fn works(_file: &str, _line: u32) -> bool {
 #[cfg(test)]
 pub(crate) use tours::works;
 
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "recorder_buttons_tests.rs"]
+mod buttons_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "recorder_drawn_tests.rs"]
 mod drawn_tests;

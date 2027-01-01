@@ -175,6 +175,7 @@ const HERE: &[&str] = &[
     "fork_pin",
     "fresh_settings",
     "hosts_file",
+    "hosts_mark",
     "log",
     "log_pid",
     "log_startup",

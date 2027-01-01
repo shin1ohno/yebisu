@@ -84,3 +84,33 @@ fn what_no_host_can_start_with_is_refused() {
     }
     assert!(plan(r#""spaces":6,"tabs":9,"panes":4,"agents":12,"lines":12000"#).is_ok());
 }
+
+#[test]
+fn a_plan_gives_its_parts_the_names_of_the_gesture() {
+    let act = |names: &str| {
+        let text = format!(
+            r#"{{"do":"arrange","host":"h1","spaces":2,"tabs":2,"panes":3,"names":{names}}}"#
+        );
+        let act = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        Plan::of(&act).unwrap_or_else(|| panic!("no plan"))
+    };
+    let plan = act(r#"{"s2":"プロ","t1":"mikan","p3":"mikan momo"}"#);
+    let plan = plan.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(plan.spaces[1].name, "プロ");
+    assert_eq!(plan.spaces[0].name, "練習 1");
+    assert_eq!(plan.spaces[0].tabs[0].name, "mikan");
+    assert_eq!(plan.spaces[0].tabs[0].id, "t1");
+    assert_eq!(
+        plan.pane_names.get("p3").map(String::as_str),
+        Some("mikan momo")
+    );
+    for unknown in [
+        r#"{"s3":"x"}"#,
+        r#"{"t9":"x"}"#,
+        r#"{"p9":"x"}"#,
+        r#"{"x":"x"}"#,
+        r#"{"s0":"x"}"#,
+    ] {
+        assert!(act(unknown).is_err(), "{unknown}");
+    }
+}

@@ -483,6 +483,9 @@ impl Smoke {
         }
     }
     pub(crate) fn open_notification(&mut self, tag: &str, action: bool, cx: &mut Context<Self>) {
+        if check_guard!(called(tag)) {
+            return;
+        }
         let local = chrono::Local::now();
         self.open_notification_at(
             tag,

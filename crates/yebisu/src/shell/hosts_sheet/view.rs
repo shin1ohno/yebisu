@@ -67,6 +67,7 @@ pub(super) fn button(
 ) -> Stateful<gpui::Div> {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    let mark = check_part!(button_part(&id), own(label.to_string()), None);
     div()
         .id(ElementId::Name(id.clone()))
         .debug_selector(move || id.to_string())
@@ -93,6 +94,7 @@ pub(super) fn button(
         }))
         .when(!enabled, |button| button.opacity(0.45))
         .child(label)
+        .children(mark)
 }
 
 fn header_text_button(id: &'static str, label: &'static str, enabled: bool) -> Stateful<gpui::Div> {
@@ -112,6 +114,7 @@ fn header_text_button(id: &'static str, label: &'static str, enabled: bool) -> S
         .justify_center()
         .text_color(rgb(if enabled { color::ACCENT } else { color::MUTED }))
         .child(label)
+        .children(check_part!(button_part(id), own(label), None))
 }
 
 fn step() -> gpui::Div {
@@ -521,6 +524,7 @@ impl Smoke {
                     this.hosts_open_add(SheetMode::Open, &open_host, cx);
                 }))
                 .children(open_mark)
+                .children(check_part!(host_row(&host), none(), None))
                 .into_any_element();
             let edit = button(format!("host-edit-{index}"), "Edit", !busy, false)
                 .relative()
@@ -675,7 +679,8 @@ impl Smoke {
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::HOSTS_HOST_FIELD,
                 "Host",
-            ));
+            ))
+            .children(check_part!("dialog:add_host.host", none(), None));
         let scan_control = if scanning {
             button("host-scan-cancel", "Cancel", true, false)
                 .h(px(HOST_CONTROL_HEIGHT))
