@@ -92,7 +92,7 @@ def main() -> int:
     print(program)
     if options.fetch_only:
         return 0
-    command = ["cargo", "test", "--locked", "--package", "yebisu-recorder"]
+    command = ["cargo", "test", "--locked", "--no-fail-fast", "--package", "yebisu-recorder"]
     for name in TESTS:
         command += ["--test", name]
     # What they measured is worth reading when they pass, too: nobody has a Mac at hand.

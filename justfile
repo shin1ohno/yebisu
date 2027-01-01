@@ -29,6 +29,10 @@ test:
 test-recorder-core:
     python3 scripts/recorder/core_tests.py
 
+# The recorder installed for real, killed, updated and removed: on a runner of GitHub's only.
+test-recorder-install:
+    python3 scripts/recorder/install_tests.py
+
 # The Python tests that skip outside macOS; `just test` runs them too.
 test-mac-only:
     python3 -I -B scripts/run-python-tests.py --macos-only scripts/tests scripts/ios
