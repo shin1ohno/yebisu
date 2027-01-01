@@ -12,7 +12,11 @@ use yebisu_check::{catalog::Act, session::Standing};
 
 /// The process ends without a word: the state is older than the log. `phase`
 /// is the last the app heard before that; a crash has none.
-fn quit(view: &Entity<Smoke>, cx: &mut VisualTestContext, phase: Option<AppLifecyclePhase>) {
+pub(super) fn quit(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    phase: Option<AppLifecyclePhase>,
+) {
     view.update(cx, |this, _| {
         if let Some(phase) = phase {
             this.device_check.lifecycle(phase);
@@ -125,7 +129,7 @@ fn a_relaunch_before_the_owners_turn_is_no_evidence(cx: &mut TestAppContext) {
     on_the_start_page(&view, cx);
 }
 
-fn on_the_start_page(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+pub(super) fn on_the_start_page(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     view.update(cx, |this, _| {
         assert!(this.device_check.run().is_none());
         let Some(Card::Start(start)) = &this.device_check.card else {
@@ -382,7 +386,7 @@ fn leaving_the_screen_writes_the_state(cx: &mut TestAppContext) {
 }
 
 /// Goes on with the session on the start page, to the owner's turn.
-fn go_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn go_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     wait(
         view,
         cx,

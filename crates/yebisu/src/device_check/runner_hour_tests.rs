@@ -14,13 +14,13 @@ use yebisu_check::{
     session::{Standing, Unsettled},
 };
 
-fn catalog_of(gestures: Value) -> Catalog {
+pub(super) fn catalog_of(gestures: Value) -> Catalog {
     let text = json!({"id": "hour", "stages": [{"id": "s", "title": "s", "setup": []}],
         "gestures": gestures});
     Catalog::parse(&text.to_string()).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn gesture_of(id: &str, more: Value) -> Value {
+pub(super) fn gesture_of(id: &str, more: Value) -> Value {
     let mut gesture = json!({"id": id, "stage": "s", "title": id, "steps": ["."],
         "seconds": 60, "free_input": true});
     if let (Value::Object(gesture), Value::Object(more)) = (&mut gesture, more) {
@@ -30,17 +30,17 @@ fn gesture_of(id: &str, more: Value) -> Value {
 }
 
 /// Types its own name.
-fn word(id: &str) -> Value {
+pub(super) fn word(id: &str) -> Value {
     json!({"id": id, "stage": "s", "title": format!("{id} と打つ"), "steps": ["."],
         "seconds": 60, "claims": [{"items": [format!("i/{id}")], "say": format!("{id} が届く"),
         "source": "hand", "checks": [{"check": "receives", "stream": id}]}]})
 }
 
-fn words() -> Catalog {
+pub(super) fn words() -> Catalog {
     catalog_of(json!([word("a"), word("b"), word("c")]))
 }
 
-fn step(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Step {
+pub(super) fn step(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Step {
     poll_ahead(view, cx, Duration::ZERO);
     view.update(cx, |this, _| match &this.device_check.card {
         Some(Card::Step(step)) => step.clone(),
@@ -48,7 +48,7 @@ fn step(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Step {
     })
 }
 
-fn rest(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rest {
+pub(super) fn rest(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rest {
     wait(
         view,
         cx,
@@ -62,7 +62,7 @@ fn rest(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rest {
     .unwrap_or_else(|| panic!("nothing is unfinished"))
 }
 
-fn summary_of(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Summary {
+pub(super) fn summary_of(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Summary {
     wait(
         view,
         cx,
@@ -76,7 +76,7 @@ fn summary_of(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Summary {
 }
 
 /// Types `text` in the running gesture, and keeps what comes of it.
-fn types(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+pub(super) fn types(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     received(text);
     poll_ahead(view, cx, Duration::ZERO);
     if standing(view, cx) == Standing::Failed {
@@ -98,7 +98,7 @@ fn drawn_of(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Drawn {
     view.update(cx, |this, _| this.device_check.run().and_then(Run::drawn))
 }
 
-fn whys(results: &Value) -> Vec<(String, String)> {
+pub(super) fn whys(results: &Value) -> Vec<(String, String)> {
     let claims = results["claims"].as_array().into_iter().flatten();
     let field = |claim: &Value, name: &str| claim[name].as_str().unwrap_or_default().to_owned();
     claims
@@ -106,7 +106,7 @@ fn whys(results: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn answer(question: &str, choice: &str) -> Press {
+pub(super) fn answer(question: &str, choice: &str) -> Press {
     Press::Answer {
         question: question.into(),
         choice: choice.into(),
@@ -152,7 +152,7 @@ fn nothing_happened_fails_at_once_what_the_hand_had_done(cx: &mut TestAppContext
     assert_eq!(said.count(), 2);
 }
 
-fn moments() -> Catalog {
+pub(super) fn moments() -> Catalog {
     let choices = json!([{"id": "yes", "label": "はい"}, {"id": "no", "label": "いいえ"},
         {"id": "unseen", "label": "見ていなかった"}]);
     let claim = |question: &str| {

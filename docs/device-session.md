@@ -433,8 +433,8 @@ stopped.
 | File | Content |
 |---|---|
 | `events.jsonl` | every event, in order and without a gap in the numbers. One that could not be written, because the disk stood still for more than a minute or refused for long, is a `lost` in its place |
-| `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items` (an item that a gesture ahead names too has not passed yet), and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `state.json` | `yebisu_check::session::Saved`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among those of `results.json`); replaced at every gesture and whenever the app leaves the foreground; gone once the session ended, and of no use beside results that are `finished` |
+| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached") and `items` (an item that a gesture ahead names too has not passed yet) |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS

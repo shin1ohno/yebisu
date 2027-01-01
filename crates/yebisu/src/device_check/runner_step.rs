@@ -843,10 +843,23 @@ impl Run {
     /// The state and the results so far, for a relaunch.
     pub(super) fn save(&mut self, store: &mut Store) {
         self.write_new(store);
+        let at = At {
+            hands: self.phase == Phase::Doing && !self.paused,
+            left: self.left.is_some(),
+            failed: self.stands_failed(),
+        };
         if let Some(saved) = self.session.saved() {
-            store.state(saved);
+            store.state(saved, at);
         }
         store.results(self.results(false));
+    }
+
+    /// The running attempt failed in the owner's turn, before the app left the
+    /// screen.
+    fn stands_failed(&self) -> bool {
+        self.had_its_turn()
+            && self.left.unwrap_or(true)
+            && self.session.standing() == Standing::Failed
     }
 
     /// The session itself records the beginning of a gesture; the log gets it
@@ -870,12 +883,7 @@ impl Run {
     /// The results as if the owner stopped here: a running attempt that failed
     /// already is among them.
     fn results(&self, finished: bool) -> serde_json::Value {
-        let hands = self.phase == Phase::Doing && !self.paused;
-        let failed = self.had_its_turn()
-            && !finished
-            && self.left.unwrap_or(true)
-            && self.session.standing() == Standing::Failed;
-        let stopped = failed
+        let stopped = (!finished && self.stands_failed())
             .then(|| self.session.saved())
             .flatten()
             .and_then(|saved| Session::resume(self.session.catalog().clone(), saved).ok())
@@ -888,11 +896,6 @@ impl Run {
             &self.kit.name,
             self.session.catalog(),
             finished,
-            At {
-                hands,
-                left: self.left.is_some(),
-                failed,
-            },
             stopped.as_deref().unwrap_or_else(|| self.session.results()),
         )
     }

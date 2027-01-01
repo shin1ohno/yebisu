@@ -585,6 +585,9 @@ impl Smoke {
 #[path = "runner_hour_tests.rs"]
 mod hour_tests;
 #[cfg(test)]
+#[path = "runner_kill_tests.rs"]
+mod kill_tests;
+#[cfg(test)]
 #[path = "runner_relaunch_tests.rs"]
 mod relaunch_tests;
 #[cfg(test)]

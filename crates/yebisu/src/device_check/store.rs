@@ -46,7 +46,8 @@ const UNWRITTEN: usize = 1024 * 1024;
 const PIECE: u64 = 1024;
 
 /// Where the process stood when it last wrote, for the next one to tell what
-/// its end was.
+/// its end was. It is in the file of the state: the process can end between two
+/// files, and would seem to have crashed then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct At {
     /// The owner's turn in the running gesture had begun.
@@ -119,7 +120,7 @@ enum Job {
     OwnerRestored(PathBuf),
     Event(Box<Stamped>),
     Lost(Gap),
-    State(Box<Saved>),
+    State(Box<Saved>, At),
     Results(Box<Value>),
     /// The last results: the session is no longer unfinished.
     Finish(Box<Value>),
@@ -212,9 +213,9 @@ impl Store {
             _ => self.send(Job::Lost(Gap::of(&event))),
         }
     }
-    pub(super) fn state(&mut self, saved: Saved) {
-        self.outdate(|job| matches!(job, Job::State(_)));
-        self.send(Job::State(Box::new(saved)));
+    pub(super) fn state(&mut self, saved: Saved, at: At) {
+        self.outdate(|job| matches!(job, Job::State(..)));
+        self.send(Job::State(Box::new(saved), at));
     }
     pub(super) fn results(&mut self, results: Value) {
         self.outdate(|job| matches!(job, Job::Results(_)));
@@ -235,7 +236,7 @@ impl Store {
         let mut mine = waiting.take_while(|(_, job)| {
             matches!(
                 job,
-                Job::Event(_) | Job::Lost(_) | Job::State(_) | Job::Results(_)
+                Job::Event(_) | Job::Lost(_) | Job::State(..) | Job::Results(_)
             )
         });
         if let Some((index, _)) = mine.find(|(_, job)| old(job)) {
@@ -280,7 +281,6 @@ pub(super) fn results(
     session: &str,
     catalog: &Catalog,
     finished: bool,
-    at: At,
     claims: &[ClaimResult],
 ) -> Value {
     json!({
@@ -288,9 +288,6 @@ pub(super) fn results(
         "session": session,
         "catalog": catalog.id,
         "finished": finished,
-        "hands": at.hands,
-        "left": at.left,
-        "failed": at.failed,
         "claims": claims,
         "items": items_so_far(catalog, claims),
     })
@@ -382,10 +379,13 @@ impl Disk {
                 self.lose(gap);
                 self.write()?;
             }
-            Job::State(saved) => {
+            Job::State(saved, at) => {
                 self.sync()?;
-                let bytes = serde_json::to_vec(&saved).map_err(yebisu_check::Error::from)?;
-                self.replace(STATE, &bytes)?;
+                let mut state = serde_json::to_value(&saved).map_err(yebisu_check::Error::from)?;
+                state["hands"] = at.hands.into();
+                state["left"] = at.left.into();
+                state["failed"] = at.failed.into();
+                self.replace(STATE, state.to_string().as_bytes())?;
             }
             Job::Results(results) => self.replace(RESULTS, results.to_string().as_bytes())?,
             Job::Finish(results) => {
@@ -525,7 +525,21 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let saved: Saved = serde_json::from_slice(&bytes).map_err(yebisu_check::Error::from)?;
+    let mut results: Value = fs::read(dir.join(RESULTS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if results["finished"] == true {
+        // The process ended before the state was gone. Everything is in there.
+        return Ok(None);
+    }
+    let state: Value = serde_json::from_slice(&bytes).map_err(yebisu_check::Error::from)?;
+    let at = At {
+        hands: state["hands"] == true,
+        left: state["left"] == true,
+        failed: state["failed"] == true,
+    };
+    let saved: Saved = serde_json::from_value(state).map_err(yebisu_check::Error::from)?;
     let log = dir.join(EVENTS);
     let (tail, length) = tail(&log, saved.next_seq)?;
     let idle = fs::metadata(&log)?
@@ -533,15 +547,6 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
         .ok()
         .and_then(|at| SystemTime::now().duration_since(at).ok())
         .unwrap_or_default();
-    let mut results: Value = fs::read(dir.join(RESULTS))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let at = At {
-        hands: results["hands"] == true,
-        left: results["left"] == true,
-        failed: results["failed"] == true,
-    };
     let build = serde_json::from_value(results["build"].take()).ok();
     Ok(Some(Unfinished {
         dir,

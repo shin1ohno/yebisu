@@ -56,17 +56,18 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
     for seq in 1..=known {
         store.event(launch(seq));
     }
-    store.state(Saved {
-        next_seq: known + 1,
-        ms: known,
-        ..saved()
-    });
     let at = At {
         hands: true,
         left: true,
         failed: false,
     };
-    store.results(results(&build(), name, &catalog(), false, at, &[]));
+    let saved = Saved {
+        next_seq: known + 1,
+        ms: known,
+        ..saved()
+    };
+    store.state(saved, at);
+    store.results(results(&build(), name, &catalog(), false, &[]));
     for seq in known + 1..=logged {
         store.event(launch(seq));
     }
@@ -144,7 +145,7 @@ fn only_the_newest_session_goes_on_and_a_finished_one_does_not() {
     let found = unfinished_of(replies).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, second);
     store.go_on(found.dir, found.length);
-    store.finish(results(&build(), "2", &catalog(), true, At::default(), &[]));
+    store.finish(results(&build(), "2", &catalog(), true, &[]));
     wait(&mut store);
     assert_eq!(json(&second.join(RESULTS))["finished"], true);
     assert!(
@@ -258,9 +259,9 @@ fn a_session_that_cannot_begin_leaves_the_one_before_alone() {
             store.go_on(root.join("gone"), 0);
         }
         store.event(launch(3));
-        store.state(saved());
+        store.state(saved(), At::default());
         store.keep_owner(Values::default());
-        store.finish(results(&build(), "x", &catalog(), true, At::default(), &[]));
+        store.finish(results(&build(), "x", &catalog(), true, &[]));
         let refused = wait(&mut store)
             .iter()
             .filter(|reply| matches!(reply, Reply::Failed(_)))
@@ -322,11 +323,12 @@ fn a_stall_leaves_no_hole_in_the_numbers() {
         store.event(launch(seq));
     }
     // The results at the end of a gesture are no part of what may be lost.
-    store.state(Saved {
+    let behind = Saved {
         next_seq: after,
         ms: after - 1,
         ..saved()
-    });
+    };
+    store.state(behind, At::default());
     assert_eq!(store.take_lost(), 5);
     // The disk is back, and the session goes on meanwhile.
     let mut disk = Disk::new(root.clone());
