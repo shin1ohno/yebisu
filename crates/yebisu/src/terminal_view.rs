@@ -90,12 +90,11 @@ impl TerminalView {
             return;
         }
         if let Some(core) = &self.core {
-            if let Ok(size) =
-                sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
+            let size = options.surface_size;
+            if let Ok(size) = sheprd_backend::Size::new(size.cols, size.rows)
+                && core.send(crate::core::Command::Resize(size)).is_ok()
             {
-                if core.send(crate::core::Command::Resize(size)).is_ok() {
-                    self.size = Some(options);
-                }
+                self.size = Some(options);
             }
             return;
         }

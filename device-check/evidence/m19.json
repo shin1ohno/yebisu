@@ -393,6 +393,13 @@
    "what_the_user_saw": "With Find open, typing and Return left the panel over the terminal's last rows, where a match can be.",
    "fix": "fix(find): let what is typed into Find end a reason",
    "test": "reason::tests::orders::typing_into_find_ends_a_reason"
+  },
+  {
+   "id": "m19-new-space-says-nothing",
+   "real": true,
+   "what_the_user_saw": "Create in New space for a Herdr 2 host whose connection had ended closed the sheet, made no space and said nothing.",
+   "fix": "fix(status): say why New space made none on an ended connection",
+   "test": "shell::herdr2_frame::new_space::tests::new_space_create_says_why_an_ended_connection_made_none"
   }
  ]
 }

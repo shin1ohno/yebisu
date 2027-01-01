@@ -85,8 +85,8 @@
  {
   "id": "m19-size-request-hides-the-version",
   "file": "crates/yebisu/src/terminal_view.rs",
-  "old": "                if core.send(crate::core::Command::Resize(size)).is_ok() {\n                    self.size = Some(options);\n                }\n",
-  "new": "                match core.send(crate::core::Command::Resize(size)) {\n                    Ok(()) => self.size = Some(options),\n                    Err(error) => self.live.status = error.to_string(),\n                }\n",
+  "old": "                && core.send(crate::core::Command::Resize(size)).is_ok()\n            {\n                self.size = Some(options);\n            }\n",
+  "new": "            {\n                match core.send(crate::core::Command::Resize(size)) {\n                    Ok(()) => self.size = Some(options),\n                    Err(error) => self.live.status = error.to_string(),\n                }\n            }\n",
   "tests": [
    "reason::tests::orders::a_herdr2_version_that_does_not_fit_stays_the_reason"
   ],
@@ -246,6 +246,16 @@
   "new": "            match event {\n",
   "tests": [
    "reason::tests::orders::typing_into_find_ends_a_reason"
+  ],
+  "items": []
+ },
+ {
+  "id": "m19-new-space-drops-the-refusal",
+  "file": "crates/yebisu/src/shell/herdr2_frame/new_space.rs",
+  "old": "                    self.core_command(crate::core::Command::NewDocSpace);\n",
+  "new": "                    let _ = self.try_core_command(crate::core::Command::NewDocSpace);\n",
+  "tests": [
+   "shell::herdr2_frame::new_space::tests::new_space_create_says_why_an_ended_connection_made_none"
   ],
   "items": []
  }
