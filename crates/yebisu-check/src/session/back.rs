@@ -81,14 +81,20 @@ impl Session {
         };
     }
 
-    /// Where the gestures begin that were not done yet, the running one aside.
-    pub(super) fn ahead(&self) -> usize {
+    /// How many gestures the session has behind it, also while it is back at one of
+    /// them.
+    pub fn behind(&self) -> usize {
         match &self.after {
-            None => self.index.saturating_add(1),
+            None => self.index,
             Some(After { gesture, .. }) => gesture
                 .as_ref()
                 .and_then(|id| self.catalog.gestures.iter().position(|g| g.id == *id))
                 .unwrap_or(self.catalog.gestures.len()),
         }
+    }
+
+    /// Where the gestures begin that were not done yet, the running one aside.
+    pub(super) fn ahead(&self) -> usize {
+        self.behind() + usize::from(!self.is_back())
     }
 }

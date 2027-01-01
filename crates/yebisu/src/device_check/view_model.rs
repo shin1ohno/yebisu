@@ -77,6 +77,7 @@ pub(crate) struct Setup {
 /// How far the session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
+    /// Gestures behind the session, also while it is back at one of them.
     pub(super) done: usize,
     pub(super) all: usize,
     /// Of the planned time, in percent.
@@ -311,7 +312,7 @@ fn reason(gesture: &Gesture, claim: &ClaimResult) -> String {
 
 /// How far a session is, counted in gestures and in planned time.
 pub(super) fn place(session: &Session) -> Place {
-    let (done, all) = session.position();
+    let (done, all) = (session.behind(), session.catalog().gestures.len());
     let (left, planned) = (session.seconds_left(), session.catalog().seconds());
     Place {
         done,
@@ -332,7 +333,7 @@ pub(super) fn card(run: &Run) -> Option<Card> {
         let rest: Vec<&Gesture> = catalog
             .gestures
             .iter()
-            .skip(place.done)
+            .skip(run.session.position().0)
             .take(if run.session.is_back() { 1 } else { usize::MAX })
             .filter(|other| other.stage == gesture.stage)
             .collect();

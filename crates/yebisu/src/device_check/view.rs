@@ -273,6 +273,9 @@ fn composed_row(app: &Smoke) -> Option<Span> {
 }
 
 fn small_line(place: Place, state: String) -> String {
+    if place.back {
+        return format!("やり直し · {state}");
+    }
     format!("{}/{} · {state}", place.done + 1, place.all)
 }
 

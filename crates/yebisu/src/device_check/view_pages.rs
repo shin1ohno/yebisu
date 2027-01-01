@@ -111,10 +111,14 @@ fn confirm_page(rest: &Rest, press: &Press, cx: &mut Context<Smoke>) -> AnyEleme
     let (press, done) = (press.clone(), rest.done);
     column()
         .child(title("今の記録を終えますか"))
-        .child(div().child(format!(
-            "{done}個までの結果は残ります。残りの{}個は「ここまで来なかった」と記録し、この記録の続きはできなくなります。",
-            rest.ahead
-        )))
+        .child(div().child(if rest.ahead == 0 {
+            format!("{done}個の結果は残ります。この記録の続きはできなくなります。")
+        } else {
+            format!(
+                "{done}個までの結果は残ります。残りの{}個は「ここまで来なかった」と記録し、この記録の続きはできなくなります。",
+                rest.ahead
+            )
+        }))
         .child(
             row()
                 .child(

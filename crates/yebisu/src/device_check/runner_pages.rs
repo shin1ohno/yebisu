@@ -255,7 +255,11 @@ impl DeviceCheck {
             None => Session::new(catalog, 0),
             Some(saved) => {
                 // One that it went back to was done; the hour stopped elsewhere.
-                let stopped = saved.after.and_then(|after| after.gesture);
+                // After its end only that one is left.
+                let (stopped, after) = match saved.after {
+                    Some(after) if after.gesture.is_none() => (None, Some(after)),
+                    after => (after.and_then(|after| after.gesture), None),
+                };
                 Session::resume(
                     catalog,
                     Saved {
@@ -267,7 +271,7 @@ impl DeviceCheck {
                         record: Vec::new(),
                         start: 0,
                         void: None,
-                        after: None,
+                        after,
                         ..saved
                     },
                 )?
