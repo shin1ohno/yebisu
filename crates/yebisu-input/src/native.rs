@@ -197,12 +197,17 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
-        let deletes = self.coming.front() == Some(&Coming::Delete);
+        // With a letter that may have come, only its length says what it is.
+        let longer = text.chars().count() > self.front_text().chars().count();
+        self.spare &= !longer || self.coming.get(1) != Some(&Coming::Delete);
+        let deletes = self.comes_a_delete();
         let goes_on = text != self.front_text() && text.starts_with(self.front_text());
         self.ending = Ending::No;
         if marked && text == self.front_text() {
             // Only its candidates are new (F16), or a Space changed nothing.
-            if !deletes {
+            if self.coming.front() == Some(&Coming::Text) && !self.spare {
+                self.spare = true;
+            } else if !deletes {
                 self.pop_text();
                 self.marks_a_word();
             }
@@ -455,6 +460,7 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Field(_) => {}
             _ => self.scratch = Document::default(),
         }
+        self.forget_spare();
         self.hand_over(&front, text, out);
     }
 

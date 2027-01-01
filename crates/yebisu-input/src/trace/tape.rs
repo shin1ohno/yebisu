@@ -418,6 +418,7 @@ impl<T: Clone + PartialEq> Core<T> {
             done: _,
             done_for_good: _,
             typed: _,
+            spare: _,
             ending: _,
             ended,
             rest,

@@ -105,6 +105,10 @@ pub struct UiKit {
     pub done: String,
     /// All of that word was converted.
     pub done_whole: bool,
+    /// The composition has changed, and its new candidates did not come yet.
+    pub renews: bool,
+    /// They came in front of a letter once in this composition.
+    pub renewed_early: bool,
     /// A key typed the last letter of the composition, and no touch.
     pub by_key: bool,
     /// The text on its way is a repeat's.
@@ -178,6 +182,8 @@ impl UiKit {
             whole: false,
             done: String::new(),
             done_whole: false,
+            renews: false,
+            renewed_early: false,
             by_key: false,
             repeated: false,
             open: String::new(),

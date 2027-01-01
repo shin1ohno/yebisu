@@ -236,12 +236,28 @@ impl<T: Clone + PartialEq> Core<T> {
             .pop_front_if(|one| *one == Coming::Hidden)
             .is_some()
         {}
+        if self.comes_a_delete() {
+            self.forget_spare();
+        }
         self.coming.pop_front_if(|one| *one == Coming::Delete);
+    }
+
+    /// Whether UIKit acts on a Delete next.
+    pub(crate) fn comes_a_delete(&self) -> bool {
+        self.coming.get(usize::from(self.spare)) == Some(&Coming::Delete)
+    }
+
+    /// What may have come already has.
+    pub(crate) fn forget_spare(&mut self) {
+        if std::mem::take(&mut self.spare) {
+            self.coming.pop_front_if(|one| *one == Coming::Text);
+        }
     }
 
     /// The text of the oldest press came.
     pub(crate) fn pop_text(&mut self) {
         let came = self.coming.pop_front_if(|one| *one != Coming::Delete);
+        self.spare &= self.coming.front() == Some(&Coming::Text);
         // What a key began is typed by keys: UIKit marks it again to convert or
         // to accept it, and goes on with the rest of it. And nobody types on
         // the glass while a key is down or waits.

@@ -178,6 +178,7 @@ impl<M: Machine> Sim<M> {
         }
         let mut faults = Vec::new();
         let before = self.app.cursor();
+        let said = self.says();
         let types = |key: Key| key.is_letter();
         if !matches!(step, Step::Lift(_) | Step::SoftLetter)
             && !matches!(step, Step::Press(key) if types(key))
@@ -220,6 +221,17 @@ impl<M: Machine> Sim<M> {
             self.uikit.ended.clear();
         }
         self.uikit.moved |= !stays(before);
+        let says = self.says();
+        if says.is_empty() {
+            self.uikit.renewed_early = false;
+        } else if step == Step::Remark {
+            self.uikit.renewed_early |= self.uikit.types();
+        }
+        if says.is_empty() || step == Step::Remark {
+            self.uikit.renews = false;
+        } else if says != said {
+            self.uikit.renews = true;
+        }
         self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
         if stays(before) && before != cursor {
             // The terminal that a switch waited for is there.

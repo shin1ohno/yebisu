@@ -126,6 +126,10 @@ pub struct Core<T> {
     /// latch took, or on a Mac a composition that a Control chord ended.
     pub(crate) over: String,
     pub(crate) ending: Ending,
+    /// The oldest text of `coming` may have come already. New candidates for
+    /// what is marked can come in front of a letter (F16), and nobody can tell
+    /// them from a Space that changed nothing.
+    pub(crate) spare: bool,
     /// A key typed the text that came last, and no touch.
     pub(crate) typed: bool,
     /// The composition that ended last, if keys typed it and none came since.
@@ -195,6 +199,7 @@ impl<T> Default for Core<T> {
             stale: false,
             over: String::new(),
             ending: Ending::No,
+            spare: false,
             typed: false,
             done: String::new(),
             done_for_good: false,
@@ -524,6 +529,7 @@ impl<T: Clone + PartialEq> Core<T> {
             // All text has come; a Delete that is left found nothing.
             self.coming
                 .retain(|coming| matches!(coming, Coming::Dead(..) | Coming::Delete));
+            self.spare = false;
             self.idle_deletes(keys, &mut out);
             let waited = !self.late.is_empty();
             self.run_late(keys, &mut out);

@@ -51,6 +51,19 @@ impl<M: Machine> Sim<M> {
         } else if !self.uikit.queue.is_empty() {
             steps.push(Step::Turn);
         }
+        let types = |job: &&Job| matches!(job, Job::Letter(_) | Job::Space | Job::Comma);
+        let coming = self.uikit.queue.iter().filter(types).count();
+        let japanese = self.app.tongue == Tongue::Japanese;
+        if self.uikit.timing == Timing::Pad
+            && self.uikit.renews
+            && self.uikit.responder
+            && !self.input.marked(&self.app).is_empty()
+            && (coming == 0 || coming == 1 && japanese && !self.uikit.renewed_early)
+        {
+            // Once after each change (F16). In front of a letter that is on its
+            // way that was not seen, but nothing forbids it (L23).
+            steps.push(Step::Remark);
+        }
         if self.uikit.timing == Timing::Pad && self.uikit.marks_again() {
             // Recorded on an iPad only (F78, F84).
             steps.push(Step::Refresh);
@@ -320,9 +333,6 @@ impl<M: Machine> Sim<M> {
             let japanese = self.app.tongue == Tongue::Japanese;
             if japanese && self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);
-            }
-            if self.uikit.timing == Timing::Pad {
-                steps.push(Step::Remark);
             }
         }
         if !self.uikit.types() {

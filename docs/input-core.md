@@ -184,6 +184,7 @@ outside them has not been tried.
 | L20 | UIKit marking a word once more (F78) that a repeat ended whose letter was up before its text came | The core cannot tell that text from a touch on the software keyboard, and takes the word for a new one |
 | L21 | A job that ends while something is on the main queue | It talks to another computer, which takes longer than the letters that were on their way |
 | L22 | The same word typed by a touch right behind the one that keys typed | UIKit can mark that word once more by itself (F78), and nothing tells the two apart |
+| L23 | New candidates for what is marked (F16) in front of more than one letter that is on its way, or in front of a letter twice in one composition | They come some 430 ms after a key, and letters within 100 ms; the core cannot tell them from the text of the first letter |
 
 `cargo run --release -p yebisu-input-lab --bin roam -- SECONDS THREADS` is for
 L3. It plays random runs of 40 to 200 steps with every group at once and every
