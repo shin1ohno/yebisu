@@ -443,3 +443,26 @@ fn a_page_does_not_close_by_what_was_so_before_a_break(cx: &mut TestAppContext) 
     types(&view, cx, "b");
     summary_of(&view, cx);
 }
+
+/// A gesture that has the hand change a setting leaves the owner's to the next one.
+#[gpui::test]
+fn a_setting_that_the_hand_changed_goes_back(cx: &mut TestAppContext) {
+    let bench = Bench::new("hand-sets");
+    let (view, cx) = bench.launch(words(), cx);
+    press(&view, cx, Press::Begin);
+    owners_turn(&view, cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    view.update(cx, |this, cx| {
+        let mut values = this.settings_values();
+        values.option_alt = true;
+        this.apply_settings(values, cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(option_key(&view, cx));
+    types(&view, cx, "a");
+    owners_turn(&view, cx);
+    assert_eq!(gesture(&view, cx).0, "b");
+    wait(&view, cx, "the owner's option", |this| {
+        !this.settings_values().option_alt
+    });
+}

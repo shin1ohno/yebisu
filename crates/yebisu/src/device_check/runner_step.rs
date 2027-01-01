@@ -135,6 +135,9 @@ pub(super) struct Run {
     /// have to go back.
     touched: BTreeSet<String>,
     revert: BTreeSet<String>,
+    /// The hand may have changed a setting, as the card said or not. The gesture finds
+    /// the owner's all the same.
+    strayed: bool,
     /// The gesture before this one had yebisu run commands, which may have left
     /// a sheet open.
     untidy: bool,
@@ -287,6 +290,7 @@ impl Run {
             touched: session.gesture().map(set_options).unwrap_or_default(),
             autos: Vec::new(),
             revert: BTreeSet::new(),
+            strayed: false,
             untidy: false,
             ran: false,
             told: Vec::new(),
@@ -461,9 +465,14 @@ impl Run {
         // `owner` holds the owner's settings once they are safe on the disk;
         // nothing was set before that.
         let owner_safe = owner.is_some();
-        if let Some(owner) = owner.filter(|_| !self.revert.is_empty()) {
-            let options = std::mem::take(&mut self.revert);
-            if let Err(error) = acts::revert(app, &options, owner, cx) {
+        if let Some(owner) = owner.filter(|_| self.strayed || !self.revert.is_empty()) {
+            let mut options = std::mem::take(&mut self.revert);
+            if std::mem::take(&mut self.strayed) && app.settings_values() != *owner {
+                options.insert(acts::ALL.to_owned());
+            }
+            if !options.is_empty()
+                && let Err(error) = acts::revert(app, &options, owner, cx)
+            {
                 tracing::warn!(%error, "device session options not reverted");
             }
         }
