@@ -3,6 +3,7 @@ generated nights and simple real programs use, and ignores the rest."""
 
 import re
 
+from yebisu_seal.core import PAINT
 from yebisu_seal.text import width
 
 _SEQUENCE = re.compile(
@@ -133,7 +134,7 @@ class Emulator:
         self.soft[row] = False
 
     def drawing(self):
-        """Bytes that draw this terminal from nothing."""
+        """Bytes that draw this terminal from nothing, as the core frames them."""
         def draw(grid, soft):
             out = "\x1b[H\x1b[2J"
             for index, (row, on) in enumerate(zip(grid, soft)):
@@ -144,10 +145,11 @@ class Emulator:
         def place(x, y):
             return f"\x1b[{y + 1};{min(x, self.cols - 1) + 1}H"
 
-        if self.other is None:
-            return (draw(self.grid, self.soft) + place(self.x, self.y)).encode()
-        grid, soft, x, y = self.other
-        return (draw(grid, soft) + place(x, y) + "\x1b[?1049h" + draw(self.grid, self.soft) + place(self.x, self.y)).encode()
+        whole = draw(self.grid, self.soft) + place(self.x, self.y)
+        if self.other is not None:
+            grid, soft, x, y = self.other
+            whole = draw(grid, soft) + place(x, y) + "\x1b[?1049h" + whole
+        return PAINT + whole.encode() + b"\x1b[?9001l"
 
     def lines(self):
         """The rows, soft wraps joined, as `terminal.read lines: 0` gives them."""

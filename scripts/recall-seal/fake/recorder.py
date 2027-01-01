@@ -87,12 +87,26 @@ def stored(body):
     return out
 
 
+PART = 1024  # the recorder keeps drawings in parts of a screen or 4096 bytes
+
+
+def parted(events):
+    """What is behind the first part of a drawing is stored as output."""
+    for at, kind, value in events:
+        if kind != "paint":
+            yield [at, kind, value]
+            continue
+        yield [at, kind, value[:PART]]
+        for begin in range(PART, len(value), PART):
+            yield [at, "output", value[begin:begin + PART]]
+
+
 class Terminal:
     """One recording: `events` are `[at, kind, value]`, numbered by place."""
 
     def __init__(self, meta, events, defects):
         self.meta, self.defects, self.shots = meta, defects, None
-        self.events = defects_.spoil(self.spoiled(events), meta, defects)
+        self.events = list(parted(defects_.spoil(self.spoiled(events), meta, defects)))
 
     def spoiled(self, events):
         out, lose, turn, lost = [], self.defects & {"lose", "declare"}, 0, None

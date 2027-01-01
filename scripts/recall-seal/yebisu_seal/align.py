@@ -21,9 +21,14 @@ FAR = 1 << 16  # a longer agreement says nothing more
 MANY = 48  # places looked at before the anchor is made longer
 NEAR = 30_000  # how far apart in time the same bytes may be in both recordings
 IDLE = 600_000  # a longer silence proves nothing about the recorder
+CERTAIN = 1024  # bytes that agree behind a break of the recording: no animation goes on so long by chance
 LATE = 60_000  # how long after a loss a drawing may still make up for it
 CLIPBOARD = re.compile(rb"\x1b\]52;[^\x07\x1b]*(?:\x07|\x1b\\)")  # the recorder drops these by rule
+DRAWINGS, BEFORE = 50, 2 << 20  # drawings of one run that are read, and how much of our output before each
+# What makes a screen that its output alone does not tell.
+MOVES = re.compile(rb"\x1b\[[0-9;]*[A-HJLMPSTXZ`adefr]|\x1b\[\?(?:47|104[79])[hl]|\x1b[78DEMc]|\x08|\x0b|\r(?![\r\n]|\x1b\[[0-9;]*m|$)")
 MASK = re.compile(rb"(?:\*|\xef\xbc\x8a)+")
+MASKS = re.compile(r"[*＊]{3}")
 
 
 def without_clipboard(run):
@@ -117,14 +122,11 @@ class Comparison:
         first, last, at = ours.times[0], ours.times[-1], 0
         self.region = None
         self.within_gaps(first, last)
-        for theirs in self.runs:
-            if theirs.times[-1] < first - NEAR:
-                continue
-            if theirs.times[0] > last + NEAR:
-                break
+        for theirs in self.around(first, last):
             other = 0
             while at < len(ours) and other < len(theirs):
-                pair = self.meet(ours, at, theirs, other)
+                goes_on = not other and theirs.times[0] > first
+                pair = (self.meet_again(ours, at, theirs) if goes_on else None) or self.meet(ours, at, theirs, other)
                 if pair is None:
                     break
                 pair = self.without_loss(ours, at, theirs, pair)
@@ -134,8 +136,43 @@ class Comparison:
                 self.region = pair[0], theirs, pair[1], at
             self.extra(theirs, other, len(theirs), (first, last))
         self.lost(ours, at, len(ours))
+        self.drawn(ours, first, last)
+
+    def around(self, first, last):
+        """The recorder's runs that can have a run of ours. One that had ended before
+        ours began has none of it, though a program that draws the same again and
+        again makes it look so. Only when none is there at that time, one that
+        is further away is a matter of the clock."""
+        for reach in (SLACK, NEAR):
+            found = [one for one in self.runs
+                     if one.times[-1] - self.lag >= first - reach and one.times[0] - self.lag <= last + reach]
+            if found:
+                return found
+        return []
 
     # Finding the place.
+
+    def meet_again(self, ours, at, theirs):
+        """Where both agree when the recording goes on after a break. What was lost
+        in the break may have the same bytes as what came seconds later, such as
+        one turn of an animation. So the clock says where to look first, and only
+        a long agreement counts."""
+        ahead, width = 0, ANCHOR
+        while ahead < len(theirs) and theirs.moment(ahead) <= theirs.times[0] + NEAR:
+            expected = theirs.moment(ahead) - self.lag
+            low = max(at, ours.offset_at(expected - SLACK))
+            place = self.nearest(theirs, ahead, ours, low, expected, SHORTER, SLACK)
+            if place is not None:
+                same = common(ours.data, place, theirs.data, ahead, CERTAIN)
+                if same >= CERTAIN or same in (len(theirs) - ahead, len(ours) - place):
+                    # What is under a mask before it has the same length.
+                    while place > at and ahead and (ours.data[place - 1] == theirs.data[ahead - 1]
+                                                    or theirs.data[ahead - 1] in b"*\xef\xbc\x8a"):
+                        place, ahead = place - 1, ahead - 1
+                    return place, ahead
+            ahead += width
+            width += width // 8
+        return None
 
     def meet(self, ours, at, theirs, other):
         """The next `(ours, theirs)` where both agree, or None. Either side may
@@ -172,11 +209,11 @@ class Comparison:
         return pair
 
     @staticmethod
-    def nearest(needle, at, hay, floor, expected, least):
+    def nearest(needle, at, hay, floor, expected, least, near=NEAR):
         """Where in `hay` the bytes of `needle` go on: of all places in reach,
         the one that agrees longest, and of equals the nearest in time."""
-        low = max(floor, hay.offset_at(expected - NEAR))
-        high, size = hay.offset_at(expected + NEAR), ANCHOR
+        low = max(floor, hay.offset_at(expected - near))
+        high, size = hay.offset_at(expected + near), ANCHOR
         middle = min(max(low, hay.offset_at(expected)), high)
         found = []
         while True:
@@ -285,6 +322,31 @@ class Comparison:
         low, high = theirs.offset_at(bounds[0] + self.lag + SLACK + 1), theirs.offset_at(bounds[1] + self.lag - SLACK)
         self.tally["extra"] += max(0, min(stop, high) - max(start, low))
 
+    def drawn(self, ours, first, last):
+        """Lines in the recorder's drawings that no terminal printed, or not so
+        often: also what comes back from the core's history has to be true. Read
+        from the end, a drawing has our output backwards. What is older than our
+        run is in none of it, and nobody can say. Only for a program that prints
+        and never moves the cursor: of others the screens are compared."""
+        drawings = [paint for paint in self.recording.paints if first + SLACK < paint[0] - self.lag < last - SLACK]
+        for moment, paint in drawings[::len(drawings) // DRAWINGS + 1]:
+            end = ours.offset_at(moment - self.lag + SLACK)
+            data = bytes(ours.data[max(0, end - BEFORE):end])
+            if MOVES.search(data):
+                continue
+            text, doubtful = unseen_removed(data), 0
+            at = len(text)
+            for line in reversed(paint.split(b"\n")):
+                line = unseen_removed(line)
+                if not line or MASKS.search(line):
+                    continue
+                place = text.rfind(line, 0, at)
+                if place < 0:
+                    doubtful += len(line.encode())
+                else:
+                    self.tally["extra"] += doubtful
+                    at, doubtful = place, 0
+
     def gap_at(self, moment, slack=SLACK):
         near = [gap for gap in self.gaps if gap.first - slack <= moment <= gap.last + slack]
         # The one it lies in, or else the closest; of several the smallest.
@@ -302,6 +364,8 @@ class Comparison:
             return
         if self.recovered(ours, start, stop):
             self.tally["recovered"] += size
+            # It came while the recorder did not listen, so its gap is no false alarm.
+            self.lost_at += [moment + self.lag for _, _, moment in ours.pieces(start, stop)]
             return
         missing = 0
         for begin, end, moment in ours.pieces(start, stop):
@@ -352,7 +416,7 @@ class Comparison:
 
     def finish(self):
         """What can only be said when every run of ours was seen: gaps that
-        declare fewer lines than were lost, and gaps in which nothing was."""
+        declare fewer lines than were lost, and gaps in which nothing came."""
         self.lost_at.sort()
         for gap in self.gaps:
             if gap.lines is not None and self.lost_lines[id(gap)] > gap.lines + 1 + gap.lines // 50:

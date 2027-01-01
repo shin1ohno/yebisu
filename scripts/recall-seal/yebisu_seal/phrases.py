@@ -169,11 +169,15 @@ class Judge:
     def moment_of(self, terminal, seq):
         """When the event with this number happened, from the segments."""
         with self.lock:
-            if terminal.uid not in self.exports:
+            known = self.exports.get(terminal.uid)
+            moment = known and known.moment_of(seq)
+            if moment is None:
+                # A terminal that still runs has grown since the last look.
                 with tempfile.TemporaryDirectory(prefix="seal-") as into:
                     recording = segments.read_export(self.recorder.export(terminal.uid, into))
                 self.exports[terminal.uid] = segments.Recording(moments=recording.moments)
-        return self.exports[terminal.uid].moment_of(seq)
+                moment = self.exports[terminal.uid].moment_of(seq)
+        return moment
 
     def masked(self, shown, phrase):
         """`"masked"` when the examiner sees a secret there itself."""
@@ -189,7 +193,9 @@ class Judge:
             here = [hit for hit in hits if hit.uid == terminal.uid]
             if phrase and limit == 1000:
                 self.look_through(hits, terminal, phrase)
-            if here or len(hits) < limit:
+            # The newest come first: of what is printed all the time the hit that we
+            # look for may be behind a thousand others.
+            if len(hits) < limit or (here and (phrase is None or any(hit.at <= phrase.at + EARLY for hit in here))):
                 break
         return here
 

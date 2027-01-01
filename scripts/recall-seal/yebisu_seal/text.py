@@ -46,9 +46,14 @@ def _frame(char):
     return "─" <= char <= "▟"
 
 
+# Signs that the search leaves out on both sides, by the contract: a bullet that
+# blinks, an arrow before a prompt and a turning asterisk are no words.
+_SIGN = re.compile("[•‣⁃■-◿✢-❋⠀-⣿❮❯‹›>|∗⏵⏸⏺\ue000-\uf8ff]")
+
+
 def squeeze(text):
-    """Text without what a line break or a frame puts into it."""
-    text = unicodedata.normalize("NFKC", text).casefold()
+    """Text without what a line break or a frame puts into it, and without signs."""
+    text = _SIGN.sub("", unicodedata.normalize("NFKC", text).casefold())
     return "".join(char for char in text if not char.isspace() and not _frame(char) and not _CONTROL.match(char))
 
 

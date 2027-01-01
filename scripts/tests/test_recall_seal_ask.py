@@ -105,13 +105,18 @@ class NightTests(unittest.TestCase):
         self.path = f"{tools}:{os.environ['PATH']}"
         for index, (name, code, state) in enumerate((
                 ("tests", 1, None), ("build", 0, None), ("docs", 0, "working"), ("lint", 0, "blocked"),
-                ("review", None, "blocked"), ("migrate", None, "working"), ("notes", None, "idle"), ("plan", None, "done"))):
+                ("review", None, "blocked"), ("migrate", None, "working"), ("notes", None, "idle"), ("plan", None, "done"),
+                ("colours", None, "done"))):
             ended = {} if code is None else {"finished_ms": self.first + 1000, "exit_code": code}
             self.world.home.append("watch/terminals.jsonl", {
                 "k": f"k{index}", "core": "c0", "address": f"t{50 + index}", "own": None, "name": name, "cwd": str(repository),
                 "state": "finished" if ended else "live", "at": self.last, "created_ms": self.first, **ended})
             for at, said in ((self.first + 500, "working"), (self.first + 900, state), (self.last + 5000, "done")):
                 self.world.home.append("watch/states.jsonl", {"k": f"k{index}", "at": at, "state": said})
+            if state in ("idle", "done"):
+                # It says that it is done, and one of them with a question.
+                self.world.home.append("watch/states.jsonl", {
+                    "k": f"k{index}", "at": self.first + 950, "state": state, "asks": name == "colours"})
         for minute in range((self.last - self.first) // 60_000 + 1):
             self.world.home.append("watch/readings.jsonl", {"at": self.first + minute * 60_000, "period": 1, "running": True})
         self.failed()
@@ -145,7 +150,7 @@ class NightTests(unittest.TestCase):
             "merged: Night report", "merged_count: 1", "opened_count: 1", "committed: add the night report",
             "committed: fix the search index", "failed: tests", "failed_count: 1", "waits: choose a name",
             "task choose a name: waits for you", "task write the index: finished", "task draw the icon: failed",
-            "checks_failed: Search index", "waiting: review", "waiting_count: 1", "at_work: migrate", "outage: it never stopped", ""])
+            "checks_failed: Search index", "waiting: review", "waiting: colours", "waiting_count: 2", "at_work: migrate", "outage: it never stopped", ""])
 
     def options(self, *more):
         return parser().parse_args(["--home", "x", "--core-state", str(self.root / "none"), "ask", "--language", "en",
@@ -164,6 +169,14 @@ class NightTests(unittest.TestCase):
         return {row["id"]: row for row in score.score(self.world.home)["rows"]}, next(
             iter(self.world.home.rows("results/ask.jsonl")))
 
+    def test_who_may_be_waiting_is_in_no_question(self):
+        self.world.home.append("watch/states.jsonl", {"k": "k6", "at": self.first + 990, "state": "idle", "asks": None})
+        pool = questions.pool(self.gathered(), self.first, self.last, random.Random(1), "en")
+        kinds = {question["kind"] for question in pool}
+        self.assertNotIn("waiting_count", kinds)
+        self.assertFalse(any("notes" in question["options"] for question in pool if question["kind"] in ("waiting", "at_work")))
+        self.assertIn("waiting", kinds)
+
     def test_the_answers_come_from_the_independent_sources(self):
         pool = questions.pool(self.gathered(book=questions.ledgers.read(self.ledger)), self.first, self.last, random.Random(1), "en")
         right = {(question["kind"], question["options"][question["right"]]) for question in pool}
@@ -171,7 +184,7 @@ class NightTests(unittest.TestCase):
             ("merged", "Night report"), ("merged_count", "1"), ("opened_count", "1"), ("committed", "add the night report"),
             ("committed", "fix the search index"), ("failed", "tests"), ("failed_count", "1"), ("task_state", "waits for you"),
             ("task_state", "finished"), ("task_state", "failed"), ("task_waits", "choose a name"), ("checks_failed", "Search index"),
-            ("waiting", "review"), ("waiting_count", "1"), ("at_work", "migrate"), ("outage", "it never stopped")})
+            ("waiting", "review"), ("waiting", "colours"), ("waiting_count", "2"), ("at_work", "migrate"), ("outage", "it never stopped")})
         self.assertTrue(all(len(set(question["options"])) == len(question["options"]) >= 3 for question in pool))
 
     def test_a_true_report_answers_every_question(self):

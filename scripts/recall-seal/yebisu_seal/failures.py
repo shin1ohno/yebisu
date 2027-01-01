@@ -29,9 +29,10 @@ class Known:
                    for row in self.rows if not row.get("noted"))
 
     def away(self, first, last):
-        """Whether the recorder was not there from one moment to the other."""
+        """Whether the recorder was not there from one moment to the other. Of a
+        brief failure only the minute is known in which it was."""
         return any(row["at"] - NEAR <= first and last <= row["until"] + NEAR
-                   for row in self.rows if row["kind"] in ("recorder_down", "reboot"))
+                   for row in self.rows if row["kind"] in ("recorder_down", "reboot") and not row.get("brief"))
 
 
 class Evidence:

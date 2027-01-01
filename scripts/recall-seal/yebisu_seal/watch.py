@@ -19,7 +19,7 @@ import traceback
 import zlib
 from pathlib import Path
 
-from . import core, drawing, system
+from . import closing, core, drawing, system
 from .capture import Writer
 from .home import Home
 from .programs import LABEL, NUMBERED, Numbered, Short
@@ -27,6 +27,7 @@ from .recorder import Recorder, RecorderFailed
 from .say import BY_HAND, FAILURES, Refusal, say
 
 SECOND_LOOK = 1000  # a phrase counts when it still stands after this time
+CLOSING = 2.0  # seconds after which the last words of a program that stopped are on its screen
 MOST_PAINTED = 4 << 20
 
 
@@ -76,8 +77,8 @@ class Shared:
         coin = hmac.new(self.salt.encode(), key.encode(), hashlib.sha256).digest()
         return int.from_bytes(coin[:4], "big") < self.options.share * (1 << 32)
 
-    def failure(self, kind, at, until, core_id=None):
-        self.home.append("watch/failures.jsonl", {"kind": kind, "at": at, "until": until, "core": core_id})
+    def failure(self, kind, at, until, core_id=None, **more):
+        self.home.append("watch/failures.jsonl", {"kind": kind, "at": at, "until": until, "core": core_id, **more})
         self.counts.add(kind)
 
     def room(self):
@@ -105,6 +106,7 @@ class Terminal:
         self.channel, self.guest = None, False  # our stream, and whether it could type
         self.led = False  # somebody else is known to set its size
         self.last_look = self.last_state = None
+        self.read_at = None  # when to read what it said last
 
     @property
     def live(self):
@@ -224,6 +226,19 @@ class CoreWatch(threading.Thread):
         if state != terminal.last_state and not terminal.own:
             terminal.last_state = state
             self.shared.home.append("watch/states.jsonl", {"k": terminal.key, "at": at or now_ms(), "state": state})
+            # An agent that asks at the end of its turn says that it is done.
+            terminal.read_at = time.monotonic() + CLOSING if state and state not in ("working", "blocked") else None
+
+    def read_closing(self, terminal):
+        """Whether the words that a program stopped with are a question."""
+        terminal.read_at, state, client = None, terminal.last_state, self.client
+
+        def answer(result, error):
+            if error is None and result and terminal.last_state == state and client is self.client:
+                self.shared.home.append("watch/states.jsonl", {
+                    "k": terminal.key, "at": now_ms(), "state": state, "asks": closing.asks(result.get("text") or "")})
+
+        client.request("terminal.read", {"terminal": terminal.record["address"], "lines": 0}, answer)
 
     def log(self, terminal):
         facts = {name: terminal.record.get(name) for name in (
@@ -297,6 +312,8 @@ class CoreWatch(threading.Thread):
                 params.ask()
         at = now_ms()
         for terminal in list(self.terminals.values()):
+            if terminal.read_at is not None and terminal.live and time.monotonic() >= terminal.read_at:
+                self.read_closing(terminal)
             if terminal.writer and not self.shared.room():
                 self.close(terminal, at, "space")
                 self.shared.full()
@@ -426,7 +443,7 @@ class Readings:
     def __init__(self, shared, recorder):
         self.shared, self.recorder = shared, recorder
         self.good_at = {"recorder_down": now_ms(), "disk_full": now_ms()}
-        self.since = {}
+        self.since, self.pid = {}, None  # the process that recorded at the last reading
 
     def take(self, first=False):
         shared, at, build, pid = self.shared, now_ms(), None, None
@@ -442,6 +459,10 @@ class Readings:
             running = False
             shared.trouble(refusal)
         free = system.free_mb(shared.options.recorder_state)
+        if running and self.pid not in (None, pid) and "recorder_down" not in self.since:
+            # Another process: between the two readings there was none for a while.
+            shared.failure("recorder_down", self.good_at["recorder_down"], at, brief=True)
+        self.pid = pid if running else self.pid
         self.edge("recorder_down", not running, at)
         self.edge("disk_full", free < shared.options.full_mb, at)
         known = shared.home.periods()

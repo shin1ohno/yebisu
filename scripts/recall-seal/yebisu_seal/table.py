@@ -5,6 +5,13 @@ import math
 from . import stats
 
 
+def rounded(value):
+    """A measured number as somebody reads it: three figures, or one decimal."""
+    if not isinstance(value, float) or not math.isfinite(value):
+        return value
+    return round(value, 1) if abs(value) >= 100 else float(f"{value:.3g}")
+
+
 class Table:
     def __init__(self):
         self.rows = []
@@ -14,8 +21,9 @@ class Table:
         low, high = (None if end is None or math.isinf(end) else round(end, 4) for end in interval)
         self.rows.append({
             "id": name, "value": None if value is None else round(value, 4), "goal": goal, "unit": unit,
-            "sample": sample, "of": of,
-            "low": low, "high": high, "verdict": verdict, "reason": reason, "numbers": numbers})
+            "sample": rounded(sample), "of": of,
+            "low": low, "high": high, "verdict": verdict, "reason": reason,
+            "numbers": {name: rounded(given) for name, given in numbers.items()}})
 
     def share(self, name, right, count, of):
         """A row for `right` of `count` that proves nothing by itself."""

@@ -199,7 +199,7 @@ REASONS = {
     "unread": "{count} captures of the examiner's own cannot be read; it has to be put right first",
     "terminal_hours": "compared {have} of {need} terminal hours; `watch --share` takes more terminals",
     "compared_terminals": "output of {have} terminals compared, needs {need}",
-    "unexplained": "{count} declared gaps in which nothing failed and nothing was lost",
+    "unexplained": "{count} declared gaps in which nothing failed and nothing was printed",
     "abandoned": "{nights} nights; {abandoned} were begun and not finished, and count as wrong",
     "about": "too few questions about failures ({failures}) or open work ({open}); each needs {need}",
     "told_most": "{percent} % of the lines rest on the recorder's word alone",

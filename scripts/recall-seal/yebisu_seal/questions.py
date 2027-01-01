@@ -13,11 +13,11 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import core
+from . import closing, core
 from . import ledger as ledgers
 from .home import clean_environment
 from .say import ABOUT, QUESTIONS, Refusal, say
-from .watch import LABEL, terminal_key
+from .watch import LABEL, terminal_key, unpack
 
 DAY = 86_400_000
 CHOICES = 4
@@ -72,7 +72,7 @@ class Sources:
     whole: bool = True  # whether every pull request of the night is there
     checks: list = field(default_factory=list)  # (title, whether its last checks failed)
     exits: list = field(default_factory=list)  # (moment, failed or None, label)
-    states: list = field(default_factory=list)  # (state at the end of the night, label)
+    states: list = field(default_factory=list)  # (state at the end of the night, `WAITS` or `UNSURE`, label)
     watched: bool = False  # whether `watch` was there, so that no outage means none
     outages: list = field(default_factory=list)  # moments at which one began
     tasks: list = field(default_factory=list)
@@ -199,18 +199,34 @@ def gather(terminals, first, last, ledger=None, github=True):
     return sources
 
 
+WAITS, UNSURE = "blocked", "unsure"
+
+
+def stands(row):
+    """The state that a program gave itself, or what its closing words make of it."""
+    if row["state"] in (None, WAITS, "working", "error"):
+        return row["state"]
+    # Nobody looked at the words of one without `asks`.
+    return WAITS if row.get("asks") else UNSURE if row.get("asks") is None else row["state"]
+
+
 def watched(home, sources, terminals, first, last):
     """What `watch` saw of the night: how every terminal stood at its end, and
     when the recorder was away. The core passes on what programs say of
     themselves, so none of it is from the recording."""
-    ends = {}
+    ends, screens = {}, {}
     for row in home.rows("watch/states.jsonl"):
         if row["at"] <= last:
-            ends[row["k"]] = row["state"]
+            ends[row["k"]] = stands(row)
+    for row in home.rows("watch/screens.jsonl"):
+        if row["t"][0] <= last:
+            screens[row["k"]] = row["a"]
     for row in terminals:
         there = row["created_ms"] <= last and not (row.get("finished_ms") and row["finished_ms"] <= last)
         if there and ends.get(row["k"]):
             sources.states.append((ends[row["k"]], label(row)))
+        elif there and closing.prompts(unpack(screens[row["k"]]) if row["k"] in screens else ""):
+            sources.states.append((UNSURE, label(row)))
     readings = [row for row in home.rows("watch/readings.jsonl") if first <= row["at"] <= last]
     sources.watched = len(readings) * 60_000 >= (last - first) * 0.9
     sources.outages = [row["at"] for row in home.rows("watch/failures.jsonl")
@@ -280,13 +296,14 @@ def pool(sources, first, last, dice, language="ja"):
              for title in dict.fromkeys(bad)]
     if sources.states:
         standing = {state: [name for one, name in sources.states if one == state] for state, _ in sources.states}
-        waiting, working = standing.get("blocked", []), standing.get("working", [])
-        others = [name for state, name in sources.states if state not in ("blocked", "working")]
+        waiting, working = standing.get(WAITS, []), standing.get("working", [])
+        others = [name for state, name in sources.states if state not in (WAITS, UNSURE, "working")]
         made += [_choice("waiting", name, [one for one in others + working if one not in waiting], dice)
                  for name in dict.fromkeys(waiting)]
         made += [_choice("at_work", name, [one for one in others + waiting if one not in working], dice)
                  for name in dict.fromkeys(working)]
-        made.append(_count("waiting_count", len(waiting), dice))
+        if UNSURE not in standing:
+            made.append(_count("waiting_count", len(waiting), dice))
     made.append(_outage(sources, first, last, dice, words))
     # The last word of the ledger is the truth only while the night is its last change.
     tasks = {task.title: task for task in sources.tasks if inside(task.at)}

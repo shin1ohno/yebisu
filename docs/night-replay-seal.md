@@ -39,12 +39,15 @@ neither. A disk other than the recorder's is best: when you fill that one on pur
 looks at a screen about every 20 seconds, and runs programs of its own in each core: three that number their lines, one
 of which also prints made-up secrets, and every 15 minutes one that is over at once. While it runs, make things fail,
 each at least once: restart herdr-core, reboot, fill the recorder's disk, break the recorder's connection. It notices all
-but the last by itself; note that one within ten minutes with `seal failure reconnect`. Do not `forget` a terminal
+but the last by itself; note that one within ten minutes with `seal failure reconnect`. An outage of the recorder that
+falls between two of its readings, one a minute, shows by the other process. Do not `forget` a terminal
 in this time: one that the recorder no longer knows counts as never recorded.
 
 **`ask`** takes a night that was set aside and is over, shows the report with 5 questions, and gives you 60 seconds for all
 of them. The answers come from git, GitHub and its checks, exit codes, the states that programs told the core, the
-outages that `watch` saw, and your task ledger, never from the recording. What is not answered in time is wrong. From the
+outages that `watch` saw, and your task ledger, never from the recording. An agent that stops with a question tells the
+core that it is done, so `watch` reads its last words when it stops: a question at their end means that it waits for you.
+Where only a person could tell, nobody is asked who or how many wait. What is not answered in time is wrong. From the
 moment the clock runs the night counts, also when you stop. `--elsewhere` leaves the report to the iPad.
 
 Without a ledger leave `--ledger` out, or write a list before you see the report, and give that. It is a text file whose
@@ -82,9 +85,17 @@ whether it is one.
 | No unreported gap in seven days | 168 hours in which the recorder ran, and 620 hours of output compared, counted for each terminal. Four busy captures reach that in a week; `watch --share 1` captures every terminal. |
 | None, or every | 10 MB of output from 5 terminals, 1,000 screens, 1,000 search results, 100 short programs, 100 report lines, 50 made-up secrets, 20 measured runs. |
 
+- Signs that the search leaves out, such as a bullet that blinks, are left out of a phrase as well.
 - A phrase that was masked is a miss, unless the examiner or you see a secret there.
+- The drawing with which the core begins a stream, and the history in it, was printed earlier: it is no output, and
+  no output is late because of it. It can bring back what was lost in an interruption. Of a program that only prints,
+  every line in it must be one that was printed, as often as it was and in the same order.
+- Output that repeats itself, such as an animation, is compared where the clock says. A frame that is lost in a gap is
+  not looked for seconds later. Of lines that are all the same nobody can say which one is missing.
+- A terminal that the recorder only looks at, because joining it would change its size, is in a gap all that time. The
+  restart that led to it does not excuse that: after a minute it counts as time in which nothing failed.
 - A declared gap accounts only for output that came in it. When nothing had failed, at most 0.1% of the time and of the
-  output may lie in declared gaps, and one gap in which nothing failed and nothing was lost forbids a pass.
+  output may lie in declared gaps, and one gap in which nothing failed and nothing was printed forbids a pass.
 - A failure counts as tried when output of three terminals was found shortly before and after it.
 - No screen shows an exit code or a program's status, so a report line about one is held against what the core says. Where
   only the recorder saw it, such as a silence, the line is counted, and more than a quarter of such lines forbid a pass.
