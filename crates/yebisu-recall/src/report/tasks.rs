@@ -33,6 +33,8 @@ pub(super) struct Task {
     pub instruction: Option<String>,
     /// The newest instruction, when more than one was typed.
     latest: Option<String>,
+    /// News of a helper began it, not a person.
+    noticed: bool,
     /// Its last words ask for a decision: what is typed next is the answer.
     asked: bool,
     pub command: Option<String>,
@@ -274,13 +276,21 @@ fn merge(turns: Vec<Turn>, shell: bool, history: &History, marks: &[Mark]) -> Ve
     let mut after = Moment(0);
     let mut turns = turns.into_iter().peekable();
     while let Some(turn) = turns.next() {
-        let instruction = marks[within(marks, after, turn.from.at.plus(GRACE_MS))]
+        let begun = marks[within(marks, after, turn.from.at.plus(GRACE_MS))]
             .iter()
             .rev()
-            .find_map(|mark| match &mark.what {
-                What::Instruction(text) => Some(text.clone()),
-                _ => None,
-            });
+            .map(|mark| &mark.what)
+            .find(|what| matches!(what, What::Instruction(_) | What::Notice(_) | What::Service));
+        // `/compact` is no work, and the task before it ended before it.
+        if begun == Some(&What::Service) && matches!(turn.end, Ending::Done | Ending::Idle) {
+            after = turn.until;
+            continue;
+        }
+        let noticed = matches!(begun, Some(What::Notice(_)));
+        let instruction = match begun {
+            Some(What::Instruction(text)) => Some(text.clone()),
+            _ => None,
+        };
         // Under a shell, what came before an agent started is not its work;
         // nor is what an old terminal showed before the night's first turn.
         let start = match (tasks.is_empty(), shell || !history.fresh) {
@@ -305,6 +315,7 @@ fn merge(turns: Vec<Turn>, shell: bool, history: &History, marks: &[Mark]) -> Ve
             same_title: false,
             latest: instruction.clone(),
             instruction,
+            noticed,
             asked: asked(&inside, marks),
             command: None,
             run: None,
@@ -343,6 +354,10 @@ fn asked(inside: &[usize], marks: &[Mark]) -> bool {
 }
 
 fn same_task(before: &Task, next: &Task) -> bool {
+    // A supervisor goes on with what it was asked when a helper is done.
+    if next.noticed {
+        return true;
+    }
     // Tests that fail in one turn and pass in the next are one story, by
     // whatever words the next turn began.
     if next.tally.mends(&before.tally) {
@@ -436,6 +451,7 @@ fn whole(history: &History, marks: &[Mark]) -> Task {
             _ => None,
         }),
         latest: None,
+        noticed: false,
         asked: asked(&all, marks),
         command: (!agent && !command.is_empty()).then_some(command),
         program: None,
@@ -552,6 +568,7 @@ fn runs(history: &History, marks: &[Mark], turns: &[Task]) -> (Vec<Task>, u32) {
             same_title: false,
             instruction: None,
             latest: None,
+            noticed: false,
             asked: false,
             command: Some(line),
             program: Some(if argv.is_empty() {
@@ -606,6 +623,7 @@ fn runs(history: &History, marks: &[Mark], turns: &[Task]) -> (Vec<Task>, u32) {
             same_title: false,
             instruction: None,
             latest: None,
+            noticed: false,
             asked: false,
             command: None,
             run: None,

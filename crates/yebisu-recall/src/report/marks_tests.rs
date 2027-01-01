@@ -32,10 +32,40 @@ fn agent(rows: &[&str]) -> Vec<What> {
         cols: 40,
         ..Writer::default()
     };
+    // How a message begins is no result; it has a test of its own.
     read(&lines(rows), writer)
         .into_iter()
         .map(|mark| mark.what)
+        .filter(|what| *what != What::Opening)
         .collect()
+}
+
+#[test]
+fn the_first_sentence_of_a_message_is_kept() {
+    let rows = lines(&[
+        "● Running the tests",
+        "  ⎿  $ cargo test",
+        "● Copying the list to the server",
+        "● The list is sorted by name+",
+        "  from now on. Old lists are as they were.",
+        "● Done. It is smaller now.",
+        "● Update(src/list.rs)",
+        "  ⎿  Added 1 line",
+    ]);
+    let writer = Writer {
+        agent: true,
+        cols: 36,
+        ..Writer::default()
+    };
+    let marks = read(&rows, writer).into_iter();
+    let openings = marks.filter(|mark| mark.what == What::Opening);
+    assert_eq!(
+        openings.map(|mark| mark.quote).collect::<Vec<_>>(),
+        [
+            "The list is sorted by name from now on.",
+            "It is smaller now."
+        ]
+    );
 }
 
 fn plain(rows: &[&str]) -> Vec<What> {
@@ -144,9 +174,32 @@ fn instructions_are_what_a_person_or_the_supervisor_typed() {
         ]),
         [
             instruction("Fix the failing test in parser.rs"),
-            instruction("画面を直して")
+            instruction("画面を直して"),
+            What::Service,
         ]
     );
+    // Other commands are tasks, and so is text that begins with a path.
+    for text in ["/review the parser", "/books にページ送りを足して"] {
+        assert_eq!(agent(&[&format!("❯ {text}")]), [instruction(text)]);
+    }
+    // What was pasted follows in the transcript; the words in its place are
+    // nobody's task, but words around it are.
+    for text in [
+        "[Pasted text #3 +21 lines]",
+        "[Image #1]",
+        "/compact",
+        "/clear",
+    ] {
+        let marks = agent(&[&format!("❯ {text}")]);
+        assert!(
+            !marks
+                .iter()
+                .any(|what| matches!(what, What::Instruction(_))),
+            "{marks:?}"
+        );
+    }
+    let with = "Explain this: [Pasted text #1 +4 lines]";
+    assert_eq!(agent(&[&format!("❯ {with}")]), [instruction(with)]);
     // A shell's prompt is none.
     assert_eq!(plain(&["❯ cargo run"]), []);
 }
@@ -162,11 +215,14 @@ fn a_note_from_a_helper_is_not_ones_own_work() {
     ]);
     assert_eq!(
         marks,
-        [What::Commit {
-            id: "9a2b3c4".to_owned(),
-            subject: "Mine".to_owned(),
-            amends: false,
-        }]
+        [
+            What::Notice("t7 parser exited (exit 101)".to_owned()),
+            What::Commit {
+                id: "9a2b3c4".to_owned(),
+                subject: "Mine".to_owned(),
+                amends: false,
+            }
+        ]
     );
     assert_eq!(
         agent(&["❯ <hc from=\"t3 lead\" reach=\"hc send t3 when done\">Review x.rs</hc>"]),
@@ -174,12 +230,12 @@ fn a_note_from_a_helper_is_not_ones_own_work() {
     );
     assert_eq!(
         agent(&["❯ <hc from=\"t9 other\">Two bugs in x.rs</hc>"]),
-        []
+        [What::Notice("a note from t9 other".to_owned())]
     );
     // Without an end the note does not swallow the night.
     assert_eq!(
         agent(&["❯ <hc>t7 is blocked", "[main 9a2b3c4] Mine"]).len(),
-        1
+        2
     );
 }
 

@@ -193,7 +193,10 @@ pub(super) fn supports(fact: &Fact, quote: &str) -> bool {
         Fact::Said { text } | Fact::SaidNotDone { text } => text,
         Fact::Asks { question, .. } => question,
         Fact::Error { said } | Fact::Limit { said } => said,
-        Fact::Commit { id, .. } if !id.is_empty() => id,
+        // `first..last` stands there with the agent's own sign between them.
+        Fact::Commit { id, .. } if !id.is_empty() => {
+            return id.split("..").all(|id| quote.contains(id));
+        }
         // The command that made it says what it is about, or that it commits.
         Fact::Commit { subject, .. } => {
             return quote.contains(&squeeze(subject)) || quote.contains("gitcommit");

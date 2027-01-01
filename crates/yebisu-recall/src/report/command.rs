@@ -25,8 +25,8 @@ pub(super) struct Command {
     /// It only shows text: a log of last week's failure is no failure, and the
     /// commits in it are somebody else's.
     pub shows_only: bool,
-    /// It makes a commit.
-    pub commits: Option<Commits>,
+    /// The commits that it makes.
+    pub commits: Vec<Commits>,
     /// It opens a pull request.
     pub opens: bool,
     /// Every program in it is known, so its output holds no surprise.
@@ -127,7 +127,7 @@ impl Command {
                 };
                 inner.take(split(script), cwd, depth + 1);
                 self.starts.extend(inner.starts);
-                self.commits = self.commits.take().or(inner.commits);
+                self.commits.extend(inner.commits);
                 self.opens |= inner.opens;
                 self.known = before.1 && inner.known;
                 showing |= inner.shows_only;
@@ -144,7 +144,7 @@ impl Command {
                 Purpose::Shows => showing = true,
                 Purpose::Commits => {
                     doing = true;
-                    self.commits = Some(Commits {
+                    self.commits.push(Commits {
                         amends: rest.iter().any(|word| word == "--amend"),
                         subject: subject(rest),
                         proven,

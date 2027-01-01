@@ -67,7 +67,8 @@ fn quoted_words_run_nothing() {
 fn commits_and_pull_requests() {
     let commits = |line: &str| {
         let commits = command(line).commits;
-        commits.map(|one| (one.amends, one.subject, one.proven))
+        let first = commits.into_iter().next();
+        first.map(|one| (one.amends, one.subject, one.proven))
     };
     let commit = |amends, subject: &str, proven| Some((amends, subject.to_owned(), proven));
     for (line, wanted) in [
@@ -87,8 +88,8 @@ fn commits_and_pull_requests() {
     ] {
         assert_eq!(commits(line), wanted, "{line}");
     }
-    assert_eq!(command("git log --oneline").commits, None);
-    assert_eq!(command("echo 'git commit --amend'").commits, None);
+    assert_eq!(command("git log --oneline").commits, []);
+    assert_eq!(command("echo 'git commit --amend'").commits, []);
     assert!(command("git push && gh pr create --fill").opens);
     assert!(!command("gh pr view 88").opens);
 }

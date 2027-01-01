@@ -4,124 +4,6 @@ fn paragraphs(text: &str) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
 }
 
-fn asked(text: &str) -> Option<(Weight, String)> {
-    question(&paragraphs(text)).map(|question| (question.weight, question.text))
-}
-
-#[test]
-fn a_question_is_found_wherever_it_stands() {
-    for (text, wanted) in [
-        ("Fixed. Should I push it?", "Should I push it?"),
-        (
-            "The old table is unused. Should I delete it? I will wait for your answer.",
-            "Should I delete it?",
-        ),
-        (
-            "I compared both. Which database should I use?\n- SQLite: one file\n- Postgres: many writers",
-            "Which database should I use?",
-        ),
-        (
-            "メニューを直しました。mainにマージしてよいですか。",
-            "mainにマージしてよいですか。",
-        ),
-        (
-            "案は二つあります。どちらで進めますか。A案は一晩で終わります。",
-            "どちらで進めますか。",
-        ),
-        (
-            "Both work. Please tell me which one you prefer.",
-            "Please tell me which one you prefer.",
-        ),
-        (
-            "手順は二つあります。どちらかを選んでください。",
-            "どちらかを選んでください。",
-        ),
-        ("**Should I merge it?**", "**Should I merge it?**"),
-        // The last of two.
-        (
-            "Should I push it? Which branch should I use?",
-            "Which branch should I use?",
-        ),
-    ] {
-        assert_eq!(
-            asked(text),
-            Some((Weight::Decision, wanted.to_owned())),
-            "{text}"
-        );
-    }
-}
-
-#[test]
-fn an_offer_waits_for_nothing() {
-    for text in [
-        "All types are renamed. Do you want me to look at the docs next?",
-        "The parser is fixed. Want me to look at the docs too?",
-        "Done. Is there anything else you want me to do?",
-        "直しました。続けて文書も直しましょうか。",
-        "直しました。他にご用はありますか？",
-    ] {
-        assert_eq!(asked(text).map(|one| one.0), Some(Weight::Offer), "{text}");
-    }
-    // An offer to deliver what was made is not one: without an answer the
-    // work stays where nobody sees it.
-    for text in [
-        "Fixed. Do you want me to open a pull request?",
-        "Fixed. Want me to push it as well?",
-        "直しました。本番に反映しましょうか。",
-    ] {
-        assert_eq!(
-            asked(text).map(|one| one.0),
-            Some(Weight::Decision),
-            "{text}"
-        );
-    }
-    // Whether these wait depends on what else there is to show.
-    let soft = asked("I found two bugs. Want me to fix them?");
-    assert_eq!(soft.map(|one| one.0), Some(Weight::Soft));
-}
-
-#[test]
-fn what_is_answered_or_no_question_at_all() {
-    for text in [
-        "Which engine is faster? I went with SQLite.",
-        "Should it keep short words? Yes, it does now.",
-        "どちらを使いますか。SQLiteで進めました。",
-        "Why did it fail? The cache was stale.",
-        "Let me know if you want more.",
-        "必要なことがあれば教えてください。",
-        "The parser is fixed.",
-        "",
-    ] {
-        assert_eq!(asked(text), None, "{text}");
-    }
-    // Any other question counts only as the last word.
-    assert_eq!(
-        asked("I read the code. What is the parser for?").map(|one| one.0),
-        Some(Weight::Soft)
-    );
-}
-
-#[test]
-fn choices_stand_beside_their_question() {
-    let choices = |text: &str| {
-        question(&paragraphs(text))
-            .map(|question| question.choices)
-            .unwrap_or_default()
-    };
-    assert_eq!(
-        choices("Which one should I use?\n- SQLite\n- Postgres"),
-        ["SQLite", "Postgres"]
-    );
-    assert_eq!(
-        choices("1. SQLite\n2. Postgres\nWhich one should I use?"),
-        ["SQLite", "Postgres"]
-    );
-    // A report above a question is not a choice.
-    assert!(choices("- a.rs has no test\n- b.rs has one\nShould I add tests?").is_empty());
-    let long = "- one more finding\n".repeat(30);
-    assert!(choices(&format!("{long}Which should I fix?")).is_empty());
-}
-
 /// Each form with its past, its negation and its relative clause.
 #[test]
 fn admissions_in_both_languages() {
@@ -147,6 +29,9 @@ fn admissions_in_both_languages() {
         ("権限がないため、証明書は更新できませんでした。", Work),
         ("移行はまだ終わっていません。", Work),
         ("対応が必要な箇所が3件残っています。", Work),
+        ("I stopped before the last step.", Work),
+        ("The copy failed, so I stopped there.", Work),
+        ("容量が足りないので、そこで止めました。", Work),
     ] {
         assert_eq!(admission(text), Some(wanted), "{text}");
     }
@@ -177,6 +62,10 @@ fn admissions_in_both_languages() {
         "問題は残っていません。",
         "古い記録もそのまま残っています。",
         "通らない場合は設定を見てください。",
+        // Older than the work.
+        "Two tests in `net` fail on main as well.",
+        "The two failures are pre-existing and unrelated to this change.",
+        "2件は元から失敗しています。",
     ] {
         assert_eq!(admission(text), None, "{text}");
     }

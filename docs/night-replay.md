@@ -50,8 +50,10 @@ or this file changes in the same commit.
   waited is measured with a clock that nobody can set.
 - Moments never step back. When the wall clock does, the recorder writes a `Clock` event, and time goes on from
   the last moment at half its pace until the clock has caught up. Until then everything is dated too late, by as
-  much as the clock was ahead at first. A start of the recorder goes on in the same way, unless the recording is
-  more than a day ahead. The time between what the clock showed and that last moment has nothing in it: where that
+  much as the clock was ahead at first. A start of the recorder goes on in the same way. When a recording is more
+  than a day ahead by then, it alone does: it writes what the clock shows, and all others have the right time at
+  once. A clock that was three days ahead thus leaves the terminals that still run with times that are too late for
+  six days. The time between what the clock showed and that last moment has nothing in it: where that
   is more than 5 seconds, the report and `terminals` show it as an `unexplained` gap. Who asks for everything until
   now gets what has a later moment, too.
 - An **event** has a sequence number that starts at 0 per terminal and grows by one. The
@@ -189,15 +191,22 @@ character of the same width and byte length (`*`, or `＊` for a wide one).
 
 1. The recorder runs its own emulator, in which each cell remembers which input byte drew it.
 2. Before a cell is overwritten, erased or scrolled away, and when a line settles, its logical line
-   (soft wraps joined, box frames stripped for program-made wraps) goes through the rules.
+   (soft wraps joined, box frames stripped for program-made wraps) goes through the rules. A terminal still says
+   that a row goes on in the next one when that was erased and written anew, as after `clear`. Where the first
+   letter below was not drawn by the byte right behind the last one above, the two are read as one line and again
+   as two: nobody can tell which they are.
 3. Output waits in memory until every line it touched has settled, at most 10 seconds. Then the marks
    are applied to all of it, the drafts of a growing secret included, and only then is it stored.
 4. A value found by a rule with a known shape is remembered in memory, so that its fragments, and its copies
-   in base64 and hex, are masked wherever they appear later, in every terminal: nothing is stored before the masks
-   have read what all terminals had shown by then. Only output that is let go early, because more than 4 MiB wait
-   for one terminal, does not wait for that.
-5. A path can have a folder with a name like a secret. That name alone is covered and remembered: the folders
-   above it are those of everything else in the project.
+   in base64 and hex, are masked wherever they appear later, in every terminal. Nothing is stored before the masks
+   have judged what every terminal had shown until half a second after it was printed. A fragment that another
+   terminal showed still earlier before the whole value is stored as it was. When a terminal ends, only what was
+   shown by then is judged first, and output that is let go early, because more than 4 MiB wait for one terminal,
+   waits for nothing.
+5. A path can have a folder with a name like a secret: 20 to 128 letters, signs and digits, with capitals and small
+   letters among them, that do not read like words. That name alone is covered and remembered, whatever the folders
+   around it are called, for those are the folders of everything else in the project. Only paths that stand alone
+   on a line or in a title, a working directory or arguments are looked at like that; not the addresses of web pages.
 
 Rules are `ccs-redact` r1 of `session-search`, used as a pinned dependency, plus our own set for
 what terminals show and session records do not. The name of both, now `r1+t2`, is stored in every segment;
@@ -205,7 +214,11 @@ what terminals show and session records do not. The name of both, now `r1+t2`, i
 
 Not found by any rule, and stored as shown: a random word of up to 19 letters without a label, a token with a
 blank between all its letters, `pwgen` lists whose command is not visible, Japanese passphrases that read like a
-remark, `od` and `hexdump` in their default word order.
+remark, `od` and `hexdump` in their default word order. A random value without a label is found only alone on its
+line, and not in a column of more than four long words or next to one that is no value and no path, for that is
+data; a prompt such as `mika@host:~/work$` that waits below it is none. Of those that stand alone one in 800 is not
+found with 40 letters, and three in 100 with 24, most of them for want of a digit (`openssl rand -base64`, measured
+on 2027-01-01).
 
 Titles, status messages, working directories, arguments and hyperlinks are masked as text.
 A mask on anything but a secret hides what somebody will search for: at most 0.1% of the output.
@@ -422,10 +435,16 @@ first fact is the reason for the outcome.
 
 A failed run whose repetition was not seen stays failed, unless the agent says that the tests pass; the row
 then shows both. Commits and pull requests count only when a command of the task made them or its agent says
-that it did. What happened inside a gap is given as a range.
+that it did. What happened inside a gap is given as a range. Of a range of ids `a..b` only the two ends are known:
+the row counts two, and the text says "or more".
+
+An agent that stops and asks waits, also when its words say that something is not done; tests that fail on the
+screen are a failure all the same, and the question is shown with it.
 
 - **Supervision**: a terminal that started others is their supervisor. When it shows nothing for 30 minutes
-  while one of them works, that stretch is a row of its own, above all others.
+  while one of them works, that stretch is a row of its own, above all others. What it started are agents, and
+  programs that ran on after the turn that started them. A silence goes on across a gap when the screen is the
+  same before and after it; what was not recorded does not count towards the 30 minutes.
 - **Recording gaps** are shown in the report, never left out. Gaps of under a second at the start of a
   terminal share one line that says how many there are and how long the longest is.
   A pause that is not over is in no recording yet and is shown all the same.
@@ -441,7 +460,7 @@ that it did. What happened inside a gap is given as a range.
   printed 20 million lines costs time and no memory. Files that the recorder puts together meanwhile are looked up
   anew.
 - **Size**: at most 60 KiB of JSON. Finished rows go first and rows that wait for a person go last; rows left
-  out are counted in `omitted` and stay in the counts.
+  out are counted in `omitted` and stay in the counts. In the text, rows that wait stand in the order of waiting.
 
 ## Sync
 

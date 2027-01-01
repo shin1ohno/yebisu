@@ -111,8 +111,8 @@ pub(super) fn wrapped(row: &str, next: &str, cols: usize) -> bool {
     let next = next.trim_start();
     let word = match next.chars().next() {
         None => return false,
-        // Japanese breaks between any two characters.
-        Some(c) if c >= '\u{2e80}' => 2,
+        // Some break Japanese between any two characters. Others take it for one
+        // word up to the next blank, and leave half a row free before it.
         Some(_) => next.split(' ').next().map_or(0, UnicodeWidthStr::width),
     };
     cols == 0 || row.trim_end().width() + 1 + word + EDGE >= cols
@@ -163,6 +163,14 @@ pub(super) fn clip(text: &str, limit: usize) -> &str {
         .map_or(text, |(at, _)| text[..at].trim_end())
 }
 
+/// Characters of what an agent says in one piece.
+pub(super) const PASSAGE: usize = 240;
+
+/// The same as a quote, for a sentence or two of an agent.
+pub(super) fn passage(text: &str) -> String {
+    readable(text, PASSAGE)
+}
+
 pub(super) fn quote(text: &str) -> String {
     readable(text, QUOTE)
 }
@@ -193,6 +201,21 @@ pub(super) fn join(paragraph: &mut String, row: &str) {
         paragraph.push(' ');
     }
     paragraph.push_str(row);
+}
+
+/// The same for a row that `before` ran into at the edge of a screen of `cols`
+/// columns. A word that is longer than a row, such as a Japanese sentence
+/// without blanks, is broken anywhere, also inside an id.
+pub(super) fn join_broken(paragraph: &mut String, before: &str, row: &str, cols: usize) {
+    let tail = paragraph.rsplit(' ').next().unwrap_or_default().width();
+    let head = row.trim().split(' ').next().unwrap_or_default().width();
+    let room = cols.saturating_sub(EDGE / 2);
+    let full = before.trim_end().width() + 1 >= cols;
+    if cols > 0 && full && tail + head > room {
+        paragraph.push_str(row.trim());
+    } else {
+        join(paragraph, row);
+    }
 }
 
 /// The sentences of a paragraph, with their marks.
@@ -244,6 +267,13 @@ pub(super) fn is_question(sentence: &str) -> bool {
 /// `- one thing`, or `1. one thing`.
 pub(super) fn is_item(text: &str) -> bool {
     text.starts_with("- ") || text.starts_with("* ") || choice(text).is_some()
+}
+
+/// The words of an item behind its dash.
+pub(super) fn without_dash(text: &str) -> &str {
+    let text = text.trim_start();
+    let inner = text.strip_prefix("- ").or_else(|| text.strip_prefix("* "));
+    inner.unwrap_or(text).trim_start()
 }
 
 /// `1. Yes`, one choice of a dialog.

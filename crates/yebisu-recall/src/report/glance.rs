@@ -4,23 +4,27 @@
 //! agent mean is decided in `closing`.
 
 use super::{
-    closing::{self, Admission, Question},
-    fold, runs,
+    asking::{self, Question},
+    closing::{self, Admission},
+    digest, fold, runs,
     words::{self, Bullet, bare, bullet, choice, is_item, is_question, is_rule, split_column},
 };
+use unicode_width::UnicodeWidthStr;
 
 /// Rows above the end in which a dialog or an error is looked for.
 const NEAR: usize = 24;
 /// Columns that agents leave free before their words.
 const TEXT_INDENT: usize = 2;
 /// Rows of closing words that are read.
-const CLOSING_ROWS: usize = 60;
+const CLOSING_ROWS: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Glance {
     pub asks: Option<Ask>,
     /// The agent's last message, paragraph by paragraph.
     pub closing: Vec<String>,
+    /// Its first rows have left the screen.
+    pub headless: bool,
     /// A limit or an API error below the last message.
     pub trouble: Option<Trouble>,
     pub interrupted: Option<String>,
@@ -30,6 +34,8 @@ pub(super) struct Glance {
     pub last: Option<String>,
     /// A row near the end that names an error.
     pub error: Option<String>,
+    /// The row above it that says why, where that one only counts or sums up.
+    pub cause: Option<String>,
     /// The last words of a program are an error of its own.
     pub failed: Option<String>,
 }
@@ -64,30 +70,42 @@ impl Glance {
         Self::read(&rows[..typed.unwrap_or(rows.len())], cols)
     }
 
+    /// The screen of an agent that was given one task on its command line: all
+    /// it prints is its last message, in rows that only the terminal breaks.
+    pub fn of_batch(screen: &[String], cols: u16) -> Self {
+        let rows: Vec<&str> = screen.iter().map(String::as_str).collect();
+        let mut glance = Self::read(&rows, usize::from(cols));
+        if glance.closing.is_empty() {
+            glance.closing = printed(written(&rows), usize::from(cols));
+        }
+        glance
+    }
+
     fn read(rows: &[&str], cols: usize) -> Self {
         let rows = written(rows);
         let input = input_box(rows);
         let body = written(&rows[..input.unwrap_or(rows.len())]);
         // An empty input line below means that no dialog is open.
         let asks = if input.is_none() { ask(rows) } else { None };
-        let (closing, below) = closing(body, cols);
+        let (closing, below, headless) = closing(body, cols);
+        let (error, cause) = error(body);
         Self {
             closing,
+            headless,
             trouble: trouble(&body[below..], cols),
-            interrupted: find(&body[below..], |text| {
-                text.starts_with("Interrupted ") || text.contains("Conversation interrupted")
-            }),
+            interrupted: find(&body[below..], is_interrupted),
             busy: busy(rows),
             last: last(body),
-            error: error(body),
+            error,
+            cause,
             failed: failed(body),
             asks,
         }
     }
 
-    /// The question that the closing words leave open.
-    pub fn question(&self) -> Option<Question> {
-        closing::question(&self.closing)
+    /// The questions that the closing words leave open, the main one first.
+    pub fn questions(&self) -> Vec<Question> {
+        asking::questions(&self.closing)
     }
 
     /// The closing words that admit that the work is not done.
@@ -95,23 +113,10 @@ impl Glance {
         closing::not_done(&self.closing)
     }
 
-    /// The closing words in one sentence: the first that says something and
-    /// is not `but`, the text already quoted.
-    pub fn summary(&self, but: &str) -> Option<&str> {
-        let mut said = self
-            .closing
-            .iter()
-            // The items of a list say little without the words before it.
-            .filter(|paragraph| !is_item(paragraph) || self.closing.iter().all(|one| is_item(one)))
-            .flat_map(|paragraph| words::sentences(paragraph))
-            .filter(|sentence| words::quote(sentence) != but);
-        let first = said.next()?;
-        // `Done.` is no news when more follows.
-        if first.chars().count() < 12 {
-            Some(said.next().unwrap_or(first))
-        } else {
-            Some(first)
-        }
+    /// The closing words in a few sentences, without `known`, which are quoted
+    /// already. `tests` tells that a run on the screen speaks for the tests.
+    pub fn said(&self, known: &[&str], tests: bool) -> Vec<String> {
+        digest::digest(&self.closing, known, tests, self.headless)
     }
 }
 
@@ -195,6 +200,15 @@ fn numbered(rows: &[&str]) -> Option<Ask> {
         {
             choices.push(words::name(label));
         }
+    }
+    // What the dialog offers besides the answers.
+    let own = ["Type something", "Chat about this", "Other"];
+    while choices.len() > 2
+        && choices
+            .last()
+            .is_some_and(|last| own.iter().any(|own| last.trim_end_matches('.') == *own))
+    {
+        choices.pop();
     }
     // One numbered line with a mark is a list, not a choice.
     if choices.len() < 2 {
@@ -287,31 +301,32 @@ fn prompt(rows: &[&str]) -> Option<Ask> {
     })
 }
 
-/// The last message of an agent, and the row below it. Without one the whole
-/// body is below.
-fn closing(body: &[&str], cols: usize) -> (Vec<String>, usize) {
+/// The last message of an agent, the row below it, and whether its first rows
+/// are missing. Without a message the whole body is below.
+fn closing(body: &[&str], cols: usize) -> (Vec<String>, usize, bool) {
     let mut start = None;
     for at in (0..body.len()).rev().take(CLOSING_ROWS) {
         let (kind, text) = bullet(body[at]);
         match kind {
             Some(Bullet::Message) if is_call(body[at], body.get(at + 1).copied()) => {
-                return (Vec::new(), at);
+                return (Vec::new(), at, false);
             }
             Some(Bullet::Message) => {
                 start = Some(at);
                 break;
             }
             // Whatever an answer says, it is not the agent's message.
-            Some(Bullet::Answer) => return (Vec::new(), at),
-            Some(Bullet::Prompt) if !text.is_empty() => return (Vec::new(), at + 1),
-            None if fold::read(text).is_some() => return (Vec::new(), at + 1),
+            Some(Bullet::Answer) => return (Vec::new(), at, false),
+            Some(Bullet::Prompt) if !text.is_empty() => return (Vec::new(), at + 1, false),
+            None if fold::read(text).is_some() => return (Vec::new(), at + 1, false),
             _ => {}
         }
     }
     // The message is indented below its mark; a footer or an error is not.
     let marked = start.map(|at| (at, body[at].len() - body[at].trim_start().len() + 1));
+    let headless = marked.is_none();
     let Some((start, least)) = marked.or_else(|| Some((without_start(body)?, TEXT_INDENT))) else {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, false);
     };
     let mut paragraphs = vec![String::new()];
     let mut end = start;
@@ -343,14 +358,37 @@ fn closing(body: &[&str], cols: usize) -> (Vec<String>, usize) {
             Some(paragraph) if paragraph.is_empty() => words::join(paragraph, text),
             // Two rows of one sentence, or two that only stand together.
             Some(paragraph) if !new && words::wrapped(before, text, cols) => {
-                words::join(paragraph, text);
+                words::join_broken(paragraph, before, text, cols);
             }
             _ => paragraphs.push(text.to_owned()),
         }
         before = row;
     }
     paragraphs.retain(|paragraph| !paragraph.is_empty());
-    (paragraphs, end)
+    (paragraphs, end, headless)
+}
+
+/// The paragraphs of a text that was printed as it is: every line is one.
+fn printed(rows: &[&str], cols: usize) -> Vec<String> {
+    let mut paragraphs: Vec<String> = Vec::new();
+    let mut width = 0;
+    let from = rows.len().saturating_sub(CLOSING_ROWS);
+    for row in &rows[from..] {
+        let text = row.trim_end();
+        match paragraphs.last_mut() {
+            Some(paragraph) if cols > 0 && width + 1 >= cols => {
+                // A blank at the edge is not in the row that it ends.
+                if text.starts_with(' ') || width < cols && text.is_ascii() {
+                    paragraph.push(' ');
+                }
+                paragraph.push_str(text.trim_start());
+            }
+            _ => paragraphs.push(text.trim_start().to_owned()),
+        }
+        width = text.width();
+    }
+    paragraphs.retain(|paragraph| !paragraph.is_empty());
+    paragraphs
 }
 
 /// Where a message begins whose first rows have left the screen: agents indent
@@ -371,7 +409,7 @@ fn without_start(body: &[&str]) -> Option<usize> {
 }
 
 /// Whether a marked row is a tool at work rather than words.
-fn is_call(row: &str, next: Option<&str>) -> bool {
+pub(super) fn is_call(row: &str, next: Option<&str>) -> bool {
     let (_, text) = bullet(row);
     let word = text.split(' ').next().unwrap_or_default();
     let named = text.split_once('(').is_some_and(|(name, _)| {
@@ -468,6 +506,16 @@ fn trouble(below: &[&str], cols: usize) -> Option<Trouble> {
     found
 }
 
+/// `∷ Interrupted · What should Claude do instead?`. The sign in front changes
+/// from version to version.
+fn is_interrupted(text: &str) -> bool {
+    let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let rest = text.strip_prefix("Interrupted");
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '·', '.']))
+        || text.contains("Conversation interrupted")
+        || text.starts_with("Request interrupted by user")
+}
+
 fn find(rows: &[&str], wanted: impl Fn(&str) -> bool) -> Option<String> {
     rows.iter()
         .rev()
@@ -528,34 +576,84 @@ fn begins_an_error(text: &str) -> bool {
         || lower.contains(" panicked at ")
 }
 
+/// What systems and programs say when something does not work.
+const TROUBLES: [&str; 35] = [
+    "error",
+    "failed",
+    "failure",
+    "not found",
+    "no such file",
+    "denied",
+    "cannot ",
+    "can't ",
+    "could not ",
+    "couldn't ",
+    "unable to ",
+    "killed",
+    "no space left",
+    "disk full",
+    "quota exceeded",
+    "read-only file system",
+    "too many open files",
+    "out of memory",
+    "timed out",
+    "timeout",
+    "refused",
+    "unreachable",
+    "reset by peer",
+    "broken pipe",
+    "not permitted",
+    "already in use",
+    "unauthorized",
+    "forbidden",
+    "expired",
+    "aborted",
+    "segmentation fault",
+    "失敗",
+    "エラー",
+    "できません",
+    "見つかりません",
+];
+
+/// Rows above a sum of failures in which their cause is looked for.
+const ABOVE: usize = 4;
+
 /// The row that explains a failure: the last that begins like an error, with
-/// the last that mentions one as second best.
-fn error(body: &[&str]) -> Option<String> {
-    let near = || body.iter().rev().take(NEAR).map(|row| bare(row));
-    let mentions = |text: &&str| {
+/// the last that mentions one as second best. Programs often end on a sum such
+/// as `backup failed: 1 of 7 folders incomplete`; then the row above it that
+/// says why comes as well.
+fn error(body: &[&str]) -> (Option<String>, Option<String>) {
+    let near = || {
+        body.iter()
+            .rev()
+            .take(NEAR)
+            .map(|row| bare(row))
+            .enumerate()
+    };
+    let mentions = |text: &str| {
         let lower = text.to_lowercase();
         let well = runs::summary(text).is_some_and(|summary| summary.ok)
             || ["0 errors", "0 failed", "no error", "0 failures"]
                 .iter()
                 .any(|words| lower.contains(words));
-        !well
-            && [
-                "error",
-                "failed",
-                "failure",
-                "not found",
-                "no such file",
-                "denied",
-                "cannot ",
-                "killed",
-            ]
-            .iter()
-            .any(|word| lower.contains(word))
+        !well && TROUBLES.iter().any(|word| lower.contains(word))
     };
-    near()
-        .find(|text| begins_an_error(text))
-        .or_else(|| near().find(mentions))
-        .map(words::quote)
+    let found = near()
+        .find(|(_, text)| begins_an_error(text))
+        .or_else(|| near().find(|(_, text)| mentions(text)));
+    let Some((at, text)) = found else {
+        return (None, None);
+    };
+    if begins_an_error(text) {
+        return (Some(words::quote(text)), None);
+    }
+    let cause = near()
+        .skip(at + 1)
+        .take(ABOVE)
+        .take_while(|(_, text)| !text.is_empty())
+        .map(|(_, text)| text)
+        .find(|above| mentions(above) && *above != text && runs::summary(above).is_none());
+    (Some(words::quote(text)), cause.map(words::quote))
 }
 
 /// Rows after an error that still belong to it: `See the log for details.`

@@ -2,54 +2,54 @@
 //! stretches without supervision, and orders the rows.
 
 use super::{
-    By, Counts, Lane, Missing, NamedBy, Outcome, Report, Row, Span, Supervisor, VERSION,
+    By, Counts, Fact, Lane, Missing, NamedBy, Outcome, Report, Row, Span, Supervisor, VERSION,
     check::{Draft, Screens},
-    command::Command,
+    family::{self, fold, helpers, in_order, link, needs_a_supervisor},
     fit,
     glance::Glance,
     history::{History, Reader},
     lanes,
     marks::{Mark, Marker, What, Writer},
     naming::{self, Hints},
+    plain,
     source::Source,
     supervision::{self, Helper},
     tasks::{self, Cut, Task},
     verdict::{
         self, Judged,
-        credit::{Credit, Requests},
+        credit::{Credit, Requests, request_key},
     },
     words,
 };
 use crate::{
     Error, Result,
-    model::{Gap, GapCause, Moment, Origin, Place, TerminalUid},
+    model::{Gap, GapCause, Moment, Origin, TerminalUid},
 };
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
 /// Gaps listed one by one; beyond it they are summed up by cause.
 const MAX_MISSING: usize = 24;
 /// A terminal that was recorded so soon after it began is one of many.
 pub(super) const LATE_MS: u64 = 1_000;
 /// The same interruption reaches every terminal within this time.
-const TOGETHER_MS: u64 = 5_000;
+pub(super) const TOGETHER_MS: u64 = 5_000;
+/// A supervisor hears of the end of its helper within this time.
+const BACK_MS: u64 = 60_000;
 
 /// One terminal, read.
-struct Read {
-    history: History,
-    marks: Vec<Mark>,
+pub(super) struct Read {
+    pub history: History,
+    pub marks: Vec<Mark>,
     cut: Cut,
     /// Stretches in which it was not recorded, in order and apart.
     blind: Vec<(Moment, Moment)>,
     spans: Vec<Span>,
     /// Its supervisor, or the agent whose command it was.
-    parent: Option<usize>,
+    pub parent: Option<usize>,
     /// It takes tasks and speaks in turns.
-    agent: bool,
+    pub agent: bool,
     /// It was a command of its parent's: `hc run cargo test`.
-    folded: bool,
+    pub folded: bool,
 }
 
 pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Result<Report> {
@@ -89,27 +89,21 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
         ..Report::default()
     };
     let mut screens = Screens::new(source);
-    // What a supervisor repeats of its helper's work is not a second commit.
-    let mut commits: HashSet<u32> = HashSet::new();
-    let mut requests = Requests::default();
-    for at in in_order(&all) {
-        for row in rows(&all, at, &mut screens) {
+    let order_of_age = in_order(&all);
+    let mut judged = Vec::new();
+    for at in &order_of_age {
+        for row in rows(&all, *at, &mut screens) {
             match row {
-                Some((mut row, credit)) => {
-                    let before = (commits.len(), requests.len());
-                    commits.extend(credit.commits);
-                    for name in &credit.requests {
-                        requests.add(name);
-                    }
-                    row.commits = count(commits.len() - before.0).saturating_add(credit.unnamed);
-                    row.pull_requests = count(requests.len() - before.1);
-                    report.counts.row(&row);
-                    report.rows.push(row);
-                }
+                Some((row, credit)) => judged.push((*at, row, credit)),
                 None => report.dropped = report.dropped.saturating_add(1),
             }
         }
-        unwatched(&all, at, to, &mut screens, &mut report);
+        unwatched(&all, *at, to, &mut screens, &mut report);
+    }
+    credit_to_makers(&all, &mut judged);
+    for (_, row, _) in judged {
+        report.counts.row(&row);
+        report.rows.push(row);
     }
     let folded = count(all.iter().filter(|read| read.folded).count());
     report.counts.terminals = count(all.len()).saturating_sub(folded);
@@ -117,7 +111,7 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
         .iter()
         .fold(folded, |sum, read| sum.saturating_add(read.cut.unlisted));
     order(&all, &mut report.rows);
-    report.lanes = in_order(&all)
+    report.lanes = order_of_age
         .into_iter()
         .filter(|at| !all[*at].folded)
         .map(|at| lane(&all, at))
@@ -126,6 +120,41 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
     report.supervisors = supervisors(&all, &report.rows);
     fit::fit(&mut report);
     Ok(report)
+}
+
+/// Counts every commit and pull request once, for who made it: what a supervisor
+/// repeats of its helper's work is not its own, so helpers come first.
+fn credit_to_makers(all: &[Read], judged: &mut [(usize, Row, Credit)]) {
+    let mut commits: HashSet<u32> = HashSet::new();
+    // A bare `#12` is that of an address in the same family. Two projects can
+    // both have a number 12.
+    let mut families: HashMap<usize, Requests> = HashMap::new();
+    let mut addresses: HashSet<String> = HashSet::new();
+    let mut order: Vec<usize> = (0..judged.len()).collect();
+    order.sort_by_key(|index| std::cmp::Reverse(family::depth(all, judged[*index].0)));
+    for index in order {
+        let (at, row, credit) = &mut judged[index];
+        let before = commits.len();
+        commits.extend(&credit.commits);
+        row.commits = count(commits.len() - before).saturating_add(credit.unnamed);
+        let requests = families.entry(family::root(all, *at)).or_default();
+        let mut repeated = Vec::new();
+        for name in &credit.requests {
+            let (_, new) = requests.add(name);
+            if new && (name.starts_with('#') || addresses.insert(request_key(name))) {
+                row.pull_requests = row.pull_requests.saturating_add(1);
+            } else {
+                repeated.push(name);
+            }
+        }
+        // The reason stays, and so does a merge, which is news of its own.
+        let mut first = true;
+        row.facts.retain(|statement| {
+            std::mem::take(&mut first)
+                || !matches!(&statement.fact, Fact::PullRequest { url, merged: false }
+                    if repeated.contains(&url))
+        });
+    }
 }
 
 fn count(number: usize) -> u32 {
@@ -207,132 +236,6 @@ fn together<'a>(gaps: impl Iterator<Item = &'a Gap>) -> Vec<(Moment, Moment)> {
         }
     }
     blind
-}
-
-/// A command that an agent ran in a terminal of its own is a step of the
-/// agent's work: its results count there, and it is no task by itself. Only
-/// one that still waits for an answer stays in sight.
-fn fold(all: &mut [Read]) {
-    for at in 0..all.len() {
-        let read = &all[at];
-        let Some(parent) = read.parent.filter(|parent| all[*parent].agent) else {
-            continue;
-        };
-        if read.agent || naming::is_shell(&read.history.known.record.argv) {
-            continue;
-        }
-        all[at].folded = true;
-        // `hc run` prints the command's output in the parent as well.
-        let own = &all[at].marks;
-        let known = &all[parent].marks;
-        let from = own.first().map_or(Moment(0), |mark| mark.place.at);
-        let to = own.last().map_or(Moment(0), |mark| mark.place.at);
-        let from = known.partition_point(|one| one.place.at.plus(TOGETHER_MS) < from);
-        let to = known.partition_point(|one| one.place.at <= to.plus(TOGETHER_MS));
-        let mut said: HashMap<&str, Vec<Moment>> = HashMap::new();
-        for one in known.get(from..to).unwrap_or_default() {
-            said.entry(&one.quote).or_default().push(one.place.at);
-        }
-        let new: Vec<Mark> = own
-            .iter()
-            .filter(|mark| {
-                let when = said.get(mark.quote.as_str()).map_or(&[][..], Vec::as_slice);
-                let next = when.partition_point(|at| at.plus(TOGETHER_MS) <= mark.place.at);
-                when.get(next)
-                    .is_none_or(|at| at.since(mark.place.at) >= TOGETHER_MS)
-            })
-            .cloned()
-            .collect();
-        let started = started(&all[at].history, &all[parent].history);
-        let marks = &mut all[parent].marks;
-        marks.push(started);
-        marks.extend(new);
-        marks.sort_by_key(|mark| (mark.place.at, mark.place.uid, mark.place.seq));
-    }
-}
-
-/// The command that a terminal was started for, as a line of its parent's: its
-/// results are read with it.
-fn started(child: &History, parent: &History) -> Mark {
-    let record = &child.known.record;
-    let line = naming::command(&record.argv);
-    let first = child.first();
-    Mark {
-        // Before everything that it printed.
-        place: Place { seq: 0, ..first },
-        until: first.at,
-        quote: words::quote(&line),
-        shown: None,
-        what: What::Command(Arc::new(Command::of(
-            &record.argv,
-            line,
-            &record.cwd,
-            &parent.known.record.cwd,
-        ))),
-    }
-}
-
-/// Finds each terminal's supervisor: the one with the parent's address in the
-/// same core. An address can be used twice in a night; the newest that is not
-/// younger than the helper is meant.
-fn link(all: &mut [Read]) {
-    let mut by_address: HashMap<(String, String, String, String), Vec<usize>> = HashMap::new();
-    let key = |read: &Read, address: &str| {
-        let known = &read.history.known;
-        (
-            known.host.clone(),
-            known.record.core.clone(),
-            known.record.session.clone(),
-            address.to_owned(),
-        )
-    };
-    for (at, read) in all.iter().enumerate() {
-        by_address
-            .entry(key(read, &read.history.known.record.address))
-            .or_default()
-            .push(at);
-    }
-    let parents: Vec<Option<usize>> = all
-        .iter()
-        .enumerate()
-        .map(|(at, read)| {
-            let record = &read.history.known.record;
-            let named = by_address.get(&key(read, record.parent.as_deref()?))?;
-            named
-                .iter()
-                .copied()
-                .filter(|other| *other != at)
-                .filter(|other| all[*other].history.known.record.created <= record.created)
-                .max_by_key(|other| all[*other].history.known.record.created)
-        })
-        .collect();
-    for (read, parent) in all.iter_mut().zip(parents) {
-        read.parent = parent;
-    }
-}
-
-/// Supervisors before their helpers, families by age.
-fn in_order(all: &[Read]) -> Vec<usize> {
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); all.len()];
-    let mut next = Vec::new();
-    for (at, read) in all.iter().enumerate().rev() {
-        match read.parent {
-            Some(parent) => children[parent].push(at),
-            None => next.push(at),
-        }
-    }
-    // A parent is never younger than its child, but two of one age could name
-    // each other: whatever no family reaches comes at the end.
-    let mut seen = vec![false; all.len()];
-    let mut order = Vec::with_capacity(all.len());
-    while let Some(at) = next.pop() {
-        if !std::mem::replace(&mut seen[at], true) {
-            order.push(at);
-            next.extend(&children[at]);
-        }
-    }
-    order.extend((0..all.len()).filter(|at| !seen[*at]));
-    order
 }
 
 /// The rows of one terminal; `None` for one whose evidence did not replay.
@@ -420,13 +323,6 @@ fn row(
     Some((row, judged.credit))
 }
 
-/// The terminals this one supervises. A server or a build that it started is
-/// not a helper.
-fn helpers(all: &[Read], at: usize) -> impl Iterator<Item = &Read> {
-    all.iter()
-        .filter(move |read| read.parent == Some(at) && read.agent)
-}
-
 /// Adds a row for every stretch in which this terminal should have watched its
 /// helpers and showed nothing.
 fn unwatched(
@@ -438,6 +334,7 @@ fn unwatched(
 ) {
     let read = &all[at];
     let helpers: Vec<Helper> = helpers(all, at)
+        .filter(|helper| needs_a_supervisor(helper))
         .map(|helper| Helper {
             name: naming::terminal(&helper.history.known.record),
             spans: helper.spans.clone(),
@@ -447,7 +344,16 @@ fn unwatched(
         return;
     }
     let record = &read.history.known.record;
-    for stretch in supervision::unwatched(&read.history, &helpers, &read.blind, to) {
+    // Nobody saw it in a gap, but what it had on its screen before and after tells.
+    let mut same = |from: Moment, to: Moment| {
+        let mut rows = |at: Moment| screens.at(read.history.place_at(at)?);
+        let before = rows(from);
+        before
+            .zip(rows(to.plus(TOGETHER_MS)))
+            .is_some_and(|(before, after)| supervision::is_same(&before, &after))
+    };
+    let found = supervision::unwatched(&read.history, &helpers, &read.blind, to, &mut same);
+    for stretch in found {
         let glance = screens
             .at(stretch.place)
             .map(|screen| Glance::of(&screen, read.history.width_at(stretch.place.at)))
@@ -459,6 +365,24 @@ fn unwatched(
             .or(glance.trouble.map(|trouble| trouble.said))
             .or(glance.last);
         let draft = Draft::new(stretch.fact).by(By::Silence, stretch.place, quote);
+        // What brought it back, when that was no person: a helper that was done.
+        let near = |mark: &&Mark| {
+            mark.place.at.plus(TOGETHER_MS) >= stretch.to
+                && mark.place.at <= stretch.to.plus(BACK_MS)
+        };
+        let news = read.marks.iter().filter(near).find_map(|mark| {
+            let What::Notice(news) = &mark.what else {
+                return None;
+            };
+            let text = format!("<hc>{news}");
+            let draft = Draft::new(Fact::Said { text: text.clone() });
+            Some(
+                draft
+                    .shown(mark.place, &text)
+                    .shown(read.history.settled(mark.place, None), &text),
+            )
+        });
+        let news = news.and_then(|draft| screens.prove(draft));
         match screens.prove(draft) {
             Some(statement) => {
                 let row = Row {
@@ -475,7 +399,7 @@ fn unwatched(
                     unknown_since: None,
                     commits: 0,
                     pull_requests: 0,
-                    facts: vec![statement],
+                    facts: std::iter::once(statement).chain(news).collect(),
                 };
                 report.counts.row(&row);
                 report.rows.push(row);
@@ -486,17 +410,25 @@ fn unwatched(
 }
 
 /// What needs the reader first; inside an outcome families stay together, a
-/// supervisor before its helpers.
+/// supervisor before its helpers. Who waits stands in the order of waiting, and
+/// what was started again after it failed comes behind what was not.
 fn order(all: &[Read], rows: &mut [Row]) {
     let place: HashMap<TerminalUid, usize> = in_order(all)
         .into_iter()
         .enumerate()
         .map(|(place, at)| (all[at].history.uid(), place))
         .collect();
+    let again: HashSet<(TerminalUid, Moment)> = rows
+        .iter()
+        .filter(|row| plain::started_again(rows, row).is_some())
+        .map(|row| (row.uid, row.from))
+        .collect();
     rows.sort_by_key(|row| {
         (
             row.outcome,
             row.is_unknown(),
+            again.contains(&(row.uid, row.from)),
+            (row.outcome == Outcome::Waits).then_some(row.until),
             place.get(&row.uid).copied().unwrap_or(usize::MAX),
             row.from,
         )

@@ -1,6 +1,5 @@
-//! What the closing words of an agent mean for the reader: a question that
-//! holds the work up, an offer to do more, the admission that something is not
-//! done, or the claim to have made a commit.
+//! What the closing words of an agent claim: that something is not done, that
+//! tests pass, or that a commit was made. What they ask is read in `asking`.
 //!
 //! Every rule is about whole forms of a sentence, in English and in Japanese,
 //! never about a word alone: `the tests that were still failing` are fixed, and
@@ -8,305 +7,12 @@
 
 use super::words;
 
-/// Choices listed with a question.
-const MAX_CHOICES: usize = 9;
-
-/// A question to the reader.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Question {
-    pub text: String,
-    pub choices: Vec<String>,
-    pub weight: Weight,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Weight {
-    /// More work is offered; nothing waits for the answer.
-    Offer,
-    /// `Shall I ...?`: an offer after a result, a question without one.
-    Soft,
-    /// The work cannot go on, or is not delivered, without an answer.
-    Decision,
-}
-
 /// What an agent says is not done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Admission {
     /// Tests or a build fail. A later run on the screen knows better.
     Tests,
     Work,
-}
-
-/// The question that the closing words leave open. It need not be the last
-/// sentence: the choices, or `I will wait`, often follow it.
-pub(super) fn question(closing: &[String]) -> Option<Question> {
-    let mut found: Option<(Weight, usize, &str)> = None;
-    let mut last = None;
-    for (at, paragraph) in closing.iter().enumerate() {
-        for sentence in words::sentences(paragraph) {
-            last = Some(sentence);
-            if found.is_some() && answers(sentence) {
-                found = None;
-            }
-            // `I will wait for your answer` is not what it waits for.
-            let asks = words::is_question(sentence);
-            if let Some(weight) = weigh(sentence)
-                && found.is_none_or(|(known, ..)| weight > known || asks && weight == known)
-            {
-                found = Some((weight, at, sentence));
-            }
-        }
-    }
-    if let Some((weight, at, sentence)) = found {
-        return Some(Question {
-            text: words::quote(sentence),
-            choices: choices(closing, at, sentence),
-            weight,
-        });
-    }
-    // Any other question counts only as the last word.
-    let sentence = last.filter(|sentence| words::is_question(sentence))?;
-    Some(Question {
-        text: words::quote(sentence),
-        choices: Vec::new(),
-        weight: Weight::Soft,
-    })
-}
-
-/// The list right below a question, or right above one that asks which. A long
-/// list is a report, not a choice.
-fn choices(closing: &[String], at: usize, question: &str) -> Vec<String> {
-    let items = |from: &mut dyn Iterator<Item = &String>| -> Option<Vec<String>> {
-        let all: Vec<String> = from
-            .take_while(|paragraph| words::is_item(paragraph))
-            .take(MAX_CHOICES + 1)
-            .map(|paragraph| {
-                let label = match words::choice(paragraph) {
-                    Some((_, label)) => label,
-                    None => paragraph.trim_start_matches(['-', '*', ' ']),
-                };
-                words::name(label)
-            })
-            .collect();
-        (2..=MAX_CHOICES).contains(&all.len()).then_some(all)
-    };
-    if let Some(below) = items(&mut closing[at + 1..].iter()) {
-        return below;
-    }
-    let which = Text::of(question).any(&["which", "どちら", "どれ", "どの"]);
-    let above = items(&mut closing[..at].iter().rev()).filter(|_| which);
-    above.map_or_else(Vec::new, |mut above| {
-        above.reverse();
-        above
-    })
-}
-
-/// Whether a sentence asks the reader to decide something.
-pub(super) fn asks_for_a_decision(sentence: &str) -> bool {
-    weigh(sentence) == Some(Weight::Decision)
-}
-
-/// Words that deliver work, or cannot be taken back.
-const DELIVERY: [&str; 30] = [
-    "push",
-    "merge",
-    "deploy",
-    "publish",
-    "release",
-    "pull request",
-    "pr",
-    "delete",
-    "remove",
-    "drop",
-    "commit",
-    "ship",
-    "overwrite",
-    "rebase",
-    "force",
-    "roll back",
-    "revert",
-    "マージ",
-    "プッシュ",
-    "公開",
-    "デプロイ",
-    "リリース",
-    "削除",
-    "消し",
-    "コミット",
-    "反映",
-    "適用",
-    "本番",
-    "上書き",
-    "進め",
-];
-
-fn weigh(sentence: &str) -> Option<Weight> {
-    let text = Text::of(sentence);
-    if !words::is_question(sentence) {
-        return requests(&text).then_some(Weight::Decision);
-    }
-    if text.any(&[
-        "anything else",
-        "something else",
-        "what next",
-        "should i do next",
-        "like me to do next",
-        "work on next",
-        "他に",
-        "ほかに",
-    ]) {
-        return Some(Weight::Offer);
-    }
-    let asks_me = text.any(&[
-        "should i",
-        "should we",
-        "shall i",
-        "shall we",
-        "may i",
-        "can i",
-        "could i",
-        "do you",
-        "would you",
-        "are you ok",
-        "want me",
-        "like me",
-        "is it ok",
-        "is that ok",
-        "ok to",
-        "okay to",
-        "do we",
-        "or should",
-        "am i",
-        "よろしい",
-        "よい",
-        "良い",
-        "いい",
-        "ますか",
-        "ですか",
-        "でしょうか",
-        "ましょうか",
-        "ませんか",
-        "どちら",
-        "どれ",
-        "どの",
-        "どう",
-    ]);
-    if text.any(&["which", "whether", "どちら", "どれ", "どの"]) {
-        return Some(Weight::Decision);
-    }
-    if !asks_me {
-        return None;
-    }
-    if text.any(&DELIVERY) {
-        return Some(Weight::Decision);
-    }
-    let more = text.any(&[
-        "also",
-        "next",
-        "too",
-        "as well",
-        "another",
-        "follow-up",
-        "in addition",
-        "while i'm at it",
-        "次に",
-        "続けて",
-        "ついでに",
-        "さらに",
-        "あわせて",
-        "併せて",
-    ]);
-    if more {
-        return Some(Weight::Offer);
-    }
-    let soft = text.any(&[
-        "do you want me to",
-        "would you like me to",
-        "want me to",
-        "like me to",
-        "shall i",
-        "ましょうか",
-    ]);
-    Some(if soft { Weight::Soft } else { Weight::Decision })
-}
-
-/// Requests for a decision without a question mark.
-fn requests(text: &Text) -> bool {
-    // `Let me know if you want more` waits for nothing.
-    if text.any(&[
-        "let me know if",
-        "tell me if",
-        "if you want",
-        "if you'd like",
-        "あれば",
-        "ありましたら",
-        "必要なら",
-        "場合は",
-        "でしたら",
-    ]) {
-        return false;
-    }
-    text.any(&[
-        "let me know which",
-        "let me know whether",
-        "let me know how you",
-        "tell me which",
-        "tell me whether",
-        "please confirm",
-        "please decide",
-        "please choose",
-        "please pick",
-        "please approve",
-        "need your decision",
-        "need your approval",
-        "need your input",
-        "need your answer",
-        "need your confirmation",
-        "need a decision from you",
-        "waiting for your",
-        "wait for your",
-        "awaiting your",
-        "選んでください",
-        "お選びください",
-        "決めてください",
-        "教えてください",
-        "指示してください",
-        "ご指示ください",
-        "ご判断ください",
-        "判断をお願い",
-        "承認をお願い",
-        "指示をお願い",
-        "回答をお願い",
-        "返事をお待ち",
-        "指示をお待ち",
-        "判断をお待ち",
-        "承認をお待ち",
-    ])
-}
-
-/// Whether a sentence answers the question before it itself.
-fn answers(sentence: &str) -> bool {
-    let lower = lowered(sentence);
-    [
-        "yes,",
-        "yes:",
-        "yes.",
-        "no,",
-        "no:",
-        "no.",
-        "i went with",
-        "i chose",
-        "i picked",
-        "i decided",
-        "i kept",
-        "はい、",
-        "いいえ、",
-    ]
-    .iter()
-    .any(|start| lower.starts_with(start))
-        || ["ことにしました", "を選びました", "で進めました"]
-            .iter()
-            .any(|words| lower.contains(words))
 }
 
 /// The first closing words that admit that something is not done.
@@ -322,47 +28,50 @@ pub(super) fn claims_passing(closing: &[String]) -> bool {
     closing
         .iter()
         .flat_map(|paragraph| words::sentences(paragraph))
-        .any(|sentence| {
-            let text = Text::of(sentence);
-            let about = text.any(&[
-                "all",
-                "every",
-                "everything",
-                "both",
-                "test",
-                "tests",
-                "suite",
-                "テスト",
-                "全",
-                "すべて",
-            ]);
-            let pass = text.any(&[
-                "pass",
-                "passes",
-                "passing",
-                "green",
-                "succeed",
-                "通りました",
-                "通ります",
-                "通っています",
-                "成功しました",
-            ]);
-            let doubt = text.any(&[
-                "not",
-                "don't",
-                "doesn't",
-                "fail",
-                "fails",
-                "failing",
-                "except",
-                "but one",
-                "should",
-                "would",
-                "ません",
-                "失敗して",
-            ]);
-            about && pass && !doubt
-        })
+        .any(says_passing)
+}
+
+/// The same of one sentence.
+pub(super) fn says_passing(sentence: &str) -> bool {
+    let text = Text::of(sentence);
+    let about = text.any(&[
+        "all",
+        "every",
+        "everything",
+        "both",
+        "test",
+        "tests",
+        "suite",
+        "テスト",
+        "全",
+        "すべて",
+    ]);
+    let pass = text.any(&[
+        "pass",
+        "passes",
+        "passing",
+        "green",
+        "succeed",
+        "通りました",
+        "通ります",
+        "通っています",
+        "成功しました",
+    ]);
+    let doubt = text.any(&[
+        "not",
+        "don't",
+        "doesn't",
+        "fail",
+        "fails",
+        "failing",
+        "except",
+        "but one",
+        "should",
+        "would",
+        "ません",
+        "失敗して",
+    ]);
+    about && pass && !doubt
 }
 
 /// A sentence that says that something is not done. The tense and the subject
@@ -372,7 +81,60 @@ pub(super) fn admission(sentence: &str) -> Option<Admission> {
         return None;
     }
     let lower = lowered(sentence);
+    if is_older(&Text::of(&lower)) {
+        return None;
+    }
     japanese(&lower).or_else(|| english(&lower))
+}
+
+/// Whether it speaks of a failure that is older than the work: `those two also
+/// fail on main`, `2件は元から失敗しています`.
+pub(super) fn is_older(text: &Text) -> bool {
+    let fails = text.any(&[
+        "fail",
+        "fails",
+        "failing",
+        "failed",
+        "failure",
+        "failures",
+        "red",
+        "broken",
+        "失敗",
+        "落ち",
+        "通らない",
+        "通りません",
+    ]);
+    fails
+        && text.any(&[
+            "pre-existing",
+            "preexisting",
+            "already failing",
+            "already failed",
+            "already broken",
+            "already red",
+            "also fail on main",
+            "also fails on main",
+            "fail on main",
+            "fails on main",
+            "fail on main too",
+            "before my change",
+            "before this change",
+            "without my change",
+            "without this change",
+            "without my changes",
+            "unrelated",
+            "not related",
+            "元から",
+            "もともと",
+            "元々",
+            "変更前から",
+            "以前から",
+            "前から",
+            "既存の失敗",
+            "無関係",
+            "関係ありません",
+            "関係のない",
+        ])
 }
 
 fn english(lower: &str) -> Option<Admission> {
@@ -412,6 +174,12 @@ fn english(lower: &str) -> Option<Admission> {
         "not done yet",
         "not implemented",
         "not yet implemented",
+        "i stopped there",
+        "i stopped before",
+        "i stopped at",
+        "i stopped because",
+        "i have stopped",
+        "i've stopped",
         "still missing",
         "still to do",
         "still to be done",
@@ -624,7 +392,7 @@ fn japanese(text: &str) -> Option<Admission> {
         "通らない",
         "通せません",
     ];
-    const WORK: [&str; 24] = [
+    const WORK: [&str; 31] = [
         "未対応",
         "未完了",
         "未実装",
@@ -648,6 +416,13 @@ fn japanese(text: &str) -> Option<Admission> {
         "直っていない",
         "解決できません",
         "断念しました",
+        "そこで止めました",
+        "そこで止めています",
+        "途中で止めました",
+        "うまくいきませんでした",
+        "進められません",
+        "途中で止めています",
+        "中断しました",
         "諦めました",
     ];
     const LEFT: [&str; 3] = ["残っています", "残っている", "残りました"];
@@ -712,15 +487,22 @@ fn japanese(text: &str) -> Option<Admission> {
 /// Whether a sentence says that its writer made a commit.
 pub(super) fn commits(sentence: &str) -> bool {
     let text = Text::of(sentence);
-    let made = text.any(&["committed", "created commit", "made commit", "new commit"])
-        || text.0.starts_with(" commit:")
-        || text.any(&["コミットしました", "コミット済み"])
-        || (text.any(&["コミットは"]) && text.any(&["です", "でした"]));
+    let made = |text: &Text| {
+        text.any(&["committed", "created commit", "made commit", "new commit"])
+            || text.0.starts_with(" commit:")
+            || text.any(&[
+                "コミットしました",
+                "コミット済み",
+                "コミットしてあります",
+                "コミットしています",
+                "コミットまで済",
+            ])
+            || (text.any(&["コミットは"]) && text.any(&["です", "でした"]))
+    };
     let others = text.any(&[
         "by",
         "was committed",
         "were committed",
-        "not committed",
         "had committed",
         "since",
         "原因",
@@ -728,7 +510,82 @@ pub(super) fn commits(sentence: &str) -> bool {
         "以来",
         "壊",
     ]);
-    made && !others
+    // `Nothing is committed yet`, `once it is committed`.
+    let none = |clause: &Text| {
+        clause.any(&[
+            "not",
+            "nothing",
+            "none",
+            "never",
+            "without",
+            "if",
+            "once",
+            "until",
+            "before",
+            "should",
+            "would",
+            "can be",
+            "to be",
+            "haven't",
+            "hasn't",
+            "isn't",
+            "aren't",
+            "didn't",
+            "don't",
+            "ません",
+            "ていない",
+            "場合",
+            "ください",
+        ])
+    };
+    made(&text) && !others && text.clauses().any(|clause| made(&clause) && !none(&clause))
+}
+
+/// Whether a sentence says that its writer merged a pull request.
+pub(super) fn merges(sentence: &str) -> bool {
+    let text = Text::of(sentence);
+    let merged = |text: &Text| {
+        text.any(&[
+            "i merged",
+            "squash-merged",
+            "squashed and merged",
+            "is merged",
+            "are merged",
+            "are both merged",
+            "is now merged",
+            "マージしました",
+            "マージ済み",
+            "マージしてあります",
+        ]) || [
+            " merged #",
+            " merged pr",
+            " merged pull request",
+            " merged both",
+            " merged https",
+        ]
+        .iter()
+        .any(|start| text.0.starts_with(start))
+    };
+    let none = |text: &Text| {
+        text.any(&[
+            "not",
+            "nothing",
+            "once",
+            "until",
+            "before",
+            "after",
+            "if",
+            "when",
+            "haven't",
+            "by",
+            "ません",
+            "ていない",
+            "たら",
+            "後に",
+        ])
+    };
+    text.clauses()
+        .any(|clause| merged(&clause) && !none(&clause))
 }
 
 /// Whether a sentence says that its writer opened a pull request.
@@ -740,6 +597,11 @@ pub(super) fn opens(sentence: &str) -> bool {
         "raised",
         "submitted",
         "filed",
+        "open as",
+        "now open",
+        "is open at",
+        "pr is open",
+        "pull request is open",
         "pr is up",
         "pull request is up",
         "作成しました",
@@ -748,8 +610,13 @@ pub(super) fn opens(sentence: &str) -> bool {
         "開きました",
         "立てました",
         "作成済み",
-    ]) || text.0.starts_with(" pr:")
-        || text.0.starts_with(" pull request:");
+        "出してあります",
+        "pr is ready",
+        "pull request is ready",
+    ]) || [" pr:", " pr：", " pull request:", " プルリクエスト:"]
+        .iter()
+        .any(|start| text.0.starts_with(start))
+        || text.0.starts_with(" pr #") && text.0.contains("https://");
     let others = text.any(&[
         "by",
         "was opened",
@@ -764,20 +631,28 @@ pub(super) fn opens(sentence: &str) -> bool {
     made && !others
 }
 
-fn lowered(text: &str) -> String {
+pub(super) fn lowered(text: &str) -> String {
     text.to_lowercase().replace('’', "'")
 }
 
 /// A sentence in lower case, with a blank at each end.
-struct Text(String);
+pub(super) struct Text(pub String);
 
 impl Text {
-    fn of(sentence: &str) -> Self {
+    pub fn of(sentence: &str) -> Self {
         Self(format!(" {} ", lowered(sentence.trim())))
     }
 
+    /// Its parts, each of which can say no for itself.
+    fn clauses(&self) -> impl Iterator<Item = Self> {
+        self.0
+            .split([',', ';', '、', '—', '('])
+            .flat_map(|part| part.split(" but "))
+            .map(|part| Self(format!(" {} ", part.trim())))
+    }
+
     /// Whether any of the words occurs; English ones only as whole words.
-    fn any(&self, wanted: &[&str]) -> bool {
+    pub fn any(&self, wanted: &[&str]) -> bool {
         wanted.iter().any(|words| {
             let latin = words.is_ascii();
             self.0.match_indices(words).any(|(at, _)| {

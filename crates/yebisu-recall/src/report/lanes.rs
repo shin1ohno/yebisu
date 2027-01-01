@@ -21,7 +21,9 @@ pub(super) fn spans(history: &History, blind: &[(Moment, Moment)], to: Moment) -
     let mut spoke = false;
     let mut at = from;
     let mut state = State::Idle;
-    for (place, status) in tasks::statuses(history) {
+    // That no program reports is what a recording begins with.
+    let statuses = tasks::statuses(history).skip_while(|(_, status)| status.is_none());
+    for (place, status) in statuses {
         let now = match tasks::word(status) {
             Some(Word::Working) => State::Working,
             Some(Word::Blocked) => State::Waits,

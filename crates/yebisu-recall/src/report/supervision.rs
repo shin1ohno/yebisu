@@ -11,6 +11,8 @@ use crate::model::{Moment, Place};
 
 /// Shorter silences are thinking, or waiting for a build.
 const QUIET_MS: u64 = 30 * 60_000;
+/// After a gap a program has drawn its screen anew within this time.
+const REDRAW_MS: u64 = 15_000;
 /// Soon after its last drawing a program reports why it stops, or ends.
 const SETTLE_MS: u64 = 60_000;
 
@@ -28,16 +30,18 @@ pub(super) struct Unwatched {
     pub fact: Fact,
 }
 
-/// `blind` are the stretches in which the supervisor was not recorded:
-/// nobody can say that it was silent then. `to` is the end of the night.
+/// `blind` are the stretches in which the supervisor was not recorded: what it
+/// did then is not known, unless `same` finds its screen unchanged after one. `to`
+/// is the end of the night.
 pub(super) fn unwatched(
     supervisor: &History,
     helpers: &[Helper],
     blind: &[(Moment, Moment)],
     to: Moment,
+    same: &mut dyn FnMut(Moment, Moment) -> bool,
 ) -> Vec<Unwatched> {
     let mut found = Vec::new();
-    for (from, until) in silences(supervisor, blind, to) {
+    for (from, until) in silences(supervisor, blind, to, same) {
         let mut names = Vec::new();
         let mut work: Vec<(Moment, Moment)> = Vec::new();
         for helper in helpers {
@@ -85,23 +89,78 @@ pub(super) fn unwatched(
     found
 }
 
-/// Stretches without anything drawn, as long as they can matter.
-fn silences(supervisor: &History, blind: &[(Moment, Moment)], to: Moment) -> Vec<(Moment, Moment)> {
+/// Gaps of one terminal after which its screen is looked at.
+const GAPS: u32 = 64;
+/// Rows that may differ between two screens of a program that did nothing: a
+/// clock, the directory in its heading.
+const RESTLESS: usize = 2;
+
+/// Whether a program showed the same after a gap as before it.
+pub(super) fn is_same(before: &[String], after: &[String]) -> bool {
+    let rows = |screen: &[String]| -> Vec<String> {
+        let rows = screen.iter().map(|row| words::squeeze(row));
+        rows.filter(|row| !row.is_empty()).collect()
+    };
+    let (before, after) = (rows(before), rows(after));
+    let other = |some: &[String], all: &[String]| {
+        some.iter().filter(|row| !all.contains(row)).count() <= RESTLESS
+    };
+    !before.is_empty() && other(&before, &after) && other(&after, &before)
+}
+
+/// Stretches without anything drawn, as long as they can matter. What was not
+/// recorded of one counts for nothing.
+fn silences(
+    supervisor: &History,
+    blind: &[(Moment, Moment)],
+    to: Moment,
+    same: &mut dyn FnMut(Moment, Moment) -> bool,
+) -> Vec<(Moment, Moment)> {
     let mut quiet = Vec::new();
     let mut last = supervisor.from;
+    // A program draws everything anew when its terminal comes back. That belongs
+    // to the gap: what it shows then tells whether it did anything.
+    let mut blind = blind.to_vec();
     for stretch in &supervisor.shown {
-        quiet.push((last, stretch.first.at));
-        last = stretch.last.at;
+        let (first, end) = (stretch.first.at, stretch.last.at);
+        let gap = blind.partition_point(|(_, until)| *until <= first);
+        let gap = gap.checked_sub(1).and_then(|gap| blind.get_mut(gap));
+        let redraws = |until: Moment| end.since(until) <= REDRAW_MS;
+        if let Some(gap) = gap.filter(|gap| redraws(gap.1)) {
+            gap.1 = end;
+            continue;
+        }
+        quiet.push((last, first));
+        last = end;
     }
     quiet.push((last, to));
-    for (from, until) in blind {
-        quiet = quiet
-            .into_iter()
-            .flat_map(|(start, end)| [(start, end.min(*from)), (start.max(*until), end)])
-            .collect();
-    }
+    // Nobody asks for the screens of a stretch that is too short anyway.
     quiet.retain(|(start, end)| end.since(*start) >= QUIET_MS);
-    quiet
+    let mut found = Vec::with_capacity(quiet.len());
+    let mut left = GAPS;
+    for (first, end) in quiet {
+        let mut start = first;
+        let mut seen = 0;
+        let mut at = start;
+        let mut keep = |start: Moment, end: Moment, seen: u64| {
+            if seen >= QUIET_MS {
+                found.push((start, end));
+            }
+        };
+        for (from, until) in blind.iter().filter(|gap| gap.1 > first && gap.0 < end) {
+            seen += from.since(at);
+            at = (*until).min(end);
+            let open = *until >= end || *from <= start || left == 0;
+            left = left.saturating_sub(1);
+            if open || !same(*from, *until) {
+                keep(start, (*from).max(start), seen);
+                (start, seen) = (at, 0);
+            }
+        }
+        seen += end.since(at);
+        keep(start, end, seen);
+    }
+    found
 }
 
 /// The time covered by overlapping stretches.

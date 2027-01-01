@@ -217,7 +217,7 @@ impl Tally {
         // that ran. All of them succeeded when none failed.
         if failed > 0 {
             group.retain(|now| {
-                let named = !fold.commits.is_empty() && now.command.commits.is_some()
+                let named = !fold.commits.is_empty() && !now.command.commits.is_empty()
                     || !fold.requests.is_empty() && now.command.opens
                     || fold.shows && now.command.shows_only;
                 !named

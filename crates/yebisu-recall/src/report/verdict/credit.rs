@@ -3,16 +3,16 @@
 
 use super::{
     super::{
-        Fact, Outcome, closing,
-        marks::{self, Mark, What},
-        words,
+        Fact, Outcome,
+        claims::{self, Claims},
+        marks::{Mark, What},
     },
     Case, Draft,
 };
 use std::collections::{HashMap, HashSet};
 
 /// Commits and pull requests named in one row.
-const NAMED: usize = 2;
+const NAMED: usize = 4;
 
 /// The commits and pull requests of a task.
 #[derive(Debug, Default)]
@@ -63,10 +63,6 @@ impl Requests {
     fn is_bare(&self, at: usize) -> bool {
         self.names[at].starts_with('#')
     }
-
-    pub fn len(&self) -> usize {
-        self.names.len()
-    }
 }
 
 impl Case<'_> {
@@ -78,7 +74,10 @@ impl Case<'_> {
             || self
                 .task_marks()
                 .any(|mark| matches!(mark.what, What::Commit { .. } | What::PullRequest { .. }))
-            || self.claims().next().is_some()
+            || {
+                let claims = self.claims();
+                claims.count > 0 || !claims.requests.is_empty()
+            }
     }
 
     fn task_marks(&self) -> impl Iterator<Item = &Mark> {
@@ -87,26 +86,29 @@ impl Case<'_> {
 
     /// Commits and pull requests that the closing words claim as their own.
     /// One that is only mentioned was made by somebody else.
-    fn claims(&self) -> impl Iterator<Item = (Fact, String)> {
-        self.glance
-            .closing
-            .iter()
-            .flat_map(|paragraph| words::sentences(paragraph))
-            .flat_map(|sentence| {
-                let commit = marks::named_commit(sentence)
-                    .filter(|_| closing::commits(sentence))
-                    .map(|id| Fact::Commit {
-                        id: id.to_owned(),
-                        subject: String::new(),
-                    });
-                let request = marks::pull_request(sentence)
-                    .filter(|_| closing::opens(sentence))
-                    .map(|url| Fact::PullRequest { url, merged: false });
-                [commit, request]
-                    .into_iter()
-                    .flatten()
-                    .map(move |fact| (fact, words::quote(sentence)))
-            })
+    fn claims(&self) -> Claims {
+        claims::claims(&self.glance.closing)
+    }
+
+    /// Whether the commands that were to commit failed: those of their group or,
+    /// when no screen showed them, of the last one.
+    fn commit_failed(&self) -> bool {
+        let mut waits = false;
+        let mut seen = false;
+        let mut failed = false;
+        for mark in self.task_marks() {
+            match &mark.what {
+                What::Command(command) if !command.commits.is_empty() => waits = true,
+                What::Folded(fold) => {
+                    if waits || !seen {
+                        failed = fold.failed > 0 && fold.commits.is_empty();
+                    }
+                    seen |= std::mem::take(&mut waits);
+                }
+                _ => {}
+            }
+        }
+        failed
     }
 
     /// Adds what the task brought about, the newest first, and returns all of
@@ -145,30 +147,62 @@ impl Case<'_> {
                 _ => {}
             }
         }
-        let claims: Vec<(Fact, String)> = self.claims().collect();
-        for (fact, quote) in &claims {
+        let claims = self.claims();
+        let request = |(one, merged): (&'_ claims::Claim, bool)| {
+            let url = one.name.clone();
+            (Fact::PullRequest { url, merged }, one.quote.clone())
+        };
+        let told: Vec<(Fact, String)> = claims
+            .commits
+            .iter()
+            .map(|one| {
+                let fact = Fact::Commit {
+                    id: one.name.clone(),
+                    subject: one.subject.clone(),
+                };
+                (fact, one.quote.clone())
+            })
+            .chain(claims.requests.iter().map(|one| (one, false)).map(request))
+            .chain(claims.merged.iter().map(|one| (one, true)).map(request))
+            .collect();
+        for (fact, quote) in &told {
             let named = Named {
                 mark: None,
                 merged: None,
                 claim: Some((fact, quote)),
             };
             match fact {
-                Fact::Commit { id, .. } if known.insert(commit_key(id)) => {
-                    // It is most likely the one whose id nobody saw yet.
-                    let unnamed = commits.iter_mut().rev().find(|(key, _)| key.is_none());
-                    let one = (Some(commit_key(id)), named);
-                    match unnamed {
-                        Some(commit) => *commit = one,
-                        None => commits.push(one),
+                // Of a commit that is only told no more is known. Where its command
+                // failed, the words are wrong.
+                Fact::Commit { id, .. } if id.is_empty() => {
+                    if commits.is_empty() && !self.commit_failed() {
+                        commits.push((None, named));
                     }
                 }
-                Fact::PullRequest { url, .. } => {
+                // Of `first..last` both ends are known, and the words stand once.
+                Fact::Commit { id, .. } => {
+                    for (at, id) in id.split("..").enumerate() {
+                        let key = commit_key(id);
+                        let named = if at == 0 { named } else { Named::default() };
+                        if !known.insert(key) {
+                            continue;
+                        }
+                        // It is most likely one whose id nobody saw yet.
+                        let unnamed = commits.iter_mut().find(|(key, _)| key.is_none());
+                        match unnamed {
+                            Some(commit) => *commit = (Some(key), named),
+                            None => commits.push((Some(key), named)),
+                        }
+                    }
+                }
+                Fact::PullRequest { url, merged } => {
                     let (at, new) = names.add(url);
                     match requests.get_mut(at) {
                         _ if new => requests.push(named),
                         Some(one)
                             if one.merged.is_none()
-                                && one.mark.is_some_and(|mark| is_bare(&mark.what)) =>
+                                && (*merged
+                                    || one.mark.is_some_and(|mark| is_bare(&mark.what))) =>
                         {
                             *one = named;
                         }
@@ -180,6 +214,7 @@ impl Case<'_> {
         }
         let newest = |list: &mut dyn DoubleEndedIterator<Item = &Named<'_>>| -> Vec<Draft> {
             list.rev()
+                .filter(|named| named.mark.is_some() || named.claim.is_some())
                 .take(NAMED)
                 .map(|named| self.named(named))
                 .collect()
@@ -195,7 +230,11 @@ impl Case<'_> {
         facts.extend(passing);
         facts.extend(built);
         let ids: Vec<u32> = commits.iter().filter_map(|(key, _)| *key).collect();
-        let unnamed = u32::try_from(commits.len() - ids.len()).unwrap_or(u32::MAX);
+        // The words may count more than the screens showed.
+        let all = u32::try_from(commits.len()).unwrap_or(u32::MAX);
+        let named = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+        let told = if all == 0 { 0 } else { claims.count };
+        let unnamed = all.max(told).saturating_sub(named);
         self.facts.extend(facts);
         if self.facts.is_empty() {
             self.gave_back();
@@ -245,7 +284,7 @@ fn is_merged(what: Option<&What>) -> bool {
 }
 
 /// A commit or a pull request, by the line or the sentence that names it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Named<'a> {
     mark: Option<&'a Mark>,
     /// The line that says that it was merged.
@@ -272,7 +311,7 @@ fn commit_key(id: &str) -> u32 {
 }
 
 /// `https://github.com/a/b/pull/12` and gh's `a/b#12` are the same.
-fn request_key(name: &str) -> String {
+pub(in crate::report) fn request_key(name: &str) -> String {
     let parts = name
         .rsplit_once('#')
         .or_else(|| name.split_once("/pull/"))

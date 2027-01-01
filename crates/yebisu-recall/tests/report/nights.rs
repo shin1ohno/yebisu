@@ -687,34 +687,35 @@ fn the_page_reads_from_top_to_bottom() {
     publish.works(1, 30, "Publish").dialog("npm publish");
     let report = night(vec![lead, helper(10, 300), publish]);
     let wanted = "\
-1970-01-01 22:00 to 06:00 (8 h 00 min)
-  1 wait for you: publish
+1970-01-01 22:00 to 06:00 (8 h 00 min), 3 terminals
+  1 wait for you: publish (since 22:30)
   0 failed
   0 stopped before the end
   1 finished: docs
   1 still working: lead
-3 terminals, 0 commits, 0 pull requests
-Supervision stopped once.
+Nobody supervised from 23:00 to 01:20 (2 h 20 min): lead showed nothing while docs worked.
+0 commits
+0 pull requests
 No gap in the recording.
 
 NOBODY SUPERVISED
 * lead (claude), 23:00 to 01:20
-    showed nothing for 2 h 20 min while docs worked: it waited for a person (approve Bash: git push) (23:00; on the screen: \"Do you want to proceed?\")
+    showed nothing for 2 h 20 min while docs worked: it waited for a person (approve Bash: git push) (on the screen: \"Do you want to proceed?\")
 
-WAITS FOR YOU
-* Publish [publish] (claude) under lead, since 22:30
-    wants permission: approve Bash: npm publish (22:30: \"Do you want to proceed?\")
+WAITS FOR YOU, the longest first
+* publish: Publish (claude) under lead, since 22:30
+    wants permission: approve Bash: npm publish
 
 FINISHED
-* Write the docs [docs] (claude) under lead, 22:10 to 03:00
-    said: Written. (03:00)
+* docs: Write the docs (claude) under lead, 22:10 to 03:00
+    said: Written.
 
 STILL WORKING
-* Release [lead] (claude), since 22:01
-    at work: Thinking… (16770s) (05:59)
+* lead: Release (claude), since 22:01
+    at work: Thinking… (16770s)
 
 SUPERVISORS
-* lead: 2 helpers, whose tasks: 1 wait, 0 failed, 0 stopped, 1 finished, 0 still working
+* lead started 2 helpers: docs, publish. Their tasks: 1 wait, 1 finished
 ";
     assert_eq!(plain::render(&report, 0), wanted);
 }

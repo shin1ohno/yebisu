@@ -12,7 +12,12 @@ fn glance(text: &str) -> Glance {
 }
 
 fn question(glance: &Glance) -> Option<String> {
-    glance.question().map(|question| question.text)
+    let first = glance.questions().into_iter().next();
+    first.map(|question| question.text)
+}
+
+fn summary(glance: &Glance) -> Option<String> {
+    glance.said(&[], false).into_iter().next()
 }
 
 fn not_done(glance: &Glance) -> Option<&str> {
@@ -79,8 +84,10 @@ fn closing_words_and_their_question() {
     let glance = glance(DONE);
     assert_eq!(glance.asks, None);
     assert_eq!(
-        glance.summary(""),
-        Some("Fixed the off-by-one in parse_line; all 12 tests pass now.")
+        summary(&glance),
+        Some(
+            "Fixed the off-by-one in parse_line; all 12 tests pass now. I did not push.".to_owned()
+        )
     );
     assert_eq!(
         question(&glance).as_deref(),
@@ -128,9 +135,12 @@ fn a_message_longer_than_the_screen() {
     let glance = glance(&format!(
         "{rows}  Two tests still fail. Should I fix them now?\n\n✻ Worked for 3m 12s\n\n────────────\n❯ \n────────────"
     ));
-    assert_eq!(question(&glance).as_deref(), Some("Should I fix them now?"));
+    assert_eq!(
+        question(&glance).as_deref(),
+        Some("Two tests still fail. Should I fix them now?")
+    );
     assert_eq!(not_done(&glance), Some("Two tests still fail."));
-    assert_eq!(glance.summary(""), Some("Two tests still fail."));
+    assert_eq!(summary(&glance), Some("Two tests still fail.".to_owned()));
     // Output of a program is not a message.
     assert!(
         Glance::of(&screen("night$ ls\n  a\n  b\nnight$ "), 60)
@@ -146,8 +156,8 @@ fn a_draft_is_neither_a_question_nor_a_task() {
         "● The parser is fixed.\n\n────────────\n❯ 1. look at the lexer to\n────────────\n  ? for shortcuts",
     );
     assert_eq!(
-        (glance.asks.clone(), glance.summary("")),
-        (None, Some("The parser is fixed."))
+        (glance.asks.clone(), summary(&glance)),
+        (None, Some("The parser is fixed.".to_owned()))
     );
 }
 
@@ -223,7 +233,10 @@ fn codex() {
 
   gpt-codex medium · 83% left · ~/parser",
     );
-    assert_eq!(done.summary(""), Some("The parser keeps short words now."));
+    assert_eq!(
+        summary(&done),
+        Some("The parser keeps short words now.".to_owned())
+    );
     assert_eq!(done.asks, None);
     // Below an instruction stands what became of it, not a footer.
     let limit = glance("› Fix the parser\n\n■ You've hit your usage limit. Try again at 3:05 PM.");
@@ -285,12 +298,12 @@ fn the_next_task_hides_what_came_after_it() {
         "● Midnight works: Next(23) is 0.\n\n❯ Add time zones to the clock\n\n● Looking at the clock.",
     );
     assert_eq!(
-        Glance::before_next(&rows, 80).summary(""),
-        Some("Midnight works: Next(23) is 0.")
+        summary(&Glance::before_next(&rows, 80)),
+        Some("Midnight works: Next(23) is 0.".to_owned())
     );
     assert_eq!(
-        Glance::of(&rows, 80).summary(""),
-        Some("Looking at the clock.")
+        summary(&Glance::of(&rows, 80)),
+        Some("Looking at the clock.".to_owned())
     );
 }
 
@@ -425,7 +438,7 @@ fn any_screen_is_read_without_harm() {
         "? ",
     ] {
         let glance = glance(text);
-        let _ = (question(&glance), not_done(&glance), glance.summary(""));
+        let _ = (question(&glance), not_done(&glance), summary(&glance));
         let _ = Glance::before_next(&screen(text), 60);
     }
 }

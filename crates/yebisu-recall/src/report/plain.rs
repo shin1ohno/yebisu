@@ -1,13 +1,13 @@
 //! The report as plain text, for a terminal and for tests. What needs the
 //! reader comes first, and every line can be read alone.
 
-use super::{By, Evidence, Fact, Missing, NamedBy, Outcome, Report, Row, Silence, words};
+mod headline;
+
+use super::{By, Evidence, Fact, NamedBy, Outcome, Report, Row, Silence, Statement, words};
 use crate::model::{GapCause, Moment, TerminalUid};
 use std::fmt::{self, Write};
 
 const MINUTE_MS: u64 = 60_000;
-/// Names in one line of the headline.
-const NAMES: usize = 16;
 
 /// Times are shown in the reader's zone, `offset` minutes east of UTC.
 pub fn render(report: &Report, offset: i32) -> String {
@@ -39,7 +39,11 @@ impl Page<'_> {
             let group = heading(row);
             if before != Some(group) {
                 before = Some(group);
-                writeln!(out, "\n{group}")?;
+                let order = match row.outcome {
+                    Outcome::Waits => ", the longest first",
+                    _ => "",
+                };
+                writeln!(out, "\n{group}{order}")?;
             }
             self.row(row, out)?;
         }
@@ -62,105 +66,14 @@ impl Page<'_> {
         Ok(())
     }
 
-    fn headline(&self, out: &mut String) -> fmt::Result {
-        let report = self.report;
-        let counts = &report.counts;
-        writeln!(
-            out,
-            "{} {} to {} ({})",
-            self.date(report.from),
-            self.clock(report.from),
-            self.clock(report.to),
-            length(report.to.since(report.from))
-        )?;
-        // The names answer most questions without reading on.
-        for (outcome, unknown, count, words) in [
-            (Outcome::Waits, false, counts.waits, "wait for you"),
-            (Outcome::Failed, false, counts.failed, "failed"),
-            (
-                Outcome::Stopped,
-                false,
-                counts.stopped,
-                "stopped before the end",
-            ),
-            (Outcome::Ended, false, counts.ended, "ended, result unknown"),
-            (Outcome::Finished, false, counts.finished, "finished"),
-            (Outcome::Working, false, counts.working, "still working"),
-            (
-                Outcome::Working,
-                true,
-                counts.unknown,
-                "at work when their recording stopped",
-            ),
-        ] {
-            // Two that are rare are named only when there are some.
-            if count == 0 && (unknown || outcome == Outcome::Ended) {
-                continue;
-            }
-            write!(out, "{count:>3} {words}")?;
-            let names = self.terminals(outcome, unknown);
-            if !names.is_empty() {
-                write!(out, ": {}", names.join(", "))?;
-            }
-            writeln!(out)?;
-        }
-        writeln!(
-            out,
-            "{}, {}, {}",
-            many(counts.terminals, "terminal"),
-            many(counts.commits, "commit"),
-            many(counts.pull_requests, "pull request")
-        )?;
-        match counts.unwatched {
-            0 if report.supervisors.is_empty() => {}
-            0 => writeln!(out, "Supervision never stopped for 30 minutes or more.")?,
-            count => writeln!(out, "Supervision stopped {}.", times(count))?,
-        }
-        if report.missing.is_empty() {
-            writeln!(out, "No gap in the recording.")?;
-        } else {
-            let stretches = report
-                .missing
-                .iter()
-                .fold(0_u32, |sum, one| sum.saturating_add(one.stretches));
-            writeln!(
-                out,
-                "Not everything was recorded: {}, listed below.",
-                many(stretches, "gap")
-            )?;
-        }
-        if counts.unlisted > 0 {
-            writeln!(
-                out,
-                "{} not listed.",
-                many(counts.unlisted, "small command")
-            )?;
-        }
-        Ok(())
-    }
-
-    /// The terminals with a task in this state, each once.
-    fn terminals(&self, outcome: Outcome, unknown: bool) -> Vec<&str> {
-        let mut names: Vec<&str> = Vec::new();
-        for row in &self.report.rows {
-            let same = row.outcome == outcome && row.is_unknown() == unknown;
-            if same && !names.contains(&row.terminal.as_str()) {
-                names.push(&row.terminal);
-            }
-        }
-        if names.len() > NAMES {
-            names.truncate(NAMES);
-            names.push("and more");
-        }
-        names
-    }
-
+    /// A task: whose it is, when, and what there is to say about it. A time or a
+    /// quote is there only when it tells more than the words beside it.
     fn row(&self, row: &Row, out: &mut String) -> fmt::Result {
-        write!(out, "* {}", row.task)?;
+        write!(out, "* {}", row.terminal)?;
         if row.named_by != NamedBy::Terminal || row.task != row.terminal {
-            write!(out, " [{}]", row.terminal)?;
+            write!(out, ": {}", row.task)?;
         }
-        if !row.program.is_empty() && row.program != row.task {
+        if !row.program.is_empty() && row.program != row.task && row.program != row.terminal {
             write!(out, " ({})", row.program)?;
         }
         if let Some(under) = row.under {
@@ -184,30 +97,143 @@ impl Page<'_> {
             write!(out, "; not recorded after {}", self.clock(since))?;
         }
         if row.commits > 0 {
-            write!(out, ", {}", many(row.commits, "commit"))?;
+            let least = if is_open(row) { " or more" } else { "" };
+            let plural = if row.commits == 1 { "" } else { "s" };
+            write!(out, ", {}{least} commit{plural}", row.commits)?;
         }
         writeln!(out)?;
-        for statement in &row.facts {
-            let said = self.fact(&statement.fact);
-            let Evidence { place, quote, by } = &statement.evidence;
-            let at = self.clock(place.at);
-            write!(out, "    {said}")?;
-            // The words already said are not said again as a quote.
-            let quote = (!quote.is_empty() && !said.contains(quote.as_str())).then_some(quote);
-            match (by, quote) {
-                (By::Status, None) => writeln!(out, " ({at}, by its own report)")?,
-                (By::Status, Some(quote)) => {
-                    writeln!(
-                        out,
-                        " ({at}, by its own report; on the screen: \"{quote}\")"
-                    )?;
+        if let Some(later) = started_again(&self.report.rows, row) {
+            writeln!(
+                out,
+                "    started again {}, see below",
+                self.clock(later.from)
+            )?;
+        }
+        let of = |wanted: fn(&Fact) -> bool| {
+            let facts = row.facts.iter().enumerate();
+            facts.filter(move |(_, one)| wanted(&one.fact))
+        };
+        let apart = |fact: &Fact| {
+            matches!(
+                fact,
+                Fact::Said { .. } | Fact::Commit { .. } | Fact::Exited { .. } | Fact::Ended { .. }
+            )
+        };
+        let speaks = of(|fact| matches!(fact, Fact::Said { .. }))
+            .next()
+            .is_some();
+        for (at, statement) in row.facts.iter().enumerate() {
+            // It is among what has finished, and its words say more.
+            if speaks && statement.fact == (Fact::Exited { code: 0 }) {
+                continue;
+            }
+            if at == 0 && !matches!(statement.fact, Fact::Said { .. } | Fact::Commit { .. })
+                || !apart(&statement.fact)
+            {
+                self.statement(row, statement, out)?;
+            }
+        }
+        if row.outcome == Outcome::Unwatched {
+            for (_, statement) in of(|fact| matches!(fact, Fact::Said { .. })) {
+                if let Fact::Said { text } = &statement.fact {
+                    let text = text.trim_start_matches("<hc>");
+                    let at = self.clock(statement.evidence.place.at);
+                    writeln!(out, "    went on at {at}, when it was told: {text}")?;
                 }
-                (By::Screen, Some(quote)) => writeln!(out, " ({at}: \"{quote}\")")?,
-                (_, Some(quote)) => writeln!(out, " ({at}; on the screen: \"{quote}\")")?,
-                (_, None) => writeln!(out, " ({at})")?,
+            }
+            return Ok(());
+        }
+        // A word from long before the end is told with its time.
+        let is_earlier = |one: &Statement| row.until.since(one.evidence.place.at) >= MINUTE_MS;
+        let said: Vec<String> = of(|fact| matches!(fact, Fact::Said { .. }))
+            .filter(|(_, one)| !is_earlier(one))
+            .filter_map(|(_, one)| match &one.fact {
+                Fact::Said { text } => Some(unmarked(text)),
+                _ => None,
+            })
+            .collect();
+        if !said.is_empty() {
+            writeln!(out, "    said: {}", said.join(" … "))?;
+        }
+        for (_, one) in of(|fact| matches!(fact, Fact::Said { .. })) {
+            if let Fact::Said { text } = &one.fact
+                && is_earlier(one)
+            {
+                let at = self.clock(one.evidence.place.at);
+                writeln!(out, "    said at {at}: {}", unmarked(text))?;
+            }
+        }
+        // The newest is the first statement, and the list reads from the oldest.
+        let mut commits: Vec<String> = of(|fact| matches!(fact, Fact::Commit { .. }))
+            .filter_map(|(_, one)| commit(&one.fact))
+            .collect();
+        commits.reverse();
+        if !commits.is_empty() {
+            let range = commits.iter().any(|one| one.contains(" to "));
+            let more = if commits.len() < row.commits as usize && !range {
+                "the last ones: "
+            } else {
+                ""
+            };
+            writeln!(out, "    committed {more}{}", commits.join("; "))?;
+        }
+        let ends = of(|fact| matches!(fact, Fact::Exited { .. } | Fact::Ended { .. }));
+        for (_, statement) in ends.filter(|(at, _)| *at > 0) {
+            let at = self.clock(statement.evidence.place.at);
+            match &statement.fact {
+                Fact::Exited { .. } => writeln!(out, "    was left at {at}, after its work")?,
+                _ => writeln!(out, "    its terminal was closed at {at}, after its work")?,
             }
         }
         Ok(())
+    }
+
+    fn statement(&self, row: &Row, statement: &Statement, out: &mut String) -> fmt::Result {
+        let said = self.fact(&statement.fact);
+        let Evidence { place, quote, by } = &statement.evidence;
+        write!(out, "    {said}")?;
+        let at = self.clock(place.at);
+        let mut notes: Vec<String> = Vec::new();
+        // The moment of what goes on is now; a silence names its own.
+        let now = matches!(
+            statement.fact,
+            Fact::Working { .. } | Fact::Silent { .. } | Fact::Unwatched { .. }
+        );
+        if at != self.clock(row.until) && !now {
+            notes.push(at);
+        }
+        if *by == By::Status && quote.is_empty() && !matches!(statement.fact, Fact::Blocked { .. })
+        {
+            notes.push("by its own report".to_owned());
+        }
+        // The words already said are not said again, and those of a dialog or of
+        // an interruption say nothing that the statement does not.
+        let known = quote.is_empty()
+            || said.contains(quote.as_str())
+            || matches!(
+                statement.fact,
+                Fact::Blocked { .. }
+                    | Fact::Interrupted
+                    | Fact::PullRequest { .. }
+                    | Fact::Silent { .. }
+                    | Fact::Tests { ok: true, .. }
+                    | Fact::Tests {
+                        failed: Some(_),
+                        ..
+                    }
+                    | Fact::Build { ok: true, .. }
+                    | Fact::Unwatched {
+                        why: Silence::Idle | Silence::Hung,
+                        ..
+                    }
+            );
+        if !known {
+            notes.push(format!("on the screen: \"{quote}\""));
+        }
+        if !notes.is_empty() {
+            write!(out, " ({})", notes.join("; "))?;
+        }
+        writeln!(out)
     }
 
     fn fact(&self, fact: &Fact) -> String {
@@ -346,19 +372,36 @@ impl Page<'_> {
         writeln!(out, "\nSUPERVISORS")?;
         for one in &self.report.supervisors {
             let counts = &one.counts;
+            let mut names: Vec<String> = Vec::new();
+            for uid in &one.helpers {
+                let name = self.name(*uid);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            let tasks: Vec<String> = [
+                (counts.waits, "wait"),
+                (counts.failed, "failed"),
+                (counts.stopped, "stopped"),
+                (counts.ended, "ended without a known result"),
+                (counts.finished, "finished"),
+                (counts.working, "still working"),
+                (counts.unknown, "not known"),
+            ]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| format!("{count} {word}"))
+            .collect();
             writeln!(
                 out,
-                "* {}: {}, whose tasks: {} wait, {} failed, {} stopped, {} finished, {} still working{}",
+                "* {} started {}: {}. Their tasks: {}",
                 one.terminal,
                 many(counts.terminals, "helper"),
-                counts.waits,
-                counts.failed,
-                counts.stopped,
-                counts.finished,
-                counts.working,
-                match counts.unknown {
-                    0 => String::new(),
-                    unknown => format!(", {unknown} not known"),
+                names.join(", "),
+                if tasks.is_empty() {
+                    "none".to_owned()
+                } else {
+                    tasks.join(", ")
                 }
             )?;
         }
@@ -370,50 +413,38 @@ impl Page<'_> {
             return Ok(());
         }
         writeln!(out, "\nNOT RECORDED")?;
-        for one in &self.report.missing {
-            let Missing {
-                cause,
-                from,
-                to,
-                stretches,
-                ms,
-                lines,
-                uids,
-            } = one;
-            if one.is_late_start() {
-                writeln!(
-                    out,
-                    "* {} began up to {ms} ms before {} recorded",
-                    many(*stretches, "terminal"),
-                    if *stretches == 1 {
-                        "it was"
-                    } else {
-                        "they were"
-                    },
-                )?;
-                continue;
-            }
-            write!(out, "* {} to {}", self.clock(*from), self.clock(*to))?;
-            if *stretches > 1 {
-                write!(
-                    out,
-                    ", {} of {} in all",
-                    many(*stretches, "gap"),
-                    length(*ms)
-                )?;
+        for one in self.interruptions() {
+            write!(out, "* {} to {}", self.clock(one.from), self.clock(one.to))?;
+            if one.stretches > 1 {
+                let gaps = many(one.stretches, "gap");
+                write!(out, ", {gaps} of {} in all", length(one.ms))?;
             } else {
-                write!(out, " ({})", length(*ms))?;
+                write!(out, " ({})", length(one.ms))?;
             }
-            write!(out, ": {}; ", why_missing(*cause))?;
-            match uids.as_slice() {
+            write!(out, ": {}; ", why_missing(one.cause))?;
+            match one.uids.as_slice() {
+                _ if one.whole => write!(out, "the whole host")?,
                 [] => write!(out, "the whole host")?,
                 [uid] => write!(out, "{}", self.name(*uid))?,
                 many => write!(out, "{} terminals", many.len())?,
             }
-            match lines {
+            match one.lines {
                 Some(lines) => writeln!(out, "; {lines} lines lost")?,
                 None => writeln!(out, "; how much was lost is not known")?,
             }
+        }
+        for late in self.report.missing.iter().filter(|one| one.is_late_start()) {
+            writeln!(
+                out,
+                "* {} began up to {} ms before {} recorded",
+                many(late.stretches, "terminal"),
+                late.ms,
+                if late.stretches == 1 {
+                    "it was"
+                } else {
+                    "they were"
+                },
+            )?;
         }
         Ok(())
     }
@@ -453,6 +484,56 @@ impl Page<'_> {
         let year = year_of_era + era * 400 + u64::from(month <= 2);
         format!("{year:04}-{month:02}-{day:02}")
     }
+}
+
+/// The terminal that did again, and under the same supervisor, what this one did
+/// not finish.
+pub(super) fn started_again<'a>(rows: &'a [Row], row: &Row) -> Option<&'a Row> {
+    let open = matches!(row.outcome, Outcome::Failed | Outcome::Stopped);
+    rows.iter().find(|later| {
+        open && later.uid != row.uid
+            && later.terminal == row.terminal
+            && later.under == row.under
+            && later.from >= row.until
+            && matches!(
+                later.outcome,
+                Outcome::Finished | Outcome::Waits | Outcome::Working
+            )
+    })
+}
+
+/// Whether there may be more commits than are counted: of `first..last` only
+/// the two ends are known.
+fn is_open(row: &Row) -> bool {
+    row.commits == 2
+        && row
+            .facts
+            .iter()
+            .any(|one| matches!(&one.fact, Fact::Commit { id, .. } if id.contains("..")))
+}
+
+/// Whether an agent did it, which could have committed.
+fn is_agents(row: &Row) -> bool {
+    super::naming::is_agent(std::slice::from_ref(&row.program))
+}
+
+fn commit(fact: &Fact) -> Option<String> {
+    let Fact::Commit { id, subject } = fact else {
+        return None;
+    };
+    let id = id.replace("..", " to ");
+    match (id.is_empty(), subject.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(format!("\"{subject}\" (its id was not on the screen)")),
+        (false, true) => Some(id),
+        (false, false) => Some(format!("{id} {subject}")),
+    }
+}
+
+/// An agent's words without the marks for bold letters and code.
+fn unmarked(text: &str) -> String {
+    let text = text.trim_start_matches(['#', ' ']);
+    text.replace("**", "").replace('`', "")
 }
 
 /// The title above the rows of this one's kind.
@@ -498,13 +579,6 @@ pub fn why_missing(cause: GapCause) -> &'static str {
 
 fn many(count: u32, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
-}
-
-fn times(count: u32) -> String {
-    match count {
-        1 => "once".to_owned(),
-        count => format!("{count} times"),
-    }
 }
 
 fn listed(names: &[String]) -> String {

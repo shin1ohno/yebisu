@@ -6,9 +6,10 @@
 //! helper reported into its supervisor's window counts for neither.
 
 use super::{
-    closing,
-    command::Command,
+    asking, closing,
+    command::{Command, Commits},
     fold::{self, Fold},
+    glance,
     runs::{self, Summary},
     scope::Detail,
     words::{self, Bullet},
@@ -68,8 +69,16 @@ pub(super) enum What {
     /// An agent, or a person at a shell, started this command.
     Command(Arc<Command>),
     Instruction(String),
+    /// The terminal's core told an agent about one of its helpers, or a helper
+    /// wrote: `t12 photo-hash exited (exit 2)`. What follows is the same task.
+    Notice(String),
+    /// A command to the agent's program itself, such as `/compact`: no task.
+    Service,
     /// The agent asked for a decision.
     Asked,
+    /// The first sentence of a message of the agent, which may leave the screen
+    /// before the message ends.
+    Opening,
 }
 
 impl What {
@@ -77,7 +86,12 @@ impl What {
     fn is_plenty(&self) -> bool {
         matches!(
             self,
-            Self::Run(_) | Self::Failed(_) | Self::Folded(_) | Self::Command(_) | Self::Asked
+            Self::Run(_)
+                | Self::Failed(_)
+                | Self::Folded(_)
+                | Self::Command(_)
+                | Self::Asked
+                | Self::Opening
         )
     }
 }
@@ -170,9 +184,9 @@ struct Reader<'a> {
     /// Sorted only up to `grouped`, which says how many went through `group`.
     marks: Vec<Mark>,
     grouped: usize,
-    /// Commands of the group that is still open which commit, and whose answer
-    /// nobody saw: where, what, and the command.
-    commits: Vec<(Place, String, Arc<Command>)>,
+    /// Commits of the group of commands that is still open, whose answer nobody
+    /// saw: where, in which command, and what it says about them.
+    commits: Vec<(Place, String, Commits)>,
     context: Context,
     /// The context that goes on when the rows that came late are over.
     apart: Option<Context>,
@@ -212,6 +226,8 @@ impl Reader<'_> {
             let whole = note_text(&lines[at..]);
             if let Some(task) = from_parent(&whole, self.writer.parent) {
                 self.push(line, text, What::Instruction(clipped(&task)));
+            } else if let Some(news) = notice(text).filter(|_| agent) {
+                self.push(line, text, What::Notice(news));
             }
             return if note.contains("</hc>") {
                 next
@@ -230,7 +246,9 @@ impl Reader<'_> {
         }
         if agent && bullet == Some(Bullet::Prompt) {
             self.says(line, None, None);
-            if is_instruction(text) {
+            if is_service(text) {
+                self.push(line, text, What::Service);
+            } else if is_instruction(text) {
                 self.push(line, text, What::Instruction(clipped(text)));
             }
             return next;
@@ -247,7 +265,18 @@ impl Reader<'_> {
         if agent {
             match bullet {
                 // Once the agent speaks again, the output has ended.
-                Some(Bullet::Message) => self.says(line, None, Some(String::new())),
+                Some(Bullet::Message) => {
+                    self.says(line, None, Some(String::new()));
+                    let below = lines.get(next).filter(|_| line.joins_next);
+                    if !glance::is_call(row, below.map(|line| line.text.as_str())) {
+                        let whole = opening(&lines[at..], self.writer.cols);
+                        // `Copying the build to the server` describes a command.
+                        let ends = ['.', '!', '?', '。', '！', '？', ')', '）'];
+                        if whole.ends_with(ends) {
+                            self.push(line, &whole, What::Opening);
+                        }
+                    }
+                }
                 Some(_) => self.context.prose = None,
                 None => {}
             }
@@ -293,16 +322,16 @@ impl Reader<'_> {
             .split_off(to.clamp(self.grouped, self.marks.len()));
         for mark in self.marks.split_off(self.grouped) {
             match &mark.what {
-                What::Command(command) if command.commits.is_some() => {
+                What::Command(command) if !command.commits.is_empty() => {
                     let quote = mark.quote.trim_start_matches("Bash(").to_owned();
-                    let one = (mark.place, quote, Arc::clone(command));
                     // A row can come twice, once beside each of its neighbours.
                     let known = self.commits.iter();
                     let is_new = !known
                         .rev()
-                        .any(|(at, quote, _)| (at, quote) == (&one.0, &one.1));
-                    if is_new && self.commits.len() < MAX_GROUP {
-                        self.commits.push(one);
+                        .any(|(at, known, _)| (*at, known) == (mark.place, &quote));
+                    let room = MAX_GROUP.saturating_sub(self.commits.len());
+                    for made in command.commits.iter().take(room).filter(|_| is_new) {
+                        self.commits.push((mark.place, quote.clone(), made.clone()));
                     }
                 }
                 // Git itself said what it made.
@@ -319,10 +348,6 @@ impl Reader<'_> {
     /// The end of a group of commands, whose output is gone from the screen.
     fn folded(&mut self, mark: &Mark, fold: &Fold) {
         let pending = std::mem::take(&mut self.commits).into_iter();
-        let pending = pending.filter_map(|(place, quote, command)| {
-            let commits = command.commits.clone()?;
-            Some((place, quote, commits))
-        });
         let (quiet, loud): (Vec<_>, Vec<_>) = pending.partition(|(.., commits)| commits.quiet);
         let mut push = |quote: &str, shown: Option<Place>, what: What| {
             self.marks.push(Mark {
@@ -387,7 +412,7 @@ impl Reader<'_> {
             prose.clear();
         } else if words::sentences(&prose)
             .last()
-            .is_some_and(closing::asks_for_a_decision)
+            .is_some_and(asking::asks_for_a_decision)
         {
             self.push(&lines[at], text, What::Asked);
         }
@@ -420,10 +445,10 @@ impl Reader<'_> {
             // A log that a test prints can look like git's own words.
             if now
                 .as_ref()
-                .is_none_or(|now| !now.known || now.commits.is_some())
+                .is_none_or(|now| !now.known || !now.commits.is_empty())
             {
                 let amends = match &now {
-                    Some(now) => now.commits.as_ref().is_some_and(|one| one.amends),
+                    Some(now) => now.commits.iter().any(|one| one.amends),
                     // Without an agent the command stands in the rows above.
                     None => lines[at.saturating_sub(3)..at]
                         .iter()
@@ -541,6 +566,30 @@ fn address(lines: &[Line], cols: u16) -> String {
     whole
 }
 
+/// The first sentence of a message, over as many rows as it takes.
+fn opening(lines: &[Line], cols: u16) -> String {
+    let mut whole = String::new();
+    let mut before = "";
+    for line in lines.iter().take(JOINED_ROWS) {
+        let row = words::main_column(&line.text);
+        let (bullet, text) = words::bullet(row);
+        let goes_on = bullet.is_none() && !words::is_item(text);
+        if !before.is_empty() && !(goes_on && words::wrapped(before, text, usize::from(cols))) {
+            break;
+        }
+        words::join(&mut whole, text);
+        before = row;
+        if !line.joins_next || words::sentences(&whole).count() > 1 {
+            break;
+        }
+    }
+    let mut sentences = words::sentences(&whole);
+    let first = sentences.next().unwrap_or_default();
+    // `Done.` is no news.
+    let next = sentences.next().filter(|_| first.chars().count() < 12);
+    next.unwrap_or(first).to_owned()
+}
+
 /// A note with the rows below it, up to its end.
 fn note_text(lines: &[Line]) -> String {
     let mut whole = String::new();
@@ -615,6 +664,88 @@ const PLACEHOLDERS: [&str; 14] = [
     "Type a message",
 ];
 
+/// `<hc>t12 photo-hash exited (exit 2). Last lines: ...`: the first sentence.
+/// A note without a sender is the core's.
+fn notice(note: &str) -> Option<String> {
+    let (head, body) = note.split_once('>')?;
+    let body = body.split("</hc>").next().unwrap_or(body).trim();
+    let told = match head.split_once("from=\"") {
+        Some((_, sender)) => format!("a note from {}", sender.split('"').next()?),
+        None => words::sentences(body)
+            .next()?
+            .trim_end_matches(['.', ':'])
+            .to_owned(),
+    };
+    Some(words::quote(&told))
+}
+
+/// What stands in an input line for text that was pasted into it. The text
+/// itself follows in the transcript.
+fn is_pasted(text: &str) -> bool {
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.trim_end().strip_suffix(']'));
+    inner.is_some_and(|inner| {
+        !inner.contains(['[', ']'])
+            && (inner.starts_with("Pasted text #")
+                || inner.starts_with("Image #")
+                || inner.starts_with("Pasted Content "))
+    })
+}
+
+/// Commands that Claude Code and Codex answer themselves. Any other, such as
+/// `/review`, is a task like one in words.
+fn is_service(text: &str) -> bool {
+    let Some(name) = text.strip_prefix('/') else {
+        return false;
+    };
+    let name = name.split(' ').next().unwrap_or_default();
+    matches!(
+        name,
+        "add-dir"
+            | "agents"
+            | "approvals"
+            | "bashes"
+            | "clear"
+            | "compact"
+            | "config"
+            | "context"
+            | "cost"
+            | "diff"
+            | "doctor"
+            | "effort"
+            | "exit"
+            | "export"
+            | "fast"
+            | "help"
+            | "hooks"
+            | "ide"
+            | "login"
+            | "logout"
+            | "mcp"
+            | "memory"
+            | "model"
+            | "new"
+            | "permissions"
+            | "plugin"
+            | "quit"
+            | "rename"
+            | "resume"
+            | "rewind"
+            | "skills"
+            | "stats"
+            | "status"
+            | "statusline"
+            | "tasks"
+            | "terminal-setup"
+            | "theme"
+            | "todos"
+            | "undo"
+            | "usage"
+            | "vim"
+    )
+}
+
 /// Whether a person, or a supervisor, typed this to give a task.
 fn is_instruction(text: &str) -> bool {
     let choice = words::leading_number(text).is_some_and(|_| {
@@ -622,7 +753,9 @@ fn is_instruction(text: &str) -> bool {
             .starts_with(['.', ')'])
     });
     !(choice
-        || text.starts_with(['/', '!', '#'])
+        || text.starts_with(['!', '#'])
+        || is_service(text)
+        || is_pasted(text)
         || PLACEHOLDERS.iter().any(|start| text.starts_with(start))
         || text.chars().count() < 3
         || matches!(text, "Yes" | "No" | "yes" | "no" | "continue" | "go on"))

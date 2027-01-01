@@ -20,9 +20,13 @@
 //!    not there;
 //! 7. `fit` keeps the whole small.
 
+mod asking;
 mod check;
+mod claims;
 mod closing;
 mod command;
+mod digest;
+mod family;
 mod fit;
 mod fold;
 mod glance;

@@ -86,8 +86,8 @@ fn a_recorder_that_died_knows_nothing_after_it() {
         "0 still working",
         "3 at work when their recording stopped: docs, sync, slow",
         "AT WORK WHEN THE RECORDING STOPPED",
-        "* Publish [publish] (claude), since 23:00; not recorded after 01:00",
-        "* Write the docs [docs] (claude), 22:01 to 01:00; not recorded after 01:00",
+        "* publish: Publish (claude), since 23:00; not recorded after 01:00",
+        "* docs: Write the docs (claude), 22:01 to 01:00; not recorded after 01:00",
     ] {
         assert!(text.contains(words), "{words}\n{text}");
     }
@@ -129,7 +129,7 @@ fn an_end_inside_a_gap_has_no_exact_time() {
     }
     let text = plain::render(&report, 0);
     assert!(
-        text.contains("* Publish [publish] (claude), 22:01 to between 01:00 and 03:00"),
+        text.contains("* publish: Publish (claude), 22:01 to between 01:00 and 03:00"),
         "{text}"
     );
 }

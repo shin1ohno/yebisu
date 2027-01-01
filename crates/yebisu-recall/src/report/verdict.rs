@@ -9,13 +9,15 @@ pub(super) mod credit;
 
 use super::{
     By, Fact, Outcome,
+    asking::{Question, Weight},
     check::{Draft, Screens},
-    closing::{self, Admission, Weight},
+    closing::{self, Admission},
     glance::{self, Glance},
     history::{End, History},
     marks::{Mark, What},
     naming,
     runs::{self, Kind},
+    scope::Detail,
     source::Source,
     tally::Run,
     tasks::{Ending, Task},
@@ -36,9 +38,13 @@ const AFTER_GAP_MS: u64 = 10_000;
 /// Shorter gaps do not blur a time of day.
 const BLUR_MS: u64 = 60_000;
 /// Statements of one row.
-const MAX_FACTS: usize = 6;
+const MAX_FACTS: usize = 12;
 /// Failures named in one row.
 const FAILURES: usize = 2;
+/// Messages before the last one that a row quotes.
+const EARLIER: usize = 2;
+/// Names of tests that failed, of one run.
+const NAMES: usize = 2;
 
 pub(super) struct Judged {
     pub outcome: Outcome,
@@ -64,6 +70,9 @@ struct Case<'a> {
     /// The moment of the screen in `glance`.
     at: Place,
     facts: Vec<Draft>,
+    /// What the agent said besides the first sentence. It comes last, for it is
+    /// the first to go when a report is too long.
+    more: Vec<Draft>,
 }
 
 /// Judges a task. `next` is when the terminal's next task began.
@@ -81,6 +90,9 @@ pub(super) fn judge(
     let screen = screens.at(at);
     let mut glance = match &screen {
         Some(screen) if queued => Glance::before_next(screen, cols),
+        Some(screen) if naming::is_batch(&history.known.record.argv) => {
+            Glance::of_batch(screen, cols)
+        }
         Some(screen) => Glance::of(screen, cols),
         None => Glance::default(),
     };
@@ -105,9 +117,14 @@ pub(super) fn judge(
         glance,
         at,
         facts: Vec::new(),
+        more: Vec::new(),
     };
     let outcome = case.outcome(ended);
     let credit = case.achievements(outcome);
+    case.earlier();
+    if let Some(end) = ended.filter(|_| matches!(task.end, Ending::Done | Ending::Idle)) {
+        case.closed(end);
+    }
     let until = case.until(outcome, ended);
     // It may have come about while nothing was recorded.
     let not_before = blind
@@ -123,6 +140,7 @@ pub(super) fn judge(
         && history.to.since(case.known) >= BLUR_MS)
         .then_some(case.known);
     let mut facts = case.facts;
+    facts.extend(case.more);
     facts.truncate(MAX_FACTS);
     Judged {
         outcome,
@@ -241,10 +259,14 @@ impl Case<'_> {
 
     /// Adds a fact in words that this task's last screen shows.
     fn say(&mut self, fact: Fact, quote: &str) {
-        let draft = Draft::new(fact)
-            .shown(self.drawn(), quote)
-            .shown(self.at, quote);
+        let draft = self.words(fact, quote);
         self.facts.push(draft);
+    }
+
+    fn words(&self, fact: Fact, quote: &str) -> Draft {
+        Draft::new(fact)
+            .shown(self.drawn(), quote)
+            .shown(self.at, quote)
     }
 
     /// Where the program reported how it stands.
@@ -264,10 +286,17 @@ impl Case<'_> {
         let ask = self.glance.asks.clone();
         // The program's message says what it wants; without one the dialog does.
         let fact = match &ask {
-            Some(ask) if said.is_empty() => Fact::Asks {
-                question: ask.question.clone(),
-                choices: ask.choices.clone(),
-            },
+            // A question says more than `waiting for an answer`.
+            Some(ask)
+                if said.is_empty()
+                    || status.kind.as_deref() == Some("question")
+                        && !said.contains(&ask.question) =>
+            {
+                Fact::Asks {
+                    question: ask.question.clone(),
+                    choices: ask.choices.clone(),
+                }
+            }
             _ => Fact::Blocked {
                 kind: status.kind.as_deref().map(words::name),
                 said: said.clone(),
@@ -352,26 +381,26 @@ impl Case<'_> {
 
     /// The program's work is over and it waits for its next task.
     fn rested(&mut self) -> Outcome {
-        // A question that another turn followed was answered.
-        let open = self.task.last;
+        // A question that another turn followed was answered, and who closes a
+        // terminal needs no answer any more.
+        let closed = self.history.ended.as_ref().filter(|_| self.task.last);
+        let closed = closed
+            .is_some_and(|end| !matches!(end.reason.as_str(), "server_stop" | "host_shutdown"));
+        let open = self.task.last && !closed;
         if open && self.asks() {
             return Outcome::Waits;
         }
         if self.trouble() {
             return Outcome::Failed;
         }
-        let question = self.glance.question().filter(|_| open);
-        let asked = question.as_ref().map(|question| Fact::Asks {
-            question: question.text.clone(),
-            choices: question.choices.clone(),
-        });
-        let words = question.as_ref().map_or("", |question| &question.text);
-        // Its question belongs in front of the reader even when it failed.
+        let mut questions = self.glance.questions();
+        questions.retain(|_| open);
+        let words = quoted(&questions);
+        // Its questions belong in front of the reader even when it failed.
         let more = |case: &mut Self| {
-            case.closing(words);
-            if let Some(fact) = asked.clone() {
-                case.say(fact, words);
-            }
+            case.closing(&words);
+            // An offer of more work is no news under a failure.
+            case.ask(&questions, Weight::Soft);
         };
         let doubt = match self.failures() {
             Failures::None => Vec::new(),
@@ -388,15 +417,25 @@ impl Case<'_> {
             .not_done()
             .map(|(what, text)| (what, words::quote(text)));
         let mut aside = None;
+        let mut stopped: Option<(Draft, String)> = None;
+        let decision = questions
+            .first()
+            .is_some_and(|one| one.weight == Weight::Decision);
         if let Some((what, text)) = admitted {
             // Tests that pass on the screen know better than words do.
             if what == Admission::Tests && self.task.tally.passing().is_some() {
                 aside = Some(text);
+            } else if decision {
+                // It stopped for an answer, and says how far it came.
+                let fact = Fact::SaidNotDone { text: text.clone() };
+                let draft = self.words(fact, &text);
+                stopped = Some((draft, text));
             } else {
                 self.say(Fact::SaidNotDone { text: text.clone() }, &text);
-                if let Some(fact) = asked {
-                    self.say(fact, words);
-                }
+                self.ask(&questions, Weight::Soft);
+                let mut known = words;
+                known.push(&text);
+                self.closing(&known);
                 return Outcome::Failed;
             }
         }
@@ -404,16 +443,19 @@ impl Case<'_> {
             self.say(Fact::Interrupted, &quote);
             return Outcome::Stopped;
         }
-        let waits = question
-            .as_ref()
-            .is_some_and(|question| match question.weight {
-                Weight::Decision => true,
-                Weight::Soft => !self.achieved(),
-                Weight::Offer => false,
-            });
-        if waits && let Some(fact) = asked {
-            self.say(fact, words);
-            self.closing(words);
+        let waits = questions.first().is_some_and(|main| match main.weight {
+            Weight::Decision => true,
+            Weight::Soft => !self.achieved(),
+            Weight::Offer => false,
+        });
+        if waits {
+            self.ask(&questions, Weight::Offer);
+            let mut known = words;
+            if let Some((draft, text)) = &stopped {
+                self.facts.push(draft.clone());
+                known.push(text);
+            }
+            self.closing(&known);
             self.facts.extend(doubt);
             return Outcome::Waits;
         }
@@ -429,7 +471,7 @@ impl Case<'_> {
             // Nothing says that somebody or something stopped it.
             return Outcome::Ended;
         }
-        if !self.closing("") && done {
+        if !self.closing(&[]) && done {
             let draft = Draft::new(Fact::Done).by(By::Status, self.reported_at(), None);
             self.facts.push(draft);
         }
@@ -443,13 +485,83 @@ impl Case<'_> {
         Outcome::Finished
     }
 
-    /// Adds the program's closing words, if it had any besides `but`.
-    fn closing(&mut self, but: &str) -> bool {
-        let text = self.glance.summary(but).map(words::quote);
-        if let Some(text) = &text {
-            self.say(Fact::Said { text: text.clone() }, text);
+    /// Adds what the program asks of the reader.
+    fn ask(&mut self, questions: &[Question], least: Weight) {
+        for one in questions.iter().filter(|one| one.weight >= least) {
+            let fact = Fact::Asks {
+                question: one.text.clone(),
+                choices: one.choices.clone(),
+            };
+            self.say(fact, &one.text);
         }
-        text.is_some()
+    }
+
+    /// Adds the program's closing words, if it had any besides `known`.
+    fn closing(&mut self, known: &[&str]) -> bool {
+        let passing = self.task.tally.passing();
+        let counted = passing.is_some_and(|run| run.passed.is_some());
+        let mut said = self.glance.said(known, counted).into_iter();
+        if let Some(opening) = self.opening() {
+            self.facts.push(opening);
+        } else if let Some(first) = said.next() {
+            self.say(
+                Fact::Said {
+                    text: first.clone(),
+                },
+                &first,
+            );
+        } else {
+            return false;
+        }
+        for text in said {
+            let draft = self.words(Fact::Said { text: text.clone() }, &text);
+            self.more.push(draft);
+        }
+        true
+    }
+
+    /// What the agent said before the last screen: to each news of a helper, and,
+    /// when it was cut short or waits in a dialog, at last.
+    fn earlier(&mut self) {
+        if !self.agent {
+            return;
+        }
+        let mut before: Option<&Mark> = None;
+        let mut said: Vec<&Mark> = Vec::new();
+        for mark in self.task.marks.iter().filter_map(|at| self.marks.get(*at)) {
+            match mark.what {
+                What::Opening => before = Some(mark),
+                What::Notice(_) => said.extend(before.take()),
+                _ => {}
+            }
+        }
+        let speaks = |draft: &Draft| {
+            matches!(
+                draft.fact,
+                Fact::Said { .. } | Fact::SaidNotDone { .. } | Fact::Asks { .. }
+            )
+        };
+        if !self.facts.iter().any(speaks) {
+            said.extend(before);
+        }
+        let from = said.len().saturating_sub(EARLIER);
+        let drafts = said[from..].iter().map(|mark| {
+            let text = mark.quote.clone();
+            self.marked(Fact::Said { text }, mark)
+        });
+        let drafts: Vec<Draft> = drafts.collect();
+        self.more.extend(drafts);
+    }
+
+    /// The first sentence of the last message, where it has left the screen.
+    fn opening(&self) -> Option<Draft> {
+        let marks = self.task.marks.iter().rev();
+        let mark = marks
+            .filter_map(|at| self.marks.get(*at))
+            .take_while(|_| self.glance.headless)
+            .find(|mark| mark.what == What::Opening)?;
+        let text = mark.quote.clone();
+        Some(self.marked(Fact::Said { text }, mark))
     }
 
     /// The terminal's program ended before it called its work done.
@@ -482,6 +594,7 @@ impl Case<'_> {
             let draft = Draft::new(Fact::Exited { code }).by(By::Program, end.place, context);
             self.facts.push(draft);
             self.facts.extend(self.failures().into_facts());
+            self.last_words();
             return Outcome::Failed;
         }
         // Agents exit with 0 whenever a person leaves them.
@@ -497,6 +610,9 @@ impl Case<'_> {
             }
             self.facts.extend(self.failures().into_facts());
             return Outcome::Stopped;
+        }
+        if self.agent && naming::is_batch(argv) && !self.glance.closing.is_empty() {
+            return self.reported(end);
         }
         let failures = self.failures();
         let stand = matches!(failures, Failures::Stand(_));
@@ -517,6 +633,71 @@ impl Case<'_> {
         if let Some(run) = self.task.tally.nothing_ran() {
             self.facts.extend(self.result(run));
         }
+        Outcome::Finished
+    }
+
+    /// Its work was over, and then its terminal went away.
+    fn closed(&mut self, end: &End) {
+        let fact = match end.code {
+            Some(code) if end.reason.is_empty() || end.reason == "exited" => Fact::Exited { code },
+            _ => Fact::Ended {
+                signal: end.signal,
+                reason: words::quote(&end.reason),
+            },
+        };
+        let draft = Draft::new(fact).by(By::Program, end.place, None);
+        self.more.push(draft);
+    }
+
+    /// What a program that failed said besides the error that is quoted with its
+    /// exit code: why, and how far it had come.
+    fn last_words(&mut self) {
+        let Glance {
+            error, cause, last, ..
+        } = self.glance.clone();
+        if let Some(said) = cause {
+            self.say(Fact::Error { said: said.clone() }, &said);
+        }
+        let last = last.filter(|last| error.is_some_and(|error| error != *last));
+        if let Some(text) = last.filter(|text| runs::summary(text).is_none()) {
+            self.say(Fact::Said { text: text.clone() }, &text);
+        }
+    }
+
+    /// An agent with one task printed its last message and ended. Its words say
+    /// more than its exit code, which is 0 whatever it did.
+    fn reported(&mut self, end: &End) -> Outcome {
+        let exited = Draft::new(Fact::Exited { code: 0 }).by(By::Program, end.place, None);
+        if let Failures::Stand(facts) = self.failures() {
+            self.facts.extend(facts);
+            self.closing(&[]);
+            return Outcome::Failed;
+        }
+        if self.trouble() {
+            return Outcome::Failed;
+        }
+        let admitted = self.glance.not_done();
+        let admitted = admitted.map(|(what, text)| (what, words::quote(text)));
+        let passes = self.task.tally.passing().is_some();
+        if let Some((what, text)) = admitted
+            && !(what == Admission::Tests && passes)
+        {
+            self.say(Fact::SaidNotDone { text: text.clone() }, &text);
+            self.closing(&[&text]);
+            return Outcome::Failed;
+        }
+        // Who started it reads the answer; without anybody it is the reader.
+        let questions = self.glance.questions();
+        let main = questions.first().map(|one| one.weight);
+        let waits = main == Some(Weight::Decision) && self.history.known.record.parent.is_none();
+        let words = quoted(&questions);
+        if waits {
+            self.ask(&questions, Weight::Offer);
+            self.closing(&words);
+            return Outcome::Waits;
+        }
+        self.facts.push(exited);
+        self.closing(&[]);
         Outcome::Finished
     }
 
@@ -640,6 +821,7 @@ impl Case<'_> {
         let mut facts = Vec::new();
         for run in &runs {
             facts.extend(self.result(run));
+            facts.extend(self.failed_names(run));
             if let Some(mark) = run.again.and_then(|line| self.marks.get(line))
                 && let What::Command(command) = &mark.what
             {
@@ -659,6 +841,39 @@ impl Case<'_> {
         } else {
             Failures::Stand(facts)
         }
+    }
+
+    /// The lines in which the tools named what failed, above the line that counts.
+    fn failed_names(&self, run: &Run) -> Vec<Draft> {
+        let Some(counted) = self.marks.get(run.line) else {
+            return Vec::new();
+        };
+        let mut names: Vec<(&Detail, &Mark)> = Vec::new();
+        for mark in self.marks[..run.line].iter().rev() {
+            if mark.place.uid != counted.place.uid {
+                continue;
+            }
+            match &mark.what {
+                What::Failed(name @ (Detail::Test(_) | Detail::Path(_))) => {
+                    if mark.quote != counted.quote && !names.iter().any(|(known, _)| *known == name)
+                    {
+                        names.push((name, mark));
+                    }
+                }
+                What::Command(_) | What::Run(_) | What::Folded(_) => break,
+                _ => {}
+            }
+            if names.len() == NAMES {
+                break;
+            }
+        }
+        let names = names.into_iter().rev();
+        names
+            .map(|(_, mark)| {
+                let said = mark.quote.clone();
+                self.marked(Fact::Error { said }, mark)
+            })
+            .collect()
     }
 
     fn result(&self, run: &Run) -> Option<Draft> {
@@ -693,6 +908,15 @@ impl Case<'_> {
         }
         draft.shown(self.at, &mark.quote)
     }
+}
+
+/// The words of questions and of their choices, which need no second quote.
+fn quoted(questions: &[Question]) -> Vec<&str> {
+    let words = questions.iter().flat_map(|one| {
+        let choices = one.choices.iter().map(String::as_str);
+        std::iter::once(one.text.as_str()).chain(choices)
+    });
+    words.collect()
 }
 
 enum Failures {
