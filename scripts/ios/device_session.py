@@ -11,9 +11,9 @@ Standard library only; run with `python3 -I -B`.
         as a whole; others stay. The owner's settings, which a session keeps
         beside its files while it runs, are left out. Exit 1 when COPY holds
         no session. The session that the install on record started gets the
-        Mac's facts as mac.json: from TARGET/install.json, from the last
-        `device.sh --session` in LOG (target/disk.log) and, for the apps that are
-        on the iPad now, from APPS.
+        Mac's facts as mac.json: from TARGET/install.json, from what that
+        `device.sh --session` printed into LOG (target/disk.log) and, for the apps
+        that are on the iPad now, from APPS.
     install TARGET --app APP --out OUT --commit SHA --device NAME [--before APPS]
             [--after APPS] [--devices DEVICES] [--main SHA]
         After an install: keep its facts in TARGET/install.json.
@@ -100,13 +100,22 @@ def read(path):
         return None
 
 
-def logged(text):
-    """What target/disk.log says of the last install of a session. Only the lines
-    that are asked for are looked at, and only whether they are there is kept."""
+def state_of(output):
+    """What the summary of an install says of the process, such as `running (pid 7)`."""
+    return next((line.split(None, 1)[1] for line in output if line.startswith("state:") and " " in line), "")
+
+
+def logged(text, pid):
+    """What target/disk.log says of the install of a session that launched the
+    process `pid`. Another install may have been tried since. Only the lines that are
+    asked for are looked at, and only whether they are there is kept."""
     found = [block for block in mac_runs.blocks(text) if "device.sh" in block[0] and "'--session'" in block[0]]
-    if not found:
+    mine = [block for block in found if f"(pid {pid})" in state_of(block[1])]
+    # A process that is gone has no number there; then it has to be the last one.
+    mine = mine or [block for block in found[-1:] if "(pid " not in state_of(block[1]) and state_of(block[1])]
+    if not mine:
         return {}
-    command, output, exit_status = found[-1]
+    command, output, exit_status = mine[-1]
 
     def has(begins):
         return any(line.startswith(begins) for line in output)
@@ -117,14 +126,13 @@ def logged(text):
         if has(begins):
             how = name
     wanted = device_of(command)
-    state = next((line.split(None, 1)[1] for line in output if line.startswith("state:") and " " in line), "")
     return {
         "recipe": is_recipe(command),
         "signed": has(f"Bundled and signed {YEBISU} "),
         "provisioned": how,
         "wanted": bool(wanted) and has(f"Using {wanted} ("),
         "installed": bool(wanted) and f"Installed {YEBISU} on {wanted}" in output,
-        "state": state.split(" (")[0],
+        "state": state_of(output).split(" (")[0],
         "log_path": any(line.startswith("log:") and tuple(Path(line.split(None, 1)[1]).parts[-4:]) == LOG
                         for line in output if " " in line),
         "exit": exit_status,
@@ -296,7 +304,7 @@ def add_facts(collected, target, log, apps):
     known = read(target / INSTALL)
     old = (read(target / OLD_APP) or {}).get("bundle_id")
     try:
-        said = logged(Path(log).read_text(encoding="utf-8", errors="replace")) if log else {}
+        said = logged(Path(log).read_text(encoding="utf-8", errors="replace"), (known or {}).get("launched_pid")) if log else {}
     except OSError:
         said = {}
     for session in collected:

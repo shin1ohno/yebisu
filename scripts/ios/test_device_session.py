@@ -289,11 +289,11 @@ class InstallFacts(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / "justfile").write_text(RECIPE)
 
-    def logged(self, text=LOG):
+    def logged(self, text=LOG, pid=7):
         recipe = device_session.is_recipe
         device_session.is_recipe = lambda command: recipe(command, self.root / "justfile")
         try:
-            return device_session.logged(text)
+            return device_session.logged(text, pid)
         finally:
             device_session.is_recipe = recipe
 
@@ -318,6 +318,19 @@ class InstallFacts(unittest.TestCase):
             self.assertEqual(self.logged(LOG.replace(old, new))[fact], value, new)
         other = LOG.replace(f"Installed {BUNDLE} on M5\nstate", "state")
         self.assertFalse(self.logged(other)["installed"], "the earlier install does not count")
+
+    def test_a_later_install_says_nothing_of_the_one_on_record(self):
+        """install.json is written at the end of an install, so a later one that
+        never came so far leaves the facts of the one before."""
+        later = LOG[LOG.rindex("COMMAND"):]
+        failed = (later.replace("Xcode provisioned", "error: Xcode could not provision").split("Bundled")[0] + "EXIT 1\n")
+        other = later.replace("pid 7", "pid 9").replace("Xcode provisioned", "Using provisioning profile")
+        for after in (failed, other):
+            self.assertEqual(self.logged(LOG + after), self.logged(LOG), after)
+        self.assertEqual(self.logged(LOG + failed, pid=9), {}, "that install is not in the log any more")
+        gone = LOG.replace("running (pid 7)", "exited")
+        self.assertEqual(self.logged(gone)["state"], "exited")
+        self.assertEqual(self.logged(gone + failed), {}, "nobody can say which of them exited")
 
     def test_two_signatures_are_compared_without_their_names(self):
         own, old = entitlements(BUNDLE), entitlements(OLD)

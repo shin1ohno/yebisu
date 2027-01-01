@@ -609,8 +609,8 @@ as `synthetic`. `set` takes `notification_delivery`, and `all` with the value
 `just ipad-session` keeps the facts of the install in
 `target/device-check/install.json`, and `just ipad-session-results` puts them as
 `mac.json` beside the session that this install started (the same process number),
-with what the last `device.sh --session` in `target/disk.log` printed and whether
-the old app is still on the iPad. `scripts/ios/device_session.py` reads the build's
+with what that install printed into `target/disk.log` (an install that was tried
+later says nothing of it) and whether the old app is still on the iPad. `scripts/ios/device_session.py` reads the build's
 own output, `launch.json`, the copied log and the signatures of the two bundles,
 and keeps only answers: no UDID, no name, no team, no identifier of the old app. No
 script is told the keychain's password; that a hand unlocked it is the owner's
