@@ -129,9 +129,9 @@ class WorkflowSelectionTests(unittest.TestCase):
 
         linux, check = body("check-linux", "check-ios"), body("check-ios", "check")
         mac_tests = body("check-mac-tests", "p12-mutations")
-        self.assertEqual(commands(linux), ["just check", "just test"])
+        self.assertEqual(commands(linux), ["just check", "just test", "just test-recorder-core"])
         self.assertEqual(commands(check), ["just lint-ios", "just test-mac-only", "python3 scripts/ios/qa-ax-ids-check.py"])
-        self.assertEqual(commands(mac_tests), ["just test"])
+        self.assertEqual(commands(mac_tests), ["just test-recorder-core", "just test"])
         # Without `needs: changes` the condition is always false, and a skipped job looks like a passed one.
         for name, text, condition, runner in (
                 ("check-linux", linux, "", "ubuntu-24.04"), ("check-ios", check, "", "xcode-27"),
