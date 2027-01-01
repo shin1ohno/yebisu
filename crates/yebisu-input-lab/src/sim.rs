@@ -253,6 +253,9 @@ impl<M: Machine> Sim<M> {
         if self.uikit.queue.is_empty() {
             self.prefix_waits = None;
         }
+        // The letters behind it are none.
+        self.uikit.repeated &= self.uikit.types();
+        self.uikit.again &= self.uikit.repeated;
         if std::mem::take(&mut self.uikit.again) {
             if self.uikit.types() && stays(before) {
                 self.uikit.again = true;

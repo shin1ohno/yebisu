@@ -268,8 +268,13 @@ impl<M: Machine> Sim<M> {
         if matches!(cursor, Some(Spot::Field(..))) {
             match last {
                 // Whether that letter is here is not judged, nor what this
-                // takes.
-                Some((char, State::Loose)) => self.ghost.loosen(&char.to_string()),
+                // takes: behind an arrow any of them.
+                Some((char, State::Loose)) => {
+                    self.ghost.loosen(&char.to_string());
+                    if cursor.is_some_and(|spot| self.ghost.moved.contains(&spot)) {
+                        self.either(|sim| sim.expect_key("backspace", cursor, control));
+                    }
+                }
                 _ => self.expect_key("backspace", cursor, control),
             }
             return;
