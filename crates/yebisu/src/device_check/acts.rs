@@ -250,7 +250,10 @@ fn at_start(app: &Smoke, host: &str) -> bool {
         .and_then(current_core_session);
     let first = session.as_ref().and_then(|session| session.tabs.first());
     !practice::starts_again(host)
-        && first.is_some_and(|tab| tab.active && tab.focused_pane == 0 && !tab.zoomed)
+        && first.is_some_and(|tab| {
+            // The direction of the next split is the app's own too.
+            tab.active && tab.focused_pane == 0 && !tab.zoomed && !tab.vertical
+        })
 }
 
 /// Dials a Herdr 2 host as for the first time: what the app saved of its tabs

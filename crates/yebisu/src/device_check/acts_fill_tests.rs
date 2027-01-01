@@ -462,6 +462,30 @@ fn a_field_that_has_the_text_already_gets_the_focus(cx: &mut TestAppContext) {
     assert_eq!(caret(&view, cx), (true, 4..4));
 }
 
+/// The direction of the next split belongs to the gesture that chose it.
+#[gpui::test]
+fn a_split_direction_goes_back_with_the_gesture(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    let direction = |view: &View, cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| {
+            let session = crate::actions::current_core_session(&this.terminal);
+            let session = session.unwrap_or_else(|| panic!("no session"));
+            let tab = session.tabs.iter().find(|tab| tab.active);
+            tab.unwrap_or_else(|| panic!("no tab")).vertical
+        })
+    };
+    stage.act(&view, cx, H2);
+    let first = direction(&view, cx);
+    stage.act(&view, cx, &run("toggle_split_direction"));
+    wait(&view, cx, "the other direction", |this| {
+        let session = crate::actions::current_core_session(&this.terminal);
+        session.is_some_and(|session| session.tabs.iter().any(|tab| tab.vertical != first))
+    });
+    stage.act(&view, cx, H2);
+    assert_eq!(direction(&view, cx), first);
+}
+
 /// A host that yebisu was never connected to: the act is done when the failure is on
 /// the screen, and the host answers once it is back. The next gesture finds it there.
 #[gpui::test]
