@@ -374,7 +374,7 @@ fn strip_height(next: &Next) -> f32 {
         Next::Round(_) => ROUND,
         Next::Say(says) => {
             // Each of these characters is as wide as it is high.
-            let fit = ((STRIP_WIDTH - 2. * metric::SIDE) / f32::from(text::BASE)).max(1.);
+            let fit = ((STRIP_WIDTH - 2. * metric::SIDE) / text::BASE).max(1.);
             let lines = (says.chars().count() as f32 / fit).ceil().max(1.);
             lines.min(STRIP_LINES as f32) * LINE
         }
