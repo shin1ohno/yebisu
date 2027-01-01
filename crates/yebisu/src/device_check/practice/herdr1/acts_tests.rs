@@ -6,7 +6,7 @@ use super::{
 };
 use crate::board::snapshot;
 use sheprd_client::{ClientEvent, Method, protocol::ClientKeyCode};
-use std::time::Duration;
+use std::{io::Write as _, time::Duration};
 use yebisu_check::event::{By, Event};
 
 fn panes(viewer: &Viewer) -> Vec<String> {
@@ -613,4 +613,47 @@ fn an_arrangement_looks_the_same_however_often_it_is_made() {
         assert_eq!(lines, first.0);
         assert_eq!(scroll, first.1);
     }
+}
+
+/// Its socket fills up, the more so on macOS with its 8 KiB. That may cost the
+/// others the time until the host gives it up, and nothing else.
+#[test]
+fn a_viewer_that_reads_nothing_loses_only_its_own_link() {
+    let rig = Rig::start();
+    let mut app = Viewer::dial("h1");
+    let stream = rig.practice.dial("h1", super::super::super::HERDR1);
+    let stream = stream.map(super::super::super::Dialed::wait);
+    let mut stream = stream.unwrap_or_else(|e| panic!("{e}"));
+    let hello = json!({"generation": ENDPOINT_PROTOCOL_GENERATION,
+        "cell_width_px": 8, "cell_height_px": 16,
+        "surface_size": {"cols": 80, "rows": 24}, "pixel_mouse": false,
+        "direct_graphics": false, "endpoint_keybindings": false,
+        "mouse_capture": false});
+    let hello = ClientMessage::EndpointControl {
+        kind: ENDPOINT_HELLO_KIND.into(),
+        data: hello.to_string(),
+    };
+    let hello = encode_message(&hello, MAX_FRAME_SIZE).unwrap_or_else(|e| panic!("{e}"));
+    let sent = stream.write_all(&hello);
+    sent.unwrap_or_else(|e| panic!("{e}"));
+    let attached = |events: &[Event]| {
+        let attach = |e: &&Event| matches!(e, Event::Request { method, .. } if method == "attach");
+        events.iter().filter(attach).count()
+    };
+    rig.wait("both viewers", |events| attached(events) == 2);
+    app.run("p1", "flood 100000000");
+    // The other one reads all the time, as the app does.
+    app.wait("the end of the one that reads nothing", |_| {
+        rig.events()
+            .iter()
+            .any(|e| matches!(e, Event::Request { method, .. } if method == "detach"))
+    });
+    app.input("p1", press(ClientKeyCode::Char('c'), 2));
+    app.run("p1", "echo still here");
+    app.wait_line("still here");
+    // A burst is one write of several messages, and ends no other link either.
+    rig.act(r#"{"do":"fault","host":"h1","kind":"burst"}"#);
+    app.request(Method::PaneFocus, json!({"pane_id": "p2"}));
+    assert!(app.live.connected);
+    drop(stream);
 }
