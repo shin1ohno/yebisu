@@ -260,35 +260,26 @@ fn letter(view: &Entity<Smoke>, cx: &mut VisualTestContext, key: &'static str) {
 }
 
 /// A fresh key while a finger drags resumes typing (the key reaches the
-/// terminal) and ends the stream; with Keep highlight the range stays as
-/// a passive highlight, without it the range goes. The lift copies nothing.
+/// terminal), ends the stream and clears the range. The lift copies nothing.
 #[gpui::test]
 fn a_key_during_a_drag_resumes_typing_and_ends_the_stream(cx: &mut TestAppContext) {
-    for keep in [false, true] {
-        let (view, cx, wire) = connected(cx, "touch-key");
-        let _ = received(&view, cx, &wire);
-        view.update(cx, |this, _| this.handoff.keep_highlight_on_key = keep);
-        grown(&view, cx);
-        letter(&view, cx, "k");
-        assert!(!owned(&view, cx), "keep {keep}: still owned");
-        let kept = keep.then_some(((1, 7), (9, 8), false));
-        assert_eq!(range(&view, cx), kept, "keep {keep}");
-        assert_eq!(
-            view.read_with(cx, |this, _| this.handoff.passive_highlight),
-            keep
-        );
-        let before = writes(&view, cx);
-        let late = cell(&view, cx, 20, 9);
-        touch(cx, 20, TouchPhase::Moved, late);
-        touch(cx, 20, TouchPhase::Ended, late);
-        assert_eq!(range(&view, cx), kept, "keep {keep}: the lift moved it");
-        assert_eq!(writes(&view, cx), before, "keep {keep}: the lift copied");
-        assert_eq!(
-            received(&view, cx, &wire),
-            [ClientPaneInputEvent::TextCommit("k".into())],
-            "keep {keep}"
-        );
-    }
+    let (view, cx, wire) = connected(cx, "touch-key");
+    let _ = received(&view, cx, &wire);
+    grown(&view, cx);
+    letter(&view, cx, "k");
+    assert!(!owned(&view, cx), "still owned");
+    assert_eq!(range(&view, cx), None);
+    assert!(!view.read_with(cx, |this, _| this.handoff.passive_highlight));
+    let before = writes(&view, cx);
+    let late = cell(&view, cx, 20, 9);
+    touch(cx, 20, TouchPhase::Moved, late);
+    touch(cx, 20, TouchPhase::Ended, late);
+    assert_eq!(range(&view, cx), None, "the lift selected");
+    assert_eq!(writes(&view, cx), before, "the lift copied");
+    assert_eq!(
+        received(&view, cx, &wire),
+        [ClientPaneInputEvent::TextCommit("k".into())]
+    );
 }
 
 /// T10: a finger selecting across rows sends the terminal nothing, no

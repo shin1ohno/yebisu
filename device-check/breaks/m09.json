@@ -384,8 +384,8 @@
  {
   "id": "m09-fresh-key-keeps-the-range",
   "file": "crates/yebisu/src/handoff.rs",
-  "old": "        } else {\n            self.selection = None;\n        }\n",
-  "new": "        }\n",
+  "old": "        self.passive_highlight = false;\n        self.selection = None;\n    }\n",
+  "new": "        self.passive_highlight = false;\n    }\n",
   "tests": [
    "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
   ],
