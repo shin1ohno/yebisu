@@ -7,9 +7,9 @@ on:
     inputs:
       # A dispatch without this input runs every job, like the nightly run.
       scope:
-        description: 'all: every job; mutations: only the two source mutation jobs, every case'
+        description: 'all: every job; mutations: only the two source mutation jobs, every case; session: only the guided device session in the Simulator'
         type: choice
-        options: [all, mutations]
+        options: [all, mutations, session]
         default: all
   schedule:
     - cron: '0 18 * * *' # 03:00 JST
@@ -364,15 +364,16 @@ jobs:
               echo "$1: skip"
             fi
           }
-          # A manual dispatch with scope=mutations runs only the two mutation jobs.
-          only_mutations=false
-          if [[ "$EVENT_NAME" == workflow_dispatch && "${SCOPE:-all}" == mutations ]]; then
-            only_mutations=true
+          # A manual dispatch with scope=mutations runs only the two mutation jobs,
+          # one with scope=session only device-session, which reads the scope itself.
+          scope=all
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            scope=${SCOPE:-all}
           fi
           decide() {
-            if [[ "$only_mutations" == true ]]; then
+            if [[ "$scope" != all ]]; then
               emit "$1" false
-              echo "  $1: not in this dispatch's scope (mutations)"
+              echo "  $1: not in this dispatch's scope ($scope)"
             elif [[ "$EVENT_NAME" == push && " $SKIPPED_JOBS " == *" $1 "* ]]; then
               emit "$1" false
             elif [[ "$all" == true ]] || grep -Eq "$2" "$changed"; then
@@ -412,7 +413,10 @@ jobs:
             local job=$1 output=$2 script=$3 cases='' name known targets
             run_all=false
             selected=''
-            if [[ "$EVENT_NAME" == push ]]; then
+            if [[ "$scope" == session ]]; then
+              emit "$job" false
+              echo "  $job: not in this dispatch's scope (session)"
+            elif [[ "$EVENT_NAME" == push ]]; then
               emit "$job" false
               echo "  a main push runs no $job; the nightly run runs every case"
             elif [[ "$EVENT_NAME" != pull_request || "$diff_available" != true ]]; then
@@ -1081,6 +1085,77 @@ jobs:
             target/ios-p2/
             target/ios-p3/
             target/ios-p10/
+            target/sim-resends.jsonl
+            target/disk.log
+  # The guided device session (docs/device-session.md) in the iPad Simulator, for
+  # a dispatch with scope=session only: no push, pull request or nightly run has
+  # it. It says whether the session works under UIKit, and proves nothing about a
+  # real keyboard or input method. docs/ci-simulator.md, "Guided device session".
+  device-session:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'session'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu (see the comment there).
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      # The run ends by itself before the job's limit: a cancelled job may keep no evidence.
+      - name: Set the run's deadline
+        run: echo "DEVICE_SESSION_DEADLINE=$(( $(date +%s) + 36 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: python3 scripts/guarded.py rustup show active-toolchain
+      # It compiles the same dependencies for the Simulator as edit-menu, so it reads
+      # that job's entries and saves none: a new one would evict main's from the 10 GB.
+      - name: Cargo cache key
+        id: cargo-cache-key
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Cargo cache of edit-menu (restore only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-edit-menu-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-edit-menu-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo-cache-key.outputs.xcode }}-
+      - name: Install simulator tools
+        run: brew install just xcodegen
+      - name: Fetch
+        run: just guarded cargo fetch --locked
+      - name: Guided device session under UIKit
+        run: just guarded python3 scripts/ios/session-check.py
+      # Issue #142 stage 4 (Owner decision 5): more than 3 proven resends in this job fail it.
+      - name: Simulator input resend budget
+        if: always()
+        run: python3 scripts/ios/resend_budget.py judge target/sim-resends.jsonl
+      - name: Upload the session's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-session-evidence
+          path: |
+            target/ios-device-session/
             target/sim-resends.jsonl
             target/disk.log
   # Layout geometry source mutations, moved out of check (owner decision
