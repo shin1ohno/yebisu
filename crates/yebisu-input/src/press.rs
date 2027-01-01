@@ -454,13 +454,15 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) {
-        if stroke.key == "backspace" {
-            self.pop_delete();
-            if self.latch.is_empty() && self.deletes_accent() {
+        let deletes = stroke.key == "backspace";
+        // One that was given to UIKit was pressed before the accent, which
+        // waits on.
+        if !(deletes && self.pop_delete()) {
+            if deletes && self.latch.is_empty() && self.deletes_accent() {
                 return;
             }
+            self.leave_accent(out);
         }
-        self.leave_accent(out);
         if self.front == self.place {
             // herdr-uikit counts a key once until it hears of its release. So
             // one that is pressed again after a lost release looks the same.

@@ -508,6 +508,7 @@ impl<T: Clone + PartialEq> Core<T> {
             || (self.deaf && !self.has_own_key())
             // It is to go out at once when its key comes.
             || (self.busy && self.accent_waits() && !self.front_composing())
+            || self.accent_ends_word()
     }
 
     /// First in the block that `Effect::AskQuiet` asked for: whether the app
@@ -547,6 +548,7 @@ impl<T: Clone + PartialEq> Core<T> {
             if waited {
                 self.no_letter_repeats();
             }
+            self.finish_before_accent(&mut out);
         }
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
@@ -720,8 +722,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Typed text it still holds for a terminal, a composition there
     /// included, the oldest first. Fields show their own.
     pub fn held_text(&self) -> String {
-        let mut text = String::new();
-        self.outbox.text(&mut text);
+        let mut text = self.sent_text();
         if !matches!(self.front, Place::Field(_)) {
             text.push_str(self.front_text());
         }
@@ -737,6 +738,13 @@ impl<T: Clone + PartialEq> Core<T> {
                 Late::Paste { .. } | Late::End => {}
             }
         }
+        text
+    }
+    /// The part of it that is sent and waits for its terminal. Nothing takes
+    /// that back.
+    pub fn sent_text(&self) -> String {
+        let mut text = String::new();
+        self.outbox.text(&mut text);
         text
     }
     /// Nothing is on its way.

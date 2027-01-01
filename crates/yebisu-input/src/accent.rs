@@ -84,7 +84,24 @@ impl<T: Clone + PartialEq> Core<T> {
             text: alone.accent(),
             void: void || nobody,
         });
+        self.finish_before_accent(out);
         !void
+    }
+
+    /// Like any other key a dead key ends a Korean word at the terminal. UIKit
+    /// is told before the next letter; told behind it, it would begin a new
+    /// syllable with the one after that (F10).
+    pub(crate) fn finish_before_accent<C>(&mut self, out: &mut Out<T, C>) {
+        if self.accent_ends_word() {
+            self.finish(out);
+        }
+    }
+
+    /// Not before all that was pressed earlier has come.
+    pub(crate) fn accent_ends_word(&self) -> bool {
+        let here = |accent: &Accent<T>| !accent.void && accent.place == self.front;
+        let comes = self.awaits_text() || self.awaits_delete() || !self.late.is_empty();
+        self.accent.as_ref().is_some_and(here) && !comes && self.has_open_word()
     }
 
     /// A key goes down on a keyboard and ends the accent that waits. Whether
@@ -172,17 +189,9 @@ impl<T: Clone + PartialEq> Core<T> {
         if accent.void || accent.text.is_empty() {
             return;
         }
-        let here = accent.place == self.front;
-        let awaits = self.awaits_text() || self.awaits_delete();
-        if here && self.has_open_word() && self.late.is_empty() && !awaits {
-            // A Korean word that waits at the terminal was typed before it, and
-            // ends with it.
-            self.finish(out);
-            self.type_at(&accent.place, &accent.text, out);
-            return;
-        }
-        let waits = self.busy || !self.late.is_empty() || self.front_composing();
-        if here && waits {
+        let comes = self.awaits_text() || self.awaits_delete();
+        let waits = comes || !self.late.is_empty() || self.front_composing();
+        if accent.place == self.front && waits {
             self.late.push_back(Late::Insert(accent.text));
         } else {
             self.type_at(&accent.place, &accent.text, out);

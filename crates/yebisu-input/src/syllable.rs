@@ -218,8 +218,8 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// UIKit did what a Delete asked for if that is the oldest press. A Korean
-    /// letter takes text back as well.
-    pub(crate) fn pop_delete(&mut self) {
+    /// letter takes text back as well. Whether one was asked for.
+    pub(crate) fn pop_delete(&mut self) -> bool {
         while self
             .coming
             .pop_front_if(|one| *one == Coming::Hidden)
@@ -233,6 +233,7 @@ impl<T: Clone + PartialEq> Core<T> {
         // In Korean it can be the letter itself that takes text back.
         let early = did.is_none() && self.coming.front() == Some(&Coming::Text);
         self.recount |= early && !self.syllable;
+        did.is_some()
     }
 
     /// UIKit has a press that types. The word before it does not come again.
