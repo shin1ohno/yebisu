@@ -9,7 +9,7 @@ use yebisu_check::{
     catalog::Claim,
     checks::{Seen, Verdict},
     event::{
-        At, By, Event, Field, KeyPhase, Outcome, Phase, Pointer, Received,
+        At, By, Event, Field, KeyPhase, Opening, Outcome, Phase, Pointer, Received,
         TouchPhase::{Began, Ended, Moved},
     },
 };
@@ -199,6 +199,16 @@ fn a_hand_that_rolls_loses_no_press() {
             }),
             ("just let go", Pending, rolled_only()),
             (
+                "Backspace is swallowed",
+                Fail,
+                start()
+                    .types("ab")
+                    .wait(300)
+                    .key_event("backspace", KeyPhase::Down, Outcome::Swallowed)
+                    .up("backspace")
+                    .wait(600),
+            ),
+            (
                 "the same letter again after yebisu dropped it",
                 Pass,
                 mark_at(mark_at(start(), 100, "あ").up("a").discard(), 300, "あ")
@@ -374,6 +384,46 @@ fn scrolled(tape: Tape, by: By, rows: f64) -> Tape {
         lines: (by == By::Host).then_some(rows),
         top: (by == By::App).then_some(rows),
     })
+}
+
+/// What is painted goes on; the hand and the hosts are quiet all the same.
+#[test]
+fn a_picture_keeps_no_note_waiting() {
+    let record = |last: u64| {
+        start()
+            .types("d")
+            .wait(600)
+            .part("status_line", "h1", rect(0.0, 0.0, 9.0, 9.0))
+            .wait(last)
+    };
+    run(&[table(
+        json!({"check":"noted","name":"n","what":"received",
+            "given":{"is":"any_key","origin":"hardware"}}),
+        vec![
+            ("quiet for long enough", Pass, record(500)),
+            ("not yet", Pending, record(50)),
+        ],
+    )]);
+}
+
+/// The input method turns the clause back into its reading: nothing of that is
+/// yebisu's, and it owes nothing for it.
+#[test]
+fn a_clause_that_the_input_method_changes_is_no_silence() {
+    let edited = json!({"check":"clause_edited","field":"terminal"});
+    let marked = json!({"is":"marked","field":"terminal","refused_too":true});
+    let claim = claim(json!([seen(marked)]), json!([edited]));
+    let clause = || start().reading("きょうは").clause("今日は日本語を", (3, 6));
+    let reading = clause().mark("きょうはにほんごを", (9, 9)).up("backspace");
+    stays_open(&claim, &reading.wait(SETTLE + 1));
+    let nothing = clause().up("backspace").wait(SETTLE + 1);
+    assert!(!is_open(&judge(&claim, &nothing)));
+    let first = start()
+        .reading("きょうは")
+        .clause("今日は日本語を", (0, 3))
+        .mark("日本語を", (0, 0))
+        .up("backspace");
+    assert_eq!(judge(&claim, &first), Verdict::Pass);
 }
 
 /// A throw: twenty rows under the finger, and `first` rows right after it.
@@ -591,6 +641,27 @@ fn a_withheld_text_decides_nothing() {
             .count();
         assert_eq!((passed, failed), (1, 1), "{check}: {known:?}");
     }
+    let fact = |value: &str| {
+        let tape = start().types("a").screen("palette.query", json!(value));
+        tape.wait(SETTLE + 1)
+    };
+    let opened = |address: &str| {
+        let tape = start().types("a").add(Event::Opened {
+            to: Opening::Browser,
+            address: Some(address.into()),
+            accepted: true,
+        });
+        tape.wait(SETTLE + 1)
+    };
+    let query = json!({"is":"screen","key":"palette.query","value":"paused"});
+    let address = json!({"is":"opened","to":"browser","address":"paused"});
+    for (what, record) in [(query, &fact as &dyn Fn(&str) -> Tape), (address, &opened)] {
+        let never = json!({"check":"never","what":what,"given":typed});
+        let claim = claim(json!([seen(typed.clone())]), json!([never]));
+        stays_open(&claim, &record("withheld"));
+        assert_eq!(judge(&claim, &record("h1")), Verdict::Pass);
+        assert!(!is_open(&judge(&claim, &record("paused"))));
+    }
     // Two withheld texts may be two texts.
     let line = json!({"drawn":"status_line"});
     let switch = json!({"is":"host","did":"popup"});
@@ -763,7 +834,27 @@ fn a_part_begins_with_what_its_key_gave() {
             .key_event("a", KeyPhase::Down, Outcome::InputMethod)
     };
     let release = |tape: Tape| tape.up("a").wait(300).got_key("a", KeyPhase::Up);
+    let rolled = start().types("a").letter_down('a').got_text("a").up("a");
+    let mut rolled = rolled.wait(600);
+    for event in rolled.events.iter_mut().skip(5) {
+        event.ms -= 90; // The next press, 15 ms after the last release.
+    }
     run(&[
+        table(
+            each(
+                json!([{"check":"never","what":{"is":"any_key","origin":"hardware","phase":"up"},
+                "given":{"is":"start"}}]),
+            ),
+            vec![("the key before it goes up first", Fail, rolled.clone())],
+        ),
+        table(
+            json!({"check":"during","from":{"is":"after","first":{"is":"any_key","origin":"hardware","phase":"up"},
+                    "then":key},
+                "until":{"is":"any_input"},
+                "checks":[{"check":"never","what":{"is":"any_key","origin":"hardware","phase":"up"},
+                    "given":{"is":"start"}}]}),
+            vec![("that is not in the next part", Pass, rolled)],
+        ),
         table(
             each(json!([{"check":"receives","stream":"a"}])),
             vec![

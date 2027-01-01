@@ -7,7 +7,7 @@ use support::{Table, Tape, Want::*, table, tape};
 use yebisu_check::{
     catalog::Catalog,
     event::{
-        Cells, Event, Field, KeyPhase, Outcome, Pointer, Received, Size, Spot,
+        By, Cells, Event, Field, KeyPhase, Outcome, Pointer, Received, Size, Spot,
         TouchPhase::{Began, Ended, Moved},
     },
     session::{Session, Standing},
@@ -57,6 +57,27 @@ fn a_dropped_text_that_comes_back_into_new_marks_is_found() {
             ],
         ),
     ]);
+}
+
+/// UIKit confirms one text twice, and yebisu sends it twice.
+#[test]
+fn a_second_confirmation_of_the_same_marks_is_found() {
+    let confirmed = |again: bool| {
+        let tape = start().reading("へん").confirm("変");
+        let tape = if again {
+            tape.commit("変", true, true).got_text("変")
+        } else {
+            tape
+        };
+        tape.wait(2000)
+    };
+    run(&[table(
+        json!({"check":"commits_arrive_once","times":1}),
+        vec![
+            ("once", Pass, confirmed(false)),
+            ("twice", Fail, confirmed(true)),
+        ],
+    )]);
 }
 
 /// Whether the late confirmation is new input is open; that it came twice is not.
@@ -296,7 +317,22 @@ fn a_pan_is_judged_once_its_last_step_had_time() {
     };
     run(&[table(
         json!({"check":"scrolls","how":"follows"}),
-        vec![("at once", Pending, pan(50)), ("lost", Fail, pan(2000))],
+        vec![
+            ("at once", Pending, pan(50)),
+            ("lost", Fail, pan(2000)),
+            (
+                "it comes long after the finger",
+                Fail,
+                pan(200)
+                    .add(Event::Scrolled {
+                        at: support::at("h1/p1"),
+                        by: By::Host,
+                        lines: Some(10.0),
+                        top: None,
+                    })
+                    .wait(2000),
+            ),
+        ],
     )]);
 }
 

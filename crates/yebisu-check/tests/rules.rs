@@ -113,6 +113,10 @@ fn another_claim_about_the_same_thing_makes_it_a_condition() {
     let button = json!([seen(json!({"is":"touched","on":"link_card.open"}))]);
     let painted = json!([seen(json!({"is":"drawn","part":"link_card.open"}))]);
     assert!(parse(button.clone(), input(), Some(painted)).is_ok());
+    let tap = json!({"is":"touched","pointer":"finger"});
+    let placed = |part: &str| json!([{"check":"placed","part":part,"inside":"window","given":tap}]);
+    assert!(parse(button.clone(), input(), Some(placed("link_card.open"))).is_ok());
+    assert!(parse(button.clone(), input(), Some(placed("link_card"))).is_err());
     let gone = json!([seen(
         json!({"is":"drawn","part":"link_card.open","gone":true})
     )]);
