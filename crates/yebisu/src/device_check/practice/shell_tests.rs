@@ -128,24 +128,25 @@ fn cat_gives_lines_back_and_ends_on_control_d_or_c() {
 #[test]
 fn edit_has_two_modes_and_leaves_the_screen_as_it_was() {
     let mut shell = Typist::new(40, 8);
-    let last = |shell: &Typist| shell.0.screen.text().pop().unwrap_or_default();
+    // The mode is above the text.
+    let mode = |shell: &Typist| shell.0.screen.text().swap_remove(0);
     shell.run("edit");
     assert!(shell.0.screen.alternate());
-    assert!(last(&shell).starts_with("NORMAL"));
+    assert!(mode(&shell).starts_with("NORMAL"));
     // Letters are commands until i.
     shell.text("zzz").text("i");
-    assert_eq!(last(&shell), "-- INSERT --");
+    assert_eq!(mode(&shell), "-- INSERT --");
     shell
         .text("かな")
         .keys(&["enter"])
         .text("q")
         .keys(&["left"])
         .text("a");
-    assert_eq!(shell.0.screen.text()[..2], ["かな", "aq"]);
+    assert_eq!(shell.0.screen.text()[1..3], ["かな", "aq"]);
     shell.keys(&["escape"]);
-    assert!(last(&shell).starts_with("NORMAL"));
+    assert!(mode(&shell).starts_with("NORMAL"));
     shell.text(":q!");
-    assert_eq!(last(&shell), ":q!");
+    assert_eq!(mode(&shell), ":q!");
     shell.keys(&["enter"]);
     assert!(!shell.0.screen.alternate());
     assert_eq!(shell.lines(), ["h/p $ edit", "h/p $"]);

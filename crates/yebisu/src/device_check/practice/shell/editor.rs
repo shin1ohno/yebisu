@@ -1,5 +1,6 @@
-//! `edit`: one buffer, a normal and an insert mode, and the mode on the last
-//! row, as in vi.
+//! `edit`: one buffer, a normal and an insert mode as in vi, and the mode on
+//! the first row. On the last one the session's card would lie over what it
+//! asks the owner to look at.
 use super::super::line::shown;
 use unicode_width::UnicodeWidthChar;
 use yebisu_check::event::Received;
@@ -172,7 +173,15 @@ impl Editor {
             (left, column) = (left - 1, wider);
         }
         out.push_str("\x1b[H");
+        out.push_str(&match &self.command {
+            Some(command) => format!(":{command}\x1b[K"),
+            None if self.insert => "\x1b[7m-- INSERT --\x1b[0m\x1b[K".to_owned(),
+            // The help would take a second row.
+            None if cols < 36 => "\x1b[7mNORMAL\x1b[0m\x1b[K".to_owned(),
+            None => "\x1b[7mNORMAL\x1b[0m  i 入力  Esc 戻る  q 終わり\x1b[K".to_owned(),
+        });
         for index in top..top + lines {
+            out.push_str("\r\n");
             match self.text.get(index) {
                 Some(line) => {
                     let mut room = cols;
@@ -187,21 +196,17 @@ impl Editor {
                 }
                 None => out.push('~'),
             }
-            out.push_str("\x1b[K\r\n");
+            out.push_str("\x1b[K");
         }
-        out.push_str(&match &self.command {
-            Some(command) => format!(":{command}\x1b[K"),
-            None if self.insert => "\x1b[7m-- INSERT --\x1b[0m\x1b[K".to_owned(),
-            None => "\x1b[7mNORMAL\x1b[0m  i 入力  Esc 戻る  q 終わり\x1b[K".to_owned(),
-        });
+        let (row, column) = match &self.command {
+            Some(command) => (1, width(&command.chars().collect::<Vec<_>>()) + 2),
+            None => (self.row - top + 2, column + 1),
+        };
         if self.command.is_none() {
             let shape = if self.insert { 6 } else { 2 };
-            out.push_str(&format!(
-                "\x1b[{shape} q\x1b[{};{}H",
-                self.row - top + 1,
-                column + 1
-            ));
+            out.push_str(&format!("\x1b[{shape} q"));
         }
+        out.push_str(&format!("\x1b[{row};{column}H"));
     }
 }
 

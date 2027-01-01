@@ -37,9 +37,7 @@ impl Ipad<'_> {
     /// terminal, and with the session's card beside it.
     pub(super) fn marked_row(&mut self) -> Option<(Bounds<Pixels>, bool)> {
         self.composing.as_ref()?;
-        let card = ["device-check-card", "device-check-pill"]
-            .into_iter()
-            .find_map(|card| self.cx.debug_bounds(card));
+        let card = self.card();
         let (row, whole) = self.painted_mark()?;
         let covered = card.is_some_and(|card| card.intersects(&row));
         Some((row, whole && !covered))
@@ -125,10 +123,24 @@ impl Ipad<'_> {
         (row.left() - at.x).abs() < cell.width && (row.top() - at.y).abs() < cell.height / 2.
     }
 
+    /// Where the session's card or its pill is.
+    fn card(&mut self) -> Option<Bounds<Pixels>> {
+        ["device-check-card", "device-check-pill"]
+            .into_iter()
+            .find_map(|card| self.cx.debug_bounds(card))
+    }
+
     /// The text of the pane with the focus, or of the popup over it, one line a
-    /// row, as it was drawn last.
+    /// row, as it was drawn last. A row under the session's card is not seen.
     pub(super) fn rows(&mut self) -> Vec<String> {
+        let card = self.card();
         self.app(|this, _, _| {
+            let geometry = this.terminal.geometry;
+            let covered = |row: u16| {
+                let top = geometry.grid.top() + px(geometry.cell_height * f32::from(row));
+                let bottom = top + px(geometry.cell_height);
+                card.is_some_and(|card| card.top() < bottom && card.bottom() > top)
+            };
             let Some((_, surface)) = this.terminal.coherent_frame() else {
                 return Vec::new();
             };
@@ -144,6 +156,9 @@ impl Ipad<'_> {
             });
             (top..top + height)
                 .map(|row| {
+                    if area.is_some() && covered(row) {
+                        return String::new();
+                    }
                     let from = usize::from(row) * usize::from(frame.width) + usize::from(left);
                     let cells = frame.cells.get(from..from + usize::from(width));
                     let mut text = String::new();
