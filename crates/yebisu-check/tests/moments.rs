@@ -720,6 +720,13 @@ fn touches() -> Vec<Table> {
                         .touch(Pointer::Finger, Began, 500.0, 300.0),
                 ),
                 (
+                    "so is a match of Find",
+                    Pass,
+                    panes()
+                        .part("find.matches", "", rect(480.0, 290.0, 90.0, 20.0))
+                        .touch(Pointer::Finger, Began, 500.0, 300.0),
+                ),
+                (
                     "a bar over the terminal",
                     Pending,
                     panes()
