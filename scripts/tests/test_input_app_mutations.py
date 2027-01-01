@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 path = Path(__file__).resolve().parents[1] / "input-app-mutations.py"
@@ -50,16 +51,22 @@ class InputAppMutationsTests(unittest.TestCase):
                 lock = (module.ROOT / "Cargo.lock").read_text(encoding="utf-8")
                 self.assertIn(f"{crate}?rev={REVIEWED[crate]}#{REVIEWED[crate]}", lock)
 
-    def test_no_code_asks_for_another_text_view(self):
-        """F58: the app asked the SDK to put a new text view in place of the one a field was using."""
-        sources = [source for source in (module.ROOT / module.SRC).rglob("*.rs")
-                   if re.search(r"request_native_edit_retirement|native_retirement", source.read_text(encoding="utf-8"))]
-        self.assertEqual(sources, [])
+    def test_a_mechanism_that_is_gone_is_found_when_it_comes_back(self):
+        self.assertEqual(module.mechanisms(), {})
+        with tempfile.TemporaryDirectory() as folder:
+            for case in module.GONE:
+                with self.subTest(case=case.name):
+                    source = Path(folder) / case.name / module.SRC
+                    source.mkdir(parents=True)
+                    for path, text in module.core.mutated(case).items():
+                        (source / Path(path).name).write_text(text, encoding="utf-8")
+                    (source / "root.rs").write_text("window.handle_input(&self.focus, handler, cx);", encoding="utf-8")
+                    self.assertEqual(list(module.mechanisms(Path(folder) / case.name)), [(case.fault, case.part)])
 
     def test_the_command_line_checks_anchors_without_building(self):
         result = subprocess.run([sys.executable, str(path), "--check-anchors"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"{len(module.CASES)} cases and {len(module.PINNED)} pins", result.stdout)
+        self.assertIn(f"{len(module.CASES) + len(module.GONE)} cases and {len(module.PINNED)} pins", result.stdout)
 
 
 if __name__ == "__main__":

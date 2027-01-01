@@ -57,9 +57,13 @@ def never_started(results):
 TRIES = 5  # Two that count, and up to three that the machine was too slow for.
 
 
-def holds_a_key(scenario):
-    """Whether a key stays down on purpose."""
-    return any(isinstance(step, str) and step.startswith("press:") for step in scenario["steps"])
+def longest_press(scenario):
+    """For how many ms a key of this scenario can be down. What is over that is the machine's doing."""
+    steps = [step for step in scenario["steps"] if isinstance(step, str)]
+    if not any(step.startswith("press:") for step in steps):
+        return 400
+    waits = sum(int(step.partition(":")[2]) for step in steps if step.startswith("wait:"))
+    return 1000 + 2 * waits
 
 
 def play_one(bench, machines, log, scenario, trace):
@@ -75,7 +79,7 @@ def play_one(bench, machines, log, scenario, trace):
         lines = callbacks.read(kept) if kept else []
         result["marked"] = callbacks.marked_at(lines)
         result["wrong_answers"] = callbacks.misrouted(lines)
-        busy = [] if holds_a_key(scenario) else callbacks.held_long(lines)
+        busy = callbacks.held_long(lines, longest_press(scenario))
         say(f"{result['verdict'].upper():7} {scenario['id']} ({result['seconds']} s)", *result["problems"], *busy)
         if result["verdict"] == "pass":
             tries.append(result)

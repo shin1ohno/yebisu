@@ -69,7 +69,19 @@ class Player:
             self.screen.switch_tab(start)
             self.bench.wait(f"terminal {start} is on the screen", lambda state: self.shows(start, state))
         time.sleep(1.0)
+        self.use_first_language()
         self.log.clear()
+
+    def use_first_language(self):
+        """iPadOS goes on in the source that was used last, and that can be what the scenario before switched to."""
+        wanted = layouts.SOURCES[self.languages[0]][1]
+        for _ in range(len(self.languages) + 1):
+            used = (self.bench.state().get("key_bar") or {}).get("language")
+            if len(self.languages) == 1 or not used or used == wanted:
+                return
+            self.keyboard.key("control-space")
+            time.sleep(0.8)
+        raise BenchError(f"the input source in use is {used}, not {wanted}")
 
     def environment(self):
         """What the app is told beyond the usual. iPadOS asks before it hands over what another app copied, and the
@@ -289,7 +301,7 @@ class Player:
         self.screen.soft_key("space", self.keyboard.language)
 
     def do_band_control(self):
-        self.screen.touch("qa.keyband.ctrl")
+        self.screen.band_key("ctrl")
         self.look()
 
     def do_hide_keyboard(self):
