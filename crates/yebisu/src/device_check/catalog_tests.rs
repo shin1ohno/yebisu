@@ -8,23 +8,10 @@ use yebisu_check::{
     checks::Check,
 };
 
-/// Arguments about fields that stay empty: an event without them fits none, and
-/// "never by an old client" would be true of every app. Why, and what would give
-/// it, is in docs/device-session.md ("Reads that are missing").
-const EMPTY_FIELDS: &[&str] = &[
-    // keep-sorted start
-    "characters",
-    "usage",
-    // keep-sorted end
-];
-
-/// Parts that nothing says it painted.
-const NOT_DRAWN: &[&str] = &[
-    // keep-sorted start
-    "clause",
-    "window_controls",
-    // keep-sorted end
-];
+/// Parts that nothing says it painted: "it was never painted" would be true of every
+/// app. Why, and what would give them, is in docs/device-session.md ("Reads that are
+/// missing").
+const NOT_DRAWN: &[&str] = &["clause"];
 
 /// Screen facts of the groups that nobody writes: whole names, or the end of
 /// one for every field of its group.
@@ -69,10 +56,9 @@ fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> 
             }
             // iPadOS says so about a notification only.
             "accepted" => named("to") != "notification",
-            "pointer" => part == "pencil",
             // The session saves no picture of its own.
             "by" => named("is") == "picture" && part == "app",
-            name => EMPTY_FIELDS.contains(&name),
+            _ => false,
         };
         if given && empty {
             found.push(name.clone());
@@ -580,17 +566,12 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
         ),
         (
             serde_json::json!({"check": "placed", "given": given, "part": "sidebar",
-                "clear_of": "window_controls"}),
+                "clear_of": "clause"}),
             "clear_of, asked for",
         ),
         (
             serde_json::json!({"check": "changed", "fact": {"drawn": "clause"}, "across": given}),
             "drawn, asked for",
-        ),
-        (
-            serde_json::json!({"check": "never", "given": given,
-                "what": {"is": "touched", "pointer": "pencil"}}),
-            "pointer, asked for",
         ),
         (
             serde_json::json!({"check": "never", "given": given,
@@ -617,6 +598,10 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
     }
     // These need nothing of it.
     for check in [
+        serde_json::json!({"check": "placed", "given": given, "part": "sidebar",
+            "clear_of": "window_controls"}),
+        serde_json::json!({"check": "never", "given": given,
+            "what": {"is": "touched", "pointer": "pencil"}}),
         serde_json::json!({"check": "never", "given": given,
             "what": {"is": "marked", "retired": true}}),
         serde_json::json!({"check": "never", "given": given,
