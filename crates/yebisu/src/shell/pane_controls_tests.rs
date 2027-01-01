@@ -535,7 +535,9 @@ fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
         tap::Tape,
     };
     let _turn = turn();
-    prove(&["shell/overflow_menu.rs"], &[], || {
+    let files = ["shell/overflow_menu.rs", "shell/pane_controls.rs"];
+    let elsewhere = [("shell/overflow_menu.rs", "@picked(\"overflow\", label)")];
+    prove(&files, &elsewhere, || {
         let tape = Tape::start();
         let (view, cx, _wire) = three(cx, "panes-tap");
         cx.update(|window, _| window.refresh());
@@ -546,9 +548,29 @@ fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
+        let row = cx.debug_bounds("shell-overflow-item-Pane 3");
+        let row = row.unwrap_or_else(|| panic!("no row of a pane"));
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            let tab = this.core_tabs().into_iter().find(|tab| tab.active);
+            let tab = tab.unwrap_or_else(|| panic!("no tab"));
+            this.ask_close_pane(tab.panes[0].clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
         // The layout's own facts come whenever its worker publishes them.
         let mut events = leave(cx, &tape);
-        events.retain(|event| matches!(event, yebisu_check::event::Event::Menu { .. }));
+        events.retain(|event| {
+            use yebisu_check::event::Event;
+            match event {
+                Event::Menu { .. } => true,
+                Event::Drawn { part, .. } => {
+                    part.starts_with("menu:") || part.starts_with("dialog:")
+                }
+                _ => false,
+            }
+        });
         events
     });
 }

@@ -668,9 +668,10 @@ fn no_touch_goes_through_the_start_page_to_an_open_terminal(cx: &mut TestAppCont
 /// A claim may want a tap on the terminal; one on the card must not do for it.
 #[gpui::test]
 fn a_finger_on_the_card_is_not_recorded_as_one_on_the_app(cx: &mut TestAppContext) {
+    use yebisu_check::event::Over;
     let bench = Bench::new("view-touch");
     let (view, cx, _wire) = composing(&bench, "type", cx);
-    let touches = |cx: &mut VisualTestContext| {
+    let touched = |over: Option<Over>, cx: &mut VisualTestContext| {
         draw(&view, cx);
         let record = view.update(cx, |this, _| {
             let run = this.device_check.run();
@@ -679,9 +680,10 @@ fn a_finger_on_the_card_is_not_recorded_as_one_on_the_app(cx: &mut TestAppContex
         });
         let touches = record.iter();
         touches
-            .filter(|event| matches!(event.event, Event::Touch { .. }))
+            .filter(|event| matches!(event.event, Event::Touch { on, .. } if on == over))
             .count()
     };
+    let touches = |cx: &mut VisualTestContext| touched(None, cx);
     for control in [
         "device-check-prompt",
         "device-check-move",
@@ -690,6 +692,7 @@ fn a_finger_on_the_card_is_not_recorded_as_one_on_the_app(cx: &mut TestAppContex
         finger(cx, control);
         assert_eq!(touches(cx), 0, "{control}");
     }
+    assert_eq!(touched(Some(Over::Card), cx), 6, "three taps on the card");
     finger(cx, "device-check-shrink");
     draw(&view, cx);
     finger(cx, "device-check-pill");

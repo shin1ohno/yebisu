@@ -330,7 +330,16 @@ impl Smoke {
                     .rounded(px(radius::SHEET))
                     .shadow(vec![shadow::SHEET.box_shadow()])
                     .overflow_hidden()
-                    .child(body),
+                    .child(body)
+                    .children(check_part!(
+                        if is_add {
+                            "dialog:add_host"
+                        } else {
+                            "dialog:hosts"
+                        },
+                        none(),
+                        None
+                    )),
             )
             .children(self.delete_confirm(cx));
         Some(overlay.into_any_element())
@@ -624,6 +633,7 @@ impl Smoke {
                     move |bounds, _, window, cx| {
                         input_entity.update(cx, |this, cx| {
                             let active = this.host_field_active(window);
+                            check_tap!(@form("host", &this.setup_input));
                             this.shell.hosts_sheet.host_field = FieldPaint::paint(
                                 &this.setup_input,
                                 HOST_PLACEHOLDER,

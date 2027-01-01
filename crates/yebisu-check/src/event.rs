@@ -17,7 +17,7 @@ pub use place::{Cell, Cells, Rect, Size, Spot};
 pub use stamp::{Stamped, parse_record};
 
 /// Who owns text input when an event happens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Field {
     Terminal,
@@ -191,7 +191,7 @@ pub enum Opening {
 /// What yebisu found on the pasteboard, without its content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
-    /// The type UIKit names.
+    /// `text` or `image`, as yebisu took it.
     pub kind: String,
     pub size: u64,
     /// The session itself had put it there.
@@ -496,12 +496,13 @@ pub enum Event {
         top: Option<f64>,
     },
     /// yebisu handed an address or a notification to the system, which took it
-    /// or not.
+    /// or not. Unknown for an address: nobody tells yebisu.
     Opened {
         to: Opening,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<String>,
-        accepted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accepted: Option<bool>,
     },
     /// yebisu itself read the pasteboard's content; nothing on it is `None`.
     PasteboardRead {

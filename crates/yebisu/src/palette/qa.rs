@@ -31,6 +31,27 @@ pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
 }
 
 impl Smoke {
+    /// The rows in the order they are listed, by the names of their commands.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn palette_listed(&self, query: Option<&str>) -> Vec<&'static str> {
+        use super::model::{BrowseRow, browse, rank_matches};
+        let rows = self.palette_catalog();
+        let Some(query) = query else {
+            return Vec::new();
+        };
+        if query.trim().is_empty() {
+            let listed = browse(&rows).into_iter();
+            return listed
+                .map(|(_, row)| match row {
+                    BrowseRow::Command(index) => rows[index].info.name,
+                    BrowseRow::MissingTabs { .. } => "missing_tabs",
+                })
+                .collect();
+        }
+        let found = rank_matches(&rows, query).into_iter();
+        found.map(|index| rows[index].info.name).collect()
+    }
+
     pub(crate) fn palette_qa(&self, window: &Window) -> Value {
         let Some(session) = &self.actions.palette.session else {
             #[cfg(target_os = "ios")]

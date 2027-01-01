@@ -40,6 +40,32 @@ const JUDGED_AT_ONCE: usize = 1000;
 /// ones are judged again this often although nothing new was recorded.
 const JUDGED_AGAIN: u64 = 1000;
 
+/// The marker lines that the claims, questions and cues of a gesture name.
+pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
+    fn gather(value: &serde_json::Value, found: &mut BTreeSet<String>) {
+        match value {
+            serde_json::Value::Object(parts) => {
+                found.extend(
+                    parts
+                        .get("mark")
+                        .and_then(|mark| mark.as_str().map(str::to_owned)),
+                );
+                let listed = parts.get("marks").and_then(serde_json::Value::as_array);
+                let listed = listed.into_iter().flatten();
+                found.extend(listed.filter_map(|mark| mark.as_str().map(str::to_owned)));
+                parts.values().for_each(|part| gather(part, found));
+            }
+            serde_json::Value::Array(parts) => {
+                parts.iter().for_each(|part| gather(part, found));
+            }
+            _ => {}
+        }
+    }
+    let mut found = BTreeSet::new();
+    gather(&serde_json::json!(gesture), &mut found);
+    found.into_iter().filter(|mark| !mark.is_empty()).collect()
+}
+
 /// What does the acts of a practice host. `false` means the act is the
 /// app's own ([`acts::perform`]).
 pub(crate) trait Hosts {
@@ -389,7 +415,7 @@ impl Run {
         }
         if !matches!(
             event,
-            Event::Candidate { .. } | Event::Stall { .. } | Event::Touch { .. }
+            Event::Candidate { .. } | Event::Log { .. } | Event::Stall { .. } | Event::Touch { .. }
         ) {
             self.stirred = self.stirred.max(at);
         }
@@ -512,6 +538,9 @@ impl Run {
                 };
                 match there {
                     Ok(true) => {
+                        if matches!(act, Act::CopyImage { .. }) {
+                            recorder::put_on_the_pasteboard();
+                        }
                         self.waiting = None;
                         self.stirred = self.stirred.max(now);
                     }
@@ -554,6 +583,9 @@ impl Run {
                         _ => copying.map(Wait::Done),
                     };
                     self.touched.extend(option(&act).map(str::to_owned));
+                    if matches!(act, Act::CopyText { .. }) {
+                        recorder::put_on_the_pasteboard();
+                    }
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                 }),
                 Err(error) => Err(error),
@@ -628,11 +660,16 @@ impl Run {
     }
 
     /// What the card asks for may be recorded as it is, also where a saved
-    /// host's address would go.
+    /// host's address would go, and the marker lines the claims name are looked
+    /// for on the terminal.
     fn tell_prompt(&self) {
-        if let Some(text) = self.gesture().and_then(|gesture| gesture.text.as_deref()) {
+        let Some(gesture) = self.gesture() else {
+            return;
+        };
+        if let Some(text) = gesture.text.as_deref() {
             recorder::shows(text);
         }
+        recorder::looks_for(marks(gesture));
     }
 
     fn prepare(&mut self, now: Instant) {

@@ -488,21 +488,36 @@ fn t10_after_a_card_command_click_and_plain_taps_are_unchanged(cx: &mut TestAppC
 #[gpui::test]
 fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
     use crate::device_check::{
-        recorder::tours::{leave, prove, turn},
+        recorder::{
+            rig::h1,
+            tours::{leave, prove, turn},
+        },
         tap::Tape,
     };
     let _turn = turn();
     let files = [
         "terminal_controls.rs@command(\"close_link_card\")",
         "terminal_links/menu.rs",
+        "terminal_links/open.rs",
+        "upstream/terminal_painter.rs@@underlined",
     ];
     prove(&files, &[], || {
         let (view, cx, _wire) = connected(cx);
+        // Only what a practice host sent may be recorded.
+        view.update(cx, |this, _| this.terminal.reconnect.target = h1());
         let tape = Tape::start();
         activate(&view, cx);
         show(&view, cx, "plain");
         activate(&view, cx);
         cx.simulate_keystrokes("escape");
+        let at = target(&view, cx, "osc8");
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        for held in [command(), Modifiers::none()] {
+            cx.simulate_modifiers_change(held);
+            cx.run_until_parked();
+        }
+        show(&view, cx, "osc8");
+        tap_button(cx, "url-card-open");
         leave(cx, &tape)
     });
 }

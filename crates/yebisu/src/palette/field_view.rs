@@ -48,7 +48,8 @@ impl Render for Field {
                             );
                             check_tap!(@painted(
                                 yebisu_check::event::Field::Palette,
-                                this.painter.drawn().as_ref()
+                                this.painter.drawn().as_ref(),
+                                Some(&this.input)
                             ));
                             if let Some(cursor) = this.cursor() {
                                 let caret = this.painter.composition_bounds(
@@ -60,6 +61,7 @@ impl Render for Field {
                                     window,
                                 );
                                 window.paint_quad(fill(caret, rgb(0xd8dee9)));
+                                check_tap!(@caret(yebisu_check::event::Field::Palette, &this.input.text, caret, window));
                             }
                             let _ = cx;
                         });
@@ -69,5 +71,10 @@ impl Render for Field {
                 )
                 .size_full(),
             )
+            .children(check_part!(
+                "palette.field",
+                typed(yebisu_check::event::Field::Palette, &self.input.text),
+                None
+            ))
     }
 }

@@ -18,6 +18,8 @@ const LINKS: usize = 16;
 struct Slot {
     layout: Value,
     document: Value,
+    /// Messages of the host that were read.
+    heard: u64,
 }
 
 /// By the generation of the link, which no two links of the process share.
@@ -46,6 +48,30 @@ fn publish(change: impl FnOnce(&mut Slot)) {
     if slots.len() > LINKS {
         slots.pop_first();
     }
+}
+
+/// The thread of the link `generation` read `count` messages of its host.
+pub(crate) fn heard(generation: u64, count: usize) {
+    if count == 0 || !tap::recording() {
+        return;
+    }
+    let mut slots = slots();
+    let slot = slots.entry(generation).or_default();
+    slot.heard += u64::try_from(count).unwrap_or(0);
+    if slots.len() > LINKS {
+        slots.pop_first();
+    }
+}
+
+/// The same for the worker this thread is.
+pub(crate) fn worker_heard(count: usize) {
+    if let Some(link) = LINK.get() {
+        heard(link, count);
+    }
+}
+
+pub(super) fn heard_from(generation: u64) -> Option<u64> {
+    slots().get(&generation).map(|slot| slot.heard)
 }
 
 pub(crate) fn layout(value: &Value) {

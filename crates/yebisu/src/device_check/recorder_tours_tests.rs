@@ -19,11 +19,11 @@ use gpui::{
 use sheprd_client::protocol::ClientPaneInputEvent;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::Duration,
 };
-use yebisu_check::event::Event;
+use yebisu_check::event::{Event, Rect, TouchPhase};
 
 pub(crate) use super::super::tap::tests::turn;
 
@@ -45,23 +45,75 @@ fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
+/// The whole macro call that begins in `line` of `text`.
+fn call(text: &str, line: u32) -> String {
+    let mut whole = String::new();
+    for part in text.lines().skip(line as usize - 1) {
+        whole.push_str(part.trim());
+        let from = whole.find("check_").unwrap_or(0);
+        let count = |c| whole[from..].matches(c).count();
+        if count('(') <= count(')') {
+            break;
+        }
+    }
+    whole
+}
+
 /// The lines of `file` (below `src/`) with a tap.
 fn taps(file: &str) -> Vec<u32> {
     let text =
         std::fs::read_to_string(source().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
     (1..)
         .zip(text.lines())
-        .filter(|(_, line)| line.contains("check_tap!(@"))
+        .filter(|(_, line)| line.contains("check_tap!(@") || line.contains("check_part!("))
         .map(|(number, _)| number)
         .collect()
 }
 
-/// Links are numbered in one row for the whole process.
+/// Links are numbered in one row for the whole process and copies for the
+/// thread, and no two runs have the same time of day.
 fn steady(events: Vec<Event>) -> Vec<Event> {
     let mut first = None;
+    let mut copies = None;
+    let mut rows: BTreeMap<String, Event> = BTreeMap::new();
     events
         .into_iter()
         .filter(|event| !matches!(event, Event::Screen { key, .. } if key == "generation"))
+        // A pointer that only passes is recorded every 100 ms.
+        .filter(|event| !matches!(event, Event::Touch { phase, .. } if *phase == TouchPhase::Hover))
+        // So is a row that only moves: what it is counts here, not where.
+        .filter_map(|event| {
+            let Event::Drawn {
+                part,
+                field,
+                text,
+                on,
+                rect,
+                covered,
+                ..
+            } = &event
+            else {
+                return Some(event);
+            };
+            if !["palette.row:", "row:", "setting:", "tab:"]
+                .iter()
+                .any(|kind| part.starts_with(kind))
+            {
+                return Some(event);
+            }
+            let row = Event::Drawn {
+                part: part.clone(),
+                field: *field,
+                text: text.clone(),
+                on: *on,
+                rect: rect.map(|_| Rect::default()),
+                whole: true,
+                covered: *covered,
+                cells: Vec::new(),
+            };
+            let old = rows.insert(part.clone(), row.clone());
+            (old.as_ref() != Some(&row)).then_some(row)
+        })
         .map(|event| match event {
             Event::Link {
                 host,
@@ -71,6 +123,36 @@ fn steady(events: Vec<Event>) -> Vec<Event> {
                 host,
                 state,
                 generation: generation - *first.get_or_insert(generation),
+            },
+            Event::Frame {
+                host,
+                generation,
+                columns,
+                rows,
+                kept,
+                marks,
+            } => Event::Frame {
+                host,
+                generation: generation - *first.get_or_insert(generation),
+                columns,
+                rows,
+                kept,
+                marks,
+            },
+            Event::Clipboard {
+                change,
+                text,
+                types,
+                own,
+            } => Event::Clipboard {
+                change: change - *copies.get_or_insert(change),
+                text,
+                types,
+                own,
+            },
+            Event::Lifecycle { phase, utc } => Event::Lifecycle {
+                phase,
+                utc: utc.map(|_| 0),
             },
             event => event,
         })
@@ -108,7 +190,7 @@ pub(crate) fn prove(
         let text =
             std::fs::read_to_string(source().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         for line in taps(file) {
-            let source = text.lines().nth(line as usize - 1).unwrap_or_default();
+            let source = call(&text, line);
             let known = |(at, tap): &(&str, &str)| *at == file && source.contains(tap);
             if elsewhere.iter().any(known) || !source.contains(only) {
                 continue;
@@ -149,7 +231,7 @@ impl Rig<'_> {
 }
 
 /// Stands in for UIKit's edit menu, which stays until yebisu closes it.
-struct EditMenu;
+pub(super) struct EditMenu;
 impl MenuPresenter for EditMenu {
     fn publish(&mut self, _: AnyWindowHandle, _: Option<Availability>) {}
     fn present(&mut self, _: AnyWindowHandle, _: Point<Pixels>) -> Option<MenuToken> {
@@ -167,30 +249,60 @@ const ROMAJI: &str = "kyouhanihongowo";
 const TOURED: &[&str] = &[
     // keep-sorted start
     "app.rs",
+    "core_view.rs",
     "diagnostics.rs",
     "edit_menu.rs",
+    "edit_menu_gestures.rs",
     "find/field.rs",
+    "find_view.rs",
     "handoff_view.rs",
     "input.rs",
     "native_menus.rs",
+    "notification_view.rs",
     "p15_settings_view/field.rs",
+    "palette/controller.rs",
     "palette/field.rs",
     "palette/field_input.rs",
     "palette/field_view.rs",
+    "palette/view.rs",
     "reconnect.rs",
     "settings_sheet.rs",
+    "settings_sheet/view.rs",
+    "settings_view.rs",
+    "shell/compact/pager.rs",
+    "shell/compact/panels.rs",
     "shell/edit_bar.rs",
+    "shell/fit.rs",
+    "shell/forward_sheet.rs",
     "shell/forward_sheet/field.rs",
+    "shell/forward_sheet/view.rs",
+    "shell/frame.rs",
+    "shell/hosts_sheet/jump_lines_view.rs",
     "shell/hosts_sheet/name_field.rs",
     "shell/hosts_sheet/options_field.rs",
+    "shell/hosts_sheet/view.rs",
     "shell/key_band/mod.rs",
     "shell/overflow_menu.rs",
+    "shell/pane_controls.rs",
+    "shell/rail/menu.rs",
+    "shell/rail/view.rs",
+    "shell/rename.rs",
+    "shell/search.rs",
+    "shell/sidebar/agent_menu.rs",
+    "shell/sidebar/forward_row.rs",
     "shell/sidebar/long_press.rs",
+    "shell/sidebar/view.rs",
+    "shell/space_close.rs",
+    "shell/status_bar.rs",
+    "shell/tab_row.rs",
+    "shell/tab_row/menu.rs",
     "terminal_controls.rs",
     "terminal_input.rs",
     "terminal_links/menu.rs",
+    "terminal_links/open.rs",
     "terminal_view.rs",
     "text_scale.rs",
+    "upstream/terminal_painter.rs",
     // keep-sorted end
 ];
 
@@ -231,7 +343,11 @@ fn the_taps_around_text_are_missed(cx: &mut TestAppContext) {
         "terminal_input.rs",
         "terminal_view.rs",
     ];
-    let elsewhere = [("app.rs", "@pulse"), ("input.rs", "@asked_line")];
+    let elsewhere = [
+        ("app.rs", "@pulse"),
+        ("input.rs", "@asked_line"),
+        ("terminal_view.rs", "@surface"),
+    ];
     prove(&files, &elsewhere, || {
         let mut rig = Rig::in_turn(cx, &h1());
         rig.events();
@@ -326,7 +442,15 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         "text_scale.rs",
     ];
     let elsewhere = [
+        ("edit_menu.rs", "@picked"),
+        ("shell/edit_bar.rs", "\"edit_bar\", none()"),
+        ("shell/edit_bar.rs", "@picked"),
+        ("shell/key_band/mod.rs", "check_part!"),
         ("shell/overflow_menu.rs", "&label"),
+        ("shell/overflow_menu.rs", "@picked"),
+        ("shell/overflow_menu.rs", "check_part!"),
+        ("shell/sidebar/long_press.rs", "@picked"),
+        ("shell/sidebar/long_press.rs", "check_part!"),
         ("terminal_controls.rs", "close_link_card"),
     ];
     prove(&files, &elsewhere, || {
@@ -474,6 +598,7 @@ fn the_taps_around_the_palettes_field_are_missed(cx: &mut TestAppContext) {
         "palette/field.rs",
         "palette/field_input.rs",
         "palette/field_view.rs",
+        "palette/view.rs",
     ];
     prove(&files, &[], || {
         let mut rig = Rig::in_turn(cx, &h1());
@@ -497,7 +622,8 @@ fn the_taps_around_the_palettes_field_are_missed(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_taps_around_the_find_field_are_missed(cx: &mut TestAppContext) {
     let _turn = turn();
-    prove(&["find/field.rs"], &[], || {
+    let elsewhere = [("find_view.rs", "@closing")];
+    prove(&["find/field.rs", "find_view.rs"], &elsewhere, || {
         let peer = crate::find::peer::connect().unwrap_or_else(|e| panic!("peer: {e}"));
         let mut rig = Rig::with(cx, &h1(), peer);
         rig.events();

@@ -135,6 +135,7 @@ impl Smoke {
                     this.actions.consumed.insert("escape".into());
                     this.find_handoff.closing_press =
                         Some(ClosingPress::new("escape", window.window_handle()));
+                    check_tap!(@closing("find", "escape"));
                     this.close_find(window, cx);
                     return;
                 }
@@ -376,7 +377,7 @@ impl Smoke {
             .items_center()
             .gap_3()
             .child(div().flex_1().min_w_0().child(bar.field.clone()))
-            .child(div().flex_none().whitespace_nowrap().child(label))
+            .child(div().flex_none().whitespace_nowrap().child(label.clone()))
             .child(
                 div()
                     .flex()
@@ -408,10 +409,17 @@ impl Smoke {
                             .on_click(cx.listener(Self::close_find_click)),
                     ),
             )
+            .children(check_part!("find", own(label), None))
             .into_any_element();
         Some(bar)
     }
-    fn close_find_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_find_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        check_tap!(@closing("find", "close_button"));
         self.close_find(window, cx);
     }
     pub(crate) fn p13_qa_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

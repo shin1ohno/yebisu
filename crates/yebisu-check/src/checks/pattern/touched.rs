@@ -13,6 +13,9 @@ const IN_THE_TERMINAL: &[&str] = &[
     "caret",
     "clause",
     "composition",
+    "copy_cursor",
+    "find.match",
+    "find.matches",
     "highlight",
     "underline",
     // keep-sorted end

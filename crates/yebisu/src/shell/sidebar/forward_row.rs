@@ -178,6 +178,7 @@ impl Smoke {
                 this.stop_forward(&stop, remote, cx);
             },
         )));
+        let list = list.children(check_part!("menu:forward", none(), None));
         Some(
             deferred(anchored().position(at).snap_to_window().child(list))
                 .with_priority(1)

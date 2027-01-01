@@ -248,6 +248,7 @@ impl Smoke {
             return false;
         }
         if let Some(line) = self.settings.as_ref().and_then(|h| h.keys.line()) {
+            check_tap!(@copying(yebisu_check::event::Field::Settings, line));
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(line.to_owned()));
             return true;
         }

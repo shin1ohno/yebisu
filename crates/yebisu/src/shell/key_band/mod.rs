@@ -120,6 +120,7 @@ pub(crate) fn render_key_row(
         .child(group(app, keys::band_order().take(BAR_KEYS), cx))
         .child(middle.unwrap_or_else(|| div().flex_1().min_w_0()))
         .child(group(app, keys::band_order().skip(BAR_KEYS), cx))
+        .children(check_part!("key_row", none(), None))
         .into_any_element()
 }
 
@@ -191,7 +192,12 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
             action == Action::Hide,
             |button| button.child(hide_icon()),
             |button| button.child(key.label),
-        );
+        )
+        .children(check_part!(
+            format!("key_row:{}", key.name),
+            own(key.label),
+            pressed
+        ));
     let face = if action == Action::Control {
         face.relative()
             .children(crate::qa_ax::mark(crate::qa_ax::ids::KEY_BAND_CTRL, "ctrl"))

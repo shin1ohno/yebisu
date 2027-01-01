@@ -174,13 +174,16 @@ impl PathField {
             (true, "c" | "x") if !range.is_empty() => {
                 let text =
                     &self.input.text[self.input.byte(range.start)..self.input.byte(range.end)];
+                check_tap!(@copying(yebisu_check::event::Field::SettingsFile, text));
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 if key == "x" {
                     self.edit(Some(range), "", false, None, window, cx);
                 }
             }
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text("settings_path", read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, &text, false, None, window, cx);
                 }
             }
@@ -216,6 +219,7 @@ impl PathField {
         window.prevent_default();
     }
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        check_tap!(@form("settings_path", &self.input));
         let focused = self.focus.is_focused(window);
         let placeholder = self.input.text.is_empty() && !focused;
         let (label, ink) = if placeholder {

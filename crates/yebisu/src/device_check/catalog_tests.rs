@@ -8,56 +8,48 @@ use yebisu_check::{
     checks::Check,
 };
 
-/// What the recorder does not write yet, by the names of patterns, facts and
-/// checks. "It never happened" would be true of each.
-const NOT_RECORDED: &[&str] = &[
-    // keep-sorted start
-    "cell",
-    "client",
-    "drawn",
-    "frame",
-    "full_screen",
-    "language",
-    "log",
-    "opened",
-    "painted_as_marked",
-    "pasteboard_read",
-    "picture",
-    "placed",
-    "responder",
-    // Herdr 1 records what it was told; on Herdr 2 only the app knows.
-    "scrolled",
-    "scrolls",
-    // The host says where the text lies, and nobody yet what is highlighted.
-    "selects",
-    // keep-sorted end
-];
-
-/// Arguments about fields that the recorder leaves empty: an event without them
-/// fits none, and "never by an old client" would be true of every app.
+/// Arguments about fields that stay empty: an event without them fits none, and
+/// "never by an old client" would be true of every app. Why, and what would give
+/// them, is in docs/device-session.md ("Reads that are missing").
 const EMPTY_FIELDS: &[&str] = &[
     // keep-sorted start
-    "button",
     "characters",
-    "ended",
-    "ended_on",
-    "language",
-    "own",
-    "picked",
-    "responder",
-    "retired",
-    "shape",
     "usage",
-    "via",
     // keep-sorted end
 ];
 
-/// Groups of screen facts that nobody writes yet.
-const EMPTY_GROUPS: &[&str] = &[
+/// Parts that nothing says it painted.
+const NOT_DRAWN: &[&str] = &[
     // keep-sorted start
-    "find.", "form.", "layout.", "mode.", "rename.", "search.",
+    "clause",
+    "window_controls",
     // keep-sorted end
 ];
+
+/// Screen facts of the groups that nobody writes: whole names, or the end of
+/// one for every field of its group.
+const EMPTY_FACTS: &[&str] = &[
+    // keep-sorted start
+    "form.*.closed_by",
+    "form.*.reason",
+    "form.*.rows",
+    "form.*.selected",
+    "rename.rows",
+    "rename.selected",
+    "search.reason",
+    "search.selected",
+    // keep-sorted end
+];
+
+/// Whether `named` is the fact `key`, or one of a form's.
+fn is_fact(named: &str, key: &str) -> bool {
+    match named.split_once(".*.") {
+        Some((group, part)) => {
+            key.starts_with(&format!("{group}.")) && key.ends_with(&format!(".{part}"))
+        }
+        None => named == key,
+    }
+}
 
 /// What an object of a check asks for by its arguments that nobody records.
 fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
@@ -71,27 +63,25 @@ fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> 
             _ => true,
         };
         let empty = match name.as_str() {
-            // Where marked text begins; elsewhere `at` is a pane.
-            "at" => part.is_number(),
-            // A touch on the terminal is known by its place alone.
-            "on" => named("is") == "touched" && part != "terminal",
-            "field" => named("check") == "candidate_on_clause",
-            "range" => part == "empty",
+            "above" | "clear_of" | "drawn" | "ended_on" | "inside" | "on" | "part" => {
+                part.as_str().is_some_and(|part| NOT_DRAWN.contains(&part))
+            }
+            // iPadOS says so about a notification only.
+            "accepted" => named("to") != "notification",
+            "pointer" => part == "pencil",
+            // The session saves no picture of its own.
+            "by" => named("is") == "picture" && part == "app",
             name => EMPTY_FIELDS.contains(&name),
         };
         if given && empty {
             found.push(name.clone());
         }
     }
-    let between = |end: &str| parts.get(end).is_some_and(|end| end["is"] == "lifecycle");
-    if named("is") == "lasted" && between("from") && between("to") {
-        found.push("the wall clock".into());
-    }
     let key = match named("is") {
         "screen" => named("key"),
         _ => named("screen"),
     };
-    if EMPTY_GROUPS.iter().any(|group| key.starts_with(group)) {
+    if EMPTY_FACTS.iter().any(|named| is_fact(named, key)) {
         found.push(key.to_owned());
     }
     found
@@ -126,7 +116,7 @@ fn unrecorded(claim: &Claim) -> Vec<String> {
     for check in claim.only_if.iter().chain(&claim.checks) {
         names(&serde_json::json!(check), &mut found);
     }
-    found.retain(|name| name.ends_with(", asked for") || NOT_RECORDED.contains(&name.as_str()));
+    found.retain(|name| name.ends_with(", asked for"));
     found.sort();
     found.dedup();
     let named = found.into_iter();
@@ -535,63 +525,58 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
     let given = serde_json::json!({"is": "rotated"});
     for (check, says) in [
         (
-            serde_json::json!({"check": "never", "what": {"is": "drawn", "part": "x"}, "given": given}),
-            "drawn",
+            serde_json::json!({"check": "never", "given": given,
+                "what": {"is": "drawn", "part": "clause"}}),
+            "part, asked for",
         ),
         (
-            serde_json::json!({"check": "kept", "fact": "frame", "across": given}),
-            "frame",
+            serde_json::json!({"check": "placed", "given": given, "part": "sidebar",
+                "clear_of": "window_controls"}),
+            "clear_of, asked for",
         ),
         (
-            serde_json::json!({"check": "changed", "fact": {"drawn": "x"}, "across": given}),
-            "drawn",
-        ),
-        (
-            serde_json::json!({"check": "during", "from": given, "checks": [
-                {"check": "scrolls", "how": "caught"}]}),
-            "scrolls",
-        ),
-        (
-            serde_json::json!({"check": "never", "given": given, "what": {"is": "after",
-                "first": given, "then": {"is": "log", "code": "connecting"}}}),
-            "log",
+            serde_json::json!({"check": "changed", "fact": {"drawn": "clause"}, "across": given}),
+            "drawn, asked for",
         ),
         (
             serde_json::json!({"check": "never", "given": given,
-                "what": {"is": "marked", "retired": true}}),
-            "retired, asked for",
+                "what": {"is": "touched", "pointer": "pencil"}}),
+            "pointer, asked for",
         ),
         (
             serde_json::json!({"check": "never", "given": given,
-                "what": {"is": "touched", "on": "edit_bar"}}),
-            "on, asked for",
+                "what": {"is": "picture", "by": "app"}}),
+            "by, asked for",
         ),
         (
             serde_json::json!({"check": "never", "given": given,
-                "what": {"is": "screen", "key": "mode.input_paused", "value": true}}),
-            "mode.input_paused, asked for",
+                "what": {"is": "opened", "to": "browser", "accepted": false}}),
+            "accepted, asked for",
         ),
         (
-            serde_json::json!({"check": "kept", "fact": {"screen": "layout.panes"}, "across": given}),
-            "layout.panes, asked for",
+            serde_json::json!({"check": "never", "given": given,
+                "what": {"is": "screen", "key": "form.host.reason", "value": "x"}}),
+            "form.host.reason, asked for",
         ),
         (
-            serde_json::json!({"check": "never", "given": given, "what": {"is": "lasted",
-                "from": {"is": "lifecycle", "phase": "background"},
-                "to": {"is": "lifecycle", "phase": "active"}, "at_least": 20000}}),
-            "the wall clock, asked for",
-        ),
-        (
-            serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
-            "range, asked for",
+            serde_json::json!({"check": "kept", "fact": {"screen": "search.selected"},
+                "across": given}),
+            "search.selected, asked for",
         ),
     ] {
         assert_eq!(of(check), [format!("nobody records {says} yet")]);
     }
     // These need nothing of it.
     for check in [
-        serde_json::json!({"check": "never", "given": given, "what": {"is": "marked", "field": "terminal"}}),
-        serde_json::json!({"check": "never", "given": given, "what": {"is": "touched", "on": "terminal"}}),
+        serde_json::json!({"check": "never", "given": given,
+            "what": {"is": "marked", "retired": true}}),
+        serde_json::json!({"check": "never", "given": given,
+            "what": {"is": "touched", "on": "edit_bar", "pointer": "finger"}}),
+        serde_json::json!({"check": "never", "given": given,
+            "what": {"is": "opened", "to": "notification", "accepted": false}}),
+        serde_json::json!({"check": "kept", "fact": {"screen": "layout.panes"}, "across": given}),
+        serde_json::json!({"check": "kept", "fact": {"screen": "form.host.query"}, "across": given}),
+        serde_json::json!({"check": "kept", "fact": "frame", "across": given}),
         serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1"}),
         serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
         serde_json::json!({"check": "is", "fact": {"host_size": "h1"}, "same_as": "size", "given": given}),
@@ -601,6 +586,10 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
             "what": {"is": "received", "bytes": "1b5b31333b3575"}}),
         serde_json::json!({"check": "kept", "fact": {"screen": "selecting"}, "across": given}),
         serde_json::json!({"check": "candidate_on_clause", "after": given}),
+        serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
+        serde_json::json!({"check": "kept", "fact": {"host_size": "h1"}, "across": given}),
+        serde_json::json!({"check": "during", "from": given, "checks": [
+            {"check": "selects", "pointer": "finger", "block": "x"}]}),
     ] {
         assert_eq!(of(check), Vec::<String>::new());
     }
