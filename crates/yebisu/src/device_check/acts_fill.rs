@@ -95,6 +95,8 @@ pub(super) fn fill(
     let turn = turn.clone();
     said(name(field));
     cx.spawn(async move |weak, cx| {
+        // A text that stands there already has neither the focus nor its caret at the end.
+        let mut typed = false;
         for _ in 0..TRIES {
             let step = cx.update(|cx| {
                 if turn.over() {
@@ -105,7 +107,7 @@ pub(super) fn fill(
                     Ok(Ok(held)) => held,
                     Ok(Err(error)) | Err(error) => return Some(Err(error)),
                 };
-                if held == text {
+                if typed && held == text {
                     return Some(Ok(()));
                 }
                 let handle = window(cx)?;
@@ -114,6 +116,7 @@ pub(super) fn fill(
                     .unwrap_or(false);
                 if ready {
                     put(handle.into(), &text, !held.is_empty(), cx);
+                    typed = true;
                 }
                 None
             });

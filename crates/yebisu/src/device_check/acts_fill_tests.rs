@@ -432,6 +432,36 @@ fn a_filled_field_has_the_focus(cx: &mut TestAppContext) {
     });
 }
 
+/// A field that holds the text already, as in a repeated gesture, gets the focus and its
+/// caret at the end all the same.
+#[gpui::test]
+fn a_field_that_has_the_text_already_gets_the_focus(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    let fill = r#"{"do":"fill","field":"find","text":"pre:"}"#;
+    stage.act(&view, cx, &run("find"));
+    stage.act(&view, cx, fill);
+    let caret = |view: &View, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let bar = this.find.as_ref().unwrap_or_else(|| panic!("no Find"));
+                let field = bar.field.read(cx);
+                (field.focus.is_focused(window), field.input.selected.clone())
+            })
+        })
+    };
+    assert_eq!(caret(&view, cx), (true, 4..4));
+    stage.act(&view, cx, &run("focus_terminal"));
+    view.update(cx, |this, cx| {
+        let bar = this.find.as_ref().unwrap_or_else(|| panic!("no Find"));
+        bar.field.update(cx, |field, _| field.input.selected = 0..0);
+    });
+    assert_eq!(caret(&view, cx), (false, 0..0));
+    stage.act(&view, cx, fill);
+    assert_eq!(held_by(&view, cx, Fillable::Find), "pre:");
+    assert_eq!(caret(&view, cx), (true, 4..4));
+}
+
 /// A host that yebisu was never connected to: the act is done when the failure is on
 /// the screen, and the host answers once it is back. The next gesture finds it there.
 #[gpui::test]
