@@ -546,6 +546,13 @@ fn every_card_button_can_be_reached_and_works(cx: &mut TestAppContext) {
     // `received` made the terminal forget the size it asked for.
     activate(&test.view, test.cx);
     fitted(&test.view, test.cx);
+    // Before any scroll, and said at once: under a text that pushes them out
+    // of a card at the bottom, the buttons would leave the window.
+    let link = test.spot("bottom left");
+    test.show(link);
+    test.sized("D6.16", "before the scroll, bottom left");
+    std::mem::take(&mut test.report).done();
+    test.cancel();
     test.reach("D6.16", "scrolled to the end", &url, |test| {
         let before = BUTTONS.map(|(name, _)| drawn(test.cx, name));
         test.scroll_target(|_| {});

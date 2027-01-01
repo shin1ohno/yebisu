@@ -398,7 +398,7 @@
     {
      "kind": "host-test",
      "name": "terminal_links::tests::menu::every_card_button_can_be_reached_and_works",
-     "shows": "A finger scrolls an address of 1,500 characters to its end inside the card: the buttons keep their places, each does its work once, Open hands over the whole address, and the terminal behind gets no input."
+     "shows": "Under an address of 1,500 characters the buttons of a card at the bottom lie whole inside the card, the terminal and the window; after a finger scrolled the address to its end inside the card they keep their places, each does its work once, Open hands over the whole address, and the terminal behind gets no input."
     }
    ],
    "breaks": [
