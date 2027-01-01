@@ -230,6 +230,8 @@ impl Smoke {
             window.request_virtual_keyboard();
         } else {
             self.focus.focus(window, cx);
+            // As `end_settings_modal`: with the first frame that says where.
+            self.terminal.restore_keys = self.terminal.open;
         }
         window.notify_text_input_changed(self.active_focus());
         cx.notify();

@@ -172,6 +172,9 @@ impl Smoke {
             self.request_text_retirement();
         } else {
             self.focus.focus(window, cx);
+            // Output on its way in, or a resize: the keys go back with the
+            // first frame that says where (`restore_pending_terminal_keys`).
+            self.terminal.restore_keys = self.terminal.open;
         }
         window.notify_text_input_changed(self.active_focus());
         cx.notify();

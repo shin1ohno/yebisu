@@ -244,3 +244,57 @@ fn input_modal_covers_settings_and_hosts_sheet(cx: &mut TestAppContext) {
         assert!(!this.input_modal());
     });
 }
+
+/// The terminal's output is on its way in at the moment a sheet closes: what
+/// the terminal shows cannot be read then. The keys come back with the next
+/// frame, not with a tap.
+#[gpui::test]
+fn a_sheet_that_closes_during_output_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx);
+    for settings in [true, false] {
+        cx.update(|window, cx| {
+            window.activate_window();
+            view.update(cx, |this, cx| {
+                this.terminal_focus.focus(window, cx);
+                // In use: the focus that the connection asked for was given.
+                this.terminal.restore_keys = false;
+                if settings {
+                    this.begin_settings_modal(window, cx);
+                } else {
+                    assert!(this.open_pane_map(None, window, cx));
+                }
+            })
+        });
+        cx.run_until_parked();
+        let inbox = view.update(cx, |this, _| {
+            // What any key or draw under the sheet does.
+            this.refresh_terminal_input();
+            assert!(this.terminal.input.destination.is_none(), "{settings}");
+            this.terminal.link.inbox.clone()
+        });
+        {
+            let _publishing = inbox.lock().unwrap_or_else(|e| panic!("{e}"));
+            cx.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    if settings {
+                        this.end_settings_modal(window, cx);
+                    } else {
+                        this.close_pane_map(window, cx);
+                    }
+                })
+            });
+        }
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.poll_terminal(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let focused = cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window));
+        assert!(focused, "no focus, Settings: {settings}");
+        drain(&wire, Duration::from_millis(100));
+        cx.simulate_keystrokes("z");
+        let typed = pane_input(&view, cx, &wire);
+        assert!(!typed.is_empty(), "Settings: {settings}");
+    }
+}
