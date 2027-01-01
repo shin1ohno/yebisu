@@ -166,8 +166,11 @@ fn a_hidden_hosts_spaces_are_neither_recorded_nor_taken_for_the_shown_ones(
         !layout.is_null() && names(&document).len() == 2
     };
     let mut events = Vec::new();
-    while !(published(&hidden) && fact(&events, "herdr_doc.spaces").is_some_and(|s| s != json!([])))
-    {
+    let recorded = |events: &[Event]| {
+        fact(events, "herdr_doc.spaces").is_some_and(|spaces| spaces != json!([]))
+            && fact(events, "core.panes") == Some(1.into())
+    };
+    while !(published(&hidden) && recorded(&events)) {
         assert!(Instant::now() < deadline, "no document: {events:?}");
         rig.frame();
         events.extend(rig.events());

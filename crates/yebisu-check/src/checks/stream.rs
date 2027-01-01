@@ -11,7 +11,9 @@
 //! An expected line may also hold
 //! - `{commit}`: the next text that the input method confirmed, because the
 //!   owner may pick another spelling than ours; `{commits}`: all of them;
-//! - `{repeats}`: one or more repeats of the key right before it;
+//! - `{repeats}`: any number of repeats of the key right before it, also none:
+//!   a hand that lets go early gets none, and `repeats_until_release` judges a
+//!   key that was held and gave none;
 //! - `{maybe:LINE}`: LINE or nothing.
 use super::{Connection, Fact, LOST_MS, Pattern, Seen, Verdict, facts::before, seen::RACE_MS};
 use crate::event::{At, Event, Field, KeyPhase, Received, Stamped, base, chord};
@@ -209,7 +211,6 @@ fn steps(expected: &str, commits: &mut std::vec::IntoIter<&str>) -> Vec<Want> {
             && let Some(Want::Unit(key)) = wanted.last()
         {
             let repeat = spelled(&key.replace('>', ":repeat>"));
-            wanted.push(Want::Unit(repeat.clone()));
             wanted.push(Want::Any(repeat));
             rest = after;
         } else if let Some((inside, after)) = rest
@@ -226,6 +227,24 @@ fn steps(expected: &str, commits: &mut std::vec::IntoIter<&str>) -> Vec<Want> {
         }
     }
     wanted
+}
+
+/// An expected line with its tokens spelled as received ones are, for a reason
+/// that shows both: a release is written without its modifiers.
+fn legible(expected: &str) -> String {
+    let mut line = String::new();
+    let mut rest = expected;
+    while let Some(first) = rest.chars().next() {
+        if first == '<' {
+            let (token, after) = token_of(rest);
+            line.push_str(&spelled(token));
+            rest = after;
+        } else {
+            line.push(first);
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    line
 }
 
 /// Adds the step `at` and those reached from it without input.
@@ -313,7 +332,11 @@ pub(super) fn receives(
     if !places.is_empty() || (wanted.contains(&Want::Missing) && just_now) {
         return Verdict::Pending;
     }
-    let mut why = format!("received {:?}, wanted {expected:?}", got.concat());
+    let mut why = format!(
+        "received {:?}, wanted {:?}",
+        got.concat(),
+        legible(expected)
+    );
     if !commits.is_empty() {
         why.push_str(&format!(", confirmed {commits:?}"));
     } else if wanted.contains(&Want::Missing) {

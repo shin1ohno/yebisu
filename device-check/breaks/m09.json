@@ -129,8 +129,45 @@
    "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
   ],
   "items": [
+   "dc-r3r4/r4-2.3"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-frame-before-the-answer-never-ends",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "                        self.observe_answered_navigation();\n",
+  "new": "",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r3r4/r4-2.3"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-lost-target-blocks-the-next-move",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        if s.boot_id != boot || terminal.link.generation != generation {\n",
+  "new": "        if s.boot_id != boot\n            || terminal.link.generation != generation\n            || live.navigation.as_ref().is_some_and(|nav| !nav.matches(s))\n        {\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
    "dc-r3r4/r4-2.4"
   ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-older-frame-of-the-old-pane-ends-a-move",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "        if shown != self.left_pane.as_ref() {\n",
+  "new": "        if shown.is_some() {\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [],
   "defect": "d02"
  },
  {
@@ -166,6 +203,107 @@
   ],
   "items": [],
   "defect": "d01"
+ },
+ {
+  "id": "m09-press-without-a-pane-is-unknown",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "            None => true,\n",
+  "new": "            None => false,\n",
+  "tests": [
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane",
+   "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-press-under-a-sheet-is-not-heard",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "                    this.actions.pressed.insert(key, press);\n",
+  "new": "                    let _ = press;\n                    this.actions.pressed.remove(&key);\n",
+  "tests": [
+   "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-held-letter-is-typed-on",
+  "file": "crates/yebisu/src/input.rs",
+  "old": "            if self.typed_on_elsewhere(text, window) {\n",
+  "new": "            if self.typed_on_elsewhere(text, window) && text.is_empty() {\n",
+  "tests": [
+   "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane",
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-lost-release-eats-a-letter",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "            && oldest_hold(window.window_handle()).is_some()\n",
+  "new": "            && (oldest_hold(window.window_handle()).is_some() || !text.is_empty())\n",
+  "tests": [
+   "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-sheet-gives-the-keys-to-nobody",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        } else if self.terminal.open {\n            self.terminal.restore_keys = true;\n",
+  "new": "        } else if self.terminal.open && self.terminal.live.connected {\n            self.terminal.restore_keys = true;\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-sheet-without-a-host-drops-the-keyboard",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            self.terminal.restore_keys = true;\n            self.restore_terminal_keys(window, cx, reason);\n",
+  "new": "            self.restore_terminal_keys(window, cx, reason);\n",
+  "tests": [
+   "actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_the_host_was_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-closed-find-holds-the-apps-keys",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if self.find_handoff.paused && !self.runs_without_host(&event.keystroke) {\n",
+  "new": "        if self.find_handoff.paused {\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-search-leaves-the-palette-deaf",
+  "file": "crates/yebisu/src/input_retirement.rs",
+  "old": "        if self.terminal.input.release_after_native_search(revision) {\n            self.retirement.reason = None;\n",
+  "new": "        if self.terminal.input.release_after_native_search(revision) {\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-host-takes-the-keyboard-from-the-search",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            || self.native_field_open()\n",
+  "new": "            || self.actions.palette.is_open()\n",
+  "tests": [
+   "actions::availability_tests::covers::a_search_keeps_the_keyboard_when_the_host_is_back"
+  ],
+  "items": [],
+  "defect": "d05"
  },
  {
   "id": "m09-pending-size-counts-as-sent",

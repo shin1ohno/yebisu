@@ -82,7 +82,10 @@ class CommandTests(Directory):
         words = [" ".join(command) for command, _ in calls]
         self.assertIn("ios_sim_boot", words[0])
         sources = next(at for at, line in enumerate(words) if "AppleKeyboards -array en_US" in line and "ja_JP-Romaji" in line)
-        self.assertLess(sources, next(at for at, line in enumerate(words) if "simctl install UDID /x/yebisu.app" in line))
+        stopped = next(at for at, line in enumerate(words) if "simctl shutdown UDID" in line)
+        again = next(at for at, line in enumerate(words) if at > stopped and "ios_sim_boot" in line)
+        installed = next(at for at, line in enumerate(words) if "simctl install UDID /x/yebisu.app" in line)
+        self.assertEqual(sorted((sources, stopped, again, installed)), [sources, stopped, again, installed])
 
 
 class TestRunTests(Directory):

@@ -703,9 +703,7 @@ impl Smoke {
                     self.dismiss_rail_menu();
                 }
                 if restored == FieldRestored::Text {
-                    self.terminal
-                        .input
-                        .release_after_native_search(session.revision_at_open);
+                    self.release_after_native_field(session.revision_at_open);
                 }
                 if let Some(reason) = session.held {
                     self.terminal.input.hold_until_tap(reason);

@@ -442,9 +442,7 @@ impl Smoke {
                     return;
                 };
                 if restored == Restored::Text {
-                    self.terminal
-                        .input
-                        .release_after_native_search(session.revision_at_open);
+                    self.release_after_native_field(session.revision_at_open);
                 }
                 self.refresh_terminal_input();
                 window.notify_text_input_changed(&self.terminal_focus);
