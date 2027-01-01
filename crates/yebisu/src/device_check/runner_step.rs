@@ -267,14 +267,12 @@ impl Run {
                     Err(error) => run.fail(store, &act, &error, now),
                 }
             }
-            // The recorder and the guards are new as well.
-            match &act {
-                Act::CopyText { text } | Act::Fill { text, .. } => recorder::shows(text),
-                Act::CallBack { after_ms } => guard::call_back(*after_ms),
-                Act::StayHere => guard::stay(),
-                _ => {}
+            // The recorder is new as well.
+            if let Act::CopyText { text } | Act::Fill { text, .. } = &act {
+                recorder::shows(text);
             }
         }
+        run.guard_anew();
         run.tell_prompt();
         if run.launched(store, now) {
             run.record(store, Event::Reopened, now);
@@ -629,6 +627,7 @@ impl Run {
         self.waiting = None;
         self.undone = None;
         self.new_turn(now);
+        self.guard_anew();
         self.tell_prompt();
         let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
         let autos = prepare.into_iter().flatten();
@@ -638,6 +637,20 @@ impl Run {
         self.events = 0;
         self.judge();
         self.save(store);
+    }
+
+    /// What the running gesture keeps yebisu from doing, where nothing else of its
+    /// preparation is done: nothing of the gesture before holds any more.
+    fn guard_anew(&self) {
+        guard::lift();
+        let acts = self.gesture().map(|gesture| gesture.prepare.iter());
+        for act in acts.into_iter().flatten() {
+            match act {
+                Act::CallBack { after_ms } => guard::call_back(*after_ms),
+                Act::StayHere => guard::stay(),
+                _ => {}
+            }
+        }
     }
 
     /// The session put another gesture (or the same one again) up.

@@ -73,6 +73,49 @@ fn a_gesture_goes_on_without_arranging_anything(cx: &mut TestAppContext) {
     assert_eq!(statuses(&bench.results()), passed);
 }
 
+/// What a gesture kept yebisu from doing, and its call back, are over with it, also
+/// when the next one goes on from there. That one has what its own preparation says, as
+/// when it is repeated alone.
+#[gpui::test]
+fn a_chain_keeps_no_guard_of_the_gesture_before(cx: &mut TestAppContext) {
+    use crate::device_check::guard;
+    let bench = Bench::new("chain-guards");
+    let (stays, calls) = (
+        json!({"do": "stay_here"}),
+        json!({"do": "call_back", "after_ms": 25000}),
+    );
+    let link = |id: &str, acts: Value| {
+        let mut link = word(id);
+        link["prepare"] = acts;
+        link["goes_on"] = json!(id != "a");
+        link
+    };
+    let chain = catalog_of(json!([
+        link("a", json!([stays, calls])),
+        link("b", json!([])),
+        link("c", json!([stays])),
+        link("d", json!([calls])),
+    ]));
+    let (view, cx) = bench.launch(chain, cx);
+    press(&view, cx, Press::Begin);
+    owners_turn(&view, cx);
+    let called = || {
+        guard::tests::CALLED.take();
+        guard::lifecycle(true);
+        guard::tests::CALLED.take().len() == 1
+    };
+    for (id, stays, calls) in [
+        ("a", true, true),
+        ("b", false, false),
+        ("c", true, false),
+        ("d", false, true),
+    ] {
+        assert_eq!(gesture(&view, cx).0, id);
+        assert_eq!((guard::stays_here(), called()), (stays, calls), "{id}");
+        types(&view, cx, id);
+    }
+}
+
 /// What did not pass leaves the app in a state that nobody knows.
 #[gpui::test]
 fn behind_a_failure_a_chain_is_arranged_anew(cx: &mut TestAppContext) {
