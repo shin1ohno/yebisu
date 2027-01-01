@@ -935,7 +935,7 @@
     },
     {
      "do": "auto",
-     "name": "arranged:link=h1+frame=h1+mark=h1/p1+did=h1:focus_pane p3+mark=h1/p3"
+     "name": "arranged:link=h1+frame=h1+mark=h1/p1+did=h1:focus_pane p2+mark=h1/p2+did=h1:focus_pane p3+mark=h1/p3"
     }
    ],
    "cues": [
@@ -944,6 +944,17 @@
       "is": "start"
      },
      "after_ms": 500,
+     "act": {
+      "do": "focus_pane",
+      "host": "h1",
+      "pane": "p2"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 2000,
      "act": {
       "do": "focus_pane",
       "host": "h1",
@@ -961,7 +972,7 @@
      "checks": [
       {
        "check": "auto",
-       "name": "arranged:link=h1+frame=h1+mark=h1/p1+did=h1:focus_pane p3+mark=h1/p3"
+       "name": "arranged:link=h1+frame=h1+mark=h1/p1+did=h1:focus_pane p2+mark=h1/p2+did=h1:focus_pane p3+mark=h1/p3"
       }
      ]
     }
