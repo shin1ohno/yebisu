@@ -23,7 +23,7 @@ Checked by reading code, not by running it: the pinned GPUI, herdr-uikit, yebisu
 |---|---|---|---|
 | Wide | width >= 1100 and height >= 600 | left, rest of width | right column, 360 (340 below 1300) |
 | Stacked | 560-1099, or Wide too low | top | bottom panel 320 (376 where 1000 or more are between header and footer): recommendation left half, choices right half |
-| Narrow | < 560 | top, wrapped, never sideways | bottom panel: headline (2 lines) or, when it has something to say, the confirm row in its place; choices 48 high, action row 44 |
+| Narrow | < 560 | top, wrapped, never sideways | bottom panel: headline (2 lines) or, when it has something to say, the confirm row in its place; choices 44 high, action row 44 |
 - Do not use `compact_window` for this; it only triggers below 352. If the terminal's "Window too small" applies, show that and accept no answer.
 - Decision area, top to bottom, positions identical on every card: recommendation box 176, in a higher column 196 or 236 (its place stays when there is none); confirm row 56 (hint, confirm button or void notice); choices 60 high with 8 gaps, anchored to the bottom; action row 44 (Reply, Open terminal). Options with descriptions are 72 high. In Stacked, choices are 48.
 - The decision area never scrolls. Overflow becomes a "2 more choices" row that turns the page.

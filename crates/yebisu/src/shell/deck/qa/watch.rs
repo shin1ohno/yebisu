@@ -36,6 +36,7 @@ struct Inner {
     /// The last `front` line, so the same card is noted once.
     drawn: Mutex<Value>,
     lines: AtomicU64,
+    keys: AtomicU64,
     log: Option<SyncSender<Value>>,
     width: Option<f32>,
 }
@@ -177,6 +178,18 @@ impl Watch {
     pub(crate) fn up(&self, name: &str, near: bool) {
         *lock(&self.0.finger) = None;
         self.note("up", json!({"press": name, "near": near}));
+    }
+
+    /// A key went down.
+    pub(super) fn key(&self, fields: Value) {
+        self.0.keys.fetch_add(1, Ordering::Relaxed);
+        self.note("key", fields);
+    }
+
+    /// How many keys the deck was told of: one that a test pressed and that
+    /// never came is no fault of the deck's.
+    pub(super) fn keys(&self) -> u64 {
+        self.0.keys.load(Ordering::Relaxed)
     }
 
     /// What the press came to.

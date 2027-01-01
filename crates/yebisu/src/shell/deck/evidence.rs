@@ -105,7 +105,7 @@ impl Smoke {
                 let lines = lines.chain(checked).chain(look);
                 message(words::text("answer-deck-reason"), lines.collect())
             }
-            (Content::Question { card, .. }, _) => self.deck_question(item, card, cx),
+            (Content::Question { card, .. }, _) => self.deck_question(item, card, class),
             (other, _) => deck_message(other),
         };
         div()
@@ -173,15 +173,21 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// The question in full.
-    fn deck_question(&self, item: &Item, card: &Card, _: &mut Context<Self>) -> AnyElement {
+    /// The question in full. A narrow window is often a low one too: what
+    /// stands around the rows takes less there, or none would be left.
+    fn deck_question(&self, item: &Item, card: &Card, class: Class) -> AnyElement {
+        let narrow = class == Class::Narrow;
         let Some(visit) = &self.shell.deck.visit else {
             return div().into_any_element();
         };
         let deck = &self.shell.deck.deck;
         let mono = SharedString::from(self.terminal.font.family.clone());
         let evidence = card.evidence.clone();
-        let tail = (!card.segments.is_empty()).then(|| evidence.tail());
+        let tail = (!card.segments.is_empty()).then(|| {
+            let tail = evidence.tail();
+            let skip = if narrow { tail.len().max(1) - 1 } else { 0 };
+            tail.into_iter().skip(skip).collect::<Vec<_>>()
+        });
         let tail_font = mono.clone();
         let times = deck.asked_tonight(card, now_ms());
         let repeat = card.repeat.as_ref().filter(|_| times > 1).map(|repeat| {
@@ -225,10 +231,18 @@ impl Smoke {
                     .items_center()
                     .gap_x(px(metric::GAP))
                     .px(px(metric::SIDE))
-                    .pt(px(metric::INSET))
+                    .pt(px(if narrow {
+                        metric::SEGMENT_INSET
+                    } else {
+                        metric::INSET
+                    }))
                     .child(
                         div()
-                            .text_points(TITLE_SIZE)
+                            .min_w_0()
+                            .max_w_full()
+                            .line_clamp(if narrow { 1 } else { 2 })
+                            .text_ellipsis()
+                            .text_points(if narrow { PROSE_SIZE } else { TITLE_SIZE })
                             .font_weight(weight::SEMIBOLD)
                             .child(card.question.title.clone()),
                     )
@@ -363,9 +377,11 @@ impl Smoke {
 fn folder(card: &Card, mono: &SharedString) -> AnyElement {
     let elsewhere = !card.session_cwd.is_empty() && card.cwd != card.session_cwd;
     // The header names the project in one word; its folder is told here
-    // unless the line above already begins with it.
-    let project = (!card.cwd.starts_with(&card.project))
-        .then(|| words::with("answer-deck-project", "folder", &card.project));
+    // unless this one is in it, or is called the same.
+    let begins = card.cwd.starts_with(&card.project);
+    let ends = std::path::Path::new(&card.cwd).ends_with(&card.project);
+    let project =
+        (!begins && !ends).then(|| words::with("answer-deck-project", "folder", &card.project));
     let label = if elsewhere {
         words::with("answer-deck-other-folder", "folder", &card.session_cwd)
     } else {

@@ -35,7 +35,7 @@ const PANEL: f32 = 320.;
 const PANEL_FROM: f32 = 1000.;
 /// A narrow window's panel takes at most this much of the height.
 const PANEL_SHARE: f32 = 0.62;
-const NARROW_PANEL: f32 = 396.;
+const NARROW_PANEL: f32 = 380.;
 /// The recommendation in the column, by the height that is there: more of
 /// its reason, and still room for four choices.
 const RECOMMENDATION: [(f32, f32); 3] = [(800., 236.), (620., 196.), (0., 176.)];
@@ -48,6 +48,8 @@ const CHOICE: f32 = 60.;
 const LABEL_LINE: f32 = 18.;
 const OPTION: f32 = 72.;
 const LOW_CHOICE: f32 = 48.;
+/// In a narrow window the evidence needs every line.
+const NARROW_CHOICE: f32 = metric::TOUCH;
 const GAP: f32 = metric::INLINE_GAP;
 const PADDING: f32 = metric::INSET;
 /// Beside the choices: what the terminal warns of, and paths outside.
@@ -380,7 +382,8 @@ impl Smoke {
         let height = match frame.class {
             Class::Wide if described => OPTION,
             Class::Wide => CHOICE,
-            Class::Stacked | Class::Narrow => LOW_CHOICE,
+            Class::Stacked => LOW_CHOICE,
+            Class::Narrow => NARROW_CHOICE,
         };
         let mut left = space;
         left -= if alerts.is_empty() { 0. } else { ALERTS + GAP };

@@ -409,10 +409,10 @@ impl Smoke {
     pub(super) fn note_deck_key_down(&self, event: &gpui::KeyDownEvent, window: &gpui::Window) {
         let visit = self.shell.deck.visit.as_ref();
         let on_card = visit.is_some_and(|visit| visit.focus.is_focused(window));
-        self.shell.deck.qa.note(
-            "key",
-            json!({"key": event.keystroke.key, "held": event.is_held, "on_card": on_card}),
-        );
+        self.shell
+            .deck
+            .qa
+            .key(json!({"key": event.keystroke.key, "held": event.is_held, "on_card": on_card}));
     }
 
     /// `qa.state`'s `deck`: what a smoke test waits for.
@@ -461,6 +461,7 @@ impl Smoke {
             "changed_lines": card.map(|card| card.changed_lines()),
             "back": front.is_some_and(|front| front.item.flag.is_some()),
             "choices": buttons,
+            "keys": self.shell.deck.qa.keys(),
             "notes": deck.record().notes().len(),
             "alerts": card.map_or(0, |card| alerts(card).len()),
             "aside": visit.and_then(|visit| visit.aside).map(|aside| format!("{aside:?}")),

@@ -184,7 +184,10 @@ answer-deck-risk-high = High risk
 
 answer-deck-suggested = Suggested
 answer-deck-lasting = Also allows it from now on
-answer-deck-choice-unseen = { $count } lines not seen
+answer-deck-choice-unseen = { $count ->
+    [one] 1 line not seen
+   *[other] { $count } lines not seen
+}
 answer-deck-stops = Asks the agent to stop
 answer-deck-write = Write what to do instead
 answer-deck-tell-drafted = No, with the reason above
@@ -211,7 +214,10 @@ answer-deck-again-lasting = This also allows it from now on.
 answer-deck-again-high-risk = High risk. Look once more.
 answer-deck-again-flagged = Marked in yellow. Look once more.
 answer-deck-again-marks = Something in it cannot be shown as it is.
-answer-deck-again-not-seen = { $count } lines were never on the screen.
+answer-deck-again-not-seen = { $count ->
+    [one] 1 line was never on the screen.
+   *[other] { $count } lines were never on the screen.
+}
 answer-deck-again-not-said = The answer did not fit its button. Read all of it first.
 answer-deck-incomplete = Answer every question first.
 answer-deck-text-left = This choice takes no text. Send your words, or clear them first.
