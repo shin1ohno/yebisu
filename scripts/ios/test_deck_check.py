@@ -218,6 +218,28 @@ class KeyTests(unittest.TestCase):
                 self.answer({'return': [[]]})
 
 
+    def test_the_device_is_clicked_until_a_key_comes(self):
+        for arrives, clicks in ((1, 1), (2, 3), (3, 3)):
+            lines, sent = [front(FIRST)], []
+
+            def script(text):
+                sent.append(text)
+                if text.endswith('key code 48') and sum('key code' in said for said in sent) == arrives:
+                    lines.append({'kind': 'key', 'key': 'tab'})
+                return 'DeviceHub'
+            keys = CHECK.deck_keys
+            deck = keys.Deck('unused')
+            deck.lines = lambda: numbered(lines)
+            with unittest.mock.patch.object(keys, 'script', script), unittest.mock.patch.object(keys.time, 'sleep'), \
+                    unittest.mock.patch.object(keys.time, 'monotonic', side_effect=range(100)), \
+                    unittest.mock.patch.object(keys.subprocess, 'run'), contextlib.redirect_stdout(io.StringIO()):
+                if arrives == 3:
+                    with self.assertRaisesRegex(keys.NoKeys, 'in front: DeviceHub'):
+                        keys.connect(deck, Path('keys-mac.png'))
+                else:
+                    keys.connect(deck, Path('keys-mac.png'))
+            self.assertEqual(sum('click at' in said for said in sent), clicks)
+
     def test_the_device_is_shown_in_device_hub_or_else_in_the_simulator_app(self):
         for code, wanted in ((0, ['open', 'devices://device/open?id=A-B']), (1, ['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', 'A-B'])):
             calls = []

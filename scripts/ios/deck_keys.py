@@ -14,6 +14,8 @@ import time
 
 LOG = 'deck-hardware-keys.jsonl'
 CODES = {'return': 36, 'tab': 48, 'space': 49, '1': 18}
+# On the runner's screen of 1024 by 768: the middle of the device, over the card's text, and the button.
+DEVICE, KEYBOARD = (632, 330), (586, 57)
 PAUSE = 0.6  # Past the 400 ms in which a screen that changed takes no press.
 
 
@@ -71,16 +73,19 @@ def show(device):
 
 
 def connect(deck, picture):
-    """Returns once a key of this Mac reaches the deck; a click on the device first when it takes none."""
-    subprocess.run(['screencapture', '-x', str(picture)], text=True, capture_output=True, timeout=60)
-    for click in (False, True):
-        if click:
-            script('tell application "System Events" to tell (first application process whose frontmost is true)\n'
-                   'set {x, y} to position of window 1\nset {w, h} to size of window 1\n'
-                   'click at {x + w div 2, y + h div 2}\nend tell')
+    """Returns once a key of this Mac reaches the deck. Device Hub passed none on before it was clicked (run
+    53185427409) and shows no window to System Events, so the clicks go where that run's picture has the
+    device and the keyboard button."""
+    for number, clicks in enumerate(((DEVICE,), (KEYBOARD, DEVICE)), 1):
+        for x, y in clicks:
+            script(f'tell application "System Events" to click at {{{x}, {y}}}')
+            time.sleep(1)
         count = len(deck.lines())
         press('tab')
-        if deck.wait('first key', lambda lines: since(lines, count, 'key'), 5):
+        came = deck.wait('first key', lambda lines: since(lines, count, 'key'), 5)
+        subprocess.run(['screencapture', '-x', str(picture.with_stem(f'{picture.stem}-{number}'))], text=True, capture_output=True, timeout=60)
+        if came:
+            print(f'DECK KEYS the first key came after {clicks}', flush=True)
             return
     front = script('tell application "System Events" to get name of first application process whose frontmost is true')
     raise NoKeys(f'no key of this Mac reached the deck; in front: {front}')
