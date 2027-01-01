@@ -260,16 +260,7 @@ impl<M: Machine> Sim<M> {
                         .filter(|key| free(*key))
                         .map(Step::Press),
                 );
-                let pastes = |token: &&Token| matches!(token.what, What::Paste | What::PasteKey);
-                let pasting = self.ghost.tokens.iter().filter(pastes).count();
-                let pasted = |token: &Token| token.what == What::Char(PASTED);
-                let again = match cursor {
-                    Some(Spot::Field(..)) => {
-                        self.input.strict() && !self.ghost.tokens.iter().any(pasted)
-                    }
-                    _ => !self.paste && pasting == 0,
-                };
-                if again && free(Key::Paste) {
+                if self.pastes(cursor) && free(Key::Paste) {
                     steps.push(Step::Press(Key::Paste));
                 }
             }
@@ -335,6 +326,15 @@ impl<M: Machine> Sim<M> {
             steps.push(Step::SwitchSource);
             // Not recorded on a Mac.
             steps.push(Step::SwitchKorean);
+        }
+    }
+
+    /// Whether another paste can be told from the one before it.
+    fn pastes(&self, cursor: Option<Spot>) -> bool {
+        let any = |what| self.ghost.tokens.iter().any(|token| token.what == what);
+        match cursor {
+            Some(Spot::Field(..)) => self.input.strict() && !any(What::Char(PASTED)),
+            _ => !self.paste && !any(What::Paste) && !any(What::PasteKey),
         }
     }
 
@@ -488,6 +488,10 @@ impl<M: Machine> Sim<M> {
                     steps.push(Step::SwitchTab(Name::A));
                 }
             }
+        }
+        let cursor = app.cursor();
+        if self.input.strict() && cursor.is_some() && self.pastes(cursor) {
+            steps.push(Step::TapPaste);
         }
         for surface in Surface::ALL {
             if app.top().is_none() || (surface == Surface::Settings && !app.is_open(surface)) {

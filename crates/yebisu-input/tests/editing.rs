@@ -68,6 +68,25 @@ fn alt_latched_on_the_band_is_alt_for_a_key_of_a_keyboard() {
     assert_eq!(sent(effects), [Item::Text("y".into())], "one key only");
 }
 
+/// Control-Space sets the mark in an editor. The key has a name, which the
+/// program is sent, and no press of a keyboard says it.
+#[test]
+fn a_modifier_of_the_band_is_for_the_space_of_the_software_keyboard() {
+    for mods in [Mods::CONTROL, Mods::ALT, Mods::CONTROL.with(Mods::SHIFT)] {
+        let mut core = terminal();
+        core.toggle_latch::<()>(mods);
+        let effects = core.insert(None, " ", &mut NoKeys);
+        let stroke = Stroke {
+            mods,
+            ..Stroke::typing("space", " ")
+        };
+        assert_eq!(sent(effects), [Item::Key(stroke, Phase::Press)]);
+        assert_eq!(core.latch(), Mods::NONE, "one key only");
+        let effects = core.insert(None, " ", &mut NoKeys);
+        assert_eq!(sent(effects), [Item::Text(" ".into())]);
+    }
+}
+
 #[test]
 fn shift_and_the_arrows_grow_and_shrink_a_selection_from_where_it_began() {
     let mut core = field("abcd");

@@ -52,6 +52,7 @@ const TRIPLES: &[[Group; 3]] = &[
     [Group::Keys, Group::Korean, Group::Host],
     [Group::Soft, Group::Band, Group::Host],
     [Group::Option, Group::Soft, Group::Host],
+    [Group::Compose, Group::Responder, Group::Paste],
 ];
 
 fn main() {

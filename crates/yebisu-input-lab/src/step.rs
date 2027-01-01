@@ -129,6 +129,8 @@ pub enum Step {
     Menu,
     MenuGone,
     // The clipboard.
+    /// A menu or a button pastes where the cursor is.
+    TapPaste,
     PasteReady,
     PasteFailed,
     // The host.
@@ -215,6 +217,7 @@ impl Step {
             Self::TapTerminal => "terminal-tap",
             Self::Menu => "menu-open",
             Self::MenuGone => "menu-close",
+            Self::TapPaste => "paste-tap",
             Self::PasteReady => "paste-ready",
             Self::PasteFailed => "paste-failed",
             Self::SwitchTab(_) => "switch-asked",

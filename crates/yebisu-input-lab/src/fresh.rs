@@ -195,14 +195,7 @@ impl<K: Keep<Term>> Fresh<K> {
                 Effect::Run(Command::Close, _) => {
                     outs.extend([Out::Did(Did::Close), Out::Close]);
                 }
-                Effect::Run(Command::Paste, _) => {
-                    let (taken, effects) = self.core.paste(1, false);
-                    if taken {
-                        outs.push(Out::Paste);
-                    }
-                    let rest = self.outs(effects);
-                    outs.extend(rest);
-                }
+                Effect::Run(Command::Paste, _) => outs.extend(self.paste()),
                 Effect::Field(id, event @ (FieldEvent::Submit(_) | FieldEvent::Cancel)) => {
                     let Some((surface, field)) = place(id) else {
                         continue;
@@ -219,17 +212,25 @@ impl<K: Keep<Term>> Fresh<K> {
                 }
                 // The app reads the clipboard while it carries this out, so
                 // that no other key comes in between.
-                Effect::Field(id, FieldEvent::Paste) => {
-                    let effects = self.core.paste_text(id, &PASTED.to_string());
-                    let rest = self.outs(effects);
-                    outs.extend(rest);
-                }
+                Effect::Field(id, FieldEvent::Paste) => outs.extend(self.paste_into(id)),
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),
                 Effect::AskQuiet => outs.push(Out::AskQuiet),
             }
         }
         outs
+    }
+
+    /// The app reads the clipboard for a terminal.
+    fn paste(&mut self) -> Vec<Out> {
+        let (taken, effects) = self.core.paste(1, false);
+        let mut outs: Vec<_> = taken.then_some(Out::Paste).into_iter().collect();
+        outs.extend(self.outs(effects));
+        outs
+    }
+    fn paste_into(&mut self, id: FieldId) -> Vec<Out> {
+        let effects = self.core.paste_text(id, &PASTED.to_string());
+        self.outs(effects)
     }
 }
 
@@ -402,6 +403,13 @@ impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
     }
     fn told(&mut self, _: &App) -> Vec<Out> {
         Vec::new()
+    }
+    fn tap_paste(&mut self, _: &App) -> Vec<Out> {
+        match *self.core.place() {
+            Place::Terminal(_) => self.paste(),
+            Place::Field(id) => self.paste_into(id),
+            Place::Nowhere => Vec::new(),
+        }
     }
     fn paste_done(&mut self, _: &App, ok: bool) -> Vec<Out> {
         let effects = if ok {

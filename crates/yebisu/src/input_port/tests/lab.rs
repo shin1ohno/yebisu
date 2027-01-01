@@ -581,6 +581,14 @@ impl Machine for Window {
     fn told(&mut self, _: &App) -> Vec<Out> {
         Vec::new()
     }
+    fn tap_paste(&mut self, _: &App) -> Vec<Out> {
+        with(|driver| {
+            driver.update(|this, _, cx| this.start_paste(false, cx));
+            let mut outs = vec![Out::Paste];
+            outs.extend(driver.outs());
+            outs
+        })
+    }
     /// The clipboard holds text, so the app never waits for a paste.
     fn paste_done(&mut self, _: &App, _: bool) -> Vec<Out> {
         Vec::new()
@@ -641,7 +649,7 @@ fn drives(sim: &Sim<Window>, step: Step) -> bool {
         // The sheet has a field more than the lab's.
         Step::Press(Key::Tab) => top != Some(Surface::Hosts),
         // The lab knows only the terminal's clipboard.
-        Step::Press(Key::Paste) => top.is_none(),
+        Step::Press(Key::Paste) | Step::TapPaste => top.is_none(),
         // The key band is not there beside a hardware keyboard, and its
         // latch ends with the software keyboard, which the lab does not draw.
         Step::BandEscape => !sim.app.hardware,

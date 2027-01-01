@@ -112,6 +112,15 @@ SPECS = (
          ((FIELD_RS, '            "v" if command && !repeat => Some(FieldEvent::Paste),\n', '            "v" if command && !repeat => None,\n'),)),
     Spec("a-paste-behind-a-composition-is-lost", "find paste,compose 20000 ipad", ("lost",),
          ((PRESS, "                || stroke.mods.has(Mods::COMMAND)\n", ""),)),
+    # A menu or a button pastes. No key has ended the word or the accent.
+    Spec("a-tapped-paste-replaces-the-word", "find paste,compose 40000 ipad", ("lost",),
+         ((PRESS, "                Late::Insert(text) => {\n                    self.finish(out);\n", "                Late::Insert(text) => {\n"),)),
+    Spec("a-tapped-paste-that-fails-holds-all-back", "find paste,compose 40000 ipad", ("lost", "dead"),
+         ((CORE, "        self.late.retain(|late| !late.pastes(id));\n", ""),)),
+    Spec("a-failed-paste-keeps-a-word-that-is-over", "find paste,compose,responder 80000 ipad", ("lost", "overtaken"),
+         ((CORE, "            // Only the paste kept the word here that UIKit has ended.\n            self.finish(&mut out);\n", ""),)),
+    Spec("a-tapped-paste-overtakes-the-accent", "find paste,accent 20000 ipad", ("overtaken",),
+         ((FIELD_RS, "        self.leave_accent(&mut out);\n        let waits = ", "        let waits = "),)),
     # Tab and a function key.
     Spec("tab-stays-in-its-field", "hosts others 20000 ipad", ("lost",),
          ((FIELD_RS, "                self.next_field(id, mods.has(Mods::SHIFT));\n", ""),)),

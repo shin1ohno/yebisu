@@ -85,6 +85,7 @@ pub fn step(name: &str) -> Option<Step> {
         "job-done" => Step::JobDone,
         "menu" => Step::Menu,
         "menu-gone" => Step::MenuGone,
+        "tap-paste" => Step::TapPaste,
         "paste-ready" => Step::PasteReady,
         "paste-failed" => Step::PasteFailed,
         "switch-tab" => Step::SwitchTab(if object == "B" { Name::B } else { Name::A }),
@@ -165,6 +166,7 @@ pub fn step_name(step: Step) -> String {
         Step::JobDone => "job-done".into(),
         Step::Menu => "menu".into(),
         Step::MenuGone => "menu-gone".into(),
+        Step::TapPaste => "tap-paste".into(),
         Step::PasteReady => "paste-ready".into(),
         Step::PasteFailed => "paste-failed".into(),
         Step::SwitchTab(name) => format!("switch-tab:{}", tab(name)),
@@ -358,6 +360,14 @@ impl<M: Machine> Side<M> {
             && !self.sim.accent_used()
     }
 
+    /// The lab prepares one paste at a time, and knows one pasted text in the
+    /// open fields.
+    fn pastes(&self) -> bool {
+        let pasted = |token: &Token| token.what == What::Char(PASTED);
+        let field = matches!(self.sim.app.cursor(), Some(Spot::Field(..)));
+        !self.sim.paste && !(field && self.sim.ghost.tokens.iter().any(pasted))
+    }
+
     fn possible(&self, step: Step) -> bool {
         let sim = &self.sim;
         let app = &sim.app;
@@ -368,13 +378,7 @@ impl<M: Machine> Side<M> {
             Step::Press(key) => {
                 let takes = match key {
                     Key::Accent => self.takes_accent(),
-                    // The lab prepares one paste at a time, and knows one
-                    // pasted text in the open fields.
-                    Key::Paste => {
-                        let pasted = |token: &Token| token.what == What::Char(PASTED);
-                        let field = matches!(app.cursor(), Some(Spot::Field(..)));
-                        !sim.paste && !(field && sim.ghost.tokens.iter().any(pasted))
-                    }
+                    Key::Paste => self.pastes(),
                     _ => true,
                 };
                 app.hardware && !down(key) && !app.background && takes
@@ -418,6 +422,7 @@ impl<M: Machine> Side<M> {
             Step::JobDone => app.busy,
             Step::TapTerminal | Step::Menu => app.top().is_none() && !app.menu,
             Step::MenuGone => app.menu,
+            Step::TapPaste => app.cursor().is_some() && !app.background && self.pastes(),
             Step::PasteReady | Step::PasteFailed => sim.paste,
             Step::SwitchTab(name) => {
                 up && app.asked.is_none()

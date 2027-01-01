@@ -57,8 +57,10 @@ reaches another; if its target is gone it is refused with a static reason.
    the keys that waited run; what is composed at the front is given to it,
    once; the front follows the place; UIKit is told of the new document. The
    core changes text that UIKit works on only between those two messages. A
-   shortcut, Control-C, Return behind a letter that is on its way, or a paste
-   waits for the block for the same reason. A shortcut that waited may open
+   shortcut, Control-C or Control-D at a terminal, Return behind a letter that
+   is on its way, or a paste waits for the block for the same reason. A paste
+   ends the composition with the text it has and goes in behind it, whether a
+   key, a menu or a button asked for it. A shortcut that waited may open
    something: what waits behind it is for the place it leads to.
 5. Korean is never marked: UIKit inserts a syllable, takes it back and inserts
    a longer one. At a terminal the core keeps the word (32 characters at most)
@@ -170,7 +172,7 @@ outside them has not been tried.
 |---|---|---|
 | L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two |
 | L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
-| L3 | More than two groups of events in one search, but for nine triples. The nine triples that are searched have one surface, without Settings over it | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
+| L3 | More than two groups of events in one search, but for ten triples. The ten triples that are searched have one surface, without Settings over it | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
 | L4 | A popup, or a change by another client, before a switch is answered | The states grow too many. A second switch before the first answer is searched |
 | L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | The block comes before it (A4), so it is the same as the block and then the touch. `stall` has both as one step |
 | L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
