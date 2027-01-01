@@ -267,14 +267,21 @@
     {
      "kind": "host-test",
      "name": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins",
-     "shows": "p2's row is clicked and the host ends at p3. In all five orders of answer, snapshot and surface, also with the merged frame before the answer, `b` typed after p3 is shown arrives at p3 once, without another click; letters typed before that arrive nowhere."
+     "shows": "p2's row is clicked and the host ends at p3. In all five orders of answer, snapshot and surface, also with the merged frame before the answer, `b` typed once p3 is shown and the host has answered arrives at p3 once, without another click; letters typed before that arrive nowhere."
     }
    ],
    "breaks": [
     "m09-short-stay-is-forgotten",
     "m09-merged-focus-never-ends",
     "m09-frame-before-the-answer-never-ends"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The token is read on the receiving side and the host's whole input is compared, so a lost, doubled or misdirected token fails. All five orders are in, by p2's space and agent row. I ran each break alone: two stop at the row with the merged frame after the answer, the third at the one before it, and each message names r4-2.3. When p3's frame comes before the answer, typing stays held until the answer, which is the host's next message; the status says so and no hand is that quick. Ten runs beside six busy loops passed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-r3r4/r4-2.4",
@@ -287,7 +294,14 @@
    ],
    "breaks": [
     "m09-lost-target-blocks-the-next-move"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In the same five orders a click on p1's row sends exactly one more request, p1 is painted and a letter arrives there. The break lets the move end and the token arrive and refuses only the next tap; its message names r4-2.4. The steps before it cover a move that never ends. Ten runs beside six busy loops passed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p7/7.3",
@@ -834,7 +848,7 @@
    ],
    "review": {
     "agree": true,
-    "note": "Six commands on Herdr 1, with the answer before and after the frame, and three on Herdr 2: nothing typed while they wait is in the host's whole input, and the text after it arrives once. A key still held when the new pane appears goes on there as a repeat (see d01); the step types and lets go."
+    "note": "Six commands on Herdr 1, with the answer before and after the frame, and three on Herdr 2: nothing typed while they wait is in the host's whole input, and the text after it arrives once. A key still held when the new pane appears no longer goes on there (d01); the step types and lets go."
    },
    "break_result": {
     "killed": true
@@ -865,7 +879,7 @@
    ],
    "review": {
     "agree": true,
-    "note": "The reply is held back and the host's whole input has only what was typed after the command was done. Herdr 2 was missing and is in now. A key held through the wait is a remark at d01, not this step."
+    "note": "The reply is held back and the host's whole input has only what was typed after the command was done. Herdr 2 was missing and is in now. A key held through the wait belongs to d01, not to this step."
    },
    "break_result": {
     "killed": true
@@ -897,16 +911,24 @@
   {
    "id": "d01",
    "real": true,
-   "what_the_user_saw": "Ctrl-C was held down in one pane while another client moved the focus, a popup opened or the owner showed another host: the key went on repeating in the pane that came up and interrupted the program there; with report-all its release arrived there too. A key pressed while a move or a command was waiting, or under a sheet, Find or the palette, went on in the pane that took input next.",
-   "fix": "fix(input): stop a held key when the focus moves to another pane; fix(input): keep a press that no pane took out of the next one",
-   "test": "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change; discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane; actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+   "what_the_user_saw": "Ctrl-C was held down in one pane while another client moved the focus, a popup opened or the owner showed another host: the key went on repeating in the pane that came up and interrupted the program there; with report-all its release arrived there too. A key pressed while a move or a command was waiting, or under a sheet, Find or the palette, went on in the pane that took input next. A letter did so too: UIKit repeats one that the app left to it as text, without a KeyDown.",
+   "fix": "fix(input): stop a held key when the focus moves to another pane; fix(input): keep a press that no pane took out of the next one; fix(input): type no held letter on in the next pane",
+   "test": "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change; discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane; actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it; discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane",
+   "review": {
+    "sound": true,
+    "note": "Every press is heard at the root and belongs to no pane until the terminal claims it; a repeat in the pane of its press goes on. Missed: letters. Their repeats come as text (herdr-uikit, text_input/keys.rs), and the author's row sent a KeyDown that UIKit never sends; a held j went on in p2. I repaired that and changed the row to what UIKit does. The repair reads the SDK's press ledger, so a lost release or the software keyboard loses no letter; that UIKit repeats letters this way is read from the SDK, not seen on an iPad. My part had no second reader. A key held through a wait stays silent until it is pressed again, also in the same pane; I agree with that."
+   }
   },
   {
    "id": "d02",
    "real": true,
    "what_the_user_saw": "A row was tapped and another client moved the focus on before the host published it: the new pane was shown, but the status stayed at `Navigating… · input paused`, typing went nowhere and every further tap was refused until a reconnect. Whether a real daemon merges two focus changes like that is not known.",
    "fix": "fix(state): end a move that the host merged with a later one; fix(state): end a move whose merged frame came before the answer",
-   "test": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins; navigation_order_tests::a_move_answered_over_another_clients_pane_still_ends_at_its_target; board::tests::a_snapshot_of_another_boot_ends_no_move"
+   "test": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins; navigation_order_tests::a_move_answered_over_another_clients_pane_still_ends_at_its_target; board::tests::a_snapshot_of_another_boot_ends_no_move",
+   "review": {
+    "sound": true,
+    "note": "The answer ends the move when the newest snapshot shows another pane than the one the move left, and every order is a row. With a composition open the old text arrives nowhere and a new one at p3 in all five orders (tried, not kept: r4-2.5 to 2.7 are asked on the device). Two limits remain. A frame back at the old pane before the answer leaves the move pending until the next snapshot. When another client moved to p3 before the host came to the tap, letters go to p3 from the answer until p2's frame. Neither can be told from a merged frame; both are safe, because text only goes to the pane on the screen."
+   }
   },
   {
    "id": "d03",
@@ -924,7 +946,22 @@
    "real": true,
    "what_the_user_saw": "With the host away, or a command on its way, Settings, New space or Forward a port was opened and closed: Command-B, Command-Shift-P, the … menu's Command palette and the OS menu did nothing until the terminal was tapped. The same after Find when the host was lost under it, for the two keys. After the sidebar's search the palette opened, but its field took no text.",
    "fix": "fix(input): give the keys back to the terminal without a host; fix(palette): take text after a native field closed without a host",
-   "test": "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_the_host_was_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_a_command_was_out; shell::footer::tests::keys::a_sheet_returns_the_keys_to_an_open_find_bar"
+   "test": "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_the_host_was_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_a_command_was_out; shell::footer::tests::keys::a_sheet_returns_the_keys_to_an_open_find_bar",
+   "review": {
+    "sound": true,
+    "note": "All sheets close through give_keys_back: an open Find bar, else the terminal, whose keyboard request waits for a pane. Opened and closed by hand in the table with a composition begun before or under the loss of the host: the app's keys work and the old text never arrives. The waiting request had a fault of its own, d05."
+   }
+  },
+  {
+   "id": "d05",
+   "real": true,
+   "what_the_user_saw": "With the host away a sheet was closed and the sidebar's search opened: when the host came back, the terminal took the keyboard from the search field in the middle of a word. The repair of d04 brought this in; after a closed palette it was so before.",
+   "fix": "fix(input): leave the keyboard to the search when the host is back",
+   "test": "actions::availability_tests::covers::a_search_keeps_the_keyboard_when_the_host_is_back",
+   "review": {
+    "sound": true,
+    "note": "Found and repaired by the reviewer of d04, so no second reader. The request waits until UIKit's own field has closed and then goes out once, on both hosts. Failed before the repair."
+   }
   }
  ]
 }

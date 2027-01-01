@@ -207,8 +207,8 @@
  {
   "id": "m09-press-without-a-pane-is-unknown",
   "file": "crates/yebisu/src/held_press.rs",
-  "old": "            Some(None) => true,\n",
-  "new": "            Some(None) => false,\n",
+  "old": "            None => true,\n",
+  "new": "            None => false,\n",
   "tests": [
    "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane",
    "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
@@ -219,10 +219,33 @@
  {
   "id": "m09-press-under-a-sheet-is-not-heard",
   "file": "crates/yebisu/src/held_press.rs",
-  "old": "                    this.actions\n                        .pressed\n                        .insert(event.keystroke.key.clone(), None);\n",
-  "new": "                    this.actions.pressed.remove(&event.keystroke.key);\n",
+  "old": "                    this.actions.pressed.insert(key, press);\n",
+  "new": "                    let _ = press;\n                    this.actions.pressed.remove(&key);\n",
   "tests": [
    "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-held-letter-is-typed-on",
+  "file": "crates/yebisu/src/input.rs",
+  "old": "            if self.typed_on_elsewhere(text, window) {\n",
+  "new": "            if self.typed_on_elsewhere(text, window) && text.is_empty() {\n",
+  "tests": [
+   "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane",
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-lost-release-eats-a-letter",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "            && oldest_hold(window.window_handle()).is_some()\n",
+  "new": "            && (oldest_hold(window.window_handle()).is_some() || !text.is_empty())\n",
+  "tests": [
+   "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane"
   ],
   "items": [],
   "defect": "d01"
@@ -270,6 +293,17 @@
   ],
   "items": [],
   "defect": "d04"
+ },
+ {
+  "id": "m09-host-takes-the-keyboard-from-the-search",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            || self.native_field_open()\n",
+  "new": "            || self.actions.palette.is_open()\n",
+  "tests": [
+   "actions::availability_tests::covers::a_search_keeps_the_keyboard_when_the_host_is_back"
+  ],
+  "items": [],
+  "defect": "d05"
  },
  {
   "id": "m09-pending-size-counts-as-sent",
