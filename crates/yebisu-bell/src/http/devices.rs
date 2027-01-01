@@ -297,6 +297,7 @@ pub(super) async fn enrol_watch(
 }
 
 /// `DELETE /v1/devices/self`. Not guarded: the end of the session is its reply.
+/// A full disk is none of the device's business; the hub goes on with that.
 pub(super) async fn unpair(State(app): State<Arc<App>>, session: Session) -> Reply {
     app.revoke(&session.device).await?;
     done(&app)

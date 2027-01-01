@@ -88,7 +88,7 @@ async fn a_revocation_ends_a_long_poll_and_everything_else() {
 
     let started = Instant::now();
     let gone = rig.server.revoke(&phone.device).await.unwrap();
-    assert_eq!(gone, [phone.device]);
+    assert_eq!((gone.devices, gone.unfinished), (vec![phone.device], None));
     let refused = lost.await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(

@@ -11,6 +11,7 @@ mod local;
 mod pair;
 mod print;
 mod remote;
+mod removal;
 
 pub use args::{Change, Command, HELP, Hooks, Line, Moment, parse};
 

@@ -8,6 +8,8 @@ use std::{
     os::unix::fs::{DirBuilderExt as _, PermissionsExt as _},
 };
 
+mod removal;
+
 const T0: u64 = 1_700_000_000_000;
 const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
 

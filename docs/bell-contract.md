@@ -459,7 +459,7 @@ the fields of its event. `?`: may be `null`.
 | `resumed` | `question`, `seen_ms` | the agent was seen working again, at `seen_ms` on the wall clock of its host. The line can come later, after those about the result |
 | `receipt` | `push`, `question`?, `device`, `seen` (the receipt's `event`), `device_ms`, `offset_ms`, `error_ms`, `opened`, `surface` | a receipt arrived for the first time |
 | `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`), `by` (optional) | before the device learns of it. On a satellite: when its answers begin to count there after the host had joined; `by` is the device that vouched for it |
-| `device_revoked` | `device` | a device lost its rights; one line for each |
+| `device_revoked` | `device` | a device lost its rights; one line for each. Its identifier never counts again. On a full disk the line comes later, see "Removals" below |
 | `link_up`, `link_down` | `host` | a satellite connected or went away. A replaced connection writes both |
 | `refused_unsigned` | `count` | at most once an hour, and before `stop`: envelopes since the last such line that were `unauthorized` or `malformed`. They have no line of their own |
 
@@ -480,6 +480,13 @@ devices once with a card of its own: agent `yebisu-bell`, `kind` `text`, no answ
 before its `wait` line is written, which has the source `ask_test`, so the report leaves it out. It ends as soon as there
 is room again. No agent asks and no terminal waits there, so the devices name it a notice of the host and do not send
 anybody to a terminal.
+
+**Removals.** A device loses every right in memory first, and then `devices.json` without it, `removed.json` with its
+identifier and the line `device_revoked` are written. Any one of the three is enough for the next start, which leaves out
+whoever one of them calls removed, and the watches of such a phone. Until all are on disk the removal is unfinished: the
+program tries again every 3 s, a later run goes on with what is missing, and `yebisu-bell status` names the device and
+ends with 1. `lasts` is false there as long as none of the three could be written; only then a restart would give the
+device its rights back.
 
 A new run first ends what an earlier one left open: a `committed` without a result gets `handed_over` and
 `answer_decided` with `unknown`, and every open `wait` its `resolved`. All attempts of a push carry the same number. A

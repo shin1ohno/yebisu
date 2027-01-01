@@ -31,7 +31,7 @@ use yebisu_bell_core::{id::Epoch, record::Event};
 
 pub use copies::Copies;
 pub use reader::{Damage, Fault, Item, Reader, contents, read};
-pub use recover::{Copied, Decided, Recovered};
+pub use recover::{Copied, Decided, Recovered, Standing};
 
 /// The directory inside the state directory.
 const FOLDER: &str = "record";

@@ -5,7 +5,7 @@ use super::{Program, Reach, Refused};
 use crate::{
     apns::{Host, Sender},
     config::Config,
-    devices::DeviceKind,
+    devices::{DeviceKind, Unfinished},
     herdr::directory::{Directory, Unreadable},
     link::{HubDevice, HubLink, Linked},
     origin::task::millis,
@@ -93,6 +93,13 @@ pub struct Status {
     /// one again.
     pub push_refused: Option<Refused>,
     pub devices: Vec<DeviceStatus>,
+    /// Removed devices that the disk still has: work that is not finished.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfinished: Vec<Unfinished>,
+    /// Names of devices that `devices.json` listed at this start although they
+    /// had been removed. They were left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// Open questions on all hosts.
     pub open: usize,
     pub agents: Counts,
@@ -153,6 +160,8 @@ impl Program {
             push_key: self.key.clone(),
             push_refused: self.health.refused(&self.devices.list()),
             devices: self.listed(),
+            unfinished: self.devices.unfinished(),
+            left_out: self.devices.left_out().to_vec(),
             open: state.cards.len(),
             agents: counts.fold(Counts::default(), Counts::plus),
             links: self.linked(),
@@ -217,12 +226,14 @@ pub(super) fn without_effect(config: &Config) -> Vec<String> {
 }
 
 impl Status {
-    /// Whether every question reaches a closed app, and answers their agents.
+    /// Whether every question reaches a closed app, and answers their agents, and
+    /// nobody else has a right to them.
     pub fn healthy(&self) -> bool {
         let reaches = match &self.hub {
             Some(hub) => matches!(hub, HubLink::Connected { .. }),
             None => matches!(self.push_key, PushKey::Loaded { .. }),
         };
-        !self.record_failing && self.unreadable.is_empty() && reaches
+        let clean = self.unreadable.is_empty() && self.unfinished.is_empty();
+        !self.record_failing && clean && reaches
     }
 }

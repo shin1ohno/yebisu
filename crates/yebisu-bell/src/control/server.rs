@@ -170,12 +170,16 @@ async fn answer(
     match request {
         Request::Status => talk.say(&Reply::Status(Box::new(program.status()))).await,
         Request::Devices => {
-            let devices = program.listed();
-            talk.say(&Reply::Devices { devices }).await
+            let (devices, unfinished) = (program.listed(), program.devices.unfinished());
+            let reply = Reply::Devices {
+                devices,
+                unfinished,
+            };
+            talk.say(&reply).await
         }
         Request::Revoke { device } => {
-            let devices = program.server.revoke(&device).await?;
-            talk.say(&Reply::Revoked { devices }).await
+            let revoked = program.revoke(&device).await?;
+            talk.say(&Reply::Revoked(revoked)).await
         }
         Request::Pair { address } => {
             let _only = shared

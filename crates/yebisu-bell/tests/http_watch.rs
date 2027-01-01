@@ -50,7 +50,7 @@ async fn a_phone_enrols_its_watch_and_takes_it_along_when_revoked() {
     let again = rig.client.post_as(PATH, &phone.token, &again).await.ok();
     assert_eq!(again["device"], json!(watch.device));
 
-    let mut gone = rig.server.revoke(&phone.device).await.unwrap();
+    let mut gone = rig.server.revoke(&phone.device).await.unwrap().devices;
     gone.sort_unstable();
     let mut both = [phone.device, watch.device];
     both.sort_unstable();

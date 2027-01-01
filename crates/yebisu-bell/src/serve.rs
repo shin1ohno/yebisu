@@ -32,7 +32,7 @@ use crate::{
     auth::{self, Rate},
     clock::{SharedClock, SystemClock},
     config::{Config, Identity, Role},
-    control::{Side, Socket},
+    control::{Halfway, Revoked, Side, Socket},
     descriptors,
     devices::Devices,
     herdr::directory::Directory,
@@ -50,7 +50,7 @@ use ask_test::{Asked, Tester};
 use engine::{Engine, gone, until};
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, task::JoinSet, time::timeout};
-use yebisu_bell_core::id::HostId;
+use yebisu_bell_core::id::{DeviceId, HostId};
 
 /// What the disk holds at the start.
 struct Opened {
@@ -72,7 +72,7 @@ impl Opened {
         let clock = SystemClock::shared();
         let (record, recovered) = record::open(&state, clock.clone(), random::epoch()?)?;
         let identity = Identity::load_or_create(&state)?;
-        let devices = Arc::new(Devices::load(state.path())?);
+        let devices = Arc::new(Devices::load_with(state.path(), &recovered.devices)?);
         let book = Arc::new(Book::load(&state, clock.clone())?);
         let (key, sender) = push_key(&state, &config);
         Ok(Self {
@@ -192,6 +192,23 @@ impl Program {
         let removed = blocking(move || book.remove(&host)).await;
         self.hub.detach(&host);
         removed
+    }
+
+    /// Ends every right of a device and of its watches.
+    pub(crate) async fn revoke(&self, device: &DeviceId) -> Result<Revoked> {
+        let removal = self.server.revoke(device).await?;
+        let unfinished = removal.unfinished.map(|why| {
+            let open = self.devices.unfinished();
+            let mut ours = open
+                .iter()
+                .filter(|one| removal.devices.contains(&one.device));
+            let lasts = ours.all(|one| one.lasts);
+            Halfway { lasts, why }
+        });
+        Ok(Revoked {
+            devices: removal.devices,
+            unfinished,
+        })
     }
 
     fn tester(&self) -> Tester<'_> {

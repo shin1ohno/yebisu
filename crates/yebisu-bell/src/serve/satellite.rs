@@ -197,6 +197,8 @@ impl Outpost {
             push_key: PushKey::AtHub,
             push_refused: None,
             devices: Vec::new(),
+            unfinished: Vec::new(),
+            left_out: Vec::new(),
             open,
             agents,
             links: Vec::new(),

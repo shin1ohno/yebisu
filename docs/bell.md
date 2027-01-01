@@ -106,6 +106,7 @@ Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 | `identity.key` | this origin's P-256 key; its public half is the host identifier |
 | `tls/` | the hub's own certificate authority and certificates |
 | `devices.json` | paired devices: public keys, push tokens, times |
+| `removed.json` | identifiers of every device that was removed |
 | `links.json` | the hosts that joined this hub |
 | `link.json` | on a satellite: its hub, and the devices it accepts |
 | `apns/AuthKey.p8` | the owner's push key, only on the hub |

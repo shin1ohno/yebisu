@@ -26,12 +26,18 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::{future::Future, sync::Arc};
-use tokio::sync::watch;
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::{
+    sync::{Mutex, watch},
+    time::sleep,
+};
 use yebisu_bell_core::{
     id::{DeviceId, HostId},
     record::Event,
 };
+
+/// Between two tries to write a removal down.
+const AGAIN: Duration = Duration::from_secs(3);
 
 pub(crate) struct App {
     pub(crate) auth: Auth,
@@ -43,6 +49,18 @@ pub(crate) struct App {
     pub(crate) limits: Limits,
     pub(crate) strangers: Strangers,
     pub(super) places: Places,
+    /// One at a time writes removals down.
+    pub(super) removing: Mutex<()>,
+}
+
+/// What came of a removal. The rights of the devices are gone in any case.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removal {
+    /// Who was removed: the device, and the watches it had enrolled.
+    pub devices: Vec<DeviceId>,
+    /// Why the disk does not have all of it. This program goes on trying; until
+    /// then see [`Devices::unfinished`].
+    pub unfinished: Option<String>,
 }
 
 pub(super) fn router(app: Arc<App>, extra: Router) -> Router {
@@ -201,22 +219,63 @@ impl App {
         blocking(move || devices.save()).await
     }
 
-    /// The device has no right left when this first waits.
-    pub(super) async fn revoke(self: &Arc<Self>, device: &DeviceId) -> Result<Vec<DeviceId>> {
-        let gone = self.devices.forget(device);
-        if gone.is_empty() {
-            return Err(Error::NotFound("device"));
-        }
+    /// The device has no right left when this first waits. One whose removal is
+    /// not finished can be removed once more.
+    pub(super) async fn revoke(self: &Arc<Self>, device: &DeviceId) -> Result<Removal> {
+        let mut gone = self.devices.forget(device);
         for device in &gone {
             self.places.forget(Guest::Device(*device));
         }
+        if gone.is_empty() {
+            let open = self.devices.unfinished().into_iter();
+            gone.extend(open.map(|one| one.device).filter(|one| one == device));
+        }
+        if gone.is_empty() {
+            return Err(Error::NotFound("device"));
+        }
         let app = Arc::clone(self);
-        Self::finish(async move {
-            let saved = app.save().await;
-            let line = |device: &DeviceId| Event::DeviceRevoked { device: *device };
-            let noted = app.record.write(gone.iter().map(line).collect()).await;
-            saved.and(noted).map(|()| gone)
+        let finished = Self::finish(async move { app.finish_removals().await }).await;
+        Ok(Removal {
+            devices: gone,
+            unfinished: finished.err().map(|error| error.to_string()),
         })
-        .await
+    }
+
+    /// Writes down what is missing of removals: the store without the devices,
+    /// and their lines in the record. Either of them is enough for the next start.
+    pub(super) async fn finish_removals(&self) -> Result<()> {
+        let _one = self.removing.lock().await;
+        let store = async {
+            if self.devices.is_behind() {
+                self.save().await?;
+            }
+            Ok(())
+        };
+        let record = async {
+            let gone = self.devices.unnoted();
+            if !gone.is_empty() {
+                let line = |device: &DeviceId| Event::DeviceRevoked { device: *device };
+                self.record.write(gone.iter().map(line).collect()).await?;
+                self.devices.noted(&gone);
+            }
+            Ok(())
+        };
+        let (stored, noted) = tokio::join!(store, record);
+        stored.and(noted)
+    }
+
+    /// Goes on with removals that a full disk left unfinished, also those of an
+    /// earlier run.
+    pub(super) async fn keep_finishing(&self) {
+        let mut roster = self.devices.roster();
+        loop {
+            if self.devices.unfinished().is_empty() {
+                if roster.changed().await.is_err() {
+                    return;
+                }
+            } else if self.finish_removals().await.is_err() {
+                sleep(AGAIN).await;
+            }
+        }
     }
 }
