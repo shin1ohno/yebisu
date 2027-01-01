@@ -131,6 +131,7 @@ class Request:
             self.asked["grants"].append(f"Writes below {self.params['grantRoot']} for the rest of the session")
         self.extras("grantRoot")
         self.about = f"the change to {', '.join(os.path.basename(c['path']) for c in self.asked['files'][:3]) or 'files'}"
+        self.terminal_only = [{"n": None, "label": "Yes, and don't ask again for these files"}]  # In every version's dialog.
         if changes:
             self.decisions()
         else:  # Nobody can judge a change that is not shown.
@@ -213,10 +214,12 @@ class Request:
     # What is answered.
 
     def outcome(self, yes, item):
-        """What the finished item says about an answer: applied or superseded."""
-        status, error = item.get("status"), item.get("error")
-        refused = status == "declined" or (status == "failed" and item.get("exitCode") is None and (
-            item.get("type") != "mcpToolCall" or "MCP tool call" in text_of(error or "")))
+        """What the finished item says about an answer: applied, superseded, or None when it does not tell.
+        A call that was stopped has failed without an exit code, whether it had begun or not."""
+        status, kind = item.get("status"), item.get("type")
+        if status == "failed" and kind != "mcpToolCall" and item.get("exitCode") is None:
+            return None
+        refused = status == "declined" or (status == "failed" and kind == "mcpToolCall" and "MCP tool call" in text_of(item.get("error") or ""))
         return "applied" if refused != yes else "superseded"
 
     def drop_yes(self):

@@ -50,9 +50,9 @@ def first_pane(lines):
     return ["".join(char for char, at in cells if at < min(edges)) for cells in drawn]
 
 
-def dialog(screen, tool, data):
+def dialog(screen, tool, data, cwd="/", change=None):
     """The dialog on screen when it is the one for this call, else None:
-    (its text, [(number or None, label)])."""
+    (its text, [(number or None, label)]). `change`: the card's entry for the file that the call edits."""
     lines = [re.sub(r"\s*│\s*$", "", re.sub(r"^(\s*)│", r"\1 ", line)) for line in first_pane(screen.rstrip().split("\n"))]
     joined = [f"{line} {after.strip()}" for line, after in zip(lines, lines[1:] + [""])]  # The words may wrap in between.
     starts = [n for n, text in enumerate(joined) for found in [re.search(r"(^|\s)(Do you want|Would you like) ", text)]
@@ -62,18 +62,36 @@ def dialog(screen, tool, data):
     start = starts[-1]
     ends = [n for n in range(start, len(lines)) if re.search(r"\besc to (cancel|reject|exit)|enter to confirm|ctrl\+g to edit", lines[n], re.I)]
     end = ends[-1] if ends else len(lines)
+    rules = [n for n in range(start) if re.match(r"\s*[─▔━]{20,}", lines[n])]
+    if rules and tool != "ExitPlanMode":  # As wide as the dialog. A second pane beside it may have no frame.
+        width = len(re.match(r"\s*[─▔━]+", lines[rules[-1]]).group())
+        lines[rules[-1]:] = ["".join(char for char, at in columns(line) if at < width).rstrip() for line in lines[rules[-1]:]]
+    if sum(1 for line in lines[end + 1:] if line.strip()) > 1:
+        return None  # A dialog is the last thing on the screen. This one is a remainder above what came later.
     ask = next((n for n in range(start, min(start + 6, end)) if lines[n].rstrip().endswith("?")), None)
     if ask is None:
         return None
-    rules = [n for n in range(start) if re.match(r"\s*[─▔━]{20,}\s*$", lines[n])]
     top = rules[-1] + 1 if rules and tool != "ExitPlanMode" else 0
-    if tool != "ExitPlanMode" and not shows(lines[top:ask + 1], tool, data, whole=bool(rules)):
+    if tool != "ExitPlanMode" and not shows(lines[top:ask + 1], tool, data, bool(rules), cwd, change):
         return None
     found = options(lines[ask + 1:end], strict=not ends)
     labels = [(n, re.sub(r"\s*(\((shift\+tab|esc|tab)\)|shift\+tab to .*)\s*$", "", label).strip())
               for n, label in found]
+    noes = [label for _, label in labels if label.startswith(("No", "Type here"))]
+    if len(labels) < 2 or tool != "ExitPlanMode" and (not noes or any(re.match(r"No(?!,|$)", label) for label in noes)):
+        return None  # Still being drawn: every permission dialog has a No, and none has one that runs into other text.
     text = "" if tool == "ExitPlanMode" else "\n".join(line.rstrip() for line in lines[top:end + 1])
-    return (text.strip("\n"), labels) if len(labels) >= 2 else None
+    return text.strip("\n"), labels
+
+
+def unfinished(screen, labels):
+    """Whether the dialog may still change: a label reaches the edge of the screen, as it does without its end right
+    after the terminal became narrower, or a change is not drawn yet."""
+    if re.search(r"(?m)^\s*…\s*$", screen):
+        return True
+    width = max((len(line.strip()) for line in screen.split("\n") if re.match(r"\s*[─▔━╌]{20,}\s*$", line)), default=0)
+    ends = [columns(line.rstrip() + " ")[-1][1] for line in screen.split("\n") if re.match(r"\s*(?:[❯›>]\s*)?\d+\.\s", line)]
+    return bool(labels) and any(end >= width > 0 for end in ends)
 
 
 def options(lines, strict=False):
@@ -98,7 +116,7 @@ def options(lines, strict=False):
     return labels
 
 
-def shows(lines, tool, data, whole=True):
+def shows(lines, tool, data, whole=True, cwd="/", change=None):
     """Whether these lines of a dialog are about this very call. Claude Code asks about parallel calls one after
     the other but runs their hooks together, so the dialog on screen may be that of a call that looks alike.
     whole: False when the dialog's top is off the screen, and only the end of a command can be seen."""
@@ -128,13 +146,28 @@ def shows(lines, tool, data, whole=True):
         return not whole and any(len(seen[:end]) >= 12 and text.endswith(seen[:end]) for end in ends)
     if data.get("url"):
         return there(str(data["url"]), closed=True)
+    home = os.path.expanduser("~")
     if path and tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-        return there(os.path.basename(str(path)))  # A long change moves the path off the screen. Their hooks run one by one.
+        # Edits of one file, or of files with one name, follow each other, and the dialog before may still be up.
+        path = str(path)
+        named = {visible(form) for form in (path, os.path.relpath(path, cwd), path.replace(home, "~", 1))} & {visible(line) for line in lines}
+        drawn = drawn_lines(lines)
+        ours = {mark: visible("".join(text for hunk in (change or {}).get("hunks", []) for one, text in hunk["lines"] if one == mark))
+                for mark in "+-"}
+        new = tool == "Write" and not any(mark for mark, _ in drawn)  # A new file is drawn without marks.
+        known = [text in ours[mark or "+"] for mark, text in drawn if mark or new]
+        # A long change moves the path off the screen. Then the change itself must show whose dialog it is.
+        return there(os.path.basename(path)) and all(known if change else []) and bool(named or (known and change))
     if path:
-        home = os.path.expanduser("~")
         return there(str(path), closed=True) or there(str(path).replace(home, "~", 1), closed=True)
     texts = [value for value in data.values() if isinstance(value, str) and value.strip()]
     return all(there(text) or there(json.dumps(text, ensure_ascii=False)[1:-1]) for text in texts) and bool(texts or there(tool.split("__")[-1]))
+
+
+def drawn_lines(lines):
+    """[(mark, text)] of the numbered lines of a change that a dialog shows. mark: +, - or nothing."""
+    found = [re.match(r"\s*\d+ +(?:([+-]) ?)?(.*)$", line) for line in lines]
+    return [(one.group(1) or "", visible(one.group(2))) for one in found if one and visible(one.group(2))]
 
 
 # What a label may say beside the names of its rules. Any other word makes it one only the terminal offers.

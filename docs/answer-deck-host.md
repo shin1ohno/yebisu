@@ -54,7 +54,8 @@ limits and what answers; `yebisu-ask list` shows the questions on the deck.
 
 | Where | Effect |
 |---|---|
-| `claude -p`, and a host without a running `default` core outside Herdr | None: the hook ends at once without output |
+| `claude -p` | None: the hook ends at once without output |
+| Claude Code while no `default` core runs | None: its dialog appears as before. The hook waits beside it and puts the question up when a core comes |
 | Claude Code | Its dialog appears as before. The first answer counts, from the terminal or the deck |
 | Claude Code's subagents | They show no dialog while the hook waits. The deck can give the question back |
 | Codex | Its dialog appears as before. The first answer counts |

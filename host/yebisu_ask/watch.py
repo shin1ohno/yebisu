@@ -79,7 +79,7 @@ class Watch:
             return
         if server.identity != self.identity:
             self.close(lambda ask: True, "gone")
-        self.server, self.identity, self.threads, self.items = server, server.identity, {}, {}
+        self.server, self.identity, self.threads, self.items, self.fetched = server, server.identity, {}, {}, set()
         log("codex daemon joined")
         self.guarded(self.join_waiting)
 
@@ -184,7 +184,8 @@ class Watch:
         elif method == "item/completed":
             self.items.pop((thread, item.get("id")), None)
             for ask in self.of_call(thread, item.get("id")):
-                self.settle(ask, ask.request.outcome(ask.yes, item) if ask.given else "superseded")
+                state = ask.request.outcome(ask.yes, item) if ask.given else "superseded"
+                self.settle(ask, state) if state else self.release(ask)
         elif method == "serverRequest/resolved":
             ask = self.asks.get(given.get("requestId"))
             if ask and ask.given:
@@ -203,7 +204,11 @@ class Watch:
         given = message.get("params") or {}
         about = self.threads.get(given.get("threadId")) or {}
         folder = str(about.get("cwd") or "/")
-        found = Request.of(message, self.items.get((given.get("threadId"), given.get("itemId"))), folder)
+        this = (given.get("threadId"), given.get("itemId"))
+        if message["method"] == "item/fileChange/requestApproval" and not self.item_of(given).get("changes") and this not in self.fetched:
+            self.fetched.add(this)  # Once: it makes the daemon send this request again.
+            self.fetch_items(given.get("threadId"))
+        found = Request.of(message, self.item_of(given), folder)
         if found is None:
             return
         known = self.asks.get(found.key)
@@ -211,6 +216,20 @@ class Watch:
             known.open, known.lost, known.given = True, None, None  # It still waits, so an answer sent before was lost.
             return
         self.publish(found, about)
+
+    def item_of(self, given):
+        return self.items.get((given.get("threadId"), given.get("itemId"))) or {}
+
+    def fetch_items(self, thread):
+        """The items of the running turn. Before 0.180 whoever joins late is not told what began earlier, and a
+        file change's request does not say what would change. Joining once more sends the open requests again."""
+        try:
+            page = self.server.call("thread/resume", threadId=thread, excludeTurns=True,
+                                    initialTurnsPage={"limit": 1, "sortDirection": "desc", "itemsView": "full"})["initialTurnsPage"]
+            for item in page["data"][0]["items"]:
+                self.items.setdefault((thread, item["id"]), item)
+        except (ValueError, KeyError, TypeError, IndexError) as error:
+            log("codex items not read", error)
 
     def publish(self, request, about):
         published = self.compose(request, about, str(about.get("cwd") or "/"))
@@ -272,12 +291,11 @@ class Watch:
             self.settle(ask, "superseded", why)
 
     def ended(self, which):
-        """The turn of these requests is over. An answer that no item tells of stays as it is."""
+        """The turn of these requests is over. An answer that no item tells of stays at `received`: when the terminal
+        stops the turn right after a Yes, the change may have been made or not, and nothing says which."""
         for ask in [one for one in self.asks.values() if which(one)]:
             if not ask.given:
                 self.settle(ask, "superseded")
-            elif ask.yes and ask.taken and ask.on_item():
-                self.settle(ask, "applied")
             else:
                 self.release(ask)
 

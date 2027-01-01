@@ -14,6 +14,7 @@ class FakeDaemon:
         self.received, self.calls, self.open, self.lock = [], [], [], threading.RLock()
         self.pending = {}  # Request id -> (item or None, request): what waits, sent to whoever joins.
         self.refuse_steer, self.joined = False, []
+        self.old = False  # As before 0.180: whoever joins is not told of items that began earlier.
         self.last_item = {"type": "agentMessage", "text": "Before I ask."}
         self.server = None
 
@@ -104,6 +105,9 @@ class FakeDaemon:
             reply = {"result": {"data": ["th"]}}
         elif method in ("thread/read", "thread/resume"):
             reply = {"result": {"thread": thread}}
+            if given.get("initialTurnsPage"):
+                items = [{"type": "userMessage", "id": "u"}, *(item for item, _ in self.pending.values() if item)]
+                reply["result"]["initialTurnsPage"] = {"data": [{"id": "tu", "items": items}]}
         elif method == "thread/items/list":
             reply = {"result": {"data": [{"turnId": "tu", "item": self.last_item}]}}
         elif method == "turn/steer" and self.refuse_steer:
@@ -111,9 +115,10 @@ class FakeDaemon:
         self.frame(handler, dict(reply, id=message["id"]))
         if method == "thread/resume":
             with self.lock:
-                self.joined.append(handler)
+                if handler not in self.joined:
+                    self.joined.append(handler)
             for item, request in list(self.pending.values()):
-                self.show(handler, item, request)
+                self.show(handler, None if self.old else item, request)
         elif method == "thread/unsubscribe":
             self.joined.remove(handler)
         elif method == "thread/loaded/list":

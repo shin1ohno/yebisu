@@ -147,11 +147,46 @@ class Answers(WatchCase):
         self.card(state="superseded")
         self.assertEqual(self.daemon.received, [])
 
+    def test_a_yes_right_before_the_terminal_stopped_the_turn(self):
+        """A change then has no completed item, and a command has failed without an exit code. Both may have run or not."""
+        self.watch()
+        item = self.item("fileChange", changes=[{"path": "x", "kind": {"type": "add"}, "diff": "a\n"}])
+        self.daemon.ask(0, CHANGE, item)
+        self.answer(self.card(), "accept")
+        self.given()
+        self.daemon.resolve(0)
+        self.daemon.tell("turn/completed", threadId="th", turn={"id": "tu", "status": "interrupted"})
+        item = self.item(identity="i1")
+        self.daemon.ask(1, COMMAND, item, command="ls")
+        self.answer(self.card(1), "accept")
+        self.given(2)
+        self.daemon.resolve(1)
+        self.done(item, status="failed", exitCode=None)
+        time.sleep(3)
+        self.assertEqual([self.core.get(f"yebisu-ask-0{n}")[0]["state"] for n in (0, 1)], ["received"] * 2)
+
+    def test_a_change_that_began_before_the_watch_came(self):
+        """Versions before 0.180 do not tell of it, and the request names no file."""
+        self.daemon.old = True
+        item = self.item("fileChange", changes=[{"path": "x", "kind": {"type": "add"}, "diff": "a\n"}])
+        self.daemon.ask(0, CHANGE, item)
+        self.watch()
+        card = self.card()
+        shown = json.loads(card[1]["card"])
+        self.assertEqual(shown["question"]["files"][0]["hunks"][0]["lines"], [["+", "a"]])
+        time.sleep(1)
+        self.assertEqual(self.core.get(card[0]), card[1:], "it is up once, though the daemon sent it twice")
+        self.answer(card, "accept")
+        self.assertEqual(self.given(), {"id": 0, "result": {"decision": "accept"}})
+
     def test_changes_without_their_content_can_only_be_read(self):
         self.watch()
         self.daemon.ask(0, CHANGE)
         shown = json.loads(self.card()[1]["card"])
         self.assertEqual((shown["choices"], shown["question"]["files"]), ([], []))
+        self.assertEqual([one["label"] for one in shown["terminal_only"]], ["Yes, and don't ask again for these files"])
+        time.sleep(0.5)
+        self.assertLess(sum(call[0] == "thread/resume" for call in self.daemon.calls), 4, "it is looked for once")
         item = self.item("fileChange", "i1", changes=[{"path": "/etc/x", "kind": {"type": "add"}, "diff": "a\n"}])
         self.daemon.ask(1, CHANGE, item)
         shown = json.loads(self.card(1)[1]["card"])

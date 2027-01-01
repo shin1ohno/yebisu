@@ -118,6 +118,14 @@ class RecordCase(HomeCase):
         self.use()
         self.assertEqual(self.follow().matching(), ["u1"])
 
+    def test_the_terminal_decided_just_before_the_answer_was_given(self):
+        self.use()
+        record = self.follow()
+        self.result(0.1, NO, error=True, toolDenialKind="user-rejected")
+        record.poll()
+        for words, lasting in (([], False), (['"A?"="b"'], False), ([], True)):
+            self.assertEqual(record.verdict("allow", words, self.now + 0.2, lasting), "superseded")
+
     def test_a_lasting_yes_was_used_only_if_the_hooks_row_says_so(self):
         for facts, said in (((), None), (("started",), None), (("started", "done"), "superseded"), (("started", "allow", "done"), "applied")):
             record = Record("", "Bash", {}, self.now)

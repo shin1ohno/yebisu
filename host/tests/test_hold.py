@@ -293,17 +293,38 @@ class Ends(HoldCase):
 
 
 class Quiet(HoldCase):
-    def test_without_a_core_nothing_happens_and_none_is_started(self):
+    def test_a_question_asked_while_the_core_is_down(self):
+        """It waits for the core beside the agent's dialog, and starts one only inside Herdr, and only once."""
         self.core.stop()
         program = self.home / "bin/hc"
         program.parent.mkdir()
-        program.write_text(f"#!/bin/sh\ntouch {self.home}/started\n")
+        program.write_text(f"#!/bin/sh\necho x >> {self.home}/started\n")
         program.chmod(0o755)
         path = f"{program.parent}:/usr/bin:/bin"
-        self.assertIsNone(self.output(self.hook(PATH=path)))
+        began = time.monotonic()
+        self.assertIsNone(self.output(self.hook(PATH=path, more={"agent_id": "a7"})), "nobody sees this dialog while it waits")
+        self.assertLess(time.monotonic() - began, 5)
+        outside = self.hook("echo outside", PATH=path)
+        time.sleep(1.5)
         self.assertFalse((self.home / "started").exists(), "outside Herdr no core may be started")
-        self.assertIsNone(self.output(self.hook(PATH=path, HC_TERMINAL_ID="t1")))
-        self.assertTrue((self.home / "started").exists())
+        inside = self.hook("echo inside", PATH=path, HC_TERMINAL_ID="t1")
+        time.sleep(5)
+        self.assertEqual((outside.poll(), inside.poll()), (None, None))
+        self.assertEqual((self.home / "started").read_text(), "x\n")
+        self.core.start()
+        for card in (self.card(0), self.card(1)):
+            self.answer(card)
+        self.assertEqual([self.output(hook) for hook in (outside, inside)], [{"behavior": "allow"}] * 2)
+
+    def test_a_question_that_is_decided_before_a_core_comes(self):
+        self.core.stop()
+        self.use("u1")
+        hook = self.hook()
+        time.sleep(1.5)
+        self.assertIsNone(hook.poll())
+        self.record(type="call-started", toolUseId="u1")
+        self.assertIsNone(self.output(hook))
+        self.until(lambda: not self.keepers(), "the keeper to end")
 
     def test_every_failure_is_silent(self):
         for request in ("", "{", "[]", "5", '{"hook_event_name":"Stop"}',

@@ -171,8 +171,10 @@ Every field is there; one that does not apply is empty (`""`, `[]`), except that
   a `cwd` outside the project (the git root of `session_cwd`), not for a folder
   inside it.
 - `terminal_text`: Claude Code's dialog as read from its verified terminal, once
-  it shows this very call: the whole command, address or path, because parallel
-  calls that look alike wait behind one dialog. It carries warnings the hook does not get. It is
+  it shows this very call: the whole command, address or path, and for an edit
+  only changed lines that are on the card. Calls that look alike wait behind one
+  dialog, and the dialog before may still be up. The same dialog must be read
+  twice, because a screen can be read while it is being drawn. It carries warnings the hook does not get. It is
   evidence only and never changes agent state. Empty: the card says that the
   terminal may show a warning the deck cannot see.
 - `grants`: what Yes also allows beside the call. `extra`: every input field the
@@ -294,7 +296,9 @@ a new connection every version is dropped and all slots are read again.
 The helper reads its slot after every event and reconnect. If the slot does not
 hold its question and nothing is decided, it publishes the same id and card
 again. If it cannot do so for 10 s, it gives a question with a hidden dialog
-back to the terminal; otherwise it keeps trying.
+back to the terminal; otherwise it keeps trying. The same holds for a question
+asked while the core is down: it waits for the core as long as its dialog does.
+Outside Herdr a hidden dialog does not wait for a core that is not there.
 
 ## What the agent's record shows
 
@@ -332,8 +336,11 @@ input:
 Codex: the item of the request decides. A question ends at the first of
 `serverRequest/resolved`, `item/completed` or the end of its turn. No is
 `applied` only when the item completed as `declined`. Yes is `applied` when the
-request was resolved after our answer and the item did not end as `declined`, or
-as `failed` without an exit code. A form without an item stays at `received`.
+request was resolved after our answer and the item completed, or nothing ended
+within 2 s. Escape right after a Yes stops the turn: a file change then has no
+completed item, and a command ends as `failed` without an exit code. Either may
+have run or not (0.174.0, 0.180.0), so such an answer stays at `received`, as does
+one to a form without an item.
 
 ## Codex
 
@@ -355,13 +362,18 @@ waits, subagents included.
   marked secret, and "Implement this plan?". That last one is no request: the
   helper sees a turn that ended with a plan, and its card stays until the next
   turn, also when the terminal said "No, stay in Plan mode".
+- The request for a file change names no file. Its content is in the item that
+  began before. Versions before 0.180.0 do not tell a client that joins late of
+  that item, so the helper asks for the items of the running turn
+  (`thread/resume` with `initialTurnsPage`).
 - `isBlocking: false` in a question does not mean that Codex goes on: on 0.180.0
   the model was not called again for 45 s, and took the answer. A question asked
   with `request_user_input_async` is only a message, and has no card.
 - `additionalPermissions` was seen in a real request (0.180.0, behind the feature
   `exec_permission_approvals`). `networkApprovalContext` was not.
-- 0.165.0 sends no `item/completed` for a refused command, so a No stays at
-  `received` there.
+- 0.165.0 sends no `item/completed` for a command refused while another one
+  waits, so that No stays at `received`. Its MCP approvals name the tool only in
+  their message.
 - The request does not say whether a command leaves the sandbox. The card says
   that it may.
 - `terminal` is always null: the daemon names no terminal. Closing the terminal

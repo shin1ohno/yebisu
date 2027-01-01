@@ -12,7 +12,7 @@ from yebisu_ask.choices import DECLINE, STOP, TELL, Choices, Refused, dialog, la
 from yebisu_ask.versions import takes_lasting  # noqa: E402
 
 CWD = "/tmp/proj/w"
-RULE, THIN = "─" * 70, "╌" * 70
+RULE, THIN = "─" * 100, "╌" * 100
 NARROW = f"""
 ❯ fix it
 ● Running tests then deploying
@@ -68,7 +68,7 @@ class Dialogs(unittest.TestCase):
     def test_the_dialog_of_a_call_that_looks_alike_is_not_ours(self):
         """Claude Code runs the hooks of parallel calls together and shows one dialog, `1 of 2`."""
         def screen(shown):
-            return f"{'─' * 60}\n Title   1 of 2\n\n   {shown}\n   What it is for\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+            return f"{'─' * 140}\n Title   1 of 2\n\n   {shown}\n   What it is for\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
         long = "/srv/a/very/long/folder/name/that/goes/on/and/on/src/"
         for tool, key, form, one, other in (
                 ("Bash", "command", "{}", f"cat {long}alpha", f"cat {long}beta"), ("Bash", "command", "{}", "cat a", "cat ab"),
@@ -78,6 +78,40 @@ class Dialogs(unittest.TestCase):
                  "The same beginning of a long text, then two")):
             self.assertIsNotNone(dialog(screen(form.format(one)), tool, {key: one}), one)
             self.assertIsNone(dialog(screen(form.format(other)), tool, {key: one}), one)
+
+    def test_the_dialog_of_another_edit_is_not_ours(self):
+        """Edits of files with one name, or of one file, follow each other, and the dialog before may still be up."""
+        def screen(path, *lines):
+            return "\n".join(["─" * 60, " Edit file", *([" " + path] if path else []), "╌" * 60, *lines, "╌" * 60, " Do you want to make this edit to a.py?",
+                              " ❯ 1. Yes", "   2. Yes, allow all edits in p/ during this session (shift+tab)", "   3. No", "", " Esc to cancel"])
+
+        def found(shown, path, *change, tool="Edit"):
+            entry = {"hunks": [{"lines": [[mark, text] for mark, text in change]}]}
+            return dialog(shown, tool, {"file_path": path}, "/w/here", entry) is not None
+        ours = (("-", "x = 1"), ("+", "x = 2  # a long line that wraps"))
+        drawn = (" 1   k = 0", " 2 - x = 1", " 2 + x = 2  # a long", "     line that wraps")
+        for path, shown in (("/w/p/a.py", "../p/a.py"), ("/w/p/a.py", "/w/p/a.py"), ("/w/here/a.py", "a.py")):
+            self.assertTrue(found(screen(shown, *drawn), path, *ours), path)
+        self.assertTrue(found(screen("", *drawn), "/w/p/a.py", *ours), "the path is off the screen, the change is not")
+        self.assertTrue(found(screen("../p/a.py", "…"), "/w/p/a.py", *ours))
+        self.assertTrue(found(screen("../p/a.py", " 1 x = 2"), "/w/p/a.py", ("+", "x = 2"), tool="Write"))
+        self.assertFalse(found(screen("../p/a.py", *drawn), "/w/q/a.py", ("-", "x = 1"), ("+", "x = 3")))
+        self.assertFalse(found(screen("../p/a.py", *drawn), "/w/p/a.py", ("-", "x = 1"), ("+", "x = 3")))
+        self.assertFalse(found(screen("../p/a.py", " 1 x = 2"), "/w/p/a.py", ("+", "x = 3"), tool="Write"))
+        self.assertFalse(found(screen("", "…"), "/w/p/a.py", *ours), "nothing shows whose it is")
+
+    def test_a_second_pane_without_a_frame(self):
+        """As 2.1.286 draws it in a wide terminal when it has nothing to show there."""
+        beside = {3: "No", 5: "Nothing to diff", 9: "against"}
+        lines = ["─" * 60, " Bash command", " cat a", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel", "", ""]
+        shown = "\n".join(f"{line:80}{beside.get(n, '')}".rstrip() for n, line in enumerate(lines))
+        text, labels = dialog(shown, "Bash", {"command": "cat a"})
+        self.assertEqual((labels, "Nothing" in text), ([(1, "Yes"), (2, "No")], False))
+
+    def test_a_remainder_above_newer_output_is_no_dialog(self):
+        shown = f"{'─' * 60}\n cat a\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to\n amend\n"
+        self.assertIsNotNone(dialog(shown, "Bash", {"command": "cat a"}))
+        self.assertIsNone(dialog(shown + "\n● Read a\n\n> \n", "Bash", {"command": "cat a"}))
 
     def test_a_dialog_already_answered_above_the_prompt_is_not_ours(self):
         self.assertIsNone(dialog(NARROW.replace(" tab to amend · esc to cancel\n", "") + "\n❯ \n ? for shortcuts\n",
@@ -95,17 +129,17 @@ class Dialogs(unittest.TestCase):
         inner = [" Edit file", " a.py", " Do you want to make this edit to a.py?", " ❯ 1. Yes",
                  "   2. Yes, allow all edits during this session (shift+tab)", "   3. No"]
         screen = "╭" + "─" * 60 + "╮\n" + "".join(f"│{line:60}│\n" for line in inner) + "╰" + "─" * 60 + "╯\n Esc to cancel\n"
-        _, labels = dialog(screen, "Edit", {"file_path": "/x/a.py"})
+        _, labels = dialog(screen, "Edit", {"file_path": "/x/a.py"}, "/x")
         self.assertEqual(labels, [(1, "Yes"), (2, "Yes, allow all edits during this session"), (3, "No")])
 
     def test_dialogs_of_older_versions(self):
         box = "╭" + "─" * 60 + "╮\n│ Create file" + " " * 48 + "│\n╰" + "─" * 60 + "╯\n"
         listed = " ❯ 1. Yes\n   2. Yes, allow all edits during this session (shift+tab)\n   3. No, and tell Claude what to do\n      differently (esc)\n"
-        found = dialog(box + " Do you want to create b.py?\n" + listed, "Write", {"file_path": "/x/b.py"})  # 2.0.45
+        found = dialog(box + " b.py\n Do you want to create b.py?\n" + listed, "Write", {"file_path": "/x/b.py"}, "/x")  # 2.0.45
         self.assertEqual(found[1], [(1, "Yes"), (2, "Yes, allow all edits during this session"),
                                     (3, "No, and tell Claude what to do differently")])
         for after in ("\n> \n", "\n● Done\n", "\n ? for shortcuts\n"):
-            self.assertIsNone(dialog(box + " Do you want to create b.py?\n" + listed + after, "Write", {"file_path": "/x/b.py"}), after)
+            self.assertIsNone(dialog(box + " b.py\n Do you want to create b.py?\n" + listed + after, "Write", {"file_path": "/x/b.py"}, "/x"), after)
         screen = f"{RULE}\n Bash command\n\n   npm run a\n   Do it\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Type here to tell Claude what to do differently\n\n Esc to exit\n"
         self.assertEqual(dialog(screen, "Bash", {"command": "npm run a"})[1][1], (2, "Type here to tell Claude what to do differently"))
         screen = (f"   P\n   1. do it\n  {RULE}\n   Claude has written up a plan and is ready to execute. Would you like to proceed?\n\n"  # 2.1.241
@@ -115,9 +149,9 @@ class Dialogs(unittest.TestCase):
                          ["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"])
 
     def test_the_question_of_a_long_file_name_may_wrap(self):
-        screen = (f"{RULE}\n Edit file\n{THIN}\n Do you want to make this edit to\n a_rather_long_name.py?\n"
+        screen = (f"{RULE}\n Edit file\n a_rather_long_name.py\n{THIN}\n Do you want to make this edit to\n a_rather_long_name.py?\n"
                   " ❯ 1. Yes\n   2. No\n esc to cancel\n")
-        self.assertEqual(dialog(screen, "Edit", {"file_path": "/x/a_rather_long_name.py"})[1], [(1, "Yes"), (2, "No")])
+        self.assertEqual(dialog(screen, "Edit", {"file_path": "/x/a_rather_long_name.py"}, "/x")[1], [(1, "Yes"), (2, "No")])
 
 
 class Lasting(unittest.TestCase):

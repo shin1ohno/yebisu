@@ -189,11 +189,11 @@ class Record:
         """`applied`, `superseded`, or None while the record does not tell, for an answer given at `given`.
         `words` are texts of the answer that the call's own result repeats. `lasting`: the answer also stored a
         permission. That the call ran does not show it, only the row about the hook does, written as the call ends."""
-        after = self.since(given)
+        after, known = self.since(given), self.since(self.started)  # Known: also what was decided just before.
         if lasting:
             if any(kind == "allow" for kind, _, _ in after):
                 return "applied"
-            return "superseded" if any(kind != "started" for kind, _, _ in after) else None
+            return "superseded" if any(kind != "started" for kind, _, _ in known) and not self.waiting() else None
         for kind, _, text in after:
             if kind == behavior:
                 return "applied"
@@ -201,9 +201,8 @@ class Record:
                 return "applied"
         if behavior == "allow" and not words and any(kind in ("started", "done") for kind, _, _ in after):
             return "applied"
-        started = any(kind == "started" for kind, _, _ in self.since(self.started))
-        if self.waiting() or not (after or started):
+        if self.waiting() or not known:
             return None
-        if behavior == "allow" and words and not any(kind in ("done", "refused", "deny") for kind, _, _ in after):
+        if behavior == "allow" and words and not any(kind in ("done", "refused", "deny") for kind, _, _ in known):
             return None  # An answered question tells which answers it got only in its result.
         return "superseded"

@@ -19,7 +19,7 @@ class Edges(LiveCase):
     def setUp(self):
         super().setUp()
         self.host.helper("install")
-        self.assertFalse((self.host.home / ".claude/projects").exists(), "looking whether the hook runs leaves no session behind")
+        self.assertFalse(list((self.host.home / ".claude").rglob("*.jsonl")), "looking whether the hook runs leaves no session behind")
 
     def claude(self, turns, **more):
         return self.agent(Claude, turns if isinstance(turns, dict) else {"main": turns}, **more)
@@ -48,6 +48,43 @@ class Edges(LiveCase):
         self.assertEqual(self.host.doc(own.name)[0]["state"], "open", "another agent's decision is not this one's")
         self.answered(own, "allow")
         self.assertEqual(self.outcome(own), "applied")
+
+    def test_a_question_asked_while_the_core_is_down(self):
+        """Here the helper finds no program to start one with, as after an update that went wrong."""
+        self.host.hc("server", "stop")
+        claude = self.claude([[bash("touch one")]], session="space-7", env={"PATH": "/usr/local/bin:/usr/bin:/bin"})
+        claude.shows("Do you want to proceed?")
+        time.sleep(1.5)
+        self.host.hc("server", "start")
+        self.host.reconnect()
+        card = self.host.card("touch one")
+        self.assertEqual((card.shown["session"], card.shown["terminal"]), ("space-7", claude.terminal))
+        self.assertIn(("allow", 1), [(c["key"], c["n"]) for c in card.choices])
+        self.answered(card, "allow")
+        self.assertEqual(self.outcome(card), "applied")
+
+    def test_edits_of_files_with_one_name(self):
+        """Each card has the labels of its own dialog, also right after the one before was answered."""
+        calls, paths = [], [self.host.dir / name / "a.py" for name in ("p", "q")]
+        for path in paths:
+            path.parent.mkdir()
+            path.write_text("one = 1\ntwo = 2\n")
+        for old, new in (("one = 1", "one = 3"), ("two = 2", "two = 4")):
+            calls.append([tool("Edit", file_path=str(path), old_string=old, new_string=new) for path in paths])
+        claude = self.claude([[tool("Read", file_path=str(path))] for path in paths] + calls)
+        for path in paths:
+            self.answered(self.host.card(str(path)), "allow")
+        for number in range(4):
+            path = paths[number % 2]
+            card = self.host.card(str(path))
+            self.assertIn(f"{path.parent.name}/a.py", card.question["terminal_text"])
+            self.assertIn(calls[number // 2][0]["input"]["new_string"], card.question["terminal_text"])
+            lasting = [one["label"] for one in card.choices + card.shown["terminal_only"] if one["label"].startswith("Yes, ")]
+            self.assertTrue(lasting, card.question["terminal_text"])
+            self.assertFalse([one for one in lasting if f" {paths[1 - number % 2].parent.name}/" in one])
+            self.answered(card, "allow")
+            self.assertEqual(self.outcome(card), "applied")
+        claude.result("toolu_main_3_1")
 
     def test_a_card_never_shows_the_dialog_of_another_call(self):
         """Claude Code runs the hooks of parallel reads together, but shows one dialog at a time."""

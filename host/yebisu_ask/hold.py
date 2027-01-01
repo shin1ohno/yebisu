@@ -13,7 +13,7 @@ import signal
 import sys
 import time
 
-from .choices import Choices, dialog
+from .choices import Choices, dialog, unfinished
 from .core import Core, default_core
 from .deck import Deck, Ended, Published
 from .files import CoreError, agent_process, foreground_group, log, running
@@ -26,6 +26,7 @@ INPUT_LIMIT = 16 * 1024 * 1024
 TIMEOUT = 86400  # The hook's timeout in Claude Code's settings.
 HOLD = TIMEOUT - 300
 SCREEN = 2.5  # Seconds to wait for the agent's dialog.
+STEADY, STEADY_LONG = 0.1, 0.6  # Seconds in which a dialog must not change, and one that looks unfinished.
 IN_FRONT = 1.5  # Seconds in which herdr-core, which looks about twice a second, sees what runs in a terminal.
 UNSEEN = 10  # Seconds without a card before a question with a hidden dialog goes back to the terminal.
 EVIDENCE = 3600  # Seconds to follow an answer that the agent's record does not show, or a core that is away.
@@ -44,7 +45,7 @@ class Keeper:
         self.helper, self.started = request.get("agent_id"), time.time()
         self.record = Record(request.get("transcript_path"), self.tool, self.data, self.started, self.helper, self.cwd)
         self.deck, self.question, self.choices, self.around, self.host = Deck(), None, None, None, ""
-        self.stopped, self.wake, self.given = False, os.pipe(), False
+        self.stopped, self.wake, self.given, self.change = False, os.pipe(), False, None
         self.stray = self.check_plan()
 
     def check_plan(self):
@@ -122,31 +123,41 @@ class Keeper:
 
     def look_around(self):
         """(address, session, dialog text, labels), once the dialog is drawn and the call is on record."""
-        place, seen, began, hope, unread = None, None, time.monotonic(), self.in_herdr(), False
+        asks_here = self.in_herdr() and not self.helper and self.tool != "AskUserQuestion"
+        if asks_here and self.tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+            self.change = next(iter(describe(self.tool, self.data, self.cwd, self.cwd)["files"]), None)
+        place, seen, before, began, hope, failed = None, None, (None, 0), time.monotonic(), self.in_herdr(), False
         while not self.over():
             self.record.poll()
             waited = time.monotonic() - began
-            if place is None and hope:
-                try:
-                    place = self.terminal()
-                except (CoreError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-                    log("terminal not known", error)
-                    hope = False
-            hope = hope and place is None and waited < IN_FRONT
             try:
-                wants = place is not None and not self.helper and self.tool != "AskUserQuestion" and not unread
-                if wants and seen is None:
-                    seen = dialog(place[2].call("terminal.read", terminal=place[0])["text"], self.tool, self.data)
-            except (CoreError, OSError, ValueError, KeyError, TypeError) as error:
-                log("screen not read", error)
-                wants, unread = False, True
-            if waited > SCREEN or ((seen or not wants) and not hope and (self.record.asked or waited > 0.5)):
+                if place is None and hope:
+                    place = self.terminal()
+                if place and asks_here and seen is None:
+                    seen, before = self.read_dialog(place, before)
+            except (CoreError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                if not failed:
+                    log("terminal not read", error)
+                if place:
+                    place[2].close()  # A late reply would be taken for that of the next call.
+                place, failed = None, True
+            hope = self.in_herdr() and place is None and waited < (SCREEN if failed else IN_FRONT)
+            if waited > SCREEN or ((seen or not (place and asks_here)) and not hope and (self.record.asked or waited > 0.5)):
                 break
             self.pause(0.05)
         if place:
             place[2].close()
         text, labels = seen or ("", None)
         return (place[0], place[1], text, labels) if place else (None, "", "", None)
+
+    def read_dialog(self, place, before):
+        """(this call's dialog or None, what the next look needs). The same dialog must be there twice: the screen can be
+        read in the middle of a drawing, and right after the terminal became narrower labels lack their ends."""
+        screen = place[2].call("terminal.read", terminal=place[0])["text"]
+        found, now = dialog(screen, self.tool, self.data, self.cwd, self.change), time.monotonic()
+        if found is None or found != before[0]:
+            return None, (found, now)
+        return found if now - before[1] > (STEADY_LONG if unfinished(screen, found[1]) else STEADY) else None, before
 
     def compose(self):
         """The question as it goes on the deck. False when it cannot be made small enough."""
@@ -190,14 +201,17 @@ class Keeper:
         return self.follow_plan()
 
     def publish(self):
-        """Put the question on the deck. A core that stands still or restarts is asked again; without one at all,
-        the question stays in the terminal. False when the deck cannot take it."""
-        began, again = time.monotonic(), False
+        """Put the question on the deck. A core that is away is asked again for as long as the dialog waits, and started
+        at most once. Only an agent outside Herdr with a hidden dialog does not wait for a core that is not there.
+        False when the deck cannot take the question."""
+        began, again, away = time.monotonic(), False, ("unreachable", "no hc", "not started")
         while True:
             try:
                 with default_core(start=not again and bool(os.environ.get("HC_TERMINAL_ID"))) as core:
                     sweep(core)
                     self.host = core.host
+                    if again and not self.around[2]:
+                        self.around = self.look_around()  # The terminal was as much out of reach as the deck.
                     if not self.compose():
                         log("question too large for the deck")
                         return False
@@ -208,12 +222,14 @@ class Keeper:
             except CoreError as error:
                 if self.question and self.question.slot:
                     return True  # Written, but without a reply: `wait` reads it.
-                if error.kind not in ("timeout", "closed") and not (again and error.kind == "unreachable"):
+                if error.kind not in ("timeout", "closed", *away):
+                    raise
+                if self.helper and not again and error.kind in away and not self.in_herdr():
                     raise
                 if not again:
                     log("question not up yet", error)
             again = True
-            self.pause(0.4)
+            self.pause(0.4 if time.monotonic() - began < 60 else 2)
             self.settle()
             if self.helper and time.monotonic() - began > UNSEEN:
                 raise Ended(None)
@@ -328,7 +344,8 @@ class Keeper:
         place = None
         try:
             place = self.terminal()
-            return bool(place and dialog(place[2].call("terminal.read", terminal=place[0])["text"], self.tool, self.data))
+            screen = place and place[2].call("terminal.read", terminal=place[0])["text"]
+            return bool(screen and dialog(screen, self.tool, self.data, self.cwd, self.change))
         except (CoreError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             log("screen not read", error)
             return False

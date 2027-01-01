@@ -140,11 +140,13 @@ class Codexes(LiveCase):
         self.codex([script("c1", both)])
         one, two = self.host.card("touch one"), self.host.card("touch two")
         self.answered(two, "decline")
-        self.assertEqual(self.outcome(two), "applied")
+        old = two.shown["agent_version"].startswith("0.165.")  # It never completes the refused item then.
+        self.state(two, "received" if old else "applied")
         self.assertEqual(self.host.doc(one.name)[0]["state"], "open")
         self.conflicts(two, "accept")
         self.answered(one, "accept")
         self.assertEqual(self.outcome(one), "applied")
+        self.assertEqual(self.host.doc(two.name)[0]["state"], "received" if old else "applied")
         self.assertEqual(self.made(), ["one"])
 
     def test_a_restarted_daemon_or_watch(self):
@@ -198,7 +200,8 @@ class Codexes(LiveCase):
             [script("c1", 'tools.mcp__notes__add_note({text: "hi"})'), script("c2", 'tools.mcp__notes__add_note({text: "ho"})'),
              script("c3", "tools.mcp__notes__ask({})"), [dict(question, call_id="q1")], [dict(question, call_id="q2")]],
             more_config=NOTES + "[features]\ndefault_mode_request_user_input = true\n")
-        card = self.host.card("Use add_note of notes")
+        card = self.host.card(" of notes")
+        self.assertIn("add_note", card.question["title"] + card.question["agent_note"])  # 0.165.0 names it only in the message.
         self.assertEqual((json.loads(card.question["body"]), card.keys()), ({"text": "hi"}, ["accept", "decline"]))
         self.assertEqual([one["label"] for one in card.shown["terminal_only"]], ["Allow for this session", "Always allow"])
         self.answered(card, "accept")
