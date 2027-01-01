@@ -634,8 +634,8 @@ fn an_idle_host_does_not_spin() {
 }
 
 /// A dial that is held back belongs to its gesture. The app's own dial thread
-/// waits for it, so without an end it would hold up the next gesture, or keep
-/// the hosts and the port of their pages after the session.
+/// waits for it, so without an end it would connect in the middle of a later
+/// one, or keep the hosts and the port of their pages after the session.
 #[test]
 fn a_slow_dial_ends_with_its_gesture_and_with_the_session() {
     let rig = Rig::start();
