@@ -126,8 +126,12 @@ def judge_keyboard(obs, controls):
         return False, 'no software keyboard'
     if (obs.get('typed') or {}).get('keyboard', 999) > 120:
         return False, 'the keyboard did not go away'
-    q = of(controls, 'key_down', key='q', text='q')
-    return len(q) == 1, f'{len(q)} times the letter as a key'
+    # A window that takes text gets it as text, any other as a key.
+    if remote(obs, 'keyboard').get('accepts_text'):
+        q, how = of(controls, 'commit', text='q'), 'text'
+    else:
+        q, how = of(controls, 'key_down', key='q', text='q'), 'a key'
+    return len(q) == 1, f'{len(q)} times the letter as {how}'
 
 
 def judge_return(obs, controls):
@@ -183,11 +187,11 @@ def judge_pixels(obs, truth, shots):
 
 
 def judge(obs, controls, peer, truth, shots):
-    operations = [picture['operations'] for picture in truth['pictures']]
-    first = remote(obs, 'first')
+    first, recorded = remote(obs, 'first'), truth['pictures'][0]['operations']
     return {
-        'R1-first-picture': (live(obs, 'first') and first.get('operations') == operations[0],
-                             f"{first.get('operations')} operations, {first.get('omitted')} left out, "
+        # The wire joins what it can, so fewer arrive than were recorded.
+        'R1-first-picture': (live(obs, 'first') and 0 < (first.get('operations') or 0) <= recorded,
+                             f"{first.get('operations')} of {recorded} operations, {first.get('omitted')} left out, "
                              f"{first.get('textures')} textures, painted in {first.get('paint_us')} us"),
         'R2-tap': judge_tap(obs, controls, truth),
         'R3-held-key': judge_held(controls),
@@ -291,6 +295,8 @@ def main():
         for case in json.loads(manifest.read_text()):
             for attachment in case['attachments']:
                 name = attachment['suggestedHumanReadableName'].split('_0_')[0]
+                if not name.startswith('remote-'):
+                    continue  # XCTest's own: a film, its events
                 target = out / (name + '.png')
                 shutil.copyfile(export / attachment['exportedFileName'], target)
                 if name in ('remote-first', 'remote-tapped'):

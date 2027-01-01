@@ -629,6 +629,7 @@ impl RemoteSurface {
                 "texture_bytes": self.store.bytes(),
                 "paint_us": took.as_micros() as u64,
                 "accepts_text": self.keys.wants_keyboard(),
+                "noted": self.around.is_noted,
                 "caret": self.ime.caret().map(rectangle),
                 "picture": self.fit.map(|fit| {
                     let bounds = fit.bounds;

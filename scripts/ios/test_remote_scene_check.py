@@ -93,7 +93,8 @@ class JudgeTests(unittest.TestCase):
         leaked["returned"]["peer_inputs"] = 4
         cases = [
             (step("first", omitted=3), ["R1-first-picture"]),
-            (step("first", operations=899), ["R1-first-picture"]),
+            (step("first", operations=901), ["R1-first-picture"]),
+            (step("first", operations=0), ["R1-first-picture"]),
             (step("tapped", frame=1), ["R2-tap"]),
             ({"controls": far}, ["R2-tap"]),
             ({"controls": [c for c in said() if not c.get("repeat")]}, ["R3-held-key"]),
@@ -109,6 +110,14 @@ class JudgeTests(unittest.TestCase):
         for arguments, wanted in cases:
             with self.subTest(wanted=wanted):
                 self.assertEqual(self.failed(judged(**arguments)), wanted)
+
+    def test_a_window_that_takes_text_gets_the_letter_as_text(self):
+        obs = observed()
+        obs["keyboard"]["remote"]["accepts_text"] = True
+        self.assertFalse(judged(obs=obs)["R5-keyboard"][0], "as a key it is none")
+        controls = [c for c in said() if c.get("key") != "q"] + [{"t": "commit", "win": 1, "text": "q"}]
+        self.assertTrue(judged(obs=obs, controls=controls)["R5-keyboard"][0])
+        self.assertFalse(judged(controls=controls)["R5-keyboard"][0])
 
     def test_a_new_connection_after_a_long_absence_counts_as_a_return(self):
         controls = [c for c in said() if c["t"] != "visible"] + [{"t": "hello"}]

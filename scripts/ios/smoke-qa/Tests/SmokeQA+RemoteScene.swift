@@ -15,6 +15,11 @@ extension SmokeQA {
         remote(state)?["frame"] as? Int ?? -1
     }
 
+    /// A note of yebisu lies over the window, the one about notifications at the start for one.
+    private func noted(_ state: QAState?) -> Bool {
+        remote(state)?["noted"] as? Bool != false
+    }
+
     private func live(_ state: QAState?) -> Bool {
         remote(state)?["live"] as? Bool == true
     }
@@ -51,6 +56,11 @@ extension SmokeQA {
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
         _ = try qa.waitState("remote: the first picture is on the screen", timeout: 60) { self.live($0) }
+        // The recorded window takes text, so the software keyboard comes by itself. It leaves the
+        // picture no room in its own size, and then no colour of it is known.
+        _ = try qa.waitState("remote: a window that takes text brings the keyboard", timeout: 30) { $0.keyboardUp }
+        try qa.press(QAIds.remoteKeyKeyboard, effect: 10, what: "remote: the keyboard is put away") { !$0.keyboardUp }
+        _ = try qa.waitState("remote: no note over the picture", timeout: 30) { !self.noted($0) }
         _ = try qa.settled("remote: the first picture")
         record(qa, app, "first")
 
