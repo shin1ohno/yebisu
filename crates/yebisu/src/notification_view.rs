@@ -227,7 +227,7 @@ impl State {
     }
     /// The worker that plays sounds, started for the first one.
     fn sounds(&mut self) -> Result<&notifications::sound::Service, Failure> {
-        let service = match self.sound.take() {
+        let service = match self.sound.take().filter(|service| !service.is_over()) {
             Some(service) => service,
             None => notifications::sound::Service::start()?,
         };

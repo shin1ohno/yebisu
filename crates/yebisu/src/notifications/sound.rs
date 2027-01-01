@@ -35,6 +35,7 @@ pub(crate) struct Service {
     sender: SyncSender<Job>,
     epoch: Arc<AtomicU64>,
     results: Receiver<Result<(), Failure>>,
+    worker: std::thread::JoinHandle<()>,
 }
 impl Service {
     pub fn start() -> Result<Self, Failure> {
@@ -42,7 +43,7 @@ impl Service {
         let (results, receiver) = mpsc::sync_channel(1);
         let epoch = Arc::new(AtomicU64::new(0));
         let worker_epoch = epoch.clone();
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("yebisu-notification-sound".into())
             .spawn(move || {
                 while let Ok(job) = jobs.recv() {
@@ -59,7 +60,12 @@ impl Service {
             sender,
             epoch,
             results: receiver,
+            worker,
         })
+    }
+    /// The worker has ended: a file of a host may have been too much for a decoder.
+    pub fn is_over(&self) -> bool {
+        self.worker.is_finished()
     }
     pub fn cancel(&self) {
         self.epoch.fetch_add(1, Ordering::AcqRel);

@@ -84,3 +84,24 @@ fn words_are_cut_between_letters() {
     assert_eq!(cut("ab", 4), "ab");
     assert_eq!(cut("日", 2), "");
 }
+
+/// One file that ends the worker does not end the sounds of yebisu itself.
+#[test]
+fn a_worker_that_ended_is_replaced() -> Result<(), Failure> {
+    let mut state = State::default();
+    let bad = Arc::new(|| std::panic::panic_any("a decoder gives up"));
+    state.sounds()?.submit(done(), 50, bad)?;
+    let end = Instant::now() + Duration::from_secs(10);
+    let is_over = |state: &State| {
+        state
+            .sound
+            .as_ref()
+            .is_some_and(|service| service.is_over())
+    };
+    while !is_over(&state) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(is_over(&state));
+    assert!(!state.sounds()?.is_over());
+    state.sounds()?.submit(done(), 50, Arc::new(|| true))
+}
