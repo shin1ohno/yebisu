@@ -75,7 +75,8 @@ def programs(pid):
         if not os.path.isfile(path):
             return []
         found = [(os.path.realpath(path), digest(path))]
-    if os.path.basename(path).startswith("python"):
+    # A framework build of macOS runs as `Python.app/Contents/MacOS/Python`.
+    if os.path.basename(path).lower().startswith("python"):
         script = next((word for word in words[1:] if word.endswith(".py") and os.path.isfile(word)), None)
         found += [(os.path.realpath(script), digest(script))] if script else []
     if not sys.platform.startswith("linux") or len(found) > 1:
