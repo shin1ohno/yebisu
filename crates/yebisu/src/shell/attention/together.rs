@@ -335,6 +335,8 @@ impl Smoke {
                 true => (color::DISABLED, color::DISABLED),
                 false => (color::TEXT, color::MUTED),
             };
+            // The folder decides; without one the name tells them apart.
+            let name_ink = if folder.is_empty() { ink } else { aside };
             let said = match (out, &to.sent) {
                 _ if !open => Some(match to.sent {
                     Some(Sent::Sending) => ("Sending…", color::MUTED),
@@ -374,7 +376,7 @@ impl Smoke {
                 .text_color(rgb(ink))
                 .children(open.then_some(mark))
                 .child(
-                    // What has no room beside the name goes below it: of the
+                    // What has no room beside the folder goes below it: of the
                     // folder nothing is ever cut off.
                     div()
                         .flex()
@@ -382,16 +384,23 @@ impl Smoke {
                         .flex_wrap()
                         .items_baseline()
                         .min_w_0()
-                        .gap_x(px(metric::INLINE_GAP))
-                        .child(div().max_w_full().truncate().child(to.line.shown.clone()))
+                        .gap_x(px(metric::INSET))
                         .children((!folder.is_empty()).then(|| {
                             div()
                                 .max_w_full()
                                 .font_weight(weight::SEMIBOLD)
                                 .child(folder)
                         }))
+                        .child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .text_color(rgb(name_ink))
+                                .child(to.line.shown.clone()),
+                        )
                         .children(
-                            (!host.is_empty()).then(|| div().text_color(rgb(aside)).child(host)),
+                            (!host.is_empty())
+                                .then(|| div().text_color(rgb(aside)).child(format!("on {host}"))),
                         ),
                 )
                 .children(
