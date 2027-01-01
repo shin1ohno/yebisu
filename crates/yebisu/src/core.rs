@@ -1,6 +1,6 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
 pub(crate) mod ask;
-mod attach;
+pub(crate) mod attach;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(target_os = "ios")]
@@ -547,7 +547,8 @@ impl Session {
         let ended = Arc::new(OnceLock::new());
         let ended_with = ended.clone();
         let stopped = stop.clone();
-        let statuses = status::StatusMailbox::default();
+        let watch = crate::measure::Watch::new(crate::measure::here(), &host, &name);
+        let statuses = status::StatusMailbox::watched(watch.clone());
         let mailbox = statuses.clone();
         let asks = ask::Asks::default();
         let read_asks = asks.clone();
@@ -585,6 +586,7 @@ impl Session {
                         Arc::new(AtomicBool::new(target.initial_doc_selection.is_none()));
                     crate::diagnostics::record("herdr2_connected");
                     let _ = dialed_connection.set(backend.clone());
+                    watch.connected(&backend.core().hello().core.id);
                     // Its own thread, never the worker loop below. Dropped
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
@@ -618,7 +620,7 @@ impl Session {
                     let use_doc = target.name == "default";
                     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
                     let use_doc = use_doc && crate::history_device::active().is_none();
-                    let doc_mailbox = use_doc.then(|| herdr_doc_sync::DocMailbox::telling(news));
+                    let doc_mailbox = use_doc.then(|| herdr_doc_sync::DocMailbox::telling(news, watch));
                     let reader = match &doc_mailbox {
                         Some(mailbox) => herdr_doc_sync::DocSync::start(
                             doc,

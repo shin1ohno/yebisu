@@ -93,6 +93,7 @@ impl EntityInputHandler for Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::measure::key();
         if self
             .forward(window, cx, |s, window, cx| {
                 s.replace_text_in_range(range.clone(), text, window, cx)
@@ -111,6 +112,7 @@ impl EntityInputHandler for Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::measure::key();
         if self
             .forward(window, cx, |s, window, cx| {
                 s.replace_and_mark_text_in_range(range.clone(), text, selected.clone(), window, cx)

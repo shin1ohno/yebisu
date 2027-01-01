@@ -504,6 +504,10 @@ impl Smoke {
             .text_points(text::BASE)
             .text_color(rgb(color::ACCENT))
             .child("Later")
+            .children(crate::measure::of_agent(
+                crate::measure::places::DOCK_LATER,
+                &id,
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.attention.finger_up();
                 this.shell.attention.put_last(&id);
@@ -558,6 +562,7 @@ impl Smoke {
             .border_color(rgb(color::RAISED))
             .overflow_hidden()
             .occlude()
+            .children(crate::measure::mark(crate::measure::places::DOCK))
             .children(self.shell.attention.flash(None))
             .children(head)
             .child(

@@ -330,6 +330,7 @@ impl Smoke {
                     .rounded(px(radius::SHEET))
                     .shadow(vec![shadow::SHEET.box_shadow()])
                     .overflow_hidden()
+                    .children(crate::measure::mark(crate::measure::places::HOSTS))
                     .child(body),
             )
             .children(self.delete_confirm(cx));

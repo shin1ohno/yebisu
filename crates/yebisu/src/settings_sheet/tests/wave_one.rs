@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn open_sheet(
+pub(crate) fn open_sheet(
     cx: &mut TestAppContext,
     settings: Option<SettingsHost>,
 ) -> (Entity<Smoke>, &mut VisualTestContext) {
@@ -26,12 +26,12 @@ fn open_sheet(
     (view, cx)
 }
 
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+pub(crate) fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"))
 }
 
-fn press(cx: &mut VisualTestContext, selector: &'static str) {
+pub(crate) fn press(cx: &mut VisualTestContext, selector: &'static str) {
     let center = bounds(cx, selector).center();
     cx.simulate_click(center, Default::default());
     cx.run_until_parked();

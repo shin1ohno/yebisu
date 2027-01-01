@@ -257,6 +257,7 @@ impl Smoke {
                 .h(px(STATUS_BAR_HEIGHT))
                 .bg(rgb(color::SURFACE))
                 .text_color(rgb(color::TEXT))
+                .children(crate::measure::mark(crate::measure::places::STATUS))
                 .child(div().flex_none().size(px(DOT_WIDTH)).rounded_full().bg(rgb(
                     if state.connected {
                         color::GREEN

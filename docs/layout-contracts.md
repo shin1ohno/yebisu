@@ -755,6 +755,12 @@ patch.
   `shell::design::switch::screen()`; `Smoke::draw_screen` sets it when the
   settings load and from `apply_settings`, and changes the running app
   (docs/ux-lab.md, "On the owner's iPad").
+- **Measure**: `settings::Values::measure`, the third row, stored as
+  `"measure": "on"` (`MEASURE`). The live value is `measure::is_on()`;
+  `Smoke::follow_measure` sets it as `draw_screen` is set, and
+  `choose_measure` from the sheet, where On again begins another file. A
+  control that touches should name gets `measure::mark(places::…)` as a child,
+  or `measure::of_agent`; a QA mark names it already.
 - **`CoreStatus`**: the herdr-gpui pin is 9327f448, so
   `shell::herdr2_frame::CoreStatus` is `sheprd_core_client::CoreStatus`
   (1e105efaf). `CoreStatus::from(&Terminal)` replaces the removed

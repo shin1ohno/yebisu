@@ -24,7 +24,7 @@ thread_local! {
 /// Whether this process is a test of the app's own, and not the lab, which
 /// runs one whole app with its threads.
 #[cfg(test)]
-fn is_shared() -> bool {
+pub(crate) fn is_shared() -> bool {
     #[cfg(ux_lab)]
     return !crate::ux_lab::on();
     #[cfg(not(ux_lab))]

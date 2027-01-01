@@ -158,6 +158,7 @@ impl Smoke {
     /// A press of the keyboard bar's item `id`.
     pub(crate) fn press_bar_key(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.frame.key_bar.presses += 1;
+        crate::measure::key();
         if let Some(key) = keys::by_id(id) {
             self.press_key_band(key.action, window, cx);
         }

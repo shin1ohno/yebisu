@@ -14,8 +14,9 @@
 //! `presses`); and `qa.state` is there from launch, on every screen.
 //!
 //! Only a Simulator build with `YEBISU_QA_AX` set builds the layer. In any
-//! other build `mark`, `root` and `report` return at once, the layer module
-//! is not compiled and UIKit is never touched from here.
+//! other build `root` and `report` return at once, and so does `mark` unless
+//! the owner measures (`measure.rs`); the layer module is not compiled and
+//! UIKit is never touched from here.
 use gpui::AnyElement;
 
 #[path = "qa_ax_core.rs"]
@@ -78,7 +79,9 @@ pub(crate) fn launch_drag_select() -> bool {
 /// unless the layer is on.
 pub(crate) fn mark(id: &'static str, label: impl Into<gpui::SharedString>) -> Option<AnyElement> {
     if !enabled() {
-        return None;
+        // While its owner measures, the same identifiers name what was
+        // touched, and the label stays out of it (`measure.rs`).
+        return crate::measure::mark(id);
     }
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     {

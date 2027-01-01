@@ -190,6 +190,7 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::measure::key();
         if self.settings_modal || !self.active_focus().is_focused(window) {
             return;
         }
@@ -249,6 +250,7 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::measure::key();
         if self.settings_modal {
             return;
         }

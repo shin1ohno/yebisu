@@ -23,6 +23,8 @@ use gpui::{
 };
 use std::time::{Duration, Instant};
 
+use crate::measure::places::{DOCK_ANSWER, DOCK_MORE, DOCK_REPLY};
+
 /// The most rows of text on a button beside others; longer words go below
 /// each other.
 const BUTTON_ROWS: usize = 3;
@@ -201,6 +203,7 @@ impl Smoke {
             .child(words)
             .relative()
             .children(design::current().dead_edges(metric::TOUCH))
+            .children(crate::measure::of_agent(DOCK_MORE, card.id()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.shell.attention.finger_up();
@@ -447,6 +450,7 @@ impl Smoke {
             .text_points(facts::button(design))
             .text_color(rgb(color::ACCENT))
             .child(words)
+            .children(crate::measure::of_agent(DOCK_MORE, card.id()))
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.shell.attention.finger_up();
@@ -565,6 +569,7 @@ impl Smoke {
             .py(px(metric::SEGMENT_INSET))
             .relative()
             .children(design.dead_edges(design.button_height))
+            .children(crate::measure::of_agent(DOCK_ANSWER, card.id()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.answer_waiting(&answered, &pressed, cx);
@@ -599,6 +604,7 @@ impl Smoke {
             .text_points(text::BASE)
             .font_weight(weight::MEDIUM)
             .child(words)
+            .children(crate::measure::of_agent(DOCK_REPLY, card.id()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.open_waiting(&to, window, cx);

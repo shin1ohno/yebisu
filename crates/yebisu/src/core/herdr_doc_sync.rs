@@ -160,16 +160,19 @@ pub(crate) struct DocMailbox(
     /// Set when an event says that a terminal's status changed, while the
     /// design that is drawn wants to know at once.
     Option<Arc<AtomicBool>>,
+    /// Hears every event, whatever is drawn.
+    crate::measure::Watch,
 );
 
 impl DocMailbox {
     /// Its reader passes on that a status changed, by setting `news`: the
     /// events are those of the one subscription.
-    pub(crate) fn telling(news: Arc<AtomicBool>) -> Self {
-        Self(Arc::default(), Some(news))
+    pub(crate) fn telling(news: Arc<AtomicBool>, watch: crate::measure::Watch) -> Self {
+        Self(Arc::default(), Some(news), watch)
     }
 
     fn tell(&self, notices: &[Notice]) {
+        self.2.heard(notices);
         let status = |notice: &Notice| {
             matches!(notice, Notice::Event(event)
                 if matches!(event.change, TerminalChange::Status { .. } | TerminalChange::Turn { .. }))

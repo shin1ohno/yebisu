@@ -2,6 +2,7 @@
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_ops;
+pub(crate) mod measure;
 pub(crate) mod screen_design;
 pub(crate) mod sidebar_density;
 mod store;
@@ -36,6 +37,8 @@ pub(crate) struct Values {
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
     pub screen_design: screen_design::ScreenDesign,
+    /// See measure.rs: whether the app writes down its touches.
+    pub measure: bool,
     pub text_scale: crate::text_scale::TextScale,
 }
 
@@ -58,6 +61,7 @@ impl Default for Values {
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
             screen_design: screen_design::ScreenDesign::default(),
+            measure: false,
             text_scale: Default::default(),
         }
     }
@@ -183,6 +187,11 @@ impl SettingsHost {
     // So is the screen as before.
     pub(crate) fn edit_screen_design(&mut self, values: Values) {
         self.edit_values(values, EditIntent::Choice(screen_design::SCREEN_DESIGN.key));
+    }
+
+    // And so is Off.
+    pub(crate) fn edit_measure(&mut self, values: Values) {
+        self.edit_values(values, EditIntent::Choice(measure::MEASURE.key));
     }
 
     // Choosing 100%, the value shown before Loaded, still overrides the file.

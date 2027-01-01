@@ -1,0 +1,322 @@
+//! Since when an agent waits, and until when: exactly, or with what is not
+//! known about it.
+//!
+//! A host tells of a change as it happens, on the one subscription every
+//! connection has, whichever screen is drawn. The list that the app reads
+//! once a second says the same later; a change that only it told of happened
+//! after the list before it was asked for. An answer of a host that left it before
+//! an event did says what was true before that event, and is not believed.
+use super::{
+    Recorder,
+    line::{End, Line, Ms, When},
+    now,
+};
+use sheprd_core_client::{
+    event::{Notice, TerminalChange},
+    wire::{StatusState, Terminal},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// An agent as far as its host has told of it.
+#[derive(Clone, Copy, Debug)]
+struct Known {
+    number: u32,
+    waits: bool,
+    /// Its process, as the last list had it.
+    pid: Option<i32>,
+    /// When this was last said by an event, or first by a list.
+    since: Ms,
+}
+
+/// The agents of one session of a host.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Host {
+    /// Which run of the host the addresses belong to.
+    core: Option<String>,
+    agents: BTreeMap<String, Known>,
+    /// Terminals of the last list that are somebody else's agent (`listed`).
+    others: BTreeSet<String>,
+    /// The last time at which everything was as `agents` has it.
+    told: Option<Ms>,
+}
+
+impl Host {
+    /// How well the moment of an event is known that comes at `at`.
+    fn when(&self, at: Ms) -> When {
+        match self.told {
+            Some(told) if at - told > SILENT => When::After(told),
+            _ => When::At,
+        }
+    }
+}
+
+impl Host {
+    /// For another file: its numbers are new, and nobody is known to wait.
+    pub(super) fn anew(self) -> Self {
+        Self {
+            core: self.core,
+            ..Self::default()
+        }
+    }
+}
+
+/// A host that was not heard of for this long may have told of a change as
+/// late: the app was asleep, or the link stood still. Lists come every second.
+const SILENT: Ms = 3_000;
+
+/// What a connection tells the recorder. It belongs to one session of one
+/// host and outlives neither.
+#[derive(Clone, Default)]
+pub(crate) struct Watch {
+    of: Option<(Recorder, (String, String))>,
+}
+
+fn waits(state: Option<StatusState>) -> bool {
+    state == Some(StatusState::Blocked)
+}
+
+impl Watch {
+    pub(crate) fn new(recorder: Recorder, host: &str, session: &str) -> Self {
+        Self {
+            of: Some((recorder, (host.to_owned(), session.to_owned()))),
+        }
+    }
+
+    /// The connection stands. Addresses of another run of the host are other
+    /// terminals.
+    pub(crate) fn connected(&self, core: &str) {
+        self.with(|_, host, _| {
+            if host.core.as_deref() != Some(core) {
+                *host = Host {
+                    core: Some(core.to_owned()),
+                    ..Host::default()
+                };
+            }
+        });
+    }
+
+    fn with(&self, work: impl FnOnce(&mut News, &mut Host, Ms)) {
+        let Some((recorder, name)) = &self.of else {
+            return;
+        };
+        let mut state = recorder.state();
+        let mut host = state.hosts.remove(name).unwrap_or_default();
+        let at = now();
+        let mut news = News {
+            agents: state.agents,
+            lines: Vec::new(),
+        };
+        work(&mut news, &mut host, at);
+        state.hosts.insert(name.clone(), host);
+        state.agents = news.agents;
+        if recorder.is_on() {
+            for (at, line) in news.lines {
+                recorder.put(&mut state, at, line);
+            }
+        }
+    }
+
+    /// The moment before a list is asked for; `listed` wants it.
+    pub(crate) fn asks(&self) -> Option<Ms> {
+        let (recorder, _) = self.of.as_ref()?;
+        recorder.is_on().then(now)
+    }
+
+    /// A list of all terminals, asked for at `asked`. An agent can be in two
+    /// places, and waits once: a viewer has the status of the agent it shows
+    /// (`core/attach.rs`), and a host lists the agents of the machines it
+    /// added, which may be hosts here too. The sidebar leaves out the same.
+    pub(crate) fn listed(&self, asked: Option<Ms>, terminals: &[Terminal]) {
+        let (Some(asked), Some((recorder, name))) = (asked, &self.of) else {
+            return;
+        };
+        let views = crate::core::attach::views(terminals);
+        let twins = recorder.processes(name);
+        let is_other = |terminal: &&Terminal| {
+            let twin = || {
+                let (_, address) = crate::core::other_machine(&terminal.address)?;
+                twins
+                    .contains(&(address.to_owned(), terminal.pid?))
+                    .then_some(())
+            };
+            views.contains_key(&terminal.address) || twin().is_some()
+        };
+        let (others, own): (Vec<_>, Vec<_>) = terminals.iter().partition(is_other);
+        let agents = own.iter().filter_map(|terminal| {
+            let state = terminal.status.as_ref()?.state;
+            Some((terminal.address.as_str(), waits(Some(state))))
+        });
+        self.says(asked, agents.collect());
+        self.with(|_, host, _| {
+            host.others = others.into_iter().map(|t| t.address.clone()).collect();
+            for terminal in own {
+                if let Some(known) = host.agents.get_mut(&terminal.address) {
+                    known.pid = terminal.pid;
+                }
+            }
+        });
+    }
+
+    /// Every agent of the host and whether it waits, as it was after `asked`.
+    pub(super) fn says(&self, asked: Ms, agents: BTreeMap<&str, bool>) {
+        self.with(|news, host, at| {
+            let when = host.told.map_or(When::Before, When::After);
+            let gone: Vec<String> = host
+                .agents
+                .iter()
+                .filter(|(address, known)| {
+                    !agents.contains_key(address.as_str()) && known.since < asked
+                })
+                .map(|(address, _)| address.clone())
+                .collect();
+            for address in gone {
+                news.leaves(host, &address, at, when);
+            }
+            for (address, waits) in agents {
+                let known = host.agents.get(address);
+                // An event since then knows better.
+                if known.is_none_or(|known| known.since < asked) {
+                    news.is(host, address, waits, at, when);
+                }
+            }
+            host.told = Some(asked);
+        });
+    }
+
+    /// What the host tells of by itself.
+    pub(crate) fn heard(&self, notices: &[Notice]) {
+        let is_on = self.of.as_ref().is_some_and(|(of, _)| of.is_on());
+        if !is_on || notices.is_empty() {
+            return;
+        }
+        for notice in notices {
+            match notice {
+                Notice::Event(event) => {
+                    let address = event.terminal.as_str();
+                    match &event.change {
+                        TerminalChange::Status { status, .. } => {
+                            let state = status.as_ref().map(|status| status.state);
+                            self.with(|news, host, at| {
+                                let known = host.agents.contains_key(address);
+                                let other = host.others.contains(address);
+                                if known || (state.is_some() && !other) {
+                                    let when = host.when(at);
+                                    news.is(host, address, waits(state), at, when);
+                                }
+                            });
+                        }
+                        TerminalChange::Removed
+                        | TerminalChange::Finished(_)
+                        | TerminalChange::Lost(_) => self.with(|news, host, at| {
+                            let when = host.when(at);
+                            news.leaves(host, address, at, when);
+                        }),
+                        _ => {}
+                    }
+                }
+                // Events were lost: a list says what they made of it.
+                Notice::Missed { terminals, .. } => self.listed(self.asks(), terminals),
+                Notice::Doc { .. } | Notice::Heartbeat { .. } => {}
+            }
+        }
+    }
+}
+
+/// What one message of a host changes.
+struct News {
+    /// The last number given.
+    agents: u32,
+    lines: Vec<(Ms, Line)>,
+}
+
+impl News {
+    fn is(&mut self, host: &mut Host, address: &str, waits: bool, at: Ms, when: When) {
+        let known = host.agents.get(address).copied();
+        let number = known.map_or_else(
+            || {
+                self.agents += 1;
+                self.agents
+            },
+            |known| known.number,
+        );
+        let waited = known.is_some_and(|known| known.waits);
+        if waited != waits {
+            let line = if waits {
+                Line::Asks {
+                    agent: number,
+                    when,
+                }
+            } else {
+                let end = End::On;
+                Line::Stops {
+                    agent: number,
+                    when,
+                    end,
+                }
+            };
+            self.lines.push((at, line));
+        }
+        let changed = known.is_none() || waited != waits || when == When::At;
+        let since = known.filter(|_| !changed).map_or(at, |known| known.since);
+        let pid = known.and_then(|known| known.pid);
+        host.agents.insert(
+            address.to_owned(),
+            Known {
+                number,
+                waits,
+                pid,
+                since,
+            },
+        );
+    }
+
+    fn leaves(&mut self, host: &mut Host, address: &str, at: Ms, when: When) {
+        if let Some(known) = host.agents.remove(address)
+            && known.waits
+        {
+            let end = End::Gone;
+            let agent = known.number;
+            self.lines.push((at, Line::Stops { agent, when, end }));
+        }
+    }
+}
+
+impl Recorder {
+    /// The number of an agent in the open file, and whether it waits.
+    pub(super) fn agent(&self, host: &str, session: &str, address: &str) -> Option<(u32, bool)> {
+        let state = self.state();
+        let host = state.hosts.get(&(host.to_owned(), session.to_owned()))?;
+        let known = host.agents.get(address)?;
+        Some((known.number, known.waits))
+    }
+
+    /// The agents of every other host, each by its address and its process: on
+    /// a host that added theirs it is the same one.
+    fn processes(&self, but: &(String, String)) -> BTreeSet<(String, i32)> {
+        let state = self.state();
+        let hosts = state.hosts.iter().filter(|(name, _)| *name != but);
+        let agents = hosts.flat_map(|(_, host)| &host.agents);
+        agents
+            .filter_map(|(address, known)| Some((address.clone(), known.pid?)))
+            .collect()
+    }
+
+    /// The agents that wait, by host, session and address.
+    pub(super) fn waiting(&self) -> Vec<(String, String, String, u32)> {
+        let state = self.state();
+        let hosts = state.hosts.iter();
+        hosts
+            .flat_map(|((host, session), of)| {
+                let waiting = of.agents.iter().filter(|(_, known)| known.waits);
+                waiting.map(|(address, known)| {
+                    let name = (host.clone(), session.clone(), address.clone());
+                    (name.0, name.1, name.2, known.number)
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "waits_tests.rs"]
+mod tests;

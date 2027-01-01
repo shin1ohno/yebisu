@@ -37,6 +37,10 @@ pub enum Error {
     CoreDocSelectionGone,
     #[error("invalid saved Herdr 2 workspace")]
     CoreState,
+    #[error("no folder to write the measurements to")]
+    MeasureFolder,
+    #[error("the measurements are still being written; try again")]
+    MeasureQueue,
     #[error("app log HOME is unavailable")]
     LogHome,
     #[error("app log subscriber is already installed")]

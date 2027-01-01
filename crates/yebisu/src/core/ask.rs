@@ -151,7 +151,8 @@ impl Asks {
     /// gone. Only an answer on its way goes on, whoever draws its agent.
     pub(super) fn follow_design(&self, link: impl FnOnce() -> Option<Link>) -> std::io::Result<()> {
         let mut slots = self.lock();
-        let wanted = crate::shell::design::current().reads_questions();
+        // Measuring tells what is asked on both screens (`measure/view.rs`).
+        let wanted = crate::shell::design::current().reads_questions() || crate::measure::is_on();
         if wanted == slots.reader.is_some() {
             return Ok(());
         }

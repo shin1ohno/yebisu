@@ -222,6 +222,7 @@ impl Smoke {
             .items_center()
             // The frame draws the 1 pt rule between the sidebar and the column.
             .bg(rgb(color::SURFACE))
+            .children(crate::measure::mark(crate::measure::places::RAIL))
             .child(
                 div()
                     .pt(px(header))
@@ -485,6 +486,7 @@ fn rail_item(
                 .map(|(text, span)| badge(text, span, color::YELLOW, metrics)),
         )
         .child(long_press_layer(item.clone(), cx))
+        .children(crate::measure::mark(crate::measure::places::RAIL_ITEM))
         .when(
             item.current && item.kind == RailItemKind::Space && item.herdr == HerdrKind::Herdr1,
             |button| {
