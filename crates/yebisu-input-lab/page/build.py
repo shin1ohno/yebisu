@@ -296,7 +296,8 @@ def fix(record):
     return row
 
 
-COLUMNS = [('old', '今の版の写し'), ('new', '新しいコア'), ('old_stall', '停止中：写し'), ('new_stall', '停止中：新しいコア')]
+COLUMNS = [('old', '今の版'), ('new', '新しい版'), ('old_fast', '速打ち：今'), ('new_fast', '速打ち：新'), ('old_stall', '停止中：今'),
+           ('new_stall', '停止中：新')]
 
 
 REAL = [('old', '今の版'), ('new', '新しい版')]
@@ -424,7 +425,7 @@ def page(new, old, mac=None):
         'by_source': sum(part.get('by') == 'source' for part in parts),
     }
     status = json.loads((HERE / 'status.json').read_text())
-    if 'new_stall' in facts and 'old_stall' in facts:
+    if facts.keys() >= {'new_stall', 'old_stall', 'new_fast', 'old_fast'}:
         status['sealed_lead'] += status['sealed_stall']
     del status['sealed_stall']
     status = filled(status, facts)
