@@ -799,3 +799,21 @@ fn only_a_gesture_about_a_relaunch_goes_on_by_itself() {
     let found: Vec<bool> = catalog().gestures.iter().map(expects_relaunch).collect();
     assert_eq!(found, expected);
 }
+
+/// The recorder looks only for the marker lines that a gesture asks about.
+#[test]
+fn the_marker_lines_of_a_gesture_are_gathered_from_what_it_asks() {
+    let mut asks = catalog().gestures.swap_remove(0);
+    asks.claims = serde_json::from_value(serde_json::json!([{
+        "items": ["m/1"], "say": "x", "source": "auto",
+        "only_if": [{"check": "seen", "times": {"at_least": 1}, "what": {
+            "is": "any_of", "of": [{"is": "frame", "mark": "TAB-TWO"}, {"is": "frame"}]}}],
+        "checks": [{"check": "is", "given": {"is": "start"}, "fact": "frame",
+                    "value": {"marks": ["TAB-SIX", "TAB-TWO"]}}]
+    }]))
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        crate::device_check::runner_step::marks(&asks),
+        ["TAB-SIX", "TAB-TWO"]
+    );
+}

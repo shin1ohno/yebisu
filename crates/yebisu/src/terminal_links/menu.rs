@@ -123,7 +123,6 @@ impl Smoke {
         let token = card.token;
         let ready = card.ready_target().is_some();
         let target = card.shown_target().map(drawn);
-        let host = self.terminal.reconnect.target.as_str();
         let body = div()
             .id("url-card")
             .debug_selector(|| "url-card".into())
@@ -167,7 +166,10 @@ impl Smoke {
                             .debug_selector(|| "url-card-target-text".into())
                             .children(check_part!(
                                 "link_card.address",
-                                of(host, target.clone().unwrap_or_default()),
+                                of(
+                                    &self.terminal.reconnect.target,
+                                    target.clone().unwrap_or_default()
+                                ),
                                 None
                             ))
                             .child(target.unwrap_or_default()),
@@ -180,7 +182,11 @@ impl Smoke {
                     .text_color(rgb(color::MUTED))
                     .truncate()
                     .child(format!("Link text: {}", drawn(label)))
-                    .children(check_part!("link_card.label", of(host, drawn(label)), None))
+                    .children(check_part!(
+                        "link_card.label",
+                        of(&self.terminal.reconnect.target, drawn(label)),
+                        None
+                    ))
             }))
             .child(
                 div()

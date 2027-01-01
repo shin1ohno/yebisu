@@ -195,7 +195,7 @@ fn is_panel(name: &str) -> bool {
 
 /// The middle of `rect`, or the nearest place of it that the session's card,
 /// which the owner can move, leaves free.
-fn sample(rect: &Rect, card: Option<&Rect>) -> Option<(f32, f32)> {
+pub(super) fn sample(rect: &Rect, card: Option<&Rect>) -> Option<(f32, f32)> {
     const AT: [f32; 3] = [0.5, 0.1, 0.9];
     let places = AT.iter().flat_map(|y| AT.iter().map(move |x| (x, y)));
     places

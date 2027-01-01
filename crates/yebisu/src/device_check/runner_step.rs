@@ -41,7 +41,7 @@ const JUDGED_AT_ONCE: usize = 1000;
 const JUDGED_AGAIN: u64 = 1000;
 
 /// The marker lines that the claims, questions and cues of a gesture name.
-fn marks(gesture: &Gesture) -> Vec<String> {
+pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
     fn gather(value: &serde_json::Value, found: &mut BTreeSet<String>) {
         match value {
             serde_json::Value::Object(parts) => {

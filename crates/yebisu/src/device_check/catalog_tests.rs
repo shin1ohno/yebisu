@@ -85,6 +85,12 @@ fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> 
             // iPadOS says so about a notification only.
             "accepted" => named("to") != "notification",
             "pointer" => part == "pencil",
+            // The session saves no picture of its own, and the practice hosts do
+            // not say yet by how much they were told to scroll.
+            "by" => {
+                (named("is") == "picture" && part == "app")
+                    || (named("is") == "scrolled" && part == "host")
+            }
             name => EMPTY_FIELDS.contains(&name),
         };
         if given && empty {
@@ -282,6 +288,11 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
             serde_json::json!({"check": "never", "given": given,
                 "what": {"is": "touched", "pointer": "pencil"}}),
             "pointer, asked for",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given,
+                "what": {"is": "picture", "by": "app"}}),
+            "by, asked for",
         ),
         (
             serde_json::json!({"check": "never", "given": given,

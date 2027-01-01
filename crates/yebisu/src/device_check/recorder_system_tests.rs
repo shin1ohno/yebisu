@@ -418,8 +418,10 @@ fn a_line_of_the_log_is_recorded_once_it_is_written(cx: &mut TestAppContext) {
         panic!("{events:?}");
     };
     assert_eq!(code, "grace_held");
-    assert_eq!(line["ms"], json!(at_ms));
-    assert_eq!(line["time"].to_string(), *time);
+    // Letter by letter: a parsed number may differ in its last digit.
+    for part in [format!("\"ms\":{at_ms}"), format!("\"time\":{time}")] {
+        assert!(line.contains(&part), "{part}: {line}");
+    }
 }
 
 /// The text of a native field is UIKit's; yebisu hears only of confirmed

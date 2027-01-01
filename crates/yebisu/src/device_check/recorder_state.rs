@@ -631,8 +631,9 @@ impl State {
     }
 
     /// UIKit may change the language, or move a keyboard that floats, without a
-    /// frame of yebisu's. The layout guide says where it is for every placement;
-    /// UIKit's notification does not (docs/device-session.md).
+    /// frame of yebisu's. Where a floating or an undocked one is only the layout
+    /// guide says; of a docked one it tells the end of the movement at once,
+    /// while the keyboard and the inset the SDK takes from the guide still rise.
     fn settle_keyboard(&mut self) {
         let Some(Event::Keyboard {
             placement,
@@ -647,7 +648,7 @@ impl State {
         let keyboard = Event::Keyboard {
             placement,
             frame: guide
-                .filter(|_| placement != Placement::Hidden)
+                .filter(|_| matches!(placement, Placement::Floating | Placement::Split))
                 .unwrap_or(frame),
             hardware,
             language: self.native.last.language.clone(),

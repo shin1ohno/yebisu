@@ -19,12 +19,12 @@ use yebisu_check::event::{Event, Via};
 const CALLBACKS: &str = "herdr_uikit::window::text_input::editing";
 /// Warns when iPadOS did not open an address.
 const SYSTEM: &str = "herdr_uikit::platform::system";
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "device-check"))]
 const SWITCH: &str = "HERDR_IOS_COMPOSITION_DIAGNOSTICS";
 
 /// Has the SDK trace its text callbacks. Call it first of all in `main`: no
 /// other thread may run while the environment changes.
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", feature = "device-check"))]
 #[allow(unsafe_code, reason = "sets one variable before any thread starts")]
 pub(crate) fn switch_on() {
     // SAFETY: `app::run` calls this before it starts a thread or UIKit does.

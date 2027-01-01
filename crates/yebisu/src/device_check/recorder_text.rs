@@ -294,7 +294,8 @@ pub(crate) fn copying<'a>(whose: impl Into<Whose<'a>>, text: &str) {
         state.aim(&whose);
         let field = whose.field;
         let own = state.shown.iter().any(|shown| shown == text);
-        let kept = own || (field == Field::Terminal && state.may(field, text));
+        let practised = matches!(field, Field::Terminal | Field::Find | Field::Palette);
+        let kept = own || (practised && state.may(field, text));
         state.copying = Some(kept.then(|| text.to_owned()));
     });
     #[cfg(test)]

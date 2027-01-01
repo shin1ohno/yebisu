@@ -490,6 +490,18 @@ fn the_sessions_card_covers_nothing(cx: &mut TestAppContext) {
         !events.iter().any(|event| is_covered(Some(event))),
         "{events:?}"
     );
+    // Where the card lies over the middle, another place of the part tells.
+    let rect = |x: f32, w: f32| Rect {
+        x,
+        y: 100.0,
+        w,
+        h: 40.0,
+    };
+    let (part, half) = (rect(0.0, 100.0), rect(0.0, 60.0));
+    assert_eq!(parts::sample(&part, None), Some((50.0, 120.0)));
+    let beside = parts::sample(&part, Some(&half));
+    assert!(beside.is_some_and(|(x, y)| part.contains(x, y) && !half.contains(x, y)));
+    assert_eq!(parts::sample(&part, Some(&part)), None);
 }
 
 /// UIKit's own views come from UIKit, without a frame of yebisu's.

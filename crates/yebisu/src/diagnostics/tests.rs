@@ -331,11 +331,10 @@ pub(crate) fn captured(f: impl FnOnce(&dyn Fn() -> Vec<&'static str>)) {
 
 /// Writes `code` as the log's writer does, and reads the line back.
 #[cfg(not(target_os = "ios"))]
-pub(crate) fn written(code: &'static str) -> serde_json::Value {
+pub(crate) fn written(code: &'static str) -> String {
     let dir = Temporary::new().unwrap_or_else(|e| panic!("{e}"));
     let path = dir.0.join("yebisu.jsonl");
     let mut writer = Writer::open(&path).unwrap_or_else(|e| panic!("{e}"));
     writer.line(code).unwrap_or_else(|e| panic!("{e}"));
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
-    serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}"))
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"))
 }

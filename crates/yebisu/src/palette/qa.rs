@@ -32,6 +32,7 @@ pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
 
 impl Smoke {
     /// The rows in the order they are listed, by the names of their commands.
+    #[cfg(any(test, feature = "device-check"))]
     pub(crate) fn palette_listed(&self, query: Option<&str>) -> Vec<&'static str> {
         use super::model::{BrowseRow, browse, rank_matches};
         let rows = self.palette_catalog();
