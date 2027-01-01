@@ -381,6 +381,14 @@ async fn press(world: &World, plan: &Press) -> Result<()> {
         })
     };
     let id_of = |question: &str| current(&world.book, question).map(|episode| episode.id);
+    if let Some(Alter::Question(other)) = &plan.alter
+        && id_of(other).is_none()
+    {
+        // Whether somebody should have seen that one is its own question.
+        let why = "nobody has seen the question to move this answer to";
+        skip(world, &plan.press, other, why);
+        return Ok(());
+    }
     let borrowed = Borrowed {
         digest: plan
             .digest_of

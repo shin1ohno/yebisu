@@ -1,6 +1,7 @@
 //! Decides for every answer that was sent what the origin had to say.
 
-use crate::evidence::{Attempt, Episode, Evidence, Finding, Severity};
+use crate::directory::is_ambiguous;
+use crate::evidence::{Attempt, Episode, Evidence, Finding, Severity, Skipped};
 use crate::wire::answer::Answer;
 use crate::wire::card::{Card, rank};
 
@@ -50,19 +51,7 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
         }
     }
     for skipped in &evidence.skipped {
-        // A device that was away while a question came and went never shows it.
-        let over = evidence.episodes.iter().any(|episode| {
-            episode.question == skipped.question
-                && closers(evidence, episode)
-                    .iter()
-                    .any(|closer| closer.span.from < skipped.at)
-        });
-        // Nor one that could not hear of it, because the link was broken.
-        let unheard = evidence.is_broken(crate::evidence::Span {
-            from: skipped.at,
-            to: skipped.at,
-        });
-        let severity = if over || unheard {
+        let severity = if has_no_card(evidence, skipped) {
             Severity::Note
         } else {
             Severity::Fault
@@ -87,6 +76,31 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
             ));
         }
     }
+}
+
+/// Whether a device may honestly have no card of this question at that moment.
+fn has_no_card(evidence: &Evidence, skipped: &Skipped) -> bool {
+    let question = skipped.question.as_str();
+    let mut own = evidence
+        .episodes
+        .iter()
+        .filter(|episode| episode.question == question)
+        .peekable();
+    // Nobody saw it, because it came and went while the link was broken.
+    let unseen = own.peek().is_none()
+        && ask(evidence, question).is_some_and(|ask| {
+            let ended = ask.ended_at.filter(|ended| *ended < skipped.at);
+            ended.is_some_and(|ended| evidence.is_cut_off(ask.asked, ended))
+        });
+    // A device that was away while a question came and went never shows it.
+    let over = own.any(|episode| {
+        let closers = closers(evidence, episode);
+        closers.iter().any(|closer| closer.span.from < skipped.at)
+    });
+    // Nor one that could not hear of it, because the link was broken.
+    let unheard = evidence.is_cut_off(skipped.at, skipped.at);
+    // The device had a card, and the runner could not tell whose it was.
+    unseen || over || unheard || is_ambiguous(evidence, question)
 }
 
 /// Every copy of one press gets the result of the first, also after a restart.

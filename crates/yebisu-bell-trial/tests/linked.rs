@@ -9,7 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::Value;
-use yebisu_bell_trial::evidence::{Evidence, Finding, Line, Severity};
+use yebisu_bell_trial::evidence::{Evidence, Finding, Line, Severity, Skipped, Span};
 use yebisu_bell_trial::oracle::judge;
 use yebisu_bell_trial::wire::answer::Verdict;
 
@@ -247,4 +247,47 @@ fn a_late_commit_is_found_although_the_clock_was_set() {
     let judgement = judge(&evidence);
     let found = |code: &str| judgement.findings.iter().any(|f| f.code == code);
     assert!(found("not_committed_first"), "{:?}", judgement.findings);
+}
+
+/// How the runner judges that a device had no card of `q9`, which was asked on the
+/// linked host from 2 to 3 s and pressed at 5 s, when the link stood again.
+fn without_a_card(break_from: u64, ended_at: Option<u64>, ambiguous: bool) -> Severity {
+    let mut evidence = recorded("link-cut");
+    let mut ask = evidence.asks.iter().find(|ask| ask.linked).unwrap().clone();
+    (ask.question, ask.asked, ask.ended_at) = ("q9".to_owned(), 2_000_000, ended_at);
+    evidence.asks.push(ask);
+    let linked = evidence.linked.as_mut().unwrap();
+    linked.breaks = vec![Span {
+        from: break_from,
+        to: 4_000_000,
+    }];
+    evidence.skipped = vec![Skipped {
+        press: "p9".to_owned(),
+        question: "q9".to_owned(),
+        at: 5_000_000,
+        why: "the device has no card of this question".to_owned(),
+    }];
+    if ambiguous {
+        let note = Finding::note("card_ambiguous", Some("q9"), "");
+        evidence.findings.push(note);
+    }
+    let judgement = judge(&evidence);
+    let mut findings = judgement.findings.iter();
+    let found = findings.find(|finding| finding.code == "press_impossible");
+    found.unwrap().severity
+}
+
+#[test]
+fn a_question_that_came_and_went_during_a_cut_has_no_card() {
+    let (cut, late) = (1_500_000, 2_500_000);
+    assert_eq!(without_a_card(cut, Some(3_000_000), false), Severity::Note);
+    // The link still stood when it was asked, or the agent still waits.
+    assert_eq!(
+        without_a_card(late, Some(3_000_000), false),
+        Severity::Fault
+    );
+    assert_eq!(without_a_card(cut, Some(6_000_000), false), Severity::Fault);
+    assert_eq!(without_a_card(cut, None, false), Severity::Fault);
+    // There was a card, but it fits others as well.
+    assert_eq!(without_a_card(late, None, true), Severity::Note);
 }

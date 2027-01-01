@@ -29,6 +29,12 @@ impl Evidence {
     pub fn is_broken(&self, span: Span) -> bool {
         self.breaks.iter().any(|broken| broken.overlaps(span))
     }
+
+    /// One break lasted for all of this time.
+    pub fn is_cut_off(&self, from: Micros, to: Micros) -> bool {
+        let mut breaks = self.breaks.iter();
+        breaks.any(|broken| broken.from <= from && to <= broken.to)
+    }
 }
 
 /// Somebody asked on the linked host while nobody could see it, and perhaps
@@ -84,7 +90,7 @@ fn there(evidence: &Evidence, linked: &LinkedFacts) -> Evidence {
     keep_asks(&mut view, true);
     view.episodes
         .retain(|episode| episode.card.host == linked.id);
-    (view.pushes, view.receipts, view.findings) = (Vec::new(), Vec::new(), Vec::new());
+    (view.pushes, view.receipts) = (Vec::new(), Vec::new());
     view.attempts = heard(evidence, linked, &view.breaks);
     view.devices.retain(|device| device.there.is_some());
     for device in &mut view.devices {
