@@ -15,7 +15,8 @@ use crate::{
     bytes::{Put, Reader},
     error::at_most,
     geometry::Area,
-    limits::{MAX_FRAME_MESSAGE, MAX_MASKS, MAX_OPERATIONS, MAX_SEGMENTS, MAX_SHADOW_WINDOWS},
+    limits::{MAX_FRAME_MESSAGE, MAX_MASKS, MAX_OPERATIONS, MAX_SEGMENTS},
+    load::Load,
     op::Resources,
     op_codec::{MAX_OP_BYTES, put_op, read_op},
 };
@@ -168,7 +169,7 @@ pub(crate) fn read_list(
     };
     let count = usize::from(reader.u16()?);
     at_most("segments", count, MAX_SEGMENTS)?;
-    let mut shadow_pixels = 0;
+    let mut load = Load::new(window);
     for _ in 0..count {
         let start = list.ops.len();
         let tag = reader.u8()?;
@@ -191,23 +192,12 @@ pub(crate) fn read_list(
             }
         }
         let added = list.ops.get(start..).unwrap_or_default();
-        shadow_pixels += added.iter().map(Op::shadow_pixels).sum::<u64>();
-        check_shadows(shadow_pixels, window)?;
+        for op in added {
+            load.add(op, resources)?;
+        }
     }
     reader.finish()?;
     Ok(list)
-}
-
-pub(crate) fn check_shadows(pixels: u64, window: Area) -> Result<()> {
-    let max = MAX_SHADOW_WINDOWS * window.pixels();
-    if pixels > max {
-        return Err(Error::Limit {
-            what: "shadow pixels",
-            value: pixels,
-            max,
-        });
-    }
-    Ok(())
 }
 
 fn read_masks(reader: &mut Reader<'_>, window: Area, base: Option<Base<'_>>) -> Result<Vec<Area>> {

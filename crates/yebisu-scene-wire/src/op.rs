@@ -447,6 +447,34 @@ impl Op {
             _ => 0,
         }
     }
+
+    /// Pixels this operation paints over.
+    pub(crate) fn painted_pixels(&self, resources: &impl Resources) -> u64 {
+        let extent = match self.paint {
+            Paint::Mask {
+                rect,
+                matrix: Some(matrix),
+                ..
+            } => Some(matrix.extent(rect)),
+            Paint::Path { path, x, y, .. } => {
+                resources.path(path).and_then(|path| path.extent(x, y))
+            }
+            paint => paint.extent(resources),
+        };
+        extent
+            .map_or(self.clip, |extent| self.clip.crop(extent))
+            .pixels()
+    }
+
+    /// Lines and curves this operation makes the painter fill.
+    pub(crate) fn painted_segments(&self, resources: &impl Resources) -> u64 {
+        match self.paint {
+            Paint::Path { path, .. } => resources
+                .path(path)
+                .map_or(0, |path| path.segment_count() as u64),
+            _ => 0,
+        }
+    }
 }
 
 /// Three standard deviations around a drop shadow, as GPUI paints it.

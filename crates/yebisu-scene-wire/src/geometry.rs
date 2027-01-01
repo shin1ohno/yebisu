@@ -287,6 +287,22 @@ impl Matrix {
         ]
     }
 
+    /// The smallest upright rectangle around `rect` as this turns it.
+    pub(crate) fn extent(&self, rect: Rect) -> Rect {
+        let [xx, xy, yx, yy] = self.linear.map(f64::from);
+        let [x, y] = self.translation.map(f64::from);
+        let (w, h) = (f64::from(rect.w), f64::from(rect.h));
+        let edges = |origin: i32, shift: f64, by_width: f64, by_height: f64| {
+            let low = by_width.min(0.0) + by_height.min(0.0);
+            let high = by_width.max(0.0) + by_height.max(0.0);
+            let start = f64::from(origin) + shift;
+            ((start + low).floor() as i32, (start + high).ceil() as i32)
+        };
+        let (left, right) = edges(rect.x, x, xx * w, xy * h);
+        let (top, bottom) = edges(rect.y, y, yx * w, yy * h);
+        Rect::from_edges(left, top, right, bottom)
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         for value in self.linear {
             within("matrix", value, -MAX_MATRIX, MAX_MATRIX)?;

@@ -13,6 +13,7 @@ use crate::{
     Error, Result,
     bytes::{Put, Reader},
     error::{at_most, within},
+    geometry::Rect,
     limits::{MAX_PATH_CONTOURS, MAX_PATH_COORDINATE, MAX_PATH_SEGMENTS, MAX_PATHS},
 };
 
@@ -36,37 +37,50 @@ pub struct PathShape {
     even_odd: bool,
     bounds: [f32; 4],
     contours: Vec<Contour>,
+    /// Left, top, right and bottom of everything in it. `bounds` is only what
+    /// the host says.
+    reach: [f32; 4],
+    segments: usize,
 }
 
 impl PathShape {
     /// `bounds` is `x, y, width, height`: the box a gradient runs over. A
     /// path above the limits is better sent as a coverage tile.
     pub fn new(even_odd: bool, bounds: [f32; 4], contours: Vec<Contour>) -> Result<Self> {
-        let shape = Self {
-            even_odd,
-            bounds,
-            contours,
-        };
-        at_most("path contours", shape.contours.len(), MAX_PATH_CONTOURS)?;
-        at_most("path segments", shape.segment_count(), MAX_PATH_SEGMENTS)?;
+        at_most("path contours", contours.len(), MAX_PATH_CONTOURS)?;
+        let segments = contours.iter().map(|contour| contour.segments.len()).sum();
+        at_most("path segments", segments, MAX_PATH_SEGMENTS)?;
         let [x, y, w, h] = bounds;
         check_point([x, y])?;
         for side in [w, h] {
             within("path size", side, 0.0, 2.0 * MAX_PATH_COORDINATE)?;
         }
-        for contour in &shape.contours {
-            check_point(contour.start)?;
+        let mut reach = [x, y, x + w, y + h];
+        let mut visit = |point: [f32; 2]| {
+            check_point(point)?;
+            let ([left, top, right, bottom], [x, y]) = (reach, point);
+            reach = [left.min(x), top.min(y), right.max(x), bottom.max(y)];
+            Ok::<(), Error>(())
+        };
+        for contour in &contours {
+            visit(contour.start)?;
             for segment in &contour.segments {
                 match *segment {
-                    Segment::Line { to } => check_point(to)?,
+                    Segment::Line { to } => visit(to)?,
                     Segment::Curve { control, to } => {
-                        check_point(control)?;
-                        check_point(to)?;
+                        visit(control)?;
+                        visit(to)?;
                     }
                 }
             }
         }
-        Ok(shape)
+        Ok(Self {
+            even_odd,
+            bounds,
+            contours,
+            reach,
+            segments,
+        })
     }
 
     /// The fill rule: even-odd, or non-zero.
@@ -84,10 +98,15 @@ impl PathShape {
     }
 
     pub fn segment_count(&self) -> usize {
-        self.contours
-            .iter()
-            .map(|contour| contour.segments.len())
-            .sum()
+        self.segments
+    }
+
+    /// Every pixel it can touch when it is painted at this place.
+    pub(crate) fn extent(&self, x: i32, y: i32) -> Option<Rect> {
+        let [left, top, right, bottom] = self.reach;
+        let low = [left, top].map(|edge| edge.floor() as i32);
+        let high = [right, bottom].map(|edge| edge.ceil() as i32);
+        Rect::from_edges(low[0], low[1], high[0], high[1]).moved(x, y)
     }
 }
 

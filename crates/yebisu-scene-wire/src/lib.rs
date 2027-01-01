@@ -22,6 +22,7 @@ mod frame_body;
 mod gallery;
 mod geometry;
 pub mod limits;
+mod load;
 mod merge;
 mod message;
 mod notes;

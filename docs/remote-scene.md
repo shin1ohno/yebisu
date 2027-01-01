@@ -144,7 +144,9 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   active. When it closes, the one below becomes `main` again; it is announced then if this client has not heard of it
   yet; meanwhile it is hidden. Popups keep their own size and leave the window below visible. The front window has the
   keyboard.
-- **Who looks.** Without a client, and after `visible: false`, a window is like one of a desktop whose person works in
+- **Who looks.** `visible` is about the client, not about one window: after `visible: false` nothing is shown until
+  `visible: true`, whichever windows open, close or come to the front meanwhile. Without a client, and while it is
+  false, a window is like one of a desktop whose person works in
   another app: not active, but not hidden. So nothing is marked as seen, and mods notify, many of them only then. The
   app paints it when something changed, at most once a second, because mods find out about things while they are
   painted; nothing of it is encoded or sent. When the client goes, buttons and keys it held are let go outside the
@@ -361,6 +363,7 @@ message cannot be found.
 | path | 4,096 segments, 1,024 contours, coordinates within 2^16; 1,024 paths and 262,144 segments alive |
 | rectangles | within plus or minus 2^24; every float finite |
 | shadow | sigma 0 to 256; summed area at most 16 windows |
+| all operations of a frame, copies included | 256 windows of painted pixels; 262,144 path segments, those of an outline each time it is painted; 16,384 different pairs of a coverage tile and a colour |
 | line | 1 to 256 px thick |
 | gradient | angle within 3,600 degrees; stops within 1,000 and at least 1e-4 apart |
 | pattern | stripe period and checker cell 1 to 4,096 px |
@@ -368,7 +371,11 @@ message cannot be found.
 | notes | 8,192 regions, 16,384 lines, 4 KiB per line, inside the window |
 | badge | 64 bytes |
 
-The host shrinks a picture above the tile limit and sends a path above its limits as a tile. The numbers live in
+Painted pixels of an operation are those of the box around it inside its clip; for an outline its points count, not the
+bounds the host names.
+
+The host shrinks a picture above the tile limit and sends a path above its limits as a tile. Where all operations
+together are above a bound, it leaves out the ones at the back, so what lies on top stays. The numbers live in
 `yebisu-scene-wire/src/limits.rs`; `tests/limits.rs` steps over each of them.
 
 For tools, `scene-json` (an example of the crate) prints a recorded stream as the JSON lines the prototype's painter

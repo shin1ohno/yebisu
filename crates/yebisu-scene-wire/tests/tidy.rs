@@ -12,11 +12,12 @@ use support::{
     recorded::Recording,
 };
 use yebisu_scene_wire::{
-    Area, Background, Error, Fix, Frame, Kinds, Matrix, Notes, Op, Paint, Rect, Region, Rgba,
-    Scene, Stop, TextLine, Tile, TileFormat,
+    Area, Background, Contour, Error, Fix, Frame, Kinds, Matrix, Notes, Op, Paint, PathShape, Rect,
+    Region, Rgba, Scene, Segment, Stop, TextLine, Tile, TileFormat,
     limits::{
-        MAX_LINE_BYTES, MAX_LINES, MAX_MASKS, MAX_NOTES_MESSAGE, MAX_OPERATIONS, MAX_REGIONS,
-        MAX_SHADOW_WINDOWS, MAX_TILE_PIXELS, MIN_STOP_DISTANCE,
+        MAX_LINE_BYTES, MAX_LINES, MAX_MASKS, MAX_NOTES_MESSAGE, MAX_OPERATIONS,
+        MAX_PAINTED_SEGMENTS, MAX_PAINTED_WINDOWS, MAX_PATH_SEGMENTS, MAX_REGIONS,
+        MAX_SHADOW_WINDOWS, MAX_TILE_PIXELS, MAX_TINTED_MASKS, MIN_STOP_DISTANCE,
     },
 };
 
@@ -244,6 +245,57 @@ fn shadows_above_the_limit_are_left_out() -> Outcome {
     let (omitted, frame) = shown(&scene_of(vec![shadow; count + 5])?)?;
     assert_eq!((omitted, frame.scene.ops.len()), (5, count));
     Ok(())
+}
+
+/// Of more than a client bears the front stays, and the client takes the frame.
+#[test]
+fn what_is_too_much_is_left_out_at_the_back() -> Outcome {
+    let shade = |at: usize| Rgba::new(at as u8, (at >> 8) as u8, 7, 128);
+    let front = |paint: fn(Rgba) -> Paint, most: usize| -> Outcome {
+        let ops = (0..most + 3).map(|at| paint(shade(at)));
+        let mut scene = scene_of(ops)?;
+        let line = |at: usize| Segment::Line {
+            to: [at as f32 % 50.0, at as f32 % 30.0],
+        };
+        let contour = Contour {
+            start: [0.0; 2],
+            segments: (0..MAX_PATH_SEGMENTS).map(line).collect(),
+        };
+        let path = PathShape::new(false, [0.0, 0.0, 50.0, 30.0], vec![contour])?;
+        scene.paths.insert(99, Arc::new(path));
+        let (omitted, frame) = shown(&scene)?;
+        assert_eq!((omitted, frame.scene.ops.len()), (3, most));
+        let color = |op: Option<&Op>| match op.map(|op| op.paint) {
+            Some(Paint::Fill { color, .. } | Paint::Mask { color, .. }) => Some(color),
+            Some(Paint::Path {
+                background: Background::Solid(color),
+                ..
+            }) => Some(color),
+            _ => None,
+        };
+        assert_eq!(color(frame.scene.ops.first()), Some(shade(3)));
+        assert_eq!(color(frame.scene.ops.last()), Some(shade(most + 2)));
+        Ok(())
+    };
+    let fill = |color| Paint::Fill {
+        rect: WINDOW.rect(),
+        color,
+    };
+    front(fill, MAX_PAINTED_WINDOWS as usize)?;
+    let tinted = |color| Paint::Mask {
+        tile: 1,
+        rect: Rect { w: 1, h: 1, ..BOX },
+        color,
+        matrix: None,
+    };
+    front(tinted, MAX_TINTED_MASKS as usize)?;
+    let path = |color| Paint::Path {
+        path: 99,
+        x: 0,
+        y: 0,
+        background: Background::Solid(color),
+    };
+    front(path, MAX_PAINTED_SEGMENTS as usize / MAX_PATH_SEGMENTS)
 }
 
 #[test]

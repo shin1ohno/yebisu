@@ -3,17 +3,22 @@
 
 mod support;
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use support::{
-    Failure, Outcome, Pair,
+    Failure, Outcome, Pair, announce,
     generate::{self, Random, edit, empty, notes},
     raster::Picture,
     receive,
 };
 use yebisu_scene_wire::{
-    Area, Budget, Error, Fix, Frame, FrameDecoder, FrameEncoder, Notes, Op, Paint, PathShape, Rect,
-    ResyncReason, Rgba, Scene, Tile, TileFormat, Update, Viewport, limits::MAX_UNACKNOWLEDGED,
+    Area, Budget, Error, Fix, Frame, FrameDecoder, FrameEncoder, HostControl, Notes, Op, Paint,
+    PathShape, Rect, ResyncReason, Rgba, Scene, Tile, TileFormat, Update, Viewport,
+    limits::MAX_UNACKNOWLEDGED,
 };
 
 const WIDTH: u16 = 160;
@@ -672,5 +677,73 @@ fn equal_input_gives_equal_bytes() -> Outcome {
         Ok(bytes)
     };
     assert!(run()? == run()?);
+    Ok(())
+}
+
+/// What was changed in many places is found within a moment although only the
+/// first of them can be told as changes.
+#[test]
+fn many_changes_far_apart_take_no_time() -> Outcome {
+    let dot = |at: usize, shade: u8| Op {
+        clip: Area::window(WIDTH, HEIGHT),
+        group: false,
+        paint: Paint::Fill {
+            rect: Rect::from_edges((at % 150) as i32, 0, (at % 150) as i32 + 1, 1),
+            color: Rgba::new((at >> 8) as u8, at as u8, shade, 255),
+        },
+    };
+    let mut scene = empty(WIDTH, HEIGHT);
+    scene.ops = (0..65_000).map(|at| dot(at, 0)).collect();
+    let mut pair = Pair::for_scene(&scene)?;
+    pair.show(&scene, &Notes::default())?.ok_or("first")?;
+    for (at, op) in scene.ops.iter_mut().enumerate().take(9_000).step_by(4) {
+        *op = dot(at, 1);
+    }
+    let start = Instant::now();
+    let (encoded, frame) = pair.show(&scene, &Notes::default())?.ok_or("second")?;
+    // It took minutes in a build for tests, 23 s in one for release.
+    assert!(
+        start.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(!encoded.keyframe || encoded.copied == 0);
+    assert_eq!(frame.scene.ops, scene.ops);
+    Ok(())
+}
+
+/// Both sides know of every window whether it has to fill the client, the ones
+/// below others included.
+#[test]
+fn every_large_window_has_the_asked_size() -> Outcome {
+    let viewport = Viewport {
+        width: WIDTH,
+        height: HEIGHT,
+        scale: 1.0,
+    };
+    let small = Viewport {
+        width: WIDTH / 2,
+        ..viewport
+    };
+    let scene = |window: u32, width: u16| Scene {
+        window,
+        ..empty(width, HEIGHT)
+    };
+    let mut pair = Pair::new(viewport)?;
+    for window in [1, 2] {
+        pair.encoder.set_main(window);
+        announce(&mut pair.decoder, window, true)?;
+        pair.show(&scene(window, WIDTH), &Notes::default())?;
+    }
+    // The upper one closes; a picture of the old size is on its way.
+    pair.encoder.close(2);
+    let closed = HostControl::Closed { win: 2 };
+    receive(&mut pair.decoder, &closed.to_bytes(1)?)?;
+    pair.decoder.begin(small)?;
+    pair.encoder.restart(pair.decoder.epoch(), small)?;
+    let old = pair.encoder.encode(&scene(1, WIDTH), &Notes::default());
+    assert!(matches!(old, Err(Error::Viewport)));
+    pair.show(&scene(1, WIDTH / 2), &Notes::default())?
+        .ok_or("the new size")?;
     Ok(())
 }

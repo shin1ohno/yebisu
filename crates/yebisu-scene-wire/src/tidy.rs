@@ -4,9 +4,8 @@
 use crate::{
     Op, Scene,
     geometry::{Fix, Matrix, Rgba},
-    limits::{
-        MAX_PATTERN, MAX_SHADOW_WINDOWS, MAX_SIGMA, MAX_THICKNESS, MIN_PATTERN, MIN_STOP_DISTANCE,
-    },
+    limits::{MAX_PATTERN, MAX_SIGMA, MAX_THICKNESS, MIN_PATTERN, MIN_STOP_DISTANCE},
+    load::Load,
     merge::merge_quads,
     op::{Background, Paint},
 };
@@ -17,7 +16,7 @@ const STEP: f32 = 1e-3;
 pub(crate) struct Tidy {
     pub ops: Vec<Op>,
     /// Operations left out although they would show: broken values, tiles
-    /// that are gone, shadows above the limit.
+    /// that are gone, more than the painter has to do for one picture.
     pub omitted: usize,
 }
 
@@ -30,7 +29,6 @@ pub(crate) fn tidy(scene: &Scene) -> Tidy {
     }
     let mut kept = Kept::default();
     let mut omitted = 0;
-    let mut shadow_pixels = MAX_SHADOW_WINDOWS * window.pixels();
     for op in &merge_quads(&visible.ops) {
         let Some(paint) = simplified(op) else {
             kept.push(op, None);
@@ -56,21 +54,33 @@ pub(crate) fn tidy(scene: &Scene) -> Tidy {
                 op.clip = window;
             }
         }
-        match shadow_pixels.checked_sub(op.shadow_pixels()) {
-            Some(rest) => {
-                shadow_pixels = rest;
-                kept.push(&op, Some(op));
-            }
-            None => {
-                omitted += 1;
-                kept.push(&op, None);
-            }
-        }
+        kept.push(&op, Some(op));
     }
+    let (ops, above) = bearable(kept.ops, scene);
     Tidy {
-        ops: kept.ops,
-        omitted,
+        ops,
+        omitted: omitted + above,
     }
+}
+
+/// The operations whose sums stay within the limits, and how many were left out.
+/// Counted from the front: what lies on top is what the person looks at.
+fn bearable(ops: Vec<Op>, scene: &Scene) -> (Vec<Op>, usize) {
+    let mut load = Load::new(scene.area());
+    let refused: Vec<bool> = ops
+        .iter()
+        .rev()
+        .map(|op| load.add(op, scene).is_err())
+        .collect();
+    let omitted = refused.iter().filter(|refused| **refused).count();
+    if omitted == 0 {
+        return (ops, 0);
+    }
+    let mut kept = Kept::default();
+    for (op, refused) in ops.iter().zip(refused.into_iter().rev()) {
+        kept.push(op, (!refused).then_some(*op));
+    }
+    (kept.ops, omitted)
 }
 
 /// Operations so far; a group mark survives the operation that carried it.

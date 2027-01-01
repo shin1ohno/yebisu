@@ -158,6 +158,9 @@ pub enum ClientControl {
     NotifyOpen {
         tag: String,
     },
+    /// Whether the person looks at the client. It is about the whole link: a
+    /// window that comes to the front meanwhile is not seen either. `win` is
+    /// only the one that was in front.
     Visible {
         win: u32,
         on: bool,

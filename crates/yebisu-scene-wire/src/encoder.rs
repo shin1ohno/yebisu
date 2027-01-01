@@ -80,7 +80,8 @@ struct Sent {
 pub struct FrameEncoder {
     epoch: u32,
     viewport: Viewport,
-    main: Option<u32>,
+    /// Windows that fill the client, covered ones included.
+    mains: HashSet<u32>,
     budget: Budget,
     last_frame: u32,
     acknowledged: u32,
@@ -124,7 +125,7 @@ impl FrameEncoder {
         Ok(Self {
             epoch,
             viewport,
-            main: None,
+            mains: HashSet::new(),
             budget,
             last_frame: 0,
             acknowledged: 0,
@@ -140,9 +141,9 @@ impl FrameEncoder {
 
     /// Starts over for a new epoch: the client's shelf is empty again.
     pub fn restart(&mut self, epoch: u32, viewport: Viewport) -> Result<()> {
-        let main = self.main;
-        *self = Self::with_budget(epoch, viewport, self.budget)?;
-        self.main = main;
+        let mut fresh = Self::with_budget(epoch, viewport, self.budget)?;
+        fresh.mains = std::mem::take(&mut self.mains);
+        *self = fresh;
         Ok(())
     }
 
@@ -154,15 +155,17 @@ impl FrameEncoder {
         self.viewport
     }
 
-    /// Names the window that fills the client; its scenes must have the asked
-    /// size.
+    /// Names a window that fills the client, as `window` with `main` does to the
+    /// receiver: until it closes, its scenes must have the asked size. There can
+    /// be several, one over the other.
     pub fn set_main(&mut self, window: u32) {
-        self.main = Some(window);
+        self.mains.insert(window);
     }
 
     /// Forgets a window that closed.
     pub fn close(&mut self, window: u32) {
         self.windows.remove(&window);
+        self.mains.remove(&window);
     }
 
     /// Whether a frame may be sent now. If not, keep only the newest scene.
@@ -232,7 +235,7 @@ impl FrameEncoder {
             scale: scene.scale,
         };
         viewport.check()?;
-        let full_size = self.main != Some(scene.window) || viewport == self.viewport;
+        let full_size = !self.mains.contains(&scene.window) || viewport == self.viewport;
         if viewport.scale != self.viewport.scale || !full_size {
             return Err(Error::Viewport);
         }

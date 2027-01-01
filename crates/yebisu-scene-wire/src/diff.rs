@@ -48,6 +48,12 @@ pub(crate) fn diff(base: &Keyed, ops: &[Op], keys: &[u64]) -> Vec<Segment> {
     // Where the base goes on if everything since the last run was replaced.
     let mut expected = 0;
     while at < ops.len() {
+        // Room for a literal, a run and a last literal. Without it nothing that
+        // is found could be told, and looking on would cost a whole run each time.
+        if segments.len() + 3 > MAX_SEGMENTS {
+            literal += ops.len() - at;
+            break;
+        }
         let mut best = run(base, expected, ops, keys, at);
         if best.count < MIN_RUN {
             let index = index.get_or_insert_with(|| Index::new(base));
@@ -58,9 +64,7 @@ pub(crate) fn diff(base: &Keyed, ops: &[Op], keys: &[u64]) -> Vec<Segment> {
                 }
             }
         }
-        // Room for a literal, this run and a last literal.
-        let room = segments.len() + 3 <= MAX_SEGMENTS;
-        if best.count < MIN_RUN || !room {
+        if best.count < MIN_RUN {
             literal += 1;
             at += 1;
             expected += 1;

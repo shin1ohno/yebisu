@@ -632,6 +632,82 @@ fn shadow_work() -> Outcome {
     Ok(())
 }
 
+/// `count` times the same operation at once, then as copies of one.
+fn bears(one: &Bytes, most: usize, reason: &str) -> Outcome {
+    let times = |count: usize| {
+        let ops = bytes().times(count, |body, _| body.put(&one.0));
+        keyframe(1, count as u32, ops)
+    };
+    let mut decoder = stocked()?;
+    refuses(&mut decoder, &times(most + 1), reason)?;
+    apply(&mut decoder, &times(most))?;
+    let copy = |body: Bytes, count: usize| body.u8(0).u32(0).u32(count as u32).i16(0).i16(0);
+    let more = copy(copy(one_mask(head(2, 1)).u16(2), most), 1);
+    refuses(&mut decoder, &message(FRAME, more), reason)
+}
+
+#[test]
+fn painting_over_and_over() -> Outcome {
+    let most = MAX_PAINTED_WINDOWS as usize;
+    let reason = "painted pixels";
+    let full = op(1, 0).i16(0).i16(0).u16(100).u16(80).u32(0x8000_00ff);
+    bears(&full, most, reason)?;
+    // Half the window, twice as often.
+    let half = op(1, 0).i16(0).i16(0).u16(50).u16(80).u32(0x8000_00ff);
+    bears(&half, 2 * most, reason)?;
+    // Tile 1 of one pixel, made as large as the window by its matrix.
+    let matrix = [64.0, 0.0, 0.0, 64.0, 0.0, 0.0];
+    let mask = op(6, 2).u32(1).i16(0).i16(0).u32(0xff00_0000);
+    let turned = matrix.into_iter().fold(mask, Bytes::f32);
+    bears(&turned, most, reason)?;
+    // An outline that says it is small and is not.
+    let wide = path_head(7).u16(1).f32(-9.0).f32(-9.0).u16(2);
+    let wide = wide.u8(0).f32(300.0).f32(0.0).u8(0).f32(0.0).f32(300.0);
+    let mut decoder = stocked()?;
+    apply(&mut decoder, &message(PATH, wide))?;
+    let ops = bytes().times(most + 1, |body, _| body.put(&outline(7).0));
+    let frame = keyframe(1, most as u32 + 1, ops);
+    refuses(&mut decoder, &frame, reason)
+}
+
+/// A path in one color at the top left.
+fn outline(id: u32) -> Bytes {
+    op(4, 0).u32(id).i16(0).i16(0).u8(0).u32(0xffff_ffff)
+}
+
+#[test]
+fn one_outline_many_times() -> Outcome {
+    let segments = MAX_PATH_SEGMENTS as u16;
+    let mut decoder = stocked()?;
+    apply(&mut decoder, &message(PATH, path(7, segments)))?;
+    let most = MAX_PAINTED_SEGMENTS as usize / MAX_PATH_SEGMENTS;
+    let times = |count: usize| {
+        let ops = bytes().times(count, |body, _| body.put(&outline(7).0));
+        keyframe(1, count as u32, ops)
+    };
+    refuses(&mut decoder, &times(most + 1), "painted path segments")?;
+    apply(&mut decoder, &times(most))?;
+    Ok(())
+}
+
+#[test]
+fn one_mask_in_many_colors() -> Outcome {
+    let mask = |color: usize| {
+        let place = op(6, 1).u32(1).i16(0).i16(0);
+        place.u32(0xff00_0000 | color as u32).u16(1).u16(1)
+    };
+    let most = MAX_TINTED_MASKS as usize;
+    // Every color twice: what counts is how many there are.
+    let colors = |count: usize| {
+        let ops = bytes().times(2 * count, |body, at| body.put(&mask(at % count).0));
+        keyframe(1, 2 * count as u32, ops)
+    };
+    let mut decoder = stocked()?;
+    refuses(&mut decoder, &colors(most + 1), "tinted masks")?;
+    apply(&mut decoder, &colors(most))?;
+    Ok(())
+}
+
 #[test]
 fn notes() -> Outcome {
     let mut decoder = client()?;
