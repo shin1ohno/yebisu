@@ -359,7 +359,7 @@ impl Smoke {
         let most = most.max(height);
         let beside = if sides { 2. * (SIDE + gap) } else { 0. };
         let width = (width - 2. * gap - beside).min(CARD_WIDTH);
-        if folds || design.card != Card::Full && !expanded {
+        if folds || design.cut_answers || design.card != Card::Full && !expanded {
             self.shell.attention.reads_nothing();
         } else {
             let mut print = DefaultHasher::new();

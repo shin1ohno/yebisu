@@ -111,11 +111,13 @@ impl Smoke {
             (left, _) => format!("{left} more lines"),
         };
         let design = design::current();
-        // Nothing marks the beginning: only the terminal has it all. And one
-        // way to it is enough when the answers wait for it.
-        if self.shell.attention.expanded.contains(card.id())
-            || (design.answer_on_card && !design.cut_answers && shown.is_cut())
-        {
+        // One way to all of it is enough where the answers wait for it.
+        let ask = card.to.ask.as_ref();
+        let answers = ask.is_some_and(|ask| !ask.choices.is_empty())
+            && design.answer_on_card
+            && !design.cut_answers
+            && !whole(&card.to).is_cut();
+        if self.shell.attention.expanded.contains(card.id()) || answers && shown.is_cut() {
             return None;
         }
         Some(self.more_button(card, words, cx))
