@@ -51,7 +51,9 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
     if !revoked.away.is_empty() {
         line!(
             out,
-            "Not connected: {}. No device can answer there until it is, and it hears of this first.",
+            "Not connected: {}. Only what had begun there before can still take effect. Until the \
+             host is connected again no device can do anything there, and then it hears of this \
+             first.",
             revoked.away.join(", ")
         );
     }

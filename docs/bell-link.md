@@ -46,7 +46,7 @@ satellite  {"event":{"n":1,"event":{"snapshot":{"name","epoch","cards","agents"}
            {"event":{"n":2,"event":{"asked":{"card","held_ms","repeats"?}}}}, also closed, agents
 hub        {"at","say":{"known":KNOWN}}
 hub        {"at","say":{"ask":{"id","ask":{"answer":ENVELOPE}}}}, also evidence,
-           changes, screen, input
+           changes, screen, {"input":{"device","agent","input"}}
 satellite  {"reply":{"id","reply":{"decided":OUTCOME}}}, also evidence, changes,
            screen, "typed", failed
 satellite  {"refuses":[DEVICE_ID, ...]}
@@ -70,7 +70,8 @@ endorsement {"by":DEVICE_ID,"signature"}
 - Refusals: `bad_proof`, `not_linked`, `no_such_code`, `name_taken`, `full`,
   `failed`, `other_version`.
 - `number` counts the lists of devices in one connection; the one in `welcome` has none. `holds` repeats it as soon as
-  that list, and nothing older, decides who counts here, and `link.json` has it. A list without a number gets no
+  that list, and nothing older, decides who counts here, `link.json` has it, and no answer or input is under way at an
+  agent for a device that is not on it. A list without a number gets no
   `holds`, because a hub of an earlier build could not read one.
 - `n` counts from 1 in every connection. A gap, an event before the snapshot, a
   reply that does not fit its request, or anything that cannot be read closes the
@@ -162,15 +163,25 @@ owner has accepted them on this host. Without a link no device counts, so a sate
 was away hears of a revocation before it takes the next answer.
 
 `yebisu-bell revoke` waits up to 5 seconds until every connected satellite has said
-`holds` for a list without the device. It names those that did not, and ends with 1: an
-answer that was on its way there may still take effect for 6 more seconds. It also names
-the satellites that are not connected, where nothing counts.
+`holds` for a list without the device, and until nothing of the device is under way at
+the hub's own agents. It names those that did not, and ends with 1: an answer or input
+that was on its way there may still take effect. It also names the satellites that are
+not connected, where nothing new counts.
+
+Whatever reaches an agent for a device is noted first and only then is the device's right
+looked at, so a removal either stops it or waits for it. This holds for an answer, for
+each text and for every single key. What was given to a program that did not say what
+became of it counts as under way for ten minutes more.
 
 Any other device gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
 
 **Typing** from the app into a terminal is not signed by the device; the hub alone
 sees the proof of presence. A satellite refuses `input` unless its own
-`config.toml` has `[link] typing = true`.
+`config.toml` has `[link] typing = true`. `device` says who types, and a satellite takes
+it only from a device that counts there: a removed one types nothing more, whatever
+waited for its turn. Without `device`, from a hub of an earlier build, it is
+`unsupported`. A satellite of an earlier build does not look at `device`; keep both ends
+on the same build.
 
 ## Lines for the hub's record
 

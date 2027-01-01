@@ -51,7 +51,7 @@ it.
 | 403, 410, 409 | `pairing_invalid`, `pairing_expired`, `pairing_used` | the token is not the one shown now; its minute is over; somebody has claimed it |
 | 404 | `not_found` | no such path, claim, open question, agent or terminal (any more) |
 | 408, 413 | `too_slow`, `too_large` | the body took longer than 10 s, or is larger than 64 KiB; the connection closes |
-| 409 | `refused` | two hosts have an agent of this name; too many devices; a key that belongs to another device |
+| 409 | `refused` | two hosts have an agent of this name; too many devices; a key that belongs to another device; typing at a linked host that does not accept this device |
 | 409 | `repeated` | this session has sent an input with this `request` before |
 | 409 | `unsupported` | the host cannot do this, for example type this text or open this terminal |
 | 429 | `slow_down` | too many tries from this address; `Retry-After` has the seconds |
@@ -114,7 +114,8 @@ The reply is that of an approved claim without `state`, and `device` is the watc
 answers with its own key, over any carrier. Revoking a device ends its sessions and long polls at once, and
 every later envelope of it is `unauthorized`. Of its pushes those that have not left are called back; each notice it may
 have is replaced by an empty one, and its Live Activity ends ([Alerts](bell-contract.md#alerts)). An answer that was
-accepted and has not reached the agent yet is dropped (`unknown`); one on its way to a linked host may still take effect
+accepted and has not reached the agent yet is dropped (`unknown`), and so is every text or key that has not been typed
+yet. What is on its way to a linked host stops there, or `yebisu-bell revoke` names the host
 ([Devices](bell-link.md#devices)). The watches it enrolled go with it.
 
 ### Vouching for a new device

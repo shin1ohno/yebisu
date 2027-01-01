@@ -180,13 +180,15 @@ asked for; other agents are silent, and no terminal opens in the app.
 ### Removing a device
 
 `yebisu-bell revoke DEVICE` on the hub. From then on the device gets nothing new and no new answer of it counts; its
-watches go with it. What the command cannot do:
+watches go with it. That is also true of an answer that was accepted before and waits for a slow disk, and of text
+and keys that wait for a slow terminal: a long list of keys stops in the middle. What the command cannot do:
 
 | What remains | What to do |
 |---|---|
 | What the device already received stays readable on it: opened questions, diffs, terminals, notices, the widget and the Live Activity. The app deletes its questions and its keys as soon as the hub has told it that it was removed, which needs a connection to the hub and an app that nobody changed | erase the phone with Apple's "Find My" |
 | A question that waits at Apple for a phone without network. The hub replaces each that it sent in this run by an empty notice, and ends the Live Activity. That is tried once, for about 10 seconds; it does not reach questions from before the hub's last restart, and without a way to Apple nothing is replaced | the same |
-| An answer that was on its way to another host. The command waits up to 5 seconds and names the hosts that have not confirmed the removal. An answer that had left before may still take effect there | look at the agents of the hosts that it names |
+| An answer or typed keys that an agent, its terminal server or another host already had. The command waits up to 5 seconds until nothing of the device is under way, and the other hosts confirm the removal only then. If something does not end in time, it says `NOT OVER on this host` or `NOT CONFIRMED by HOST` and ends with 1, and that may still arrive | look at the agents of the hosts that it names |
+| The same at a host that had just lost its connection to the hub, which the command names under `Not connected`, and at a terminal server or agent that stood still for over ten minutes and then goes on: the command no longer waits for what such a one was given | the same |
 | A watch goes on showing the notices of its iPhone, because iOS mirrors them, and a button pressed there counts as the iPhone's. The watch app itself shows nothing any more after its next contact with the iPhone | unpair the watch in Apple's Watch app, or revoke the iPhone as well |
 | Devices for which the removed one had vouched stay on the joined hosts; `yebisu-bell status` there names them | revoke them, or accept them there by hand |
 
@@ -239,8 +241,8 @@ On macOS a launch agent may need "Local Network" in the privacy settings before
 it can dial an address of the LAN. This was not tried yet.
 
 The app shows a satellite's terminals and does not type into them. Only the hub
-sees who is typing, so whoever has the hub could run anything here. To allow it
-all the same, add this to the satellite's `config.toml`:
+sees who is typing, so whoever has the hub could run anything here in the name of
+a device that this host accepts. To allow it all the same, add this to the satellite's `config.toml`:
 
 ```toml
 [link]
