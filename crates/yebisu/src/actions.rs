@@ -670,7 +670,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "actions/availability_tests.rs"]
-mod availability_tests;
+pub(crate) mod availability_tests;
 
 #[cfg(test)]
 #[path = "action_panes_tests.rs"]
