@@ -103,7 +103,7 @@ final class WatchModel {
         await loading?.value
         let (now, pairing) = (Date(), pairing)
         do {
-            let news = try await desk.questions(from: pairing?.hub, signer: pairing.map(signer))
+            let news = try await desk.questions(from: pairing?.hub, signer: pairing.map { signer($0) })
             guard now >= askedAt else { return }
             (questions, askedAt, problem, isUnknown) = (news, now, nil, false)
             openWanted(news)
