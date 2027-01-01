@@ -42,7 +42,7 @@ fn opened(tape: Tape, to: Opening, address: Option<&str>, accepted: bool) -> Tap
     tape.add(Event::Opened {
         to,
         address: address.map(str::to_owned),
-        accepted,
+        accepted: Some(accepted),
     })
 }
 

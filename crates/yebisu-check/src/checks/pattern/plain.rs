@@ -362,7 +362,7 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
         ) => {
             fits(to.as_ref(), went)
                 && (hidden(named.as_ref()) || known(address.as_ref(), named.as_ref()))
-                && fits(accepted.as_ref(), took)
+                && known(accepted.as_ref(), took.as_ref())
         }
         (Pattern::PasteboardRead { by, own }, Event::PasteboardRead { by: who, got }) => {
             let ours = got.as_ref().map(|got| got.own);

@@ -41,6 +41,15 @@ fn composition() -> Vec<Table> {
                         .clears(),
                 ),
                 (
+                    "a field whose clause never stands out",
+                    Pass,
+                    marked()
+                        .paints(TEXT, None)
+                        .wait(300)
+                        .commit(TEXT, true, true)
+                        .clears(),
+                ),
+                (
                     "marked and never painted",
                     Fail,
                     start().mark("きょう", (3, 3)).wait(300),
