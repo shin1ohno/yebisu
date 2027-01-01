@@ -7,7 +7,7 @@ use crate::{
         bench_tests::{self, Bench, catalog, first_turn, owners_turn, scratch, turn},
         practice::{self, tests::Rig},
         runner::Press,
-        runner_step::Hosts,
+        runner_step::{Hosts, Phase},
     },
     discard_recovery_tests::{has_destination, key, prepare},
     shell::HerdrKind,
@@ -435,6 +435,39 @@ fn a_repeated_gesture_begins_as_the_first_time(cx: &mut TestAppContext) {
     bench_tests::wait(&view, cx, "the owner's app", |this| {
         !this.settings_modal && this.setup.hosts == ["owner@own-host"]
     });
+}
+
+/// A host does an act after the runner went on. One that it could not do is no
+/// part of the gesture, and "it never happened" would be true for that reason.
+#[gpui::test]
+fn an_act_that_a_host_could_not_do_ends_the_attempt(cx: &mut TestAppContext) {
+    let bench = Bench::new("run-undone");
+    let hosts = || -> Result<Box<dyn Hosts>> { Ok(Box::new(practice::Practice::start())) };
+    for act in [
+        r#"{"do": "print", "host": "h1", "text": "x", "pane": "p9"}"#,
+        r#"{"do": "agent", "host": "h1", "pane": "p9", "state": "idle"}"#,
+    ] {
+        let text = format!(
+            r#"{{"id": "c", "stages": [{{"id": "s", "title": "s", "setup": []}}], "gestures": [
+             {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5,
+              "prepare": [{{"do": "open", "host": "h1"}}, {act}],
+              "claims": [{{"items": ["m/1"], "say": "x", "source": "hand",
+                  "checks": [{{"check": "seen", "what": {{"is": "any_key", "origin": "hardware"}},
+                              "times": {{"at_least": 1}}}}]}}]}}]}}"#
+        );
+        let text = Catalog::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+        let (view, cx) = bench.launch_with(text, hosts, cx);
+        cx.update(|window, _| window.activate_window());
+        bench_tests::press(&view, cx, Press::Begin);
+        bench_tests::press(&view, cx, Press::Ready);
+        bench_tests::wait(&view, cx, act, |this| {
+            let run = this.device_check.run();
+            run.is_some_and(
+                |run| matches!(&run.phase, Phase::Broken(why) if why.contains("h1 failed ")),
+            )
+        });
+        bench_tests::press(&view, cx, Press::Pause);
+    }
 }
 
 /// Some of yebisu's commands change a setting of the owner's. It is back before

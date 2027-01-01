@@ -158,6 +158,10 @@ pub(super) struct Run {
     /// a sheet open.
     untidy: bool,
     ran: bool,
+    /// What practice hosts were told in this attempt. They do it later, and say
+    /// so when they could not.
+    told: Vec<Act>,
+    undone: Option<(Act, String)>,
     /// The practice hosts opened so far.
     pub(super) opened: Vec<String>,
     /// The act whose effect is not there yet, and since when.
@@ -252,8 +256,12 @@ impl Run {
         let fresh = run.kit.hosts.fresh();
         let prepare = run.gesture().map(|gesture| gesture.prepare.clone());
         for act in prepare.unwrap_or_default() {
-            if fresh && let Err(error) = run.kit.hosts.act(&act) {
-                run.fail(store, &act, &error, now);
+            if fresh {
+                match run.kit.hosts.act(&act) {
+                    Ok(true) => run.told.push(act.clone()),
+                    Ok(false) => {}
+                    Err(error) => run.fail(store, &act, &error, now),
+                }
             }
             // The recorder is new as well.
             if let Act::CopyText { text } = &act {
@@ -279,6 +287,8 @@ impl Run {
             revert: BTreeSet::new(),
             untidy: false,
             ran: false,
+            told: Vec::new(),
+            undone: None,
             session,
             phase: Phase::Doing,
             kit,
@@ -367,6 +377,14 @@ impl Run {
             Event::Candidate { offered, .. } => self.composing = Some(*offered),
             Event::Commit { .. } | Event::Discard { .. } => self.composing = None,
             Event::Mark { text, .. } if text.is_empty() => self.composing = None,
+            Event::Host { host, did, .. } => {
+                if let Some(what) = did.strip_prefix("failed ") {
+                    let mut told = self.told.iter().rev();
+                    if let Some(act) = told.find(|act| what.starts_with(&acts::name(act))) {
+                        self.undone = Some((act.clone(), format!("{host} {did}")));
+                    }
+                }
+            }
             _ => {}
         }
         if !matches!(
@@ -397,6 +415,9 @@ impl Run {
         }
         if std::mem::take(&mut self.untidy) {
             acts_run::tidy(cx);
+        }
+        if let Some((act, why)) = self.undone.take() {
+            return self.fail(store, &act, &Error::DeviceCheck(why), now);
         }
         match self.phase {
             Phase::Setup | Phase::Broken(_) => {}
@@ -512,6 +533,7 @@ impl Run {
             }
             let done = match self.kit.hosts.act(&act) {
                 Ok(true) => {
+                    self.told.push(act.clone());
                     let wait = matches!(act, Act::Arrange { .. });
                     let wait = wait.then(|| Wait::Arranged(act.clone()));
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
@@ -582,6 +604,8 @@ impl Run {
         self.answers.clear();
         self.acts.clear();
         self.waiting = None;
+        self.told.clear();
+        self.undone = None;
         self.revert.append(&mut self.touched);
         self.untidy |= std::mem::take(&mut self.ran);
         self.new_turn(now);
