@@ -94,6 +94,10 @@ pub struct Joined {
     /// Those that were trusted once and that the hub took back.
     #[serde(default)]
     revoked: Vec<Trusted>,
+    /// Somebody may be missing in `revoked` or `barred` because they were full.
+    /// That stays so, also when there is room again.
+    #[serde(default)]
+    forgot: bool,
     /// The hub had no device when this host joined, so the first one it names is
     /// taken as the owner's. This happens once.
     awaits_first: bool,
@@ -283,6 +287,7 @@ impl Membership {
             awaits_first: usable.is_empty(),
             trusted: trusted.collect(),
             revoked: Vec::new(),
+            forgot: false,
             barred: Vec::new(),
             watches: Vec::new(),
             gone: Vec::new(),
@@ -523,6 +528,7 @@ impl Joined {
     fn accept(&mut self, listed: &Listed) {
         self.awaits_first = false;
         self.barred.retain(|device| *device != listed.device);
+        self.note_full();
         self.revoked.retain(|gone| !gone.is(listed));
         // From now on it is the owner's own word, whoever vouched before.
         self.trusted.retain(|trusted| !trusted.is(listed));

@@ -42,6 +42,7 @@ impl Joined {
         }
         let many = self.barred.len().saturating_sub(MAX_BARRED);
         self.barred.drain(..many);
+        self.forgot |= many > 0;
     }
 
     pub(super) fn bars(&self, listed: &Listed) -> bool {
@@ -51,14 +52,22 @@ impl Joined {
     /// Remembers who lost its right here.
     pub(super) fn forget(&mut self, gone: Vec<Trusted>) {
         self.revoked.extend(gone);
+        self.note_full();
         // The oldest stay; see [`Joined::take_endorsed`].
         self.revoked.truncate(MAX_GONE);
+    }
+
+    /// Before anything is taken out of the list. An older version left no word
+    /// of what it had dropped, so a full one counts as too small.
+    pub(super) fn note_full(&mut self) {
+        self.forgot |= self.revoked.len() >= MAX_GONE;
     }
 
     /// Takes in everybody whom a trusted device has vouched for.
     pub(super) fn take_endorsed(&mut self, all: &[Listed]) -> Vec<Accepted> {
         let mut new = Vec::new();
-        if self.revoked.len() >= MAX_GONE {
+        self.note_full();
+        if self.forgot {
             // Perhaps not all of them are remembered, so from here on only the
             // owner's word at this host lets anybody in.
             return new;

@@ -155,7 +155,8 @@ of them in the same way, also those that never counted there; so a hub whose fil
 from a backup brings back nobody of whom the satellite has heard. But only an honest hub
 sends them: one that was taken over can keep quiet, and then a device that a trusted one
 had vouched for still gets in at a host that joined later or was away. Once 256 devices that had
-counted have lost their right, no signature counts any more. Those that a
+counted have lost their right, or 1,024 were removed at the hub, no signature counts any more
+on this host, also not after the owner has accepted one of them again. Those that a
 revoked device had vouched for stay, and `yebisu-bell status` names them until the
 owner has accepted them on this host. Without a link no device counts, so a satellite that
 was away hears of a revocation before it takes the next answer.
