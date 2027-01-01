@@ -264,9 +264,7 @@ impl Smoke {
                                 "Close",
                             ))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                if !this.terminal.core_mode {
-                                    this.close_palette_for(window, cx, "close-button")
-                                }
+                                this.close_palette_for(window, cx, "close-button")
                             })),
                     ),
             )
