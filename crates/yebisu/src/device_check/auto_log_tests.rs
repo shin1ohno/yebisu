@@ -96,6 +96,20 @@ fn each_line_of_this_launch_has_its_check() {
         let other = on(name, &whole.replace("\"pid\":7", "\"pid\":8"), Some(20.4));
         assert!(matches!(other, Finding::Bad(_)), "{name}: {other:?}");
     }
+    // After a restart iPadOS counts its processes from the beginning again, and the
+    // file is older than that.
+    let other = r#"{"event":"startup","time":9.0,"pid":8,"ms":0}"#;
+    let (old, older) = (FIRST.replace("20.5", "3.5"), WINDOW.replace("20.6", "3.6"));
+    let reused = lines(&[&old, &older, other, FIRST, WINDOW]);
+    for name in ["log_startup", "log_times"] {
+        let found = on(name, &reused, Some(20.4));
+        assert!(found.is_good(), "{name}: {found:?}");
+    }
+    let missing = lines(&[&old, &older, other, FIRST]);
+    for name in ["log", "log_window"] {
+        let found = on(name, &missing, Some(20.4));
+        assert!(matches!(found, Finding::Bad(_)), "{name}: {found:?}");
+    }
     let error = r#"{"event":"window_error","time":20.7,"pid":7,"ms":90}"#;
     let active = r#"{"event":"active","time":20.45,"pid":7,"ms":0}"#;
     for (name, text, started, says) in [

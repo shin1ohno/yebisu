@@ -16,6 +16,7 @@ pub(super) const LOG_WAIT: Duration = Duration::from_millis(1500);
 const ROUNDED: f64 = 0.01;
 
 /// One line of the diagnostics log.
+#[derive(Clone)]
 struct Line {
     code: String,
     time: f64,
@@ -83,13 +84,18 @@ fn log_lines(path: &Path, own: u32) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
+/// The lines of the process `pid`, which writes now: those behind the last one of
+/// another process. iPadOS gives a number again after a restart, and the file is
+/// older than that.
+fn of_this_launch(lines: &[Line], pid: u32) -> &[Line] {
+    let other = lines.iter().rposition(|line| line.pid != u64::from(pid));
+    &lines[other.map_or(0, |other| other + 1)..]
+}
+
 /// The log holds this launch's start and its window, and static codes only.
 pub(super) fn log(path: &Path, pid: u32) -> Result<String> {
     let lines = log_lines(path, pid)?;
-    let own: Vec<&Line> = lines
-        .iter()
-        .filter(|line| line.pid == u64::from(pid))
-        .collect();
+    let own = of_this_launch(&lines, pid);
     for code in ["startup", "window_opened"] {
         if !own.iter().any(|line| line.code == code) {
             return refuse(format!("no {code} of this launch"));
@@ -194,9 +200,8 @@ pub(super) fn look(name: &str, path: &Path, pid: u32, started: Option<SystemTime
 }
 
 fn own(path: &Path, pid: u32) -> Result<Vec<Line>> {
-    let mut lines = log_lines(path, pid)?;
-    lines.retain(|line| line.pid == u64::from(pid));
-    Ok(lines)
+    let lines = log_lines(path, pid)?;
+    Ok(of_this_launch(&lines, pid).to_vec())
 }
 
 /// Lines of this process, which is a real one.
