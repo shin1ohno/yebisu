@@ -19,6 +19,8 @@ mod marked;
 mod menu;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
+#[path = "terminal_links_tests/steady.rs"]
+mod steady;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
 #[path = "terminal_links_tests/touch.rs"]

@@ -44,7 +44,7 @@ fn record(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rc<RefCell<Calls>
 }
 
 /// Edits the shown surface, in the drawn copy and the reader's mailbox.
-fn edit_surface(
+pub(super) fn edit_surface(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     edit: impl FnOnce(&mut sheprd_client::protocol::PaneSurfaceFrame),
