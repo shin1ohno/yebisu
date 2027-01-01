@@ -124,6 +124,30 @@ const HERDR2: &[Way] = {
     ]
 };
 
+/// From a Herdr 1 host to one that is a Herdr 2, and the other way round.
+const TO_HERDR2: &[Way] = {
+    const TO_B: Step = (Act::Click(SPACE_B), Some((B, "t1")));
+    const TO_A: Step = (Act::Click("sidebar-space-a-w1"), Some((A, "w1:p1")));
+    const HOST: [&[&str]; 2] = [&["dc-log-p8/p8-6.1"], &["dc-log-p8/p8-6.2"]];
+    &[
+        way("a Herdr 2 host", HOST, &[TO_B], &[TO_A]),
+        way("a Herdr 2 host and back", HOST, &[TO_B, TO_A], &[TO_B]),
+    ]
+};
+
+const TO_HERDR1: &[Way] = {
+    const TO_B: Step = (Act::Click("sidebar-space-b-w1"), Some((B, "w1:p1")));
+    const TO_A: Step = (Act::Click(SPACE_A), Some((A, "t1")));
+    const HOST: [&[&str]; 2] = [
+        &["dc-log-p8/p8-6.1", "dc-p11-154/154-4.3"],
+        &["dc-log-p8/p8-6.2"],
+    ];
+    &[
+        way("a Herdr 1 host", HOST, &[TO_B], &[TO_A]),
+        way("a Herdr 1 host and back", HOST, &[TO_B, TO_A], &[TO_B]),
+    ]
+};
+
 const fn way(
     name: &'static str,
     [paste, typing]: [&'static [&'static str]; 2],
@@ -290,8 +314,15 @@ fn compare(rig: &mut Rig, way: &Way, expected: &[Vec<String>], report: &mut Repo
     }
 }
 
-fn leave(cx: &mut TestAppContext, core: bool, upload: bool, way: &Way, report: &mut Report) {
-    let mut rig = Rig::new(cx, core, &["b", "a"]);
+/// `other` and `core` are the kinds of the other host and of the one left.
+fn leave(
+    cx: &mut TestAppContext,
+    [other, core]: [bool; 2],
+    upload: bool,
+    way: &Way,
+    report: &mut Report,
+) {
+    let mut rig = Rig::with(cx, &[("b", other), ("a", core)]);
     rig.row = format!(
         "{}, Herdr {}, {}",
         way.name,
@@ -334,13 +365,16 @@ fn leave(cx: &mut TestAppContext, core: bool, upload: bool, way: &Way, report: &
 #[gpui::test]
 fn an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere(cx: &mut TestAppContext) {
     let mut report = Report::default();
-    for (core, upload, ways) in [
-        (false, false, HERDR1),
-        (true, false, HERDR2),
-        (true, true, HERDR2),
+    for (kinds, upload, ways) in [
+        ([false, false], false, HERDR1),
+        ([true, true], false, HERDR2),
+        ([true, true], true, HERDR2),
+        ([true, false], false, TO_HERDR2),
+        ([false, true], false, TO_HERDR1),
+        ([false, true], true, TO_HERDR1),
     ] {
         for way in ways {
-            leave(cx, core, upload, way, &mut report);
+            leave(cx, kinds, upload, way, &mut report);
         }
     }
     report.done();

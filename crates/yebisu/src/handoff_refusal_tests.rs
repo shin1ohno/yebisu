@@ -3,6 +3,7 @@
 //! picture, a path nor what was typed behind the paste, and no file of this
 //! machine is opened, whatever names one. The next paste works.
 use crate::handoff_switch_tests::rig::{NEW, Rig, image, noise, png};
+use ::image::ImageFormat;
 use gpui::{ClipboardEntry, ExternalPaths, TestAppContext};
 use std::{
     fs::OpenOptions,
@@ -63,6 +64,20 @@ impl Report {
     }
 }
 
+fn encoded(png: &[u8], format: ImageFormat) -> Vec<u8> {
+    let picture = ::image::load_from_memory(png).unwrap_or_else(|e| panic!("{e}"));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut bytes, format)
+        .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+    bytes.into_inner()
+}
+
+fn half(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.truncate(bytes.len() / 2);
+    bytes
+}
+
 #[gpui::test]
 fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
     let whole = noise(64, 64);
@@ -74,9 +89,21 @@ fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
         ),
         (
             "half a picture",
-            whole[..whole.len() / 2].to_vec(),
+            half(whole.clone()),
             "Paste refused: image decode",
         ),
+        (
+            "half a GIF",
+            half(encoded(&whole, ImageFormat::Gif)),
+            "Paste refused: image decode",
+        ),
+        (
+            "half a WebP",
+            half(encoded(&whole, ImageFormat::WebP)),
+            "Paste refused: image decode",
+        ),
+        // No half JPEG: its decoder fills the rest with grey, and the paste
+        // is not refused.
     ];
     let files = Files::new();
     let mut report = Report::default();

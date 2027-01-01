@@ -188,7 +188,7 @@ fn document() -> Value {
 pub(crate) struct Rig<'a> {
     pub(crate) view: Entity<Smoke>,
     pub(crate) cx: &'a mut VisualTestContext,
-    /// Herdr 2, or Herdr 1.
+    /// The host connected last, the one shown first, is a Herdr 2.
     pub(crate) core: bool,
     pub(crate) connections: Vec<Connection>,
     /// The case that runs and the items it is about, in every failure.
@@ -210,6 +210,12 @@ fn ready(this: &mut Smoke) -> bool {
 impl<'a> Rig<'a> {
     /// A terminal on each of `hosts`, the last one shown.
     pub(crate) fn new(cx: &'a mut TestAppContext, core: bool, hosts: &[&'static str]) -> Self {
+        let hosts: Vec<_> = hosts.iter().map(|host| (*host, core)).collect();
+        Self::with(cx, &hosts)
+    }
+
+    /// The same for hosts that are each a Herdr 2 (true) or a Herdr 1.
+    pub(crate) fn with(cx: &'a mut TestAppContext, hosts: &[(&'static str, bool)]) -> Self {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
         cx.simulate_resize(size(px(1200.), px(1000.)));
         cx.update(|window, _| window.activate_window());
@@ -219,12 +225,13 @@ impl<'a> Rig<'a> {
         let mut rig = Self {
             view,
             cx,
-            core,
+            core: false,
             connections: Vec::new(),
             row: String::new(),
             items: String::new(),
         };
-        for host in hosts {
+        for (host, core) in hosts {
+            rig.core = *core;
             rig.connect(host);
         }
         rig
@@ -452,12 +459,13 @@ impl<'a> Rig<'a> {
     #[track_caller]
     pub(crate) fn fresh(&mut self, connection: usize, terminal: &str, name: &str) -> Vec<String> {
         let host = self.connections[connection].host;
+        let core = matches!(self.connections[connection].wire, Wire::Two(_));
         self.shows(host, terminal);
         self.copy_text(&format!("fresh-{name}"));
         self.menu("shell-overflow-item-Paste");
         self.worker_ends();
         self.shows(host, terminal);
-        let index = if self.core {
+        let index = if core {
             self.connections[connection].probe().lock().puts.len()
         } else {
             0
@@ -474,7 +482,7 @@ impl<'a> Rig<'a> {
             format!("{terminal} paste fresh-{name}"),
             format!("{terminal} picture Ok(Png) {}x{}", NEW.0, NEW.1),
         ];
-        if self.core {
+        if core {
             lines.push(format!("{terminal} paste {}", path(index)));
         }
         lines.push(end);
