@@ -245,6 +245,9 @@ fn asked(seen: &Seen<'_>, question: &Question) -> Option<(usize, Option<usize>)>
     last
 }
 
+/// How the reason of an answer that fails a claim begins; the choice's id follows.
+pub const OWNER_SAW: &str = "the owner saw: ";
+
 /// Whether an answer given now would count.
 pub(crate) fn is_asked(seen: &Seen<'_>, question: &Question) -> bool {
     asked(seen, question).is_some_and(|(_, end)| end.is_none())
@@ -285,7 +288,7 @@ pub(super) fn answer(
     match &stamped.event {
         Event::Answer { choice, .. } if wanted.contains(choice) => Verdict::Pass,
         Event::Answer { choice, .. } if !unsure.contains(choice) => {
-            Verdict::fail(format!("the owner saw: {choice}"), [stamped.seq])
+            Verdict::fail(format!("{OWNER_SAW}{choice}"), [stamped.seq])
         }
         _ => Verdict::Pending,
     }

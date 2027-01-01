@@ -40,7 +40,7 @@ impl Session {
             return Some(Unsettled::Missed);
         }
         // What the hand does after it said so is another try.
-        let mut last = self.record[self.start..].iter().rev();
+        let last = self.record[self.start..].iter().rev();
         last.map(|event| &event.event)
             .find(|event| !event.is_passive() || **event == Event::NothingHappened)
             .is_some_and(|event| *event == Event::NothingHappened)

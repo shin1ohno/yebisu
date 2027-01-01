@@ -31,6 +31,7 @@ pub use noted::{Note, What};
 pub use pattern::Pattern;
 pub(crate) use pattern::{Need, words};
 pub use seen::Seen;
+pub use state::OWNER_SAW;
 pub(crate) use state::{answered, is_asked, is_over};
 
 /// Input that did not arrive after this long was lost: a practice host is in

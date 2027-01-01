@@ -717,9 +717,12 @@ mod check {
     pub(crate) const CHECK_CHOICE_9: &str = "qa.check.choice-9";
     pub(crate) const CHECK_CLOSE: &str = "qa.check.close";
     pub(crate) const CHECK_CONTINUE: &str = "qa.check.continue";
+    pub(crate) const CHECK_END: &str = "qa.check.end";
+    pub(crate) const CHECK_END_NOW: &str = "qa.check.end-now";
     pub(crate) const CHECK_KEEP: &str = "qa.check.keep";
     pub(crate) const CHECK_MOVE: &str = "qa.check.move";
     pub(crate) const CHECK_NORMAL: &str = "qa.check.normal";
+    pub(crate) const CHECK_NOTHING: &str = "qa.check.nothing";
     pub(crate) const CHECK_PAUSE: &str = "qa.check.pause";
     pub(crate) const CHECK_PILL: &str = "qa.check.pill";
     pub(crate) const CHECK_READY: &str = "qa.check.ready";
@@ -727,6 +730,7 @@ mod check {
     pub(crate) const CHECK_REASON_2: &str = "qa.check.reason-2";
     pub(crate) const CHECK_REASON_3: &str = "qa.check.reason-3";
     pub(crate) const CHECK_REASON_4: &str = "qa.check.reason-4";
+    pub(crate) const CHECK_REDO_1: &str = "qa.check.redo-1";
     pub(crate) const CHECK_SHRINK: &str = "qa.check.shrink";
     pub(crate) const CHECK_SKIP_STAGE: &str = "qa.check.skip-stage";
     // keep-sorted end

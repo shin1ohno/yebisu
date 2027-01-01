@@ -8,14 +8,17 @@ use super::{
 use std::collections::BTreeSet;
 use yebisu_check::{
     catalog::{self, Catalog, Gesture, Need, Source},
-    checks::Verdict,
-    result::{ItemResult, Status, items},
-    session::{ClaimProgress, Saved, Standing},
+    checks::{Check, Note, OWNER_SAW, Verdict},
+    result::{ClaimResult, ItemResult, Status, failures, items},
+    session::{ClaimProgress, Session, Standing, Unsettled},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Card {
     Start(Start),
+    /// The owner has the terminal back. One line on a pill, which leads to the
+    /// start page.
+    Paused(String),
     Setup(Setup),
     Step(Step),
     Summary(Summary),
@@ -26,8 +29,37 @@ pub(crate) struct Start {
     /// Whether the buttons that begin a session work yet.
     pub(super) ready: bool,
     pub(super) about: String,
-    /// The line under 「続きから」; `None` without an unfinished session.
-    pub(super) unfinished: Option<String>,
+    pub(super) unfinished: Option<Rest>,
+}
+
+/// An unfinished session on the start page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Rest {
+    /// The line under 「続きから」.
+    pub(super) line: String,
+    /// The owner paused it in this process, so the page can be left for the
+    /// terminal and opened again.
+    pub(super) paused: bool,
+    pub(super) done: usize,
+    /// What is recorded as not reached when it ends here.
+    pub(super) ahead: usize,
+    pub(super) failures: Failures,
+}
+
+/// What failed so far, by gesture and in the order of the session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Failures {
+    pub(super) all: Vec<Failure>,
+    /// This build recorded them, so the gestures can be done again.
+    pub(super) redo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Failure {
+    pub(super) gesture: String,
+    pub(super) title: String,
+    /// Each claim with the recorded reason.
+    pub(super) lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +79,12 @@ pub(crate) struct Setup {
 pub(crate) struct Place {
     pub(super) done: usize,
     pub(super) all: usize,
+    /// Of the planned time, in percent.
+    pub(super) percent: u32,
+    /// Left at the owner's own pace.
     pub(super) minutes: u32,
+    /// The running gesture was done before.
+    pub(super) back: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +98,8 @@ pub(crate) struct Step {
     pub(super) claims: Vec<Claim>,
     pub(super) questions: Vec<Question>,
     pub(super) turn: Turn,
+    /// The hand does something in this gesture, so it can be without effect.
+    pub(super) hand: bool,
     pub(super) attempt: u32,
     pub(super) place: Place,
 }
@@ -74,6 +113,8 @@ pub(crate) enum Turn {
     /// Everything was seen; the gesture closes by itself.
     Settled,
     Failed,
+    /// Nothing is wrong, and this attempt cannot be settled any more.
+    Unsettled(Unsettled),
     /// The app could not arrange it.
     Broken(String),
 }
@@ -82,12 +123,16 @@ pub(crate) enum Turn {
 pub(crate) struct Claim {
     pub(super) say: String,
     pub(super) state: State,
+    /// What it wrote down, which says nothing about whether that is right.
+    pub(super) notes: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Waiting,
     Seen,
+    /// It only had to be written down.
+    Recorded,
     Wrong(String),
 }
 
@@ -98,6 +143,8 @@ pub(crate) struct Question {
     pub(super) choices: Vec<Choice>,
     /// An answer stays until the gesture is repeated.
     pub(super) answered: bool,
+    /// It is about a moment.
+    pub(super) passes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,11 +157,14 @@ pub(crate) struct Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Summary {
     pub(super) passed: usize,
+    /// Settled by a value that was written down, which is no pass.
+    pub(super) recorded: usize,
     pub(super) failed: usize,
     pub(super) not_observed: usize,
     pub(super) not_possible: usize,
-    /// The gestures that hold a failure, by title, with the claim and why.
-    pub(super) failures: Vec<(String, String)>,
+    pub(super) failures: Failures,
+    /// Whether the buttons that do a gesture again work yet.
+    pub(super) ready: bool,
 }
 
 /// Why the owner cannot do a gesture or a stage now. The words are the
@@ -151,11 +201,12 @@ fn need(need: Need) -> &'static str {
 
 /// The unfinished session the start page offers.
 pub(super) struct Left<'a> {
-    pub(super) saved: &'a Saved,
+    pub(super) session: &'a Session,
     /// This very build recorded it.
     pub(super) same_build: bool,
     /// The app ended by itself in the middle of a gesture.
     pub(super) crashed: bool,
+    pub(super) paused: bool,
 }
 
 impl Start {
@@ -175,68 +226,124 @@ impl Start {
                 minutes(seconds)
             )
         };
-        let unfinished = catalog.zip(unfinished).map(|(catalog, left)| {
-            let done = catalog
-                .gestures
-                .iter()
-                .position(|gesture| gesture.id == left.saved.gesture)
-                .unwrap_or(0);
-            let seconds: u32 = catalog
-                .gestures
-                .iter()
-                .skip(done)
-                .map(|gesture| gesture.seconds)
-                .sum();
-            let build = if left.same_build {
-                ""
-            } else {
-                "ビルドが変わったので、別の記録になります。"
-            };
-            let end = if left.crashed && left.same_build {
-                "前回は操作の途中でアプリが自分で終了しました。その操作は失敗として残ります。"
-            } else {
-                ""
-            };
-            format!(
-                "{done}個まで済み、残り約{}分です。{build}{end}",
-                minutes(seconds)
-            )
-        });
         Self {
             ready,
             about,
-            unfinished,
+            unfinished: unfinished.map(Rest::new),
+        }
+    }
+
+    pub(super) fn is_paused(&self) -> bool {
+        self.unfinished.as_ref().is_some_and(|rest| rest.paused)
+    }
+
+    /// What the pill says while the owner uses the terminal.
+    pub(super) fn resting(&self) -> String {
+        let rest = self.unfinished.as_ref();
+        let (done, ahead) = rest.map_or((0, 0), |rest| (rest.done, rest.ahead));
+        format!("確認を続ける · {done}/{}", done + ahead)
+    }
+}
+
+impl Rest {
+    fn new(left: Left<'_>) -> Self {
+        let place = place(left.session);
+        let build = if left.same_build {
+            ""
+        } else {
+            "ビルドが変わったので、前の記録を終えて、別の記録で続けます。"
+        };
+        let end = if left.crashed {
+            "前回は操作の途中でアプリが自分で終了しました。その操作は失敗として残ります。"
+        } else {
+            ""
+        };
+        Self {
+            line: format!(
+                "{}個まで済み、残り約{}分です。{build}{end}",
+                place.done, place.minutes
+            ),
+            paused: left.paused,
+            done: place.done,
+            ahead: place.all - place.done,
+            failures: Failures::of(left.session, left.same_build),
         }
     }
 }
 
-/// The card of a running session; its summary once no gesture is left.
-pub(super) fn card(run: &Run) -> Option<Card> {
-    let Some(gesture) = run.gesture() else {
-        return Some(Card::Summary(summary(run)));
-    };
-    let catalog = run.session.catalog();
-    let stage = catalog.stage(&gesture.stage)?;
-    let (done, all) = run.session.position();
-    let place = Place {
+impl Failures {
+    fn of(session: &Session, redo: bool) -> Self {
+        let found = failures(session.results());
+        let mut all: Vec<Failure> = Vec::new();
+        for gesture in &session.catalog().gestures {
+            let mine = || found.iter().filter(|claim| claim.gesture == gesture.id);
+            // An earlier attempt often failed for the same.
+            let last = mine().map(|claim| claim.attempt).max();
+            let lines: Vec<String> = mine()
+                .filter(|claim| Some(claim.attempt) == last)
+                .map(|claim| reason(gesture, claim))
+                .collect();
+            if !lines.is_empty() {
+                all.push(Failure {
+                    gesture: gesture.id.clone(),
+                    title: gesture.title.clone(),
+                    lines,
+                });
+            }
+        }
+        Self { all, redo }
+    }
+}
+
+/// A failed claim with why, as it was recorded. An answer is named by the words
+/// the owner chose.
+fn reason(gesture: &Gesture, claim: &ClaimResult) -> String {
+    let choices = gesture.questions.iter().flat_map(|one| &one.choices);
+    let label = claim
+        .why
+        .strip_prefix(OWNER_SAW)
+        .and_then(|saw| choices.into_iter().find(|choice| choice.id == saw));
+    match label {
+        Some(choice) => format!("{}：答えは「{}」", claim.say, choice.label),
+        None => format!("{}：{}", claim.say, claim.why),
+    }
+}
+
+/// How far a session is, counted in gestures and in planned time.
+pub(super) fn place(session: &Session) -> Place {
+    let (done, all) = session.position();
+    let (left, planned) = (session.seconds_left(), session.catalog().seconds());
+    Place {
         done,
         all,
-        minutes: minutes(run.session.seconds_left()),
-    };
+        percent: 100 - (left * 100).div_ceil(planned.max(1)).min(100),
+        minutes: minutes(session.at_own_pace(left)),
+        back: session.is_back(),
+    }
+}
+
+/// The card of a running session.
+pub(super) fn card(run: &Run) -> Option<Card> {
+    let gesture = run.gesture()?;
+    let catalog = run.session.catalog();
+    let stage = catalog.stage(&gesture.stage)?;
+    let place = place(&run.session);
     if run.phase == Phase::Setup {
         let rest: Vec<&Gesture> = catalog
             .gestures
             .iter()
-            .skip(done)
+            .skip(place.done)
+            .take(if run.session.is_back() { 1 } else { usize::MAX })
             .filter(|other| other.stage == gesture.stage)
             .collect();
+        let planned = rest.iter().map(|gesture| gesture.seconds).sum();
         return Some(Card::Setup(Setup {
             drawn: run.drawn(),
             title: stage.title.clone(),
             lines: stage.setup.clone(),
             needs: stage.needs.iter().copied().map(need).collect(),
             gestures: rest.len(),
-            minutes: minutes(rest.iter().map(|gesture| gesture.seconds).sum()),
+            minutes: minutes(run.session.at_own_pace(planned)),
             place,
         }));
     }
@@ -250,27 +357,30 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         Phase::Doing => match *run.standing() {
             Standing::Failed => Turn::Failed,
             Standing::Settled => Turn::Settled,
-            Standing::Open | Standing::Finished => Turn::Open,
+            Standing::Open | Standing::Finished => {
+                run.session.unsettled().map_or(Turn::Open, Turn::Unsettled)
+            }
         },
     };
     // Before the owner's turn nothing is evidence, so nothing is shown as it.
     let judged = matches!(run.phase, Phase::Doing | Phase::Broken(_));
-    let questions: Vec<Question> = gesture
+    let every: Vec<Question> = gesture
         .questions
         .iter()
         .map(|question| {
-            let answer = run.answers.get(&question.id);
+            let answer = run.session.answered(&question.id);
             Question {
                 id: question.id.clone(),
                 ask: question.ask.clone(),
                 answered: answer.is_some(),
+                passes: question.when.is_some(),
                 choices: question
                     .choices
                     .iter()
                     .map(|choice| Choice {
                         id: choice.id.clone(),
                         label: choice.label.clone(),
-                        chosen: answer == Some(&choice.id),
+                        chosen: answer == Some(choice.id.as_str()),
                     })
                     .collect(),
             }
@@ -281,8 +391,12 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         .progress()
         .into_iter()
         .zip(&gesture.claims)
-        .map(|(progress, claim)| claim_line(progress, claim, judged, &questions))
+        .map(|(progress, claim)| claim_line(progress, claim, judged, &every))
         .collect();
+    // A question about a moment is on the card only while that lasts.
+    let asked = run.session.asked();
+    let asked = |question: &Question| asked.iter().any(|one| one.id == question.id);
+    let questions = every.iter().filter(|one| asked(one)).cloned().collect();
     Step {
         drawn: run.drawn(),
         stage,
@@ -293,6 +407,10 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         claims,
         questions,
         turn,
+        hand: gesture
+            .claims
+            .iter()
+            .any(|claim| claim.source != Source::Auto),
         attempt: run.session.attempt(),
         place,
     }
@@ -315,6 +433,7 @@ fn claim_line(
         _ if !judged => State::Waiting,
         // Why it cannot be decided may name what would be the right answer.
         Verdict::Pending | Verdict::Undecided { .. } => State::Waiting,
+        Verdict::Pass if claim.checks.iter().all(only_notes) => State::Recorded,
         Verdict::Pass => State::Seen,
         // The owner's own words say more than the choice's id.
         Verdict::Fail { why, .. } if progress.source == Source::Eye => {
@@ -340,54 +459,69 @@ fn claim_line(
     } else {
         progress.say
     };
-    Claim { say, state }
+    let notes = (judged && !progress.notes.is_empty()).then(|| recorded(&progress.notes, &asked));
+    Claim { say, state, notes }
 }
 
-fn summary(run: &Run) -> Summary {
-    let claims = run.session.results();
-    let items = items(claims);
+fn only_notes(check: &Check) -> bool {
+    match check {
+        Check::Noted { .. } => true,
+        Check::During { checks, .. } => checks.iter().all(only_notes),
+        _ => false,
+    }
+}
+
+/// The values as they are in the record. Each has its name only where there are
+/// several: the claim says what a single one is about.
+fn recorded(notes: &[Note], asked: &[&Question]) -> String {
+    let value = |note: &Note| {
+        let choices = asked.iter().flat_map(|question| &question.choices);
+        match &note.value {
+            serde_json::Value::String(text) if text == "none" => "なし".to_owned(),
+            serde_json::Value::String(text) => choices
+                .into_iter()
+                .find(|choice| choice.chosen && choice.id == *text)
+                .map_or_else(|| text.clone(), |choice| choice.label.clone()),
+            value => match value["times"].as_u64() {
+                Some(times) => format!("{times}回"),
+                None => value.to_string(),
+            },
+        }
+    };
+    let values: Vec<String> = notes
+        .iter()
+        .map(|note| match notes {
+            [_] => value(note),
+            _ => format!("{}：{}", note.name, value(note)),
+        })
+        .collect();
+    format!("記録した値：{}", values.join("、"))
+}
+
+/// What a session that ended leaves. `redo` as in [`Failures`].
+pub(super) fn summary(session: &Session, redo: bool) -> Summary {
+    let items = items(session.results());
+    let gestures = session.catalog().gestures.iter();
+    let judged: BTreeSet<&String> = gestures
+        .flat_map(|gesture| &gesture.claims)
+        .filter(|claim| !claim.checks.iter().all(only_notes))
+        .flat_map(|claim| &claim.items)
+        .collect();
+    let passes = items.iter().filter(|item| item.status == Status::Pass);
+    let recorded = passes.filter(|item| !judged.contains(&item.item)).count();
     let count = |status| {
         items
             .iter()
             .filter(|item: &&ItemResult| item.status == status)
             .count()
     };
-    let title = |id: &str| {
-        run.session
-            .catalog()
-            .gestures
-            .iter()
-            .find(|gesture| gesture.id == id)
-            .map_or_else(|| id.to_owned(), |gesture| gesture.title.clone())
-    };
-    let failed: BTreeSet<&str> = items
-        .iter()
-        .filter(|item| item.status == Status::Fail)
-        .map(|item| item.item.as_str())
-        .collect();
-    let mut failures: Vec<(String, String)> = Vec::new();
-    for claim in claims.iter().filter(|claim| {
-        claim.status == Status::Fail
-            && claim
-                .items
-                .iter()
-                .any(|item| failed.contains(item.as_str()))
-    }) {
-        let line = match claim.source {
-            // Its reason names the choice only by its id.
-            Source::Eye => claim.say.clone(),
-            Source::Hand | Source::Auto => format!("{}：{}", claim.say, claim.why),
-        };
-        let line = (title(&claim.gesture), line);
-        if !failures.contains(&line) {
-            failures.push(line);
-        }
-    }
     Summary {
-        passed: count(Status::Pass),
+        passed: count(Status::Pass) - recorded,
+        recorded,
         failed: count(Status::Fail),
         not_observed: count(Status::NotObserved),
         not_possible: count(Status::NotPossible),
-        failures,
+        failures: Failures::of(session, redo),
+        ready: false,
     }
 }

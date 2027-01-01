@@ -213,11 +213,9 @@ fn an_answer_while_composing_leaves_the_composition_open(cx: &mut TestAppContext
     assert_eq!(untouched(&view, cx), before);
     assert_eq!(reached(&view, cx, &wire), Vec::<String>::new());
     view.update(cx, |this, _| {
-        let answers = this.device_check.run().map(|run| run.answers.clone());
-        assert_eq!(
-            answers.and_then(|answers| answers.get("where").cloned()),
-            Some("below".to_owned())
-        );
+        let run = this.device_check.run();
+        let answer = run.and_then(|run| run.session.answered("where"));
+        assert_eq!(answer, Some("below"));
     });
 }
 
@@ -314,13 +312,13 @@ fn the_card_moves_away_from_the_row_being_composed(cx: &mut TestAppContext) {
     let bench = Bench::new("view-row");
     let (view, cx, _wire) = composing(&bench, "type", cx);
     for edge in [Edge::Top, Edge::Bottom] {
-        view.update(cx, |this, _| this.device_check.look.edge = edge);
+        view.update(cx, |this, _| this.device_check.look.wish.edge = edge);
         let (card, row) = card_and_row(&view, cx);
         assert!(clear(card, row), "{edge:?}: {card:?} over {row:?}");
     }
     // The cursor on the last row: whatever the edge, the card is above it.
     view.update(cx, |this, _| {
-        this.device_check.look.edge = Edge::Bottom;
+        this.device_check.look.wish.edge = Edge::Bottom;
         let surface = this.terminal.live.surface.clone();
         let Some(mut surface) = surface else {
             panic!("no surface");
@@ -414,7 +412,7 @@ fn the_card_leaves_marked_text_that_moved_since_uikit_asked(cx: &mut TestAppCont
         };
         cursor.y = last;
         this.terminal.live.surface = Some(surface);
-        this.device_check.look.edge = Edge::Bottom;
+        this.device_check.look.wish.edge = Edge::Bottom;
     });
     let (card, row) = card_and_row(&view, cx);
     assert!(clear(card, row), "{card:?} over {row:?}");
@@ -429,7 +427,7 @@ fn the_card_leaves_the_composed_place_also_under_the_app_zoom(cx: &mut TestAppCo
     leave_the_terminal(&view, cx);
     view.update(cx, |this, _| {
         this.text_scale.platform = 2.;
-        this.device_check.look.edge = Edge::Top;
+        this.device_check.look.wish.edge = Edge::Top;
     });
     // Where a card at the top edge lies, as the app draws it.
     let row = Bounds::new(point(px(400.), px(150.)), size(px(40.), px(20.)));
@@ -487,6 +485,7 @@ fn every_button_fits_a_window_of_320_points(cx: &mut TestAppContext) {
         &[
             "device-check-ready",
             "device-check-skip-stage",
+            "device-check-pause",
             "device-check-move",
             "device-check-shrink",
         ],
@@ -512,7 +511,6 @@ fn every_button_fits_a_window_of_320_points(cx: &mut TestAppContext) {
         &[
             "device-check-reason-0",
             "device-check-reason-3",
-            "device-check-pause",
             "device-check-back",
         ],
     );
@@ -552,7 +550,7 @@ fn the_card_stays_above_a_docked_keyboard_and_the_settings_sheet(cx: &mut TestAp
     assert!(cx.debug_bounds("settings-panel").is_some());
     finger(cx, "device-check-shrink");
     view.update(cx, |this, _| {
-        assert!(this.device_check.look.pill, "the tap reached the card");
+        assert!(this.device_check.look.wish.pill, "the tap reached the card");
         assert!(this.settings_modal, "and not the sheet's backdrop");
     });
 }
@@ -599,7 +597,12 @@ fn a_finger_on_the_card_is_not_recorded_as_one_on_the_app(cx: &mut TestAppContex
 /// The view asks for no focus and no keyboard, so nothing in it can close one.
 #[test]
 fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {
-    let source = include_str!("view.rs");
+    let source = [
+        include_str!("view.rs"),
+        include_str!("view_pages.rs"),
+        include_str!("view_step.rs"),
+    ]
+    .concat();
     for call in [
         "track_focus",
         "focus_handle",
@@ -609,9 +612,11 @@ fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {
         "handle_input",
         "notify_text_input_changed",
     ] {
-        assert!(!source.contains(call), "view.rs uses {call}");
+        assert!(!source.contains(call), "the card uses {call}");
     }
 }
 
+#[path = "view_hour_tests.rs"]
+mod hour;
 #[path = "view_page_tests.rs"]
 mod page;

@@ -7,6 +7,7 @@ use crate::device_check::{
     store::{OWNER, STATE},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::time::Duration;
 use yebisu_check::{catalog::Act, session::Standing};
 
 /// The process ends without a word: the state is older than the log. `phase`
@@ -130,7 +131,8 @@ fn on_the_start_page(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String
         let Some(Card::Start(start)) = &this.device_check.card else {
             panic!("no start page: {:?}", this.device_check.card);
         };
-        start.unfinished.clone().unwrap_or_default()
+        let rest = start.unfinished.as_ref();
+        rest.map(|rest| rest.line.clone()).unwrap_or_default()
     })
 }
 
@@ -322,6 +324,31 @@ fn another_build_begins_its_own_record_at_the_same_gesture(cx: &mut TestAppConte
         "no result of the old build"
     );
     assert_eq!(bench.log().first().map(|event| event.seq), Some(1));
+    // The old record ends under the build that made it, and says what it did not
+    // come to.
+    let old = json(&renamed.join("results.json"));
+    assert_eq!(
+        (&old["build"]["commit"], &old["finished"]),
+        (&"another".into(), &true.into())
+    );
+    let claims = old["claims"].as_array().into_iter().flatten();
+    let why = claims.map(|claim| {
+        let text = |field: &str| claim[field].as_str().unwrap_or_default().to_owned();
+        (text("gesture"), text("why"))
+    });
+    assert_eq!(
+        why.collect::<Vec<_>>(),
+        [
+            pair("type", "今日は時間がない"),
+            pair("look", ""),
+            pair("restart", "not reached"),
+            pair("restart", "not reached"),
+            pair("alone", "not reached"),
+        ]
+    );
+    assert!(!renamed.join(STATE).exists(), "nobody goes on with it");
+    let log = read(&renamed.join(crate::device_check::store::EVENTS));
+    assert!(yebisu_check::event::parse_record(&log).is_ok());
 }
 
 #[gpui::test]

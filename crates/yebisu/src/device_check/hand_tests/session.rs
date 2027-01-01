@@ -134,7 +134,7 @@ impl<'a> Hand<'a> {
                 self.finger_on(&format!("device-check-choice-{}", before + at));
                 let answered = self.ipad.app(|this, _, _| {
                     let run = this.device_check.run();
-                    run.is_none_or(|run| run.answers.get(question).is_some_and(|a| a == choice))
+                    run.is_none_or(|run| run.session.answered(question) == Some(choice))
                 });
                 assert!(answered, "the tap did not answer {question}");
                 return;

@@ -5,16 +5,18 @@
 //! focus, the keyboard and an open composition stay as they are; its hitbox
 //! hides what lies under it and it is a front layer, so no touch on it
 //! reaches the terminal (`view_tests.rs` proves each).
+#[path = "view_pages.rs"]
+mod pages;
 #[path = "view_place.rs"]
 mod place;
 #[path = "view_qa.rs"]
 mod qa;
+#[path = "view_step.rs"]
+mod step;
 
 use super::{
     runner::{Drawn, Press},
-    view_model::{
-        BROKEN, Card, Claim, Place, Question, REASONS, Setup, Start, State, Step, Summary, Turn,
-    },
+    view_model::{Card, Place, Setup, State, Step, Turn},
 };
 use crate::{
     app::Smoke,
@@ -29,35 +31,49 @@ use crate::{
 };
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, HitboxBehavior, MouseButton, Rgba, Role,
-    ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px, relative, rgb,
 };
-pub(crate) use place::Edge;
-use place::{Placed, Span, place};
+use pages::{start_page, summary_page};
+use place::{Area, Clear, Edge, Placed, Span, Widths, Wish, place};
 #[cfg(test)]
 pub(super) use qa::rows;
+use step::{setup_card, step_card};
 
 /// The card's width, or the window's less a margin on each side.
 const WIDTH: f32 = 560.;
 const MARGIN: f32 = 8.;
 /// The text to type, large enough to read at arm's length.
 const PROMPT: f32 = 24.;
-const PILL_WIDTH: f32 = 176.;
+const PILL_WIDTH: f32 = 208.;
 
 /// How the owner left the card.
 #[derive(Default)]
 pub(crate) struct Look {
-    pub(super) edge: Edge,
-    pub(super) pill: bool,
+    wish: Wish,
     /// The list of reasons is open.
     pub(super) reasons: bool,
+    /// What the owner has to confirm, because it cannot be taken back.
+    confirm: Option<Press>,
+    /// The owner opened the card although it lies over a part of the gesture.
+    over_parts: bool,
     scroll: ScrollHandle,
 }
 
 impl Look {
+    /// The owner has to see what the card says now.
+    pub(super) fn open(&mut self) {
+        self.wish.pill = false;
+    }
+
     /// A new gesture shows its card from the top.
     pub(super) fn reset(&mut self) {
-        self.pill = false;
+        self.wish = Wish {
+            edge: self.wish.edge,
+            ..Wish::default()
+        };
         self.reasons = false;
+        self.confirm = None;
+        self.over_parts = false;
         self.scroll.set_offset(Default::default());
     }
 }
@@ -141,17 +157,31 @@ pub(crate) fn over(
     };
     let warning = app.device_check.warning();
     let overlay = match card {
-        Card::Start(start) => sheet(app, start_page(&start, cx), warning, window),
+        Card::Start(start) => sheet(app, start_page(app, &start, cx), warning, window),
         Card::Summary(summary) => sheet(app, summary_page(&summary, cx), warning, window),
+        Card::Paused(line) => {
+            let back = cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.press_device_check(None, Press::Page, cx);
+            });
+            let wish = Wish {
+                pill: true,
+                ..app.device_check.look.wish
+            };
+            let placed = placed(app, wish, window);
+            let content = pill(line, false).on_click(back).into_any_element();
+            layer(app, placed, content, window)
+        }
         Card::Setup(setup) => {
-            let small = small_line(setup.place, "準備".to_owned());
+            let small = (small_line(setup.place, "準備".to_owned()), false);
             let (body, actions) = setup_card(app, &setup, cx);
-            card_layer(app, setup.place, small, body, actions, warning, window, cx)
+            let (drawn, place) = (&setup.drawn, setup.place);
+            card_layer(app, drawn, place, small, body, actions, warning, window, cx)
         }
         Card::Step(step) => {
-            let small = small_line(step.place, short_state(&step));
+            let small = (small_line(step.place, short_state(&step)), asks_now(&step));
             let (body, actions) = step_card(app, &step, cx);
-            card_layer(app, step.place, small, body, actions, warning, window, cx)
+            let (drawn, place) = (&step.drawn, step.place);
+            card_layer(app, drawn, place, small, body, actions, warning, window, cx)
         }
     };
     div()
@@ -162,9 +192,8 @@ pub(crate) fn over(
         .into_any_element()
 }
 
-/// The part of the window that no system bar and no docked keyboard covers,
-/// and its left and right insets.
-fn free_area(app: &Smoke, window: &Window) -> (Span, f32, f32) {
+/// The part of the window that no system bar and no docked keyboard covers.
+fn free_area(app: &Smoke, window: &Window) -> Area {
     let viewport = window.viewport_size();
     let size = Size::new(viewport.width.into(), viewport.height.into());
     let insets = app.platform_insets(window);
@@ -185,11 +214,11 @@ fn free_area(app: &Smoke, window: &Window) -> (Span, f32, f32) {
     if app.platform_window_controls(window).left > 0. {
         area.top += metric::TOUCH;
     }
-    (
-        area,
-        f32::from(insets.safe_area.left),
-        f32::from(insets.safe_area.right),
-    )
+    Area {
+        left: f32::from(insets.safe_area.left) + MARGIN,
+        right: size.width - f32::from(insets.safe_area.right) - MARGIN,
+        span: area,
+    }
 }
 
 /// The row where text goes: the terminal's cursor row, or the last place
@@ -234,7 +263,9 @@ fn short_state(step: &Step) -> String {
         Turn::Preparing => "準備中".to_owned(),
         Turn::Settled => "確認できた".to_owned(),
         Turn::Failed => "違う".to_owned(),
+        Turn::Unsettled(_) => "決まらない".to_owned(),
         Turn::Broken(_) => "準備できない".to_owned(),
+        Turn::Open if asks_now(step) => "質問があります".to_owned(),
         Turn::Open => {
             let waiting = step
                 .claims
@@ -246,40 +277,91 @@ fn short_state(step: &Step) -> String {
     }
 }
 
-/// The card or its pill at the edge where it covers no composed row.
+/// A question about a moment waits for its answer, and that moment passes.
+fn asks_now(step: &Step) -> bool {
+    step.turn == Turn::Open
+        && step
+            .questions
+            .iter()
+            .any(|question| question.passes && !question.answered)
+}
+
+/// The place for the card, or for its pill.
+fn placed(app: &Smoke, wish: Wish, window: &Window) -> Placed {
+    let area = free_area(app, window);
+    let room = area.right - area.left;
+    let widths = Widths {
+        card: WIDTH.min(room),
+        pill: PILL_WIDTH.min(room),
+    };
+    // The record counts in the iPad's points, this view in the app's.
+    let scale = app.text_scale.in_force;
+    let parts = app.device_check.looked_at().into_iter().map(|rect| Area {
+        left: rect.x / scale,
+        right: (rect.x + rect.w) / scale,
+        span: Span {
+            top: rect.y / scale,
+            bottom: rect.bottom() / scale,
+        },
+    });
+    let clear = Clear {
+        row: composed_row(app),
+        parts: if app.device_check.look.over_parts {
+            Vec::new()
+        } else {
+            parts.collect()
+        },
+    };
+    place(area, &clear, wish, widths)
+}
+
+/// The card or its pill where it covers no composed row and no part that the
+/// gesture is about.
 #[allow(clippy::too_many_arguments, reason = "the parts of one card")]
 fn card_layer(
     app: &mut Smoke,
+    drawn: &Drawn,
     progress: Place,
-    small: String,
+    (small, calls): (String, bool),
     body: AnyElement,
     actions: AnyElement,
     warning: Option<String>,
     window: &mut Window,
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
-    let (area, left, right) = free_area(app, window);
-    let viewport = window.viewport_size();
-    let look = &app.device_check.look;
-    let placed = place(area, composed_row(app), look.edge, look.pill);
+    let wish = app.device_check.look.wish;
+    let placed = placed(app, wish, window);
     // Where it had to go it stays: a card that jumps back is in the way.
-    app.device_check.look.edge = placed.edge;
-    let room = f32::from(viewport.width) - left - right - 2. * MARGIN;
-    let content = if placed.pill {
-        pill(small, cx)
-    } else {
-        full_card(app, progress, body, actions, warning, placed, cx)
+    app.device_check.look.wish = Wish {
+        edge: placed.edge,
+        side: placed.side,
+        ..wish
     };
-    let width = if placed.pill { PILL_WIDTH } else { WIDTH }.min(room);
+    let content = if placed.pill {
+        let open = cx.listener(|this, _: &ClickEvent, _, cx| {
+            let look = &mut this.device_check.look;
+            // One that had to shrink opens over the parts it left free.
+            look.over_parts = !look.wish.pill;
+            look.wish.pill = false;
+            cx.notify();
+        });
+        pill(small, calls).on_click(open).into_any_element()
+    } else {
+        full_card(app, drawn, progress, body, actions, warning, placed, cx)
+    };
+    layer(app, placed, content, window)
+}
+
+fn layer(app: &Smoke, placed: Placed, content: AnyElement, window: &Window) -> AnyElement {
     let layer = div()
         .absolute()
-        .w(px(width))
-        .left(px(left + MARGIN + (room - width) / 2.))
+        .w(px(placed.width))
+        .left(px(placed.left))
         .text_points(text::BASE)
         .text_color(rgb(color::TEXT));
     let layer = match placed.edge {
-        Edge::Top => layer.top(px(area.top)),
-        Edge::Bottom => layer.bottom(viewport.height - px(area.bottom)),
+        Edge::Top => layer.top(px(placed.span.top)),
+        Edge::Bottom => layer.bottom(window.viewport_size().height - px(placed.span.bottom)),
     };
     layer
         .child(front_layer(content, app.front_layers.clone()))
@@ -316,9 +398,16 @@ fn panel(id: &'static str) -> Stateful<gpui::Div> {
         .overflow_hidden()
 }
 
-fn pill(line: String, cx: &mut Context<Smoke>) -> AnyElement {
-    panel("device-check-pill")
-        .relative()
+/// `calls`: something on the card waits and will not wait for long.
+fn pill(line: String, calls: bool) -> Stateful<gpui::Div> {
+    let pill = panel("device-check-pill");
+    let pill = if calls {
+        pill.bg(rgb(color::ACCENT))
+            .text_color(rgb(color::BACKGROUND))
+    } else {
+        pill
+    };
+    pill.relative()
         .role(Role::Button)
         .aria_label(format!("確認カードを開く、{line}"))
         .h(px(place::PILL))
@@ -326,17 +415,32 @@ fn pill(line: String, cx: &mut Context<Smoke>) -> AnyElement {
         .items_center()
         .justify_center()
         .rounded_full()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.device_check.look.pill = false;
-            cx.notify();
-        }))
         .child(line.clone())
         .children(qa_ax::mark(ids::CHECK_PILL, line))
+}
+
+/// The part of the planned time that is done.
+fn progress_bar(percent: u32) -> AnyElement {
+    div()
+        .flex_none()
+        .debug_selector(|| "device-check-progress".into())
+        .h(px(3.))
+        .w_full()
+        .bg(rgb(color::RAISED))
+        .child(
+            div()
+                .debug_selector(|| "device-check-progress-done".into())
+                .h_full()
+                .w(relative(percent as f32 / 100.))
+                .bg(rgb(color::ACCENT)),
+        )
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments, reason = "the parts of one card")]
 fn full_card(
     app: &Smoke,
+    drawn: &Drawn,
     progress: Place,
     body: AnyElement,
     actions: AnyElement,
@@ -344,6 +448,7 @@ fn full_card(
     placed: Placed,
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
+    const PAUSE: &str = "中断";
     const SHRINK: &str = "カードを小さくする";
     const MOVE: &str = "カードを反対の端へ動かす";
     let arrow = match placed.edge {
@@ -356,18 +461,28 @@ fn full_card(
         .items_center()
         .gap(px(metric::INLINE_GAP))
         .pl(px(metric::SIDE))
-        .child(div().flex_1().min_w_0().child(muted(format!(
-            "{} / {} · 残り約{}分",
-            progress.done + 1,
-            progress.all,
-            progress.minutes
-        ))))
+        .child(div().flex_1().min_w_0().child(muted(if progress.back {
+            format!("やり直し · 残り約{}分", progress.minutes)
+        } else {
+            format!(
+                "{} / {} · 残り約{}分",
+                progress.done + 1,
+                progress.all,
+                progress.minutes
+            )
+        })))
+        .child(
+            button("device-check-pause", PAUSE, Weight::Plain)
+                .bg(rgb(color::SURFACE))
+                .on_click(pressed(drawn, Press::Pause, cx))
+                .children(qa_ax::mark(ids::CHECK_PAUSE, PAUSE)),
+        )
         .child(
             button("device-check-move", arrow, Weight::Plain)
                 .aria_label(MOVE)
                 .bg(rgb(color::SURFACE))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.device_check.look.edge = placed.edge.other();
+                    this.device_check.look.wish.edge = placed.edge.other();
                     cx.notify();
                 }))
                 .children(qa_ax::mark(ids::CHECK_MOVE, MOVE)),
@@ -377,7 +492,9 @@ fn full_card(
                 .aria_label(SHRINK)
                 .bg(rgb(color::SURFACE))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.device_check.look.pill = true;
+                    let look = &mut this.device_check.look;
+                    look.wish.pill = true;
+                    look.over_parts = false;
                     cx.notify();
                 }))
                 .children(qa_ax::mark(ids::CHECK_SHRINK, SHRINK)),
@@ -389,6 +506,7 @@ fn full_card(
         .rounded(px(radius::POPOVER))
         .shadow(vec![shadow::POPOVER.box_shadow()])
         .child(header)
+        .child(progress_bar(progress.percent))
         .children(warning.map(warning_line))
         .child(
             div()
@@ -425,9 +543,10 @@ fn warning_line(line: String) -> AnyElement {
 
 /// A page over the whole app: before and after the session.
 fn sheet(app: &Smoke, page: AnyElement, warning: Option<String>, window: &Window) -> AnyElement {
-    let (area, left, right) = free_area(app, window);
+    let area = free_area(app, window);
     let viewport = window.viewport_size();
-    let width = (f32::from(viewport.width) - left - right - 2. * MARGIN).min(WIDTH);
+    let width = (area.right - area.left).min(WIDTH);
+    let area = area.span;
     div()
         .id("device-check-scrim")
         .absolute()
@@ -476,366 +595,12 @@ fn column() -> gpui::Div {
     div().flex().flex_col().gap(px(metric::GAP))
 }
 
-fn start_page(start: &Start, cx: &mut Context<Smoke>) -> AnyElement {
-    const BEGIN: &str = "実機確認を始める";
-    const GO_ON: &str = "続きから";
-    const NORMAL: &str = "普通に使う";
-    const BORROWS: &str = "確認中は練習用のホストだけを使い、その中で起きたことを記録します。保存済みのホストと設定は、終わると元に戻ります。";
-    // The unfinished session is what the owner most likely came for.
-    let resumes = start.unfinished.is_some();
-    let look = |primary: bool| match (start.ready, primary) {
-        (false, _) => Weight::Off,
-        (true, true) => Weight::Primary,
-        (true, false) => Weight::Plain,
-    };
-    column()
-        .child(title("yebisu 実機確認"))
-        .child(div().child(start.about.clone()))
-        .children(start.unfinished.clone().map(|line| {
-            column()
-                .gap(px(metric::TIGHT_GAP))
-                .child(
-                    button("device-check-continue", GO_ON, look(true))
-                        .on_click(pressed(&None, Press::GoOn, cx))
-                        .children(qa_ax::mark(ids::CHECK_CONTINUE, GO_ON)),
-                )
-                .child(muted(line))
-        }))
-        .child(
-            button("device-check-begin", BEGIN, look(!resumes))
-                .on_click(pressed(&None, Press::Begin, cx))
-                .children(qa_ax::mark(ids::CHECK_BEGIN, BEGIN)),
-        )
-        .child(
-            button("device-check-normal", NORMAL, Weight::Plain)
-                .on_click(pressed(&None, Press::Normal, cx))
-                .children(qa_ax::mark(ids::CHECK_NORMAL, NORMAL)),
-        )
-        // Nothing handles a touch on it, so a UI test touches it first.
-        .child(
-            muted(BORROWS)
-                .relative()
-                .children(qa_ax::mark(ids::CHECK_ABOUT, BORROWS)),
-        )
-        .into_any_element()
-}
-
-fn summary_page(summary: &Summary, cx: &mut Context<Smoke>) -> AnyElement {
-    const CLOSE: &str = "閉じる";
-    let count = |label: &'static str, count: usize, ink: u32| {
-        div()
-            .flex()
-            .justify_between()
-            .child(label)
-            .child(div().text_color(rgb(ink)).child(format!("{count}項目")))
-    };
-    column()
-        .child(title("実機確認が終わりました"))
-        .child(
-            column()
-                .gap(px(metric::TIGHT_GAP))
-                .child(count("確認できた", summary.passed, color::GREEN))
-                .child(count("違う", summary.failed, color::RED))
-                .child(count("見られなかった", summary.not_observed, color::YELLOW))
-                .child(count(
-                    "今はできなかった",
-                    summary.not_possible,
-                    color::MUTED,
-                )),
-        )
-        .children(summary.failures.iter().map(|(gesture, claim)| {
-            div()
-                .child(
-                    div()
-                        .font_weight(weight::SEMIBOLD)
-                        .child(gesture.clone()),
-                )
-                .child(muted(claim.clone()))
-        }))
-        .child("結果はこのiPadに保存しました。Macで just ipad-session-results を実行すると取り込めます。")
-        .child(
-            button("device-check-close", CLOSE, Weight::Primary)
-                .on_click(pressed(&None, Press::Close, cx))
-                .children(qa_ax::mark(ids::CHECK_CLOSE, CLOSE)),
-        )
-        .into_any_element()
-}
-
-fn bullet(mark: impl Into<SharedString>, line: impl IntoElement) -> gpui::Div {
-    div()
-        .flex()
-        .gap(px(metric::INLINE_GAP))
-        .child(
-            div()
-                .flex_none()
-                .w(px(20.))
-                .text_color(rgb(color::ACCENT))
-                .child(mark.into()),
-        )
-        .child(div().flex_1().min_w_0().child(line))
-}
-
-fn needs_line(needs: &[&'static str]) -> Option<gpui::Div> {
-    (!needs.is_empty()).then(|| muted(format!("必要なもの：{}", needs.join("、"))))
-}
-
 fn row() -> gpui::Div {
     div()
         .flex()
         .flex_wrap()
         .justify_end()
         .gap(px(metric::INLINE_GAP))
-}
-
-fn setup_card(app: &Smoke, setup: &Setup, cx: &mut Context<Smoke>) -> (AnyElement, AnyElement) {
-    const READY: &str = "準備できた";
-    const SKIP: &str = "この段はできない";
-    let body = column()
-        .gap(px(metric::INLINE_GAP))
-        .child(title(setup.title.clone()))
-        .child(muted(format!(
-            "操作{}個、約{}分。始める前に用意してください。",
-            setup.gestures, setup.minutes
-        )))
-        .children(needs_line(&setup.needs))
-        .children(setup.lines.iter().map(|line| bullet("・", line.clone())))
-        .into_any_element();
-    if app.device_check.look.reasons {
-        return (body, reasons(&setup.drawn, true, cx));
-    }
-    let actions = row()
-        .child(
-            button("device-check-skip-stage", SKIP, Weight::Plain)
-                .on_click(open_reasons(cx))
-                .children(qa_ax::mark(ids::CHECK_SKIP_STAGE, SKIP)),
-        )
-        .child(
-            button("device-check-ready", READY, Weight::Primary)
-                .on_click(pressed(&setup.drawn, Press::Ready, cx))
-                .children(qa_ax::mark(ids::CHECK_READY, READY)),
-        )
-        .into_any_element();
-    (body, actions)
-}
-
-fn open_reasons(
-    cx: &mut Context<Smoke>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(|this, _, _, cx| {
-        this.device_check.look.reasons = true;
-        cx.notify();
-    })
-}
-
-/// The short list of reasons, the way out for today, and the way back.
-fn reasons(drawn: &Drawn, stage: bool, cx: &mut Context<Smoke>) -> AnyElement {
-    const PAUSE: &str = "ここで中断する";
-    const BACK: &str = "戻る";
-    let mut list = row().child(muted(
-        "理由を選ぶと、できなかったこととして記録して次へ進みます。",
-    ));
-    for (index, reason) in REASONS.into_iter().enumerate() {
-        let press = if stage {
-            Press::SkipStage(reason)
-        } else {
-            Press::Cannot(reason)
-        };
-        list = list.child(
-            button(("device-check-reason", index), reason, Weight::Plain)
-                .on_click(pressed(drawn, press, cx))
-                .children(reason_mark(index, reason)),
-        );
-    }
-    list.child(
-        button("device-check-pause", PAUSE, Weight::Plain)
-            .on_click(pressed(drawn, Press::Pause, cx))
-            .children(qa_ax::mark(ids::CHECK_PAUSE, PAUSE)),
-    )
-    .child(
-        button("device-check-back", BACK, Weight::Primary)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.device_check.look.reasons = false;
-                cx.notify();
-            }))
-            .children(qa_ax::mark(ids::CHECK_BACK, BACK)),
-    )
-    .into_any_element()
-}
-
-/// One constant per mark, as `qa-ax-ids-check.py` reads them.
-fn reason_mark(index: usize, label: &'static str) -> Option<AnyElement> {
-    match index {
-        0 => qa_ax::mark(ids::CHECK_REASON_1, label),
-        1 => qa_ax::mark(ids::CHECK_REASON_2, label),
-        2 => qa_ax::mark(ids::CHECK_REASON_3, label),
-        3 => qa_ax::mark(ids::CHECK_REASON_4, label),
-        _ => None,
-    }
-}
-
-/// The choices of a gesture's questions, counted through; later ones are
-/// reached by touch only.
-fn choice_mark(index: usize, label: String) -> Option<AnyElement> {
-    match index {
-        0 => qa_ax::mark(ids::CHECK_CHOICE_1, label),
-        1 => qa_ax::mark(ids::CHECK_CHOICE_2, label),
-        2 => qa_ax::mark(ids::CHECK_CHOICE_3, label),
-        3 => qa_ax::mark(ids::CHECK_CHOICE_4, label),
-        4 => qa_ax::mark(ids::CHECK_CHOICE_5, label),
-        5 => qa_ax::mark(ids::CHECK_CHOICE_6, label),
-        6 => qa_ax::mark(ids::CHECK_CHOICE_7, label),
-        7 => qa_ax::mark(ids::CHECK_CHOICE_8, label),
-        8 => qa_ax::mark(ids::CHECK_CHOICE_9, label),
-        9 => qa_ax::mark(ids::CHECK_CHOICE_10, label),
-        _ => None,
-    }
-}
-
-fn step_card(app: &Smoke, step: &Step, cx: &mut Context<Smoke>) -> (AnyElement, AnyElement) {
-    let attempt = (step.attempt > 1).then(|| muted(format!("{}回目", step.attempt)));
-    let notice = match &step.turn {
-        Turn::Preparing => Some(muted("アプリが準備しています。少し待ってください。")),
-        Turn::Broken(why) => Some(muted(format!("{BROKEN}：{why}")).text_color(rgb(color::RED))),
-        Turn::Open | Turn::Settled | Turn::Failed => None,
-    };
-    let mut choice = 0;
-    let body = column()
-        .gap(px(metric::INLINE_GAP))
-        .child(
-            div()
-                .child(muted(step.stage.clone()))
-                .child(title(step.title.clone()))
-                .children(attempt),
-        )
-        .children(notice)
-        .children(needs_line(&step.needs))
-        .children(
-            step.steps
-                .iter()
-                .enumerate()
-                .map(|(index, line)| bullet(format!("{}.", index + 1), line.clone())),
-        )
-        .children(step.text.clone().map(prompt))
-        .children(step.questions.iter().map(|question| {
-            let first = choice;
-            choice += question.choices.len();
-            ask(step, question, first, cx)
-        }))
-        .children(step.claims.iter().map(claim_line))
-        .into_any_element();
-    let actions = if app.device_check.look.reasons {
-        reasons(&step.drawn, false, cx)
-    } else {
-        step_actions(step, cx)
-    };
-    (body, actions)
-}
-
-fn step_actions(step: &Step, cx: &mut Context<Smoke>) -> AnyElement {
-    const AGAIN: &str = "もう一度";
-    const CANNOT: &str = "今はできない";
-    const KEEP: &str = "失敗として記録して次へ";
-    const NEXT: &str = "記録して次へ";
-    let mut actions = row().child(
-        button("device-check-cannot", CANNOT, Weight::Plain)
-            .on_click(open_reasons(cx))
-            .children(qa_ax::mark(ids::CHECK_CANNOT, CANNOT)),
-    );
-    if step.turn != Turn::Preparing {
-        let look = match step.turn {
-            Turn::Failed | Turn::Broken(_) => Weight::Primary,
-            _ => Weight::Plain,
-        };
-        actions = actions.child(
-            button("device-check-again", AGAIN, look)
-                .on_click(pressed(&step.drawn, Press::Again, cx))
-                .children(qa_ax::mark(ids::CHECK_AGAIN, AGAIN)),
-        );
-    }
-    let onward = match step.turn {
-        Turn::Failed => Some((KEEP, Press::Keep)),
-        Turn::Broken(_) => Some((NEXT, Press::Cannot(BROKEN))),
-        _ => None,
-    };
-    actions
-        .children(onward.map(|(label, press)| {
-            button("device-check-keep", label, Weight::Plain)
-                .on_click(pressed(&step.drawn, press, cx))
-                .children(qa_ax::mark(ids::CHECK_KEEP, label))
-        }))
-        .into_any_element()
-}
-
-fn prompt(line: String) -> AnyElement {
-    div()
-        .id("device-check-prompt")
-        .debug_selector(|| "device-check-prompt".into())
-        .p(px(metric::INSET))
-        .rounded(px(radius::CARD))
-        .bg(rgb(color::BACKGROUND))
-        .text_points(PROMPT)
-        .child(line)
-        .into_any_element()
-}
-
-fn ask(step: &Step, question: &Question, first: usize, cx: &mut Context<Smoke>) -> AnyElement {
-    // Only the owner's turn takes answers.
-    let open = !question.answered && !matches!(step.turn, Turn::Preparing | Turn::Broken(_));
-    column()
-        .gap(px(metric::TIGHT_GAP))
-        .child(
-            div()
-                .font_weight(weight::MEDIUM)
-                .child(question.ask.clone()),
-        )
-        .children(question.choices.iter().enumerate().map(|(index, choice)| {
-            let look = match (open, choice.chosen) {
-                (true, _) => Weight::Plain,
-                (false, true) => Weight::Primary,
-                (false, false) => Weight::Off,
-            };
-            let press = Press::Answer {
-                question: question.id.clone(),
-                choice: choice.id.clone(),
-            };
-            button(
-                ("device-check-choice", first + index),
-                choice.label.clone(),
-                look,
-            )
-            .when(open, |button| {
-                button.on_click(pressed(&step.drawn, press, cx))
-            })
-            .children(choice_mark(first + index, choice.label.clone()))
-        }))
-        .into_any_element()
-}
-
-fn claim_line(claim: &Claim) -> AnyElement {
-    let (word, ink, why) = match &claim.state {
-        State::Waiting => ("まだ", color::MUTED, None),
-        State::Seen => ("確認できた", color::GREEN, None),
-        State::Wrong(why) => ("違う", color::RED, Some(why.clone())),
-    };
-    div()
-        .flex()
-        .gap(px(metric::INLINE_GAP))
-        .child(
-            div()
-                .flex_none()
-                .w(px(76.))
-                .font_weight(weight::MEDIUM)
-                .text_color(rgb(ink))
-                .child(word),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(claim.say.clone())
-                .children(why.map(muted)),
-        )
-        .into_any_element()
 }
 
 #[cfg(test)]

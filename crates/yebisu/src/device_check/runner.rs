@@ -10,27 +10,18 @@ use super::{
     acts, auto,
     practice::{self, Practice},
     recorder,
-    runner_step::{Clock, End, Hosts, Kit, Phase, Run, expects_relaunch},
-    store::{OwnersCopy, Reply, Store, Unfinished},
+    runner_step::{Hosts, Phase, Run},
+    store::{Reply, Store, Unfinished},
     tap::{self, Tape},
-    view_model::{Card, Left, Start, card},
+    view_model::{Card, Start, Summary, card, summary},
 };
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
 use gpui::{AppLifecyclePhase, Context};
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
-use yebisu_check::{
-    catalog::Catalog,
-    event::Event,
-    result::Environment,
-    session::{Saved, Session},
-};
+use std::{path::PathBuf, time::Instant};
+use yebisu_check::{catalog::Catalog, event::Event};
 
-/// A gesture that asks for a relaunch goes on by itself when the app is back
-/// within this time; later the owner has moved on and chooses.
-const RELAUNCH_LIMIT: Duration = Duration::from_secs(600);
+#[path = "runner_pages.rs"]
+mod pages;
 
 /// How a session gets its practice hosts; the tests give their own.
 type StartHosts = fn() -> Result<Box<dyn Hosts>>;
@@ -40,14 +31,23 @@ type StartHosts = fn() -> Result<Box<dyn Hosts>>;
 pub(super) enum Press {
     Begin,
     GoOn,
-    /// Use the app without a session until the next launch.
+    /// Do a gesture that failed again, then go on.
+    Redo(String),
+    /// End the unfinished session: what was not reached is written down as that.
+    End,
+    /// Use the app: after a pause with a way back, otherwise without a session
+    /// until the next launch.
     Normal,
+    /// From the terminal back to the start page.
+    Page,
     /// The stage's setup is done.
     Ready,
     SkipStage(&'static str),
     Again,
     Cannot(&'static str),
-    /// Keep the gesture's failure and go on.
+    /// The owner did it and nothing came of it.
+    Nothing,
+    /// Go on with the gesture as it stands: failed, or not observed.
     Keep,
     Answer {
         question: String,
@@ -70,10 +70,18 @@ enum Mode {
     Loading {
         launch: bool,
     },
-    Start(Option<Box<Unfinished>>),
+    Start(Box<Page>),
+    /// The owner paused and uses the terminal. A pill leads back to the page.
+    Paused(Box<Page>),
     Running(Box<Run>),
-    /// The session ended; its last card stays.
-    Summary,
+    /// The session ended, and a gesture that failed can still be done again.
+    Summary(Box<Run>, Box<Summary>),
+}
+
+/// The start page: what the last run left, and how the page shows it.
+struct Page {
+    found: Option<Unfinished>,
+    start: Start,
 }
 
 /// The owner's settings.
@@ -134,7 +142,7 @@ impl DeviceCheck {
     pub(crate) fn covers(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Loading { .. } | Mode::Start(_) | Mode::Summary
+            Mode::Loading { .. } | Mode::Start(_) | Mode::Summary(..)
         )
     }
 
@@ -159,6 +167,14 @@ impl DeviceCheck {
         match &self.mode {
             Mode::Running(run) => run.composing,
             _ => None,
+        }
+    }
+
+    /// Where the parts that the gesture looks at are painted.
+    pub(super) fn looked_at(&self) -> Vec<yebisu_check::event::Rect> {
+        match &self.mode {
+            Mode::Running(run) => run.looked_at(),
+            _ => Vec::new(),
         }
     }
 
@@ -249,7 +265,7 @@ impl DeviceCheck {
             self.fresh();
         } else if !broken && matches!(run.phase, Phase::Broken(_)) {
             // The owner has to see that; an open list of reasons stays.
-            self.look.pill = false;
+            self.look.open();
         }
         self.end_if_finished(app, cx);
     }
@@ -264,11 +280,18 @@ impl DeviceCheck {
         if !matches!(&self.mode, Mode::Running(run) if run.gesture().is_none()) {
             return;
         }
-        // The summary is drawn from the session once, then the session goes.
-        self.card = self.make_card(app);
-        self.mode = Mode::Summary;
+        if let Mode::Running(run) = std::mem::take(&mut self.mode) {
+            self.ended(run);
+        }
         self.leave(app, cx);
         cx.notify();
+    }
+
+    /// The page after a session. Only results of this build can still grow.
+    fn ended(&mut self, mut run: Box<Run>) {
+        run.dismiss_hosts();
+        let summary = summary(&run.session, *run.build() == auto::build());
+        self.mode = Mode::Summary(run, Box::new(summary));
     }
 
     /// Gives back what the session borrowed.
@@ -301,193 +324,6 @@ impl DeviceCheck {
         }
     }
 
-    fn found(
-        &mut self,
-        app: &mut Smoke,
-        unfinished: Option<Box<Unfinished>>,
-        owner: Option<Box<OwnersCopy>>,
-        now: Instant,
-    ) {
-        let Mode::Loading { launch } = self.mode else {
-            return;
-        };
-        let unfinished = unfinished.and_then(|found| match self.session_of(&found) {
-            Ok(_) => Some(found),
-            Err(error) => {
-                self.warning = Some(error.to_string());
-                None
-            }
-        });
-        let goes_on = launch
-            && unfinished.as_ref().is_some_and(|found| {
-                found.at.hands
-                    && left(found)
-                    && found.idle < RELAUNCH_LIMIT
-                    && found.build.as_ref() == Some(&auto::build())
-                    && self
-                        .session_of(found)
-                        .is_ok_and(|session| session.gesture().is_some_and(expects_relaunch))
-            });
-        let owner = owner.map(|owner| *owner);
-        match unfinished {
-            Some(found) if goes_on => {
-                // The options the gesture set are part of what it looks at.
-                self.owner = owner.map_or(Owner::InPlace, |(_, values)| Owner::Kept {
-                    values: Box::new(values),
-                    safe: true,
-                });
-                if let Err(error) = self.go_on_inside(app, &found, now) {
-                    self.warning = Some(error.to_string());
-                    if let Owner::Kept { values, .. } = std::mem::take(&mut self.owner) {
-                        self.owner = Owner::Due(found.dir.clone(), values);
-                    }
-                    self.mode = Mode::Start(Some(found));
-                }
-            }
-            unfinished => {
-                // After a pause they are on their way back already.
-                if launch && let Some((dir, values)) = owner {
-                    self.owner = Owner::Due(dir, Box::new(values));
-                }
-                self.mode = Mode::Start(unfinished);
-            }
-        }
-    }
-
-    /// The unfinished session with the events its state missed.
-    fn session_of(&self, found: &Unfinished) -> Result<Session> {
-        let mut saved = found.saved.clone();
-        if let Some(last) = found.tail.last() {
-            saved.next_seq = last.seq + 1;
-            saved.ms = last.ms;
-            saved.record.extend(found.tail.iter().cloned());
-        }
-        Ok(Session::resume(self.catalog()?.clone(), saved)?)
-    }
-
-    fn catalog(&self) -> Result<&Catalog> {
-        self.catalog
-            .as_ref()
-            .ok_or_else(|| crate::Error::DeviceCheck("no catalog".into()))
-    }
-
-    fn kit(&self, now: Instant, base: u64) -> Result<Kit> {
-        let start = self.start_hosts.unwrap_or(start_hosts);
-        Ok(Kit {
-            hosts: start()?,
-            build: auto::build(),
-            name: self
-                .dir
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            clock: Clock { origin: now, base },
-            pid: self.pid,
-        })
-    }
-
-    /// Inside the running gesture, right after the launch it asked for.
-    fn go_on_inside(&mut self, app: &mut Smoke, found: &Unfinished, now: Instant) -> Result<()> {
-        let session = self.session_of(found)?;
-        self.dir.clone_from(&found.dir);
-        let kit = self.kit(now, base_after(&session, found))?;
-        let Some(store) = &mut self.store else {
-            return Ok(());
-        };
-        store.go_on(found.dir.clone(), found.length);
-        let written = last_seq(&session);
-        let run = Run::relaunched(session, written, kit, store);
-        // In the list before the launch restore asks whether they are saved.
-        for host in &run.opened {
-            acts::list(app, &practice::address(host));
-        }
-        self.mode = Mode::Running(Box::new(run));
-        Ok(())
-    }
-
-    /// From the start page: a new session, or the unfinished one from the
-    /// beginning of its gesture.
-    fn begin(
-        &mut self,
-        app: &mut Smoke,
-        found: Option<Unfinished>,
-        now: Instant,
-        cx: &mut Context<Smoke>,
-    ) -> Result<()> {
-        let mut base = 0;
-        let mut go_on = None;
-        let mut end = End::Apart;
-        let session = match found {
-            None => Session::new(self.catalog()?.clone(), 0),
-            Some(found) if found.build.as_ref() == Some(&auto::build()) => {
-                let session = self.session_of(&found)?;
-                base = base_after(&session, &found);
-                end = if crashed(&found) {
-                    End::Crashed
-                } else if found.at.failed {
-                    End::Failed
-                } else {
-                    End::Apart
-                };
-                go_on = Some((found.dir, found.length));
-                session
-            }
-            // Results name one build, so another build begins its own record
-            // at the gesture where the old one stopped.
-            Some(found) => Session::resume(
-                self.catalog()?.clone(),
-                Saved {
-                    attempt: 1,
-                    next_seq: 1,
-                    ms: 0,
-                    results: Vec::new(),
-                    record: Vec::new(),
-                    start: 0,
-                    void: None,
-                    ..found.saved
-                },
-            )?,
-        };
-        let name = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-        self.dir = match &go_on {
-            Some((dir, _)) => dir.clone(),
-            None => self.root.join(&name),
-        };
-        let kit = self.kit(now, base)?;
-        let Some(store) = &mut self.store else {
-            return Ok(());
-        };
-        // What the start page saw is no part of the session.
-        if let Some(tape) = &self.tape {
-            drop(tape.take());
-        } else {
-            self.tape = Some(Tape::start());
-        }
-        recorder::afresh();
-        let written = match go_on {
-            Some((dir, length)) => {
-                store.go_on(dir, length);
-                last_seq(&session)
-            }
-            None => {
-                store.begin(name);
-                0
-            }
-        };
-        let values = app.settings_values();
-        store.keep_owner(values.clone());
-        self.owner = Owner::Kept {
-            values: Box::new(values),
-            safe: false,
-        };
-        self.owners_view = acts::owners_view(app);
-        acts::hold(app);
-        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, end, store)));
-        self.fresh();
-        cx.notify();
-        Ok(())
-    }
-
     fn press(
         &mut self,
         app: &mut Smoke,
@@ -497,27 +333,11 @@ impl DeviceCheck {
     ) {
         cx.notify();
         let result = match press {
-            Press::Begin | Press::GoOn => {
-                match std::mem::take(&mut self.mode) {
-                    Mode::Start(found) if self.can_begin(app) => {
-                        let found = found.filter(|_| press == Press::GoOn);
-                        let begun = self.begin(app, found.map(|found| *found), now, cx);
-                        if let (Err(_), Some(store)) = (&begun, &mut self.store) {
-                            // The start page again, with what is on the disk.
-                            store.find();
-                            self.mode = Mode::Loading { launch: false };
-                        }
-                        begun
-                    }
-                    other => {
-                        self.mode = other;
-                        Ok(())
-                    }
-                }
+            Press::Begin | Press::GoOn | Press::Redo(_) | Press::End => {
+                self.press_page(app, press, now, cx)
             }
-            Press::Normal | Press::Close => {
-                self.mode = Mode::Off;
-                self.tape = None;
+            Press::Normal | Press::Page | Press::Close => {
+                self.turn_page(&press);
                 Ok(())
             }
             press => self.press_running(app, (drawn, press), now, cx),
@@ -550,6 +370,11 @@ impl DeviceCheck {
             Press::Cannot(reason) => run.close(store, Some(reason), now),
             Press::SkipStage(reason) => run.skip_stage(store, reason, now),
             Press::Keep => run.close(store, None, now),
+            Press::Nothing => {
+                // The card stays as it is, and says what became of it.
+                run.nothing_happened(store, now);
+                return Ok(());
+            }
             Press::Answer { question, choice } => {
                 return run.answer(store, &question, &choice, now);
             }
@@ -559,39 +384,32 @@ impl DeviceCheck {
                 self.mode = Mode::Loading { launch: false };
                 self.leave(app, cx);
             }
-            Press::Begin | Press::GoOn | Press::Normal | Press::Close => {}
+            Press::Begin
+            | Press::GoOn
+            | Press::Redo(_)
+            | Press::End
+            | Press::Normal
+            | Press::Page
+            | Press::Close => {}
         }
         self.fresh();
         Ok(())
-    }
-
-    /// The saved hosts and settings are read, and no session's settings are
-    /// still in place of the owner's.
-    fn can_begin(&self, app: &Smoke) -> bool {
-        matches!(self.owner, Owner::InPlace)
-            && self.store.is_some()
-            && app.setup.loaded
-            && app.settings.as_ref().is_some_and(|host| host.loaded())
-            && self
-                .catalog()
-                .is_ok_and(|catalog| !catalog.gestures.is_empty())
     }
 
     fn make_card(&self, app: &Smoke) -> Option<Card> {
         match &self.mode {
             Mode::Off | Mode::Loading { launch: true } => None,
             Mode::Loading { .. } => self.card.clone(),
-            Mode::Start(found) => Some(Card::Start(Start::new(
-                self.catalog.as_ref(),
-                found.as_deref().map(|found| Left {
-                    saved: &found.saved,
-                    same_build: found.build.as_ref() == Some(&auto::build()),
-                    crashed: crashed(found),
-                }),
-                self.can_begin(app),
-            ))),
+            Mode::Start(page) => Some(Card::Start(Start {
+                ready: self.can_begin(app),
+                ..page.start.clone()
+            })),
+            Mode::Paused(page) => Some(Card::Paused(page.start.resting())),
             Mode::Running(run) => card(run),
-            Mode::Summary => self.card.clone(),
+            Mode::Summary(_, summary) => Some(Card::Summary(Summary {
+                ready: self.can_begin(app),
+                ..(**summary).clone()
+            })),
         }
     }
 
@@ -640,28 +458,6 @@ impl DeviceCheck {
             }
         }
     }
-}
-
-/// Whether the last process ended the way an owner ends it: after the app had
-/// left the screen. A Mac window can end while it is in front.
-fn left(found: &Unfinished) -> bool {
-    found.at.left || auto::environment() == Environment::Mac
-}
-
-/// Whether it ended by itself in the owner's turn.
-fn crashed(found: &Unfinished) -> bool {
-    found.at.hands && !left(found)
-}
-
-fn base_after(session: &Session, found: &Unfinished) -> u64 {
-    let ms = session.saved().map_or(0, |saved| saved.ms);
-    ms.saturating_add(u64::try_from(found.idle.as_millis()).unwrap_or(0))
-}
-
-fn last_seq(session: &Session) -> u64 {
-    session
-        .saved()
-        .map_or(0, |saved| saved.next_seq.saturating_sub(1))
 }
 
 impl Hosts for Practice {
@@ -713,7 +509,10 @@ impl Smoke {
             mode: if store.is_some() {
                 Mode::Loading { launch: true }
             } else {
-                Mode::Start(None)
+                Mode::Start(Box::new(Page {
+                    found: None,
+                    start: Start::new(catalog.as_ref(), None, false),
+                }))
             },
             root,
             store,
@@ -774,6 +573,9 @@ impl Smoke {
     }
 }
 
+#[cfg(test)]
+#[path = "runner_hour_tests.rs"]
+mod hour_tests;
 #[cfg(test)]
 #[path = "runner_relaunch_tests.rs"]
 mod relaunch_tests;

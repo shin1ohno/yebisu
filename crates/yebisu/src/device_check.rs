@@ -18,6 +18,7 @@ mod hand_tests;
 pub(crate) mod practice;
 pub(crate) mod recorder;
 pub(crate) mod runner;
+mod runner_catalog;
 mod runner_step;
 mod store;
 pub(crate) mod tap;

@@ -6,6 +6,7 @@ use crate::device_check::{
     tap,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::time::Duration;
 use yebisu_check::{catalog::Act, event::Field, result::Environment, session::Standing};
 
 pub(super) const QUIET: Duration = Duration::from_secs(5);
@@ -796,7 +797,11 @@ fn a_host_test_can_never_claim_a_device() {
 #[test]
 fn only_a_gesture_about_a_relaunch_goes_on_by_itself() {
     let expected = [false, false, true, false];
-    let found: Vec<bool> = catalog().gestures.iter().map(expects_relaunch).collect();
+    let found: Vec<bool> = catalog()
+        .gestures
+        .iter()
+        .map(crate::device_check::runner_catalog::expects_relaunch)
+        .collect();
     assert_eq!(found, expected);
 }
 
@@ -813,7 +818,7 @@ fn the_marker_lines_of_a_gesture_are_gathered_from_what_it_asks() {
     }]))
     .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        crate::device_check::runner_step::marks(&asks),
+        crate::device_check::runner_catalog::marks(&asks),
         ["TAB-SIX", "TAB-TWO"]
     );
 }

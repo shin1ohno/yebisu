@@ -664,6 +664,15 @@ fn the_catalog_keeps_its_promises() {
             "{id}: closes before a late duplicate"
         );
         assert!(!gesture.free_input, "{id}: nothing judges its input");
+        // The owner reads more than a hundred of these in an hour.
+        let text = gesture.steps.concat();
+        let sentences: Vec<&str> = text.split_terminator('。').collect();
+        assert!(
+            gesture.steps.len() <= 2
+                && sentences.len() <= 2
+                && sentences.iter().all(|one| one.chars().count() <= 48),
+            "{id}: the card says what to do in two short sentences: {text}"
+        );
         let run: Vec<&String> = gesture
             .prepare
             .iter()

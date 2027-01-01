@@ -3,7 +3,7 @@
     "id": "keys", "title": "外付けキーボードで英字と記号を打つ",
     "setup": [
       "iPad に外付けキーボードをつなぎます。",
-      "入力を英字に切り替えます。",
+      "入力を英字に切り替えます。打ち間違えたら Backspace で直して続けます。",
       "「\\」のキーがない配列では、Option を押しながら「¥」で打ちます。",
       "Esc キーのないキーボードでは、Esc を使う手順で「今はできない」を選びます。"
     ],
@@ -13,10 +13,8 @@
     {
       "id": "keys.printf", "title": "コマンドを1行打つ",
       "steps": [
-        "端末を指で1回タップします。",
-        "下の行を打ちます。打ち間違えたら Backspace で直します。",
-        "行の最後に「z」を余分に打ち、Backspace を1回押します。",
-        "Return を1回押します。"
+        "端末を指で1回タップし、下の行の最後に「z」を足して打ちます。",
+        "Backspace を1回押して「z」を消し、Return を1回押します。"
       ],
       "text": "printf 'M1-once\\n'", "seconds": 50,
       "prepare": [
@@ -90,7 +88,10 @@
     },
     {
       "id": "keys.text", "title": "英字、記号、空白を打つ",
-      "steps": ["下の文字を、画面を見ながら打ちます。打ち間違えたら Backspace で直します。", "Return は押しません。"],
+      "steps": [
+        "下の文字を、画面を見ながら打ちます。",
+        "Return は押しません。"
+      ],
       "text": "fresh-156; Kilo (maru), ok?", "seconds": 45,
       "prepare": [{ "do": "open", "host": "h1" }],
       "claims": [
@@ -156,7 +157,10 @@
     },
     {
       "id": "keys.arrow_held", "title": "矢印キーを押し続ける",
-      "steps": ["上の矢印キーを2秒ほど押し続けます。", "離して、そのまま待ちます。"],
+      "steps": [
+        "上の矢印キーを2秒ほど押し続けます。",
+        "離して、そのまま待ちます。"
+      ],
       "seconds": 20,
       "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
       "claims": [
@@ -196,9 +200,8 @@
     {
       "id": "keys.ctrl_held", "title": "Control を先に離す",
       "steps": [
-        "Control キーと G キーを一緒に、1秒ほど押し続けます。",
-        "Control だけを先に離し、次に G を離します。",
-        "J キーを1回押します。"
+        "Control と G を一緒に1秒ほど押し、Control、G の順に離します。",
+        "J を1回押します。"
       ],
       "seconds": 25,
       "prepare": [{ "do": "open", "host": "h1" }, { "do": "report_keys", "host": "h1", "on": true }],
@@ -252,10 +255,8 @@
     {
       "id": "keys.cat", "title": "cat の中で行を直す",
       "steps": [
-        "「neko」と打ちます。",
-        "続けて「x」を打ち、Backspace を1回押し、Return を1回押します。",
-        "左、右、上、下の矢印キーを1回ずつ押します。",
-        "Control を押しながら C を1回押します。"
+        "「neko」に続けて「x」を打ち、Backspace、Return を1回ずつ押します。",
+        "左、右、上、下の矢印キーを1回ずつ押してから、Control+C を1回押します。"
       ],
       "text": "neko", "seconds": 50,
       "prepare": [
@@ -375,7 +376,10 @@
     },
     {
       "id": "keys.escape", "title": "エディタで Esc を押す",
-      "steps": ["I キーを1回押します。", "K キーを1回押します。", "Esc を1回押します。"],
+      "steps": [
+        "I、K の順に1回ずつ押します。",
+        "Esc を1回押します。"
+      ],
       "seconds": 25,
       "prepare": [{ "do": "open", "host": "h1" }, { "do": "shell", "host": "h1", "line": "edit" }],
       "claims": [
