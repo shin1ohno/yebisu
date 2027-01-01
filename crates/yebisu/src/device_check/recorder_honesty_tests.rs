@@ -264,6 +264,51 @@ fn a_latch_spent_on_the_bar_leaves_the_next_key_alone(cx: &mut TestAppContext) {
     );
 }
 
+/// A quick hand lets go of Shift and presses the next letter before the app's
+/// next poll. The ledger then holds as many presses as it did at the last one.
+#[gpui::test]
+fn a_key_right_after_a_released_modifier_is_still_a_hands(cx: &mut TestAppContext) {
+    let ledger = |keyed| {
+        pretend::set(Some(Press {
+            keyed,
+            fresh: true,
+            ..Press::default()
+        }));
+    };
+    let mut rig = Rig::new(cx, &h1());
+    let modifiers = |rig: &mut Rig, shift| {
+        rig.cx.simulate_event(gpui::ModifiersChangedEvent {
+            modifiers: gpui::Modifiers {
+                shift,
+                ..gpui::Modifiers::default()
+            },
+            capslock: gpui::Capslock { on: false },
+        });
+    };
+    ledger(0);
+    pulse();
+    rig.events();
+    ledger(1);
+    modifiers(&mut rig, true);
+    ledger(2);
+    rig.down("shift-k", false);
+    // Shift goes up while the K is still down, and then the I goes down.
+    ledger(1);
+    modifiers(&mut rig, false);
+    ledger(2);
+    rig.down("i", false);
+    let origins: Vec<Origin> = rig
+        .acts()
+        .iter()
+        .filter_map(|event| match event {
+            Event::Key { origin, .. } => Some(*origin),
+            _ => None,
+        })
+        .collect();
+    pretend::set(None);
+    assert_eq!(origins, [Origin::Hardware; 2]);
+}
+
 /// The app zoom takes its key before any element hears whether it repeats. A
 /// release iPadOS kept (the app switcher took it) must not make the next press
 /// a repeat.

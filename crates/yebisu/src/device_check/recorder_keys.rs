@@ -225,6 +225,18 @@ impl State {
     }
 }
 
+/// A modifier went down or up, which the ledger knows already. A quick hand
+/// presses the next key before the next poll, and that press must not look as
+/// if the ledger had not grown.
+pub(super) fn modifiers(window: &Window) {
+    let press = sdk::press(window.window_handle());
+    with(|state| {
+        if let Some(press) = press {
+            state.keys.presses = press.keyed;
+        }
+    });
+}
+
 /// Whose the key is now: the app may have changed since its last frame.
 fn aim(window: &Window, cx: &App) {
     if let Some(Some(app)) = window.root::<Smoke>() {
