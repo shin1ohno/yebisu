@@ -486,6 +486,23 @@ fn a_split_direction_goes_back_with_the_gesture(cx: &mut TestAppContext) {
     assert_eq!(direction(&view, cx), first);
 }
 
+/// A selection that the app made is none of the next gesture's, also where that one
+/// prints nothing.
+#[gpui::test]
+fn a_selection_goes_with_its_gesture(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    let print = r#"{"do":"print","host":"h1","text":"mikan momo","at":{}}"#;
+    stage.act(&view, cx, print);
+    painted(&view, cx, "mikan momo");
+    let select = r#"{"do":"select","host":"h1","text":"mikan momo"}"#;
+    stage.act(&view, cx, select);
+    view.update(cx, |_, cx| super::super::acts_run::tidy(cx));
+    wait(&view, cx, "no selection", |this| {
+        this.handoff.selection.is_none()
+    });
+}
+
 /// A host that yebisu was never connected to: the act is done when the failure is on
 /// the screen, and the host answers once it is back. The next gesture finds it there.
 #[gpui::test]

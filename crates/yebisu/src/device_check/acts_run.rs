@@ -426,8 +426,10 @@ pub(super) fn tidy(cx: &mut Context<Smoke>) {
             }
             let panes = &mut app.shell.panes;
             (panes.close, panes.resize, panes.drag) = (None, None, None);
-            if app.handoff.select_mode {
-                app.toggle_selection();
+            // It holds typing back, so it goes as with the edit bar's Cancel.
+            let selected = app.handoff.selection.is_some() || app.handoff.passive_highlight;
+            if app.handoff.select_mode || selected {
+                app.input_transition(Smoke::end_selection);
             }
             cx.notify();
         });
