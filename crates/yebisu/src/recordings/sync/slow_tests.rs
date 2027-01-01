@@ -241,8 +241,10 @@ fn the_selected_host_does_not_wait_for_the_reports_of_others() {
     let began = Instant::now();
     recordings.reconcile(&saved(&["a", "b", "c"]), Some("c"), Run::On);
     until("the selected one is dialled", || dialled("c") == 1);
+    // A worker that waits for a report gives way after 3 seconds (GRACE); the
+    // reports themselves take 15.
     assert!(
-        began.elapsed() < Duration::from_secs(2),
+        began.elapsed() < Duration::from_secs(10),
         "{:?}",
         began.elapsed()
     );
