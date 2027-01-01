@@ -350,6 +350,37 @@ fn a_host_is_shown_and_not_dialed(cx: &mut TestAppContext) {
     assert_eq!(dials(&stage), before);
 }
 
+/// The gestures with the prepared host go on from each other, and one that is repeated,
+/// or comes after a pause, has to find it in front again. It is never dialed for that.
+#[gpui::test]
+fn the_prepared_host_is_shown_by_its_name(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    let show = run("show_host:x1");
+    assert!(
+        stage.try_act(&view, cx, &show).is_err(),
+        "there is none yet"
+    );
+    let address = "somebody@mac-of-the-owner:4022";
+    prepared::tests::pretend(Some(Prepared {
+        x1: address.into(),
+        ..Prepared::default()
+    }));
+    let unknown = stage.try_act(&view, cx, &show).err();
+    let why = unknown.map(|error| error.to_string()).unwrap_or_default();
+    assert!(why.contains("x1 was not opened"), "{why}");
+    view.update(cx, |this, _| {
+        let hidden = crate::terminal_view::TerminalView::default();
+        this.board.hidden.insert(address.into(), hidden);
+    });
+    stage.act(&view, cx, &show);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.reconnect.target, address);
+        assert!(!this.terminal.live.connected);
+    });
+    prepared::tests::pretend(None);
+}
+
 /// The keyboard goes as by its own key: the terminal keeps the focus, so the next
 /// letter of a hardware keyboard needs no tap.
 #[gpui::test]

@@ -2,6 +2,7 @@
 //! Herdr 1 and a throw-away Herdr 2 on a machine of the owner's, which yebisu saves
 //! and dials like any other host. The Mac puts `host.json` with their addresses
 //! beside the sessions; the record names them `x1` and `x2` and never by address.
+use crate::shell::HerdrKind;
 use serde_json::Value;
 use std::{
     path::Path,
@@ -81,6 +82,15 @@ pub(super) fn name(address: &str) -> Option<&'static str> {
         .zip(NAMES)
         .find(|(known, _)| !address.is_empty() && *known == address)
         .map(|(_, name)| name)
+}
+
+/// The Herdr behind `x1` or `x2`, and `None` for any other name.
+pub(super) fn kind(name: &str) -> Option<HerdrKind> {
+    match name {
+        "x1" => Some(HerdrKind::Herdr1),
+        "x2" => Some(HerdrKind::Herdr2),
+        _ => None,
+    }
 }
 
 /// The address of `x1` or `x2`, for a field of the app. Never for the record.

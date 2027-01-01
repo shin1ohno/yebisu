@@ -3,7 +3,7 @@
 //! command's name, so nothing it causes can count as the hand's.
 use super::{
     acts::{Copying, Turn},
-    acts_fill, recorder, tap,
+    acts_fill, prepared, recorder, tap,
 };
 use crate::{
     Error, Result,
@@ -52,7 +52,7 @@ const KEY: &str = "key:";
 const SHEET: &str = "open_from_sheet:";
 
 /// `show_host:h1b` puts a host in front that is there already, connected or not, as
-/// a tap on its row does, and dials nothing.
+/// a tap on its row does, and dials nothing. Also an end of the prepared host (`x1`).
 const SHOW: &str = "show_host:";
 /// `settings:input` opens the settings at a page, or turns the page while they are
 /// open.
@@ -72,7 +72,7 @@ pub(super) fn known(command: &str) -> bool {
         return super::acts::kind(host).is_ok();
     }
     if let Some(host) = command.strip_prefix(SHOW) {
-        return super::acts::kind(host).is_ok();
+        return prepared::kind(host).is_some() || super::acts::kind(host).is_ok();
     }
     if let Some(name) = command.strip_prefix(PAGE) {
         return page(name).is_some();
@@ -193,8 +193,14 @@ fn select_text(app: &mut Smoke, on: bool) -> bool {
 }
 
 fn show_host(app: &mut Smoke, host: &str) -> Result<bool> {
-    let kind = super::acts::kind(host)?;
-    let address = super::practice::address(host);
+    let (kind, address) = match prepared::kind(host) {
+        Some(kind) => {
+            let address = prepared::address(host).filter(|address| !address.is_empty());
+            let missing = || Error::DeviceCheck(format!("no prepared host {host}"));
+            (kind, address.ok_or_else(missing)?)
+        }
+        None => (super::acts::kind(host)?, super::practice::address(host)),
+    };
     if app.terminal_for(&address, kind).is_none() {
         return Err(Error::DeviceCheck(format!("{host} was not opened yet")));
     }
