@@ -360,7 +360,7 @@ impl Smoke {
         })
     }
 
-    pub(crate) fn hardware_keyboard_attached(&self) -> bool {
+    pub(super) fn hardware_keyboard_attached(&self) -> bool {
         #[cfg(test)]
         {
             self.shell.fit.hardware_keyboard_attached
