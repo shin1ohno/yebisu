@@ -13,7 +13,7 @@
 </tbody></table></div></section>
 <section id="asks"><div class="in"><div class="tab"></div>
 <h2>お願いしたいこと</h2>
-<p class="lead"><b>いま要るのは、下の欄への回答、Linux のホストへの導入、いちばん下の 1 件の判断です。</b>Mac への導入は、もう少し待ってください。</p>
+<p class="lead"><b>いま要るのは、下の欄への回答、各ホストへの導入、いちばん下の 1 件の判断です。</b></p>
 <form id="answers"><div class="form">
 <label>記録したいホスト（名前と macOS／Linux）<input id="hosts" type="text" autocomplete="off" placeholder="例：mini（macOS）、box（Linux）"></label>
 <label>再生できる期間<select id="replay"><option value="30">30 日（既定）</option><option value="90">90 日</option><option value="365">1 年</option></select></label>
@@ -24,8 +24,7 @@
 <label><input id="ledger" type="checkbox">作業の台帳とコミット・PR・終了コードを、報告の採点に使う</label></fieldset>
 </div><button class="save" type="submit">回答を保存</button> <span id="saved" class="note" role="status"></span></form>
 <ol class="asks">
-<li><h3>Linux のホストへの導入<em>いまできます。1 台につき 1 行</em></h3><div><div class="code"><pre>git clone --depth 1 --branch claude/vibrant-galileo-kh0k70 https://github.com/shin1ohno/yebisu ~/yebisu-recorder && python3 ~/yebisu-recorder/scripts/recorder/install.py</pre><button type="button">コピー</button></div><p>終わるとすぐに、そのアカウントの全端末を記録し始めます。<b>記録してはいけないものがあるときは、先に上の欄へ書いてください。</b>それを除く設定をお返しします。</p><p>管理者権限は不要です。Rust、C コンパイラ、Python 3.11 以降が要り、ビルドは空いた機械で 1〜2 分です。最後に <code>loginctl enable-linger</code> を求められたら実行してください。ログアウト中も記録を続けるためです。</p><p>記録の様子は <code>yebisu-recorder status</code>、更新は <code>git -C ~/yebisu-recorder pull && python3 ~/yebisu-recorder/scripts/recorder/install.py</code>、取り外しは <code>yebisu-recorder uninstall</code> です。導入、強制終了からの復帰、更新、取り外しを、本物の systemd で確かめました。</p></div></li>
-<li><h3>Mac への導入<em>Mac での試験に合格してから</em></h3><p>1 月 2 日に初めて、Mac で本物の Herdr を記録しました。35 件の試験のうち 31 件に合格しました。残る 4 件を直し、Mac での再試験の順番を待っています。報告されない欠けは、どの試験にもありませんでした。</p></li>
+<li><h3>各ホストへの導入（Mac と Linux）<em>いまできます。1 台につき 1 行</em></h3><div><div class="code"><pre>git clone --depth 1 --branch claude/vibrant-galileo-kh0k70 https://github.com/shin1ohno/yebisu ~/yebisu-recorder && python3 ~/yebisu-recorder/scripts/recorder/install.py</pre><button type="button">コピー</button></div><p>終わるとすぐに、そのアカウントの全端末を記録し始めます。<b>記録してはいけないものがあるときは、先に上の欄へ書いてください。</b>それを除く設定をお返しします。</p><p>管理者権限は不要です。Rust、C コンパイラ、Python 3.9 以降が要り、ビルドは空いた機械で 1〜2 分です。Linux で、最後に <code>loginctl enable-linger</code> を求められたら実行してください。ログアウト中も記録を続けるためです。</p><p>記録の様子は <code>yebisu-recorder status</code>、更新は <code>git -C ~/yebisu-recorder pull && python3 ~/yebisu-recorder/scripts/recorder/install.py</code>、取り外しは <code>yebisu-recorder uninstall</code> です。導入、強制終了からの復帰、更新、取り外しを、本物の launchd（Mac）と systemd（Linux）で確かめました。</p></div></li>
 <li><h3>ふだんどおりの一晩<em>導入のあと</em></h3><p>記録を動かしたまま、いつもの作業を続けてください。採点用の夜は別のプログラムが封をし、作業しているエージェントには中身を見せません。</p></li>
 <li><h3>実機の iPad で数分<em>画面ができたあと</em></h3><p>機内モードで日本語を検索し、時間軸を指で動かしていただきます。Simulator ではどちらも確かめられません。</p></li>
 <li><h3>session-search の直しの反映<em>いま判断していただきたいこと</em></h3><p>session-search は、<code>トークンはghp_…</code> のように日本語の直後に続く鍵を隠しません。直しは <a href="https://github.com/shin1ohno/ai-memory/pull/78">ai-memory #78</a> と <a href="https://github.com/shin1ohno/session-search/pull/26">session-search #26</a> に入りました。<a href="https://github.com/shin1ohno/setup/pull/1639">setup #1639</a> をマージすると全ホストに配られます。検査はすべて通っています。仕事用のサーバーが新しい規則にまだ対応していないと、そのホストの記録は対応するまで手元で待ちます。すでに保存された漏れは、別の PR で直します。</p></li>
@@ -43,6 +42,7 @@
 <section><div class="in"><div class="tab"></div>
 <h2>更新の記録</h2>
 <dl id="log">
+<dt>1 月 2 日 8 時ごろ（日本時間）</dt><dd>Mac でも導入できるようになりました。記録の試験 38 件と、導入から取り外しまでの試験に、Mac で合格しています。次の回の Mac の試験で、大きさを変えられない端末の画面を読む間隔が、機械の一瞬の遅れ 1 回で 5 秒に延びる不具合が見つかり、直しました。その 5 秒は「画面だけを見ていた」と申告されていました。</dd>
 <dt>1 月 2 日 6 時ごろ（日本時間）</dt><dd>記録と検索の直しを入れました。導入済みのホストは、更新のコマンドで直ります。大きさが変わった直後の、起きていない欠けの申告をなくしました。画面を消した直後に一気に出た行が、検索に出ないことがありました（40 行のうち 5 行だけ）。すべて出ます。Herdr の再起動を「接続が切れた」と書くことがありました。<br>報告は、別の検査役がまだ誤りを見つけたので、作り直しています。上の画面の報告は、作り直す前のものです。</dd>
 <dt>1 月 2 日 2 時ごろ（日本時間）</dt><dd>Linux のホスト用の導入コマンドを載せました。<br>自動検査に、本物の Herdr を相手にした試験を加えました。それまでは、Herdr がないために飛ばされていました。加えてすぐに、誤りが見つかりました。だれかが端末に入って大きさが変わると、起きていない「原因不明の欠け」を申告することがあります。記録の中身は失われません。直しています。</dd>
 <dt>1 月 2 日 0 時半ごろ（日本時間）</dt><dd>上の記録を、1 月 1 日の予行の夜に入れ替えました。本物の Claude Code に、架空のリポジトリで架空の仕事をさせた 16 端末です。途中で記録プログラムを 3 分止めています。<br>報告の作り方を変えました。画面の文字から推測する代わりに、コミットと PR は Git で、コマンドの結果は作業記録で確かめます。初めて読む人の正答は、68% から 94% になりました。<br>秘密の値が残る穴を 2 つふさぎ、終わらない「欠け」と、起きていない欠けの申告を直しました。記録プログラムのメモリは 190 MB から 145 MB になりました。</dd>
