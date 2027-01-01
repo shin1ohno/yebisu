@@ -9,7 +9,7 @@
   uv run fit.py FILE ... --judge owner.json     how well that person foretells files no fit has seen
 
 FILE holds runs of the comparison page (JSON, or one record a line, as its
-database gives them) or is what recording.py wrote. Five numbers are fitted:
+database gives them) or is what recording.py or `measured.py --fit` wrote. Five numbers are fitted:
 the hand (a and b of Fitts' law), the speed of the eyes (reading, and passing
 over rows), the time of one thought, and the time to notice. Each starts at the
 public value with the published spread between people, and moves away from it

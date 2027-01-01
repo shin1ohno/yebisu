@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""The numbers of both screens, out of what the app itself wrote down (docs/ux-lab.md, "On the owner's iPad").
+
+  measured.py FILE ...                 the comparison, in words
+  measured.py FILE ... --json OUT      every answer with its seconds and touches
+  measured.py FILE ... --fit OUT       the same work for fit.py, as recording.py would write it
+
+FILE is one `measure-….jsonl` or a folder of them: Settings > Sidebar > Measure.
+They hold times, places on the glass and names of controls, and no text. A round
+begins with every file and with every change of the screen.
+
+An answer is an agent that waited, got a touch or a key from here, and went on.
+Its moment is that of the last touch or key that went to it, and not when the app
+learned that it went on, which one screen does later than the other. Three
+numbers are told of it:
+
+  alone     seconds from the question to the answer, while the app was in front
+            of its owner, of an agent that waited when nobody else did
+  cost      seconds since the answer before, without those in which nobody
+            waited: what one answer takes of the owner's time
+  touches   taps, scrolls and keys in that time. Of keys typed one after the
+            other at most four are known, on both screens
+
+Of rounds in pairs it also tells how long after the last answer another terminal
+was shown last, and with how many touches: finding an agent and going back.
+Whether an answer was right is not in the files, and no number here says so.
+"""
+import argparse
+import collections
+import json
+import math
+from pathlib import Path
+import random
+import re
+import statistics
+import sys
+
+import gaps
+import stats
+
+VERSION = 1
+NEW, BEFORE = 'new', 'as-before'
+SCREENS = {NEW: 'New', BEFORE: 'As before'}
+KINDS = ('allow', 'choose', 'write', 'unknown')
+#: What a line may hold beside `t` and `e`: a name ending in `?` may be missing.
+FIELDS = {
+    'begin': ('v', 'at', 'screen', 'front', 'w?', 'h?', 'keyboard?'), 'end': (), 'full': (), 'lost': ('n',),
+    'asks': ('a', 'after?'), 'stops': ('a', 'gone', 'after?'), 'question': ('a', 'kind', 'same'),
+    'tap': ('x', 'y', 'on', 'a?'), 'scroll': ('x', 'y', 'on', 'a?'), 'key': ('n', 'a?', 'until?'),
+    'sent': ('a',), 'shows': ('a',), 'screen': ('now',), 'device': ('w', 'h', 'keyboard'), 'front': ('now',)}
+WORDS = {'screen': (NEW, BEFORE), 'kind': KINDS, 'keyboard': ('hardware', 'hidden', 'software')}
+HANDS = ('tap', 'scroll', 'key')
+#: Fewer say nothing: an interval from two rounds is a guess.
+ROUNDS, ANSWERS = 3, 8
+DRAWS = 4000
+#: The limits of docs/ux-lab.md, "What counts".
+BETTER, WORSE = 0.8, 1.25
+
+
+class NotMeasured(Exception):
+    """The file holds something that the app does not write."""
+
+
+def fits(what, name, value):
+    """Whether a line of this kind may hold this value: a number, or one of few words."""
+    if name == 'on':
+        return isinstance(value, str) and re.fullmatch(r'qa\.[a-z0-9.-]{1,50}', value) is not None
+    if name in ('front', 'gone') or (what, name) == ('front', 'now'):
+        return isinstance(value, bool)
+    if name in WORDS or name == 'now':
+        return value in WORDS['screen' if name == 'now' else name]
+    if value is None:
+        return name == 'after' or (what, name) == ('shows', 'a')
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def line_of(text, where):
+    """One line, when it holds what the app writes and nothing else."""
+    try:
+        line = json.loads(text)
+        fields = FIELDS[line['e']]
+    except (ValueError, KeyError, TypeError):
+        raise NotMeasured(f'{where}: not a line of the app') from None
+    known = {name.rstrip('?') for name in fields}
+    if set(line) - known - {'t', 'e'} or any(name not in line for name in ('t', *fields) if not name.endswith('?')):
+        raise NotMeasured(f'{where}: unknown or missing entries')
+    for name, value in line.items():
+        if name != 'e' and not fits(line['e'], name, value):
+            raise NotMeasured(f'{where}: {name}')
+    return line
+
+
+def read(path):
+    """The lines of a file by time. A file whose app was ended has no end."""
+    texts = Path(path).read_text(encoding='utf-8').splitlines()
+    lines = [line_of(text, f'{path}, line {at}') for at, text in enumerate(texts, 1)]
+    if not lines or lines[0]['e'] != 'begin':
+        raise NotMeasured(f'{path}: no beginning')
+    if lines[0]['v'] != VERSION:
+        raise NotMeasured(f'{path} was written by another version of the app')
+    # The questions of agents come from other threads than the touches.
+    return [lines[0], *sorted(lines[1:], key=lambda line: line['t'])]
+
+
+class Round:
+    """A stretch with one screen: `lines` with the times of its file."""
+
+    def __init__(self, path, screen, begin):
+        self.path, self.screen, self.begin, self.end = path, screen, begin, begin
+        self.answers, self.elsewhere, self.hands, self.back = [], 0, 0, None
+
+
+def union(spans):
+    """The same stretches, none of which touch."""
+    whole = []
+    for since, until in sorted(spans):
+        if whole and since <= whole[-1][1]:
+            whole[-1][1] = max(whole[-1][1], until)
+        else:
+            whole.append([since, until])
+    return whole
+
+
+def both(some, others):
+    return [[max(a, c), min(b, d)] for a, b in some for c, d in others if min(b, d) > max(a, c)]
+
+
+def length(spans, since, until):
+    """The seconds of these stretches between two moments."""
+    return sum(end - begin for begin, end in both(spans, [(since, until)])) / 1000
+
+
+def fronts_of(lines):
+    """When the app was in front of its owner."""
+    fronts, since = [], 0 if lines[0]['front'] else None
+    for line in lines:
+        if line['e'] == 'front' and line['now'] != (since is not None):
+            if since is not None:
+                fronts.append([since, line['t']])
+            since = line['t'] if line['now'] else None
+    if since is not None:
+        fronts.append([since, 1 + max(line.get('until', line['t']) for line in lines)])
+    return fronts
+
+
+def count(hands, spans, since, until):
+    """Touches and keys in these stretches, after `since` and up to `until`."""
+    def inside(at):
+        return since < at <= until and any(begin <= at <= end for begin, end in spans)
+    return sum(line.get('n', 1) for line in hands if inside(line['t']))
+
+
+def answer_of(ask, line, answered, question):
+    """One answer, without what it cost."""
+    after = ask.get('after', ask['t'])
+    asked = None if after is None else (ask['t'] + after) / 2
+    return {'agent': line['a'], 'kind': question.get('kind', 'unknown'), 'same': question.get('same', 0),
+            'moment': asked, 'answered': answered, 'asked': None if asked is None else (answered - asked) / 1000,
+            'asked_within': None if after is None else (ask['t'] - after) / 2000,
+            'went_on': (line['t'] - answered) / 1000}
+
+
+def rounds_of(path, lines):
+    """The rounds of a file with their answers."""
+    fronts, hands = fronts_of(lines), [line for line in lines if line['e'] in HANDS]
+    rounds, last = [Round(path, lines[0]['screen'], 0)], lines[-1]['t']
+    asks, questions, sent, waits = {}, {}, {}, []
+    for line in lines:
+        what, at, agent, here = line['e'], line['t'], line.get('a'), rounds[-1]
+        here.end = at
+        if what == 'screen' and line['now'] != here.screen:
+            rounds.append(Round(path, line['now'], at))
+        elif what == 'asks':
+            asks[agent] = line
+            sent.pop(agent, None)
+            questions.pop(agent, None)
+        elif what == 'question':
+            questions[agent] = line
+        elif what == 'sent' or what == 'key' and agent is not None:
+            # A run of keys stands under its first and was for this agent until `until`.
+            sent[agent] = line.get('until', at)
+        elif what == 'stops' and agent in asks:
+            ask, answered = asks.pop(agent), sent.pop(agent, None)
+            waits.append((ask, at if answered is None or line['gone'] else answered))
+            if answered is not None and not line['gone']:
+                here.answers.append(answer_of(ask, line, answered, questions.get(agent, {})))
+            elif not line['gone']:
+                here.elsewhere += 1
+    waits += [(ask, last) for ask in asks.values()]
+    each = [[ask['t'] if ask.get('after') is None else (ask['t'] + ask['after']) / 2, until] for ask, until in waits]
+    # Somebody waits, as far as this is known.
+    waits = union(each)
+    worked = both(waits, fronts)
+    for one in rounds:
+        before = one.begin
+        one.hands = count(hands, [[one.begin, one.end]], one.begin - 1, one.end)
+        for answer in sorted(one.answers, key=lambda answer: answer['answered']):
+            moment, answered = answer.pop('moment'), answer['answered']
+            answer['asked_front'] = None if moment is None else length(fronts, moment, answered)
+            # Its own wait is the one that is always there.
+            answer['alone'] = moment is not None and len(both(each, [[moment, answered]])) == 1
+            answer['cost'] = length(worked, before, answered)
+            answer['touches'] = count(hands, waits, before, answered)
+            before = max(before, answered)
+        shown = [line['t'] for line in lines if line['e'] == 'shows' and before < line['t'] <= one.end]
+        if one.answers and shown:
+            one.back = {'seconds': length(fronts, before, shown[-1]),
+                        'touches': count(hands, [[before, shown[-1]]], before, shown[-1])}
+    return rounds
+
+
+def paired(rounds):
+    """The rounds two by two, one on each screen, in the order they were made;
+    `None` when they do not come so."""
+    pairs = list(zip(rounds[::2], rounds[1::2]))
+    fits = len(rounds) % 2 == 0 and all(one.screen != two.screen for one, two in pairs)
+    return pairs if fits and len(pairs) >= ROUNDS else None
+
+
+def values_of(one, number):
+    """What a round has of a number: `(kind of question, value)`."""
+    if number in ('seconds', 'touches back'):
+        return [('unknown', one.back[number.split()[0]])] if one.back else []
+    wanted = {'asked_front': (True,), 'cost': (False,)}.get(number, (True, False))
+    return [(answer['kind'], answer[number]) for answer in one.answers if answer['alone'] in wanted]
+
+
+def logs(rounds, number):
+    """The logarithms of a number, by screen and kind."""
+    found = collections.defaultdict(list)
+    for one in rounds:
+        for kind, value in values_of(one, number):
+            found[one.screen, kind].append(math.log(max(value, 0.5 if number.startswith('touches') else 0.05)))
+    return found
+
+
+def ratio(rounds, number):
+    """New against As before, in logs: the geometric means of each kind of
+    question, weighed by how many answers both screens have of it, so that no
+    screen gains by easier questions. `None` when they have no kind in common."""
+    found, total, weights = logs(rounds, number), 0.0, 0
+    for kind in KINDS:
+        mine, theirs = found[NEW, kind], found[BEFORE, kind]
+        weight = min(len(mine), len(theirs))
+        if weight:
+            total += weight * (statistics.fmean(mine) - statistics.fmean(theirs))
+            weights += weight
+    return total / weights if weights else None
+
+
+def compare(rounds, number, draws=DRAWS):
+    """The ratio with its interval (nine of ten), by drawing whole pairs, or
+    whole rounds of each screen where they do not come in pairs."""
+    rounds = [one for one in rounds if values_of(one, number)]
+    by_screen = [[one for one in rounds if one.screen == screen] for screen in SCREENS]
+    middle = ratio(rounds, number)
+    if middle is None or min(map(len, by_screen)) < ROUNDS:
+        return None
+    pairs, rng, drawn = paired(rounds), random.Random(7), []
+    for _ in range(draws):
+        if pairs:
+            some = [one for pair in rng.choices(pairs, k=len(pairs)) for one in pair]
+        else:
+            some = [one for group in by_screen for one in rng.choices(group, k=len(group))]
+        value = ratio(some, number)
+        if value is not None:
+            drawn.append(value)
+    clusters = len(pairs) if pairs else min(map(len, by_screen))
+    low, high = stats.spread(middle, drawn, clusters, 0.95)
+    each = [ratio(pair, number) for pair in pairs or []]
+    return {'ratio': math.exp(middle), 'low': math.exp(low), 'high': math.exp(high),
+            'pairs': [None if one is None else math.exp(one) for one in each]}
+
+
+def verdict(found):
+    """What docs/ux-lab.md calls it, for rounds in pairs."""
+    pairs = [one for one in found['pairs'] if one is not None]
+    if not pairs:
+        return ''
+    if found['ratio'] <= BETTER and max(pairs) < 1:
+        return 'better'
+    return 'worse' if found['ratio'] >= WORSE and min(pairs) > 1 else 'the same'
+
+
+def lacks(rounds):
+    """Why these rounds are too few to compare, or ''."""
+    for screen, name in SCREENS.items():
+        some = [one for one in rounds if one.screen == screen and one.answers]
+        answers = sum(len(one.answers) for one in some)
+        if len(some) < ROUNDS or answers < ANSWERS:
+            return (f'Too little to compare: {name} has {answers} answers in {len(some)} rounds, and it takes {ANSWERS} '
+                    f'answers in {ROUNDS} rounds on each screen. What is above is what was measured, and no result.')
+    return ''
+
+
+def middle_of(values):
+    return f'{statistics.median(values):.1f}' if values else '-'
+
+
+NUMBERS = (('asked_front', 'who asked alone, s'), ('cost', 'one of several, s'), ('touches', 'touches an answer'))
+BACK = (('seconds', 'found and back, s'), ('touches back', 'touches for it'))
+
+
+def report(rounds):
+    with_answers = [one for one in rounds if one.answers]
+    pairs = paired(with_answers)
+    numbers = NUMBERS + (BACK if pairs and all(one.back for one in with_answers) else ())
+    lines = ['round  screen     answers' + ''.join(f'  {told:>18}' for _, told in numbers)]
+    for at, one in enumerate(rounds, 1):
+        cells = [middle_of([value for _, value in values_of(one, number)]) for number, _ in numbers]
+        lines.append(f'{at:5}  {SCREENS[one.screen]:9} {len(one.answers):8}' + ''.join(f'  {cell:>18}' for cell in cells))
+    lines += ['', 'Medians by kind of question:']
+    for screen, name in SCREENS.items():
+        for kind in KINDS:
+            some = {number: [value for one in rounds if one.screen == screen for of, value in values_of(one, number)
+                             if of == kind] for number, _ in NUMBERS}
+            if some['touches']:
+                cells = ', '.join(f'{told} {middle_of(some[number])}' for number, told in NUMBERS)
+                lines.append(f'  {name:9} {kind:7} {len(some["touches"]):4}: {cells}')
+    every = [answer for one in rounds for answer in one.answers]
+    within = [answer['asked_within'] for answer in every if answer['asked_within'] is not None]
+    if within:
+        lines.append(f'When an agent asked is known within {max(within):.2f} s at worst, '
+                     f'{statistics.fmean(within):.2f} s on average.')
+    if unknown := sum(answer['asked'] is None for answer in every):
+        lines.append(f'{unknown} waited before the file began: since when is not known.')
+    if elsewhere := sum(one.elsewhere for one in rounds):
+        lines.append(f'{elsewhere} went on without a touch from here: answered elsewhere, and not counted.')
+    lines.append('')
+    if why := lacks(rounds):
+        return '\n'.join([*lines, why])
+    how = 'pairs of rounds' if pairs else 'rounds, which do not come in pairs'
+    lines.append(f'New against As before, kind by kind; nine of ten drawings of whole {how}, lie between:')
+    for number, told in numbers:
+        if found := compare(with_answers, number):
+            each = ' '.join('-' if one is None else f'{one:.2f}' for one in found['pairs'])
+            lines.append(f'  {told:18} x{found["ratio"]:.2f}  ({found["low"]:.2f} to {found["high"]:.2f})'
+                         + (f'  {verdict(found)}; pairs {each}' if each else ''))
+        else:
+            lines.append(f'  {told:18} too few: it takes {ROUNDS} rounds on each screen with an answer of the same kind')
+    lines.append('Whether the answers were right is not in these files: count wrong ones by other means.')
+    return '\n'.join(lines)
+
+
+# For fit.py: real work, as recording.py writes it.
+
+#: A control by the region whose touches `gaps.py` takes for the same act.
+REGIONS = (('qa.dock.answer', 'dock'), ('qa.sidebar', 'sidebar'), ('qa.rail', 'sidebar'), ('qa.title', 'sidebar'),
+           ('qa.dock.card', 'sidebar'), ('qa.dock.reply', 'sidebar'), ('qa.tabs', 'tabs'), ('qa.terminal', 'terminal'),
+           ('qa.status', 'status'))
+
+
+def at_work(path, lines):
+    """A file as fit.py reads a recording: the touches, when another terminal
+    was shown, and the parts in which the app was in front."""
+    device = next((line for line in lines if 'w' in line), {})
+    touches, changes = [], []
+    for line in lines:
+        if line['e'] == 'key':
+            # A run of keys counts as a recording tells it: its first and its last.
+            ends = {line['t'], line.get('until', line['t'])}
+            touches += [[at, 'key', 'keyboard', 1, 0] for at in sorted(ends)]
+        elif line['e'] in HANDS:
+            region = next((region for name, region in REGIONS if line['on'].startswith(name)), 'screen')
+            touches.append([line['t'], line['e'], region, 1, 0])
+        elif line['e'] == 'shows' and line['a'] is not None:
+            changes.append([line['t'], 0, 'terminal', 100])
+    return {'what': gaps.RECORDING, 'about': 'Made by measured.py of what the app wrote down. No text.',
+            'version': gaps.RECORDING_VERSION, 'window': [device.get('w', 1376), device.get('h', 1032)],
+            'parts': fronts_of(lines),
+            'touches': sorted(touches), 'changes': changes, 'pauses': []}
+
+
+def together(recordings):
+    """Several files as one recording: each a part that begins after the last."""
+    whole, shift = None, 0
+    for one in recordings:
+        moved = {name: [[*(at + shift for at in entry)] if name == 'parts' else [entry[0] + shift, *entry[1:]]
+                        for entry in one[name]] for name in ('parts', 'touches', 'changes')}
+        whole = {**one, **moved} if whole is None else \
+            {**whole, **{name: whole[name] + moved[name] for name in moved}}
+        shift = max((until for _, until in whole['parts']), default=shift) + 1000 * int(gaps.LONGEST)
+    return whole
+
+
+def paths_of(names):
+    for name in names:
+        path = Path(name)
+        yield from sorted(path.glob('measure-*.jsonl')) if path.is_dir() else [path]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('files', nargs='+')
+    parser.add_argument('--json', help='where to write every answer')
+    parser.add_argument('--fit', help='where to write what fit.py reads')
+    arguments = parser.parse_args()
+    try:
+        files = [(path, read(path)) for path in paths_of(arguments.files)]
+    except (NotMeasured, OSError) as error:
+        sys.exit(str(error))
+    if not files:
+        sys.exit('no file of the app here')
+    # By when they were written, whatever they are called.
+    files.sort(key=lambda file: file[1][0]['at'])
+    rounds = [one for path, lines in files for one in rounds_of(path, lines) if one.answers or one.hands]
+    print(report(rounds))
+    if arguments.json:
+        told = [{'round': at, **answer} for at, one in enumerate(rounds, 1) for answer in one.answers]
+        Path(arguments.json).write_text(''.join(json.dumps(one) + '\n' for one in told), encoding='utf-8')
+    if arguments.fit:
+        work = together([at_work(path, lines) for path, lines in files])
+        Path(arguments.fit).write_text(json.dumps(work) + '\n', encoding='utf-8')
+        print(f'wrote {arguments.fit}: real work, for fit.py')
+
+
+if __name__ == '__main__':
+    main()
