@@ -346,7 +346,8 @@ fn what_a_broken_link_still_brings_keeps_its_terminals_name() {
     let tape = Tape::start();
     let mut core = Herdr2::new("h2");
     let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
-    assert!(core.dialed(Link::new(1, end)));
+    let link = Link::new(1, end).unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.dialed(link));
     core.message(1, Mail::Hello(b"{\"id\":0}".to_vec()));
     let send = |core: &mut Herdr2, channel, payload: &[u8]| {
         let (kind, payload) = (Kind::Data, payload.to_vec());
