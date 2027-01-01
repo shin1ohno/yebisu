@@ -448,7 +448,7 @@ fn process_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]

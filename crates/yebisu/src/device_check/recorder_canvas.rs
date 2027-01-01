@@ -31,6 +31,8 @@ const STEPS: Duration = Duration::from_millis(33);
 /// The last surface that was painted, and where.
 struct Painted {
     surface: Arc<PaneSurfaceFrame>,
+    /// The focused pane, whose the whole frame is when it names no panes.
+    pane: Option<String>,
     /// The link it came from. A surface that is painted again after a
     /// reconnect stays the old link's.
     generation: u64,
@@ -101,12 +103,10 @@ impl Painted {
             return vec![(&popup.terminal_id, &frame.cells, frame.width, all)];
         }
         let frame = &surface.frame;
-        let panes = surface.panes.iter();
+        let panes = placed(surface, self.pane.as_deref());
+        let panes = panes.into_iter();
         panes
-            .map(|pane| {
-                let id = pane.pane_id.as_str();
-                (id, frame.cells.as_slice(), frame.width, pane.inner_rect)
-            })
+            .map(|(id, rect)| (id, frame.cells.as_slice(), frame.width, rect))
             .collect()
     }
 
@@ -182,6 +182,27 @@ impl Painted {
     }
 }
 
+/// The panes of a surface with their cells. One that names none is all of the
+/// focused pane's.
+fn placed<'a>(
+    surface: &'a PaneSurfaceFrame,
+    focused: Option<&'a str>,
+) -> Vec<(&'a str, SurfaceRect)> {
+    if surface.panes.is_empty() {
+        let all = SurfaceRect {
+            x: 0,
+            y: 0,
+            width: surface.frame.width,
+            height: surface.frame.height,
+        };
+        return focused.into_iter().map(|pane| (pane, all)).collect();
+    }
+    let panes = surface.panes.iter();
+    panes
+        .map(|pane| (pane.pane_id.as_str(), pane.inner_rect))
+        .collect()
+}
+
 fn hundredths(value: f32) -> f64 {
     (f64::from(value) * 100.0).round() / 100.0
 }
@@ -208,16 +229,12 @@ fn layout(
         let geometry = &terminal.geometry;
         (geometry.cell_width, geometry.cell_height)
     });
-    let panes: Vec<Value> = surface
-        .panes
-        .iter()
-        .map(|pane| {
-            let placed = framed
-                .iter()
-                .find(|placed| placed.pane.pane_id == pane.pane_id);
+    let panes: Vec<Value> = placed(surface, snapshot.focused_pane_id.as_deref())
+        .into_iter()
+        .map(|(id, rect)| {
+            let placed = framed.iter().find(|placed| placed.pane.pane_id == id);
             let body = placed.map_or_else(
                 || {
-                    let rect = pane.inner_rect;
                     let at = |x: u16, y: u16| {
                         gpui::point(
                             gpui::px(f32::from(x) * cell.0),
@@ -230,7 +247,7 @@ fn layout(
                 |placed| placed.body,
             );
             let body = place::rect(body, scale);
-            json!({"id": pane.pane_id, "rect": {
+            json!({"id": id, "rect": {
                 "x": hundredths(body.x), "y": hundredths(body.y),
                 "w": hundredths(body.w), "h": hundredths(body.h),
             }})
@@ -401,6 +418,7 @@ pub(crate) fn surface(
             .map_or(terminal.link.generation, |before| before.generation);
         let painted = Painted {
             surface: surface.clone(),
+            pane: snapshot.focused_pane_id.clone(),
             generation,
             host,
             practice: practice.is_some(),

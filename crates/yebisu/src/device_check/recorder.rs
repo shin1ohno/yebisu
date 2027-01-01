@@ -236,6 +236,9 @@ pub(crate) const fn works(_file: &str, _line: u32) -> bool {
 #[cfg(test)]
 pub(crate) use tours::works;
 
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "recorder_drawn_tests.rs"]
+mod drawn_tests;
 #[cfg(test)]
 #[path = "recorder_facts_tests.rs"]
 mod facts_tests;
@@ -245,6 +248,9 @@ mod honesty_tests;
 #[cfg(test)]
 #[path = "recorder_rig_tests.rs"]
 pub(crate) mod rig;
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "recorder_system_tests.rs"]
+mod system_tests;
 #[cfg(test)]
 #[path = "recorder_tests.rs"]
 mod tests;
