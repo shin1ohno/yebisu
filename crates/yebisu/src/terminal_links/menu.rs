@@ -152,14 +152,20 @@ impl Smoke {
             )
             .child(
                 div()
-                    .id("url-card-target")
+                    // Its own for every card: a card that replaces another
+                    // starts at the beginning of its destination.
+                    .id(("url-card-target", token))
                     .debug_selector(|| "url-card-target".into())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .whitespace_normal()
                     .text_points(text::SECONDARY)
-                    .child(target.unwrap_or_default()),
+                    .child(
+                        div()
+                            .debug_selector(|| "url-card-target-text".into())
+                            .child(target.unwrap_or_default()),
+                    ),
             )
             .children(card.label.as_ref().map(|label| {
                 div()
