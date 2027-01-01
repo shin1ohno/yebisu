@@ -37,8 +37,10 @@ minutes stays down until a client comes or something of the gallery is taken out
 link stays open for the gallery.
 
 The host program builds the unmodified herdr-app source (a pinned git submodule) and replaces two of its
-dependencies through Cargo's `[patch]`: `gpui-pre-platform` (the remote window) and `gpui-pre` (one addition:
-notes on where a pointer acts and what text is painted).
+dependencies through Cargo's `[patch]`: `gpui-pre-platform` (the remote window) and `gpui-pre` (two additions:
+notes on where a pointer acts and what text is painted, and a question which shortcut a key is). As it is herdr-app
+with another screen, its process is called `herdr-app` too: tools that mods start look for that name. The path of the
+program, `status` and the logs say that it is yebisu's.
 
 ## Envelope
 
@@ -95,8 +97,9 @@ reduce motion), `press`, `release`, `move`, `leave`, `scroll` (delta, phase), `l
 `ping`, `gallery` (list, details, install, approve, open, close, remove, stop, start).
 
 Host to client: `hello` (host version, herdr version, wire version), `window`, `closed`, `cursor`, `scroll_edge` (a
-step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write`, `clipboard_read`, `notify`,
-`notify_end`, `sound`, `pick`, `folder`, `pong`, `gallery` (answers), `error`.
+step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write`, `clipboard_file`, `clipboard_read`,
+`notify`, `notify_end`, `badge`, `sound`, `sound_end`, `pick`, `folder`, `content` (answers `fetch`), `pong`, `gallery`
+(answers), `error`.
 
 - The fields are the serde types in `yebisu-scene-wire/src/control.rs` and `gallery.rs`. A `gallery` request has an
   `id` that its answers repeat, and `op`. A list has at most 200 entries; the host shortens texts so that a page fits.
@@ -110,6 +113,14 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   (option E, gate G4). The composition is painted at the caret of the frame on screen.
 - `open_url`, clipboard reads and `open_file` follow the rules decided for option E: shown to the person first,
   https only, reads asked every time.
+- `open_file` (path, reveal) is the one message for everything that opens a place in the host's files, whether the app or
+  a program such as `open` asks. The path is absolute. Without `reveal` the thing itself is meant: a file, or, where
+  the path ends with `/`, a folder. With `reveal` it is the folder the thing lies in, with the thing marked. A
+  `file://` address comes as `open_file` too, never as `open_url`.
+- `badge` (text) is what the app's icon shows, at most 64 bytes; an empty text clears it. The last one counts. A new link
+  starts without a badge, and the host sends the one that stands right after its `hello`. An iPad's icon shows numbers
+  only; for any other text the client shows that there is something. Herdr itself has a badge on macOS only and drops
+  it elsewhere, so a Linux host does not send one yet.
 
 ### What the host does with them
 
@@ -130,10 +141,24 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   own way, so that several lines do not run one by one.
 - **Windows.** The newest ordinary window is `main` and covers the ones before it, which are then neither painted nor
   active. When it closes, the one below becomes `main` again; it is announced then if this client has not heard of it
-  yet. Popups keep their own size and leave the window below visible. The front window has the keyboard.
-- **Who looks.** Without a client, and after `visible: false`, a window is hidden and inactive and paints nothing;
-  timers and terminals go on. When the client goes, buttons and keys it held are let go outside the window, so nothing
-  is clicked. The newest client wins; the one before gets an `error` as its last message and is closed.
+  yet; meanwhile it is hidden. Popups keep their own size and leave the window below visible. The front window has the
+  keyboard.
+- **Who looks.** Without a client, and after `visible: false`, a window is like one of a desktop whose person works in
+  another app: not active, but not hidden. So nothing is marked as seen, and mods notify, many of them only then. The
+  app paints it when something changed, at most once a second, because mods find out about things while they are
+  painted; nothing of it is encoded or sent. When the client goes, buttons and keys it held are let go outside the
+  window, so nothing is clicked. The newest client wins; the one before gets an `error` as its last message and is
+  closed.
+- **While nobody is there** the last `notify` or `notify_end` of each tag is kept, 32 of them, and sent right after the
+  next `hello`; those of the host's programs too, which then also run themselves. A `badge` stands until it is replaced.
+  Everything else of that time is not sent later.
+- **Command** is on an iPad's keyboard what Control is on that of a PC, and apps know it as "secondary": Command on a
+  Mac, Control elsewhere. On a host that is no Mac, a key pressed with Command therefore finds the app's shortcut for
+  Control and that key, if there is none for Command itself. Only shortcuts are found that way. A key without one stays
+  what it is, but has no text, as on a Mac. So a program in a terminal never gets a letter or a Control letter that
+  nobody typed. The shortcuts that a terminal has for itself, which type, are not found either. Scripts that look at the
+  modifiers of a key hear Command.
+- **A popup of the app** that names no place opens where the last `press` was, as in the official app.
 - **Pickers.** `pick` asks for files, folders or the place of a new file on the host. The client browses with `browse`
   and `folder` (folders first, by name, in pages that fit a message) and answers `picked` with absolute paths, or none
   if the person cancelled. A picker stays open while no client is there and is asked for again on the next link.
@@ -182,8 +207,9 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   acknowledges a frame when it has painted it, when nobody will paint it because its window is covered or closed, and
   not when a newer one takes its place: the `ACK` of the newer one covers it. So a screen that stands still stops the
   host after two frames. A third unacknowledged frame is a violation.
-- Nothing is painted for a window that no client shows, and `is_active` follows the client, so a terminal shared
-  with a desktop is not resized by an iPad that is asleep.
+- No picture is made of a window that no client shows, and `is_active` follows the client. A terminal that a desktop
+  shows too has the size for the window that was opened, resized or typed in last. Painting one that nobody looks at
+  does not change it.
 - `ping` every 5 s; a link without an answer for 15 s is closed and dialled again. Any byte counts as an answer: a
   large picture on a slow link holds up the `pong`.
 
@@ -271,7 +297,7 @@ What it decides:
   are answered with no. `clipboard_write` goes to the iPad's clipboard, `notify` to yebisu's own notice.
 - **An `error` on a link that stays open** means that the window has stopped. The picture is dimmed and the host's words
   are shown with it until a newer picture comes. "Try Again" dials anew, which makes the host start its window again.
-- **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `clipboard_file`,
+- **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `badge`, `clipboard_file`,
   `content` and `sound` are ignored.
 - **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
   the last picture stays, dimmed. On the return the link is dialled at once.
@@ -337,6 +363,7 @@ message cannot be found.
 | pattern | stripe period and checker cell 1 to 4,096 px |
 | matrix | entries within 64, translation within 2^20, determinant at least 1e-6 |
 | notes | 8,192 regions, 16,384 lines, 4 KiB per line, inside the window |
+| badge | 64 bytes |
 
 The host shrinks a picture above the tile limit and sends a path above its limits as a tile. The numbers live in
 `yebisu-scene-wire/src/limits.rs`; `tests/limits.rs` steps over each of them.
