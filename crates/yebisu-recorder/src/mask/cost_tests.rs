@@ -2,21 +2,21 @@
 //! the output, not with its square.
 
 use super::{leak::Planted, tests::rules, *};
-use std::time::Instant;
+use rustix::time::{ClockId, clock_gettime};
 
 /// Seconds of processor time that each flood may take: several times what it
 /// takes on a busy host, and less than it took when every byte was searched
 /// for among all that waited.
 const LIMIT: f64 = if cfg!(debug_assertions) { 60.0 } else { 5.0 };
 
-/// Seconds this thread was on a processor; other work does not count. The
-/// clock elsewhere than on Linux.
-fn busy(since: Instant) -> f64 {
-    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok();
-    stat.and_then(|stat| stat.split(' ').next()?.parse::<f64>().ok())
-        .map_or(since.elapsed().as_secs_f64(), |nanoseconds| {
-            nanoseconds / 1e9
-        })
+/// The same for each way of losing a screen. Without optimisation one of them takes 41
+/// of these seconds on Linux and more on a Mac.
+const SCREENS: f64 = if cfg!(debug_assertions) { 150.0 } else { LIMIT };
+
+/// Seconds this thread was on a processor; other work does not count.
+fn busy() -> f64 {
+    let time = clock_gettime(ClockId::ThreadCPUTime);
+    time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
 }
 
 fn token(number: usize) -> String {
@@ -34,8 +34,7 @@ fn token(number: usize) -> String {
 /// Plays `events` within one second; the answer is what comes out.
 fn flood(events: Vec<Event>) -> Vec<(Moment, Event)> {
     let mut masker = Masker::new(rules(), 200, 50);
-    let start = Instant::now();
-    let before = busy(start);
+    let before = busy();
     let (mut out, count) = (Vec::new(), events.len() as u64);
     for (at, event) in (0..).zip(events) {
         let now = Moment(at * 1_000 / count);
@@ -44,7 +43,7 @@ fn flood(events: Vec<Event>) -> Vec<(Moment, Event)> {
         assert!(masker.weight() < 32 << 20);
     }
     masker.finish(&mut |at, event| out.push((at, event)));
-    let took = busy(start) - before;
+    let took = busy() - before;
     assert!(took < LIMIT, "{took} seconds");
     out
 }
@@ -141,8 +140,8 @@ fn a_screen_lost_for_every_letter_takes_no_more_memory() {
             }
             let mut masker = Masker::new(rules(), 200, rows);
             masker.push(Moment(0), Event::Output(before.as_bytes().to_vec()));
-            let (mut most, start) = (0, Instant::now());
-            let since = busy(start);
+            let mut most = 0;
+            let since = busy();
             let all = unit.repeat(length / unit.len());
             for (at, part) in (1..).zip(all.as_bytes().chunks(write)) {
                 masker.push(Moment(at), Event::Output(part.to_vec()));
@@ -150,8 +149,8 @@ fn a_screen_lost_for_every_letter_takes_no_more_memory() {
                 masker.poll(Moment(at), &mut |_, _| {});
                 most = most.max(masker.weight());
             }
-            let took = busy(start) - since;
-            assert!(took < LIMIT, "{name}, {write}: {took} seconds");
+            let took = busy() - since;
+            assert!(took < SCREENS, "{name}, {write}: {took} seconds");
             println!("{name}, {write}: {} KiB, {took:.1} s", most >> 10);
             assert!(most < 32 << 20, "{name}, {write}: {} KiB", most >> 10);
         }
