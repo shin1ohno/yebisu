@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 mod after;
 #[path = "deck_tests/hosts.rs"]
 mod hosts;
+#[path = "deck_tests/lost.rs"]
+mod lost;
 #[path = "deck_tests/night.rs"]
 mod night;
 #[path = "deck_tests/order.rs"]

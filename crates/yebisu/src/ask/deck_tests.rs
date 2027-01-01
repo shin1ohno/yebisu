@@ -10,6 +10,8 @@ use crate::ask::{
 };
 use serde_json::Value;
 
+#[path = "deck/lost_tests.rs"]
+mod lost_tests;
 #[path = "deck/news_tests.rs"]
 mod news_tests;
 

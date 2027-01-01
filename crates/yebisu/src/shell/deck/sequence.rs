@@ -99,7 +99,7 @@ impl Sequence {
             }
             Heard::Wheel(phase) => {
                 if phase == TouchPhase::Started {
-                    self.wheel_muffled = false;
+                    self.wheel_muffled = self.just_closed(now);
                 }
                 self.wheel = !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
                 let muffled = self.wheel_muffled;
@@ -110,6 +110,7 @@ impl Sequence {
                 let before = self.wheel_at.replace(now);
                 let turns = |at| now.saturating_duration_since(at) < WHEEL_REST;
                 self.wheel_muffled &= before.is_some_and(turns);
+                self.wheel_muffled |= self.just_closed(now);
                 self.wheel_muffled
             }
         }

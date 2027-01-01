@@ -31,6 +31,8 @@ pub(crate) struct Draft {
     own: BTreeSet<usize>,
     /// The asks whose options were on the screen.
     been: BTreeSet<usize>,
+    /// He had begun to answer when the card left the screen.
+    begun: bool,
 }
 
 impl Draft {
@@ -75,6 +77,19 @@ impl Draft {
             picks,
             touched: true,
             ..Self::default()
+        }
+    }
+
+    /// The same card when it comes back unanswered: it begins at its first
+    /// question again, and he has still not been on every one.
+    pub(super) fn left(mut self) -> Self {
+        self.begun = self.is_begun();
+        self.been.insert(self.active);
+        Self {
+            active: 0,
+            typing: None,
+            own: BTreeSet::new(),
+            ..self
         }
     }
 
@@ -144,9 +159,9 @@ impl Draft {
         before != ask
     }
 
-    /// The owner began to answer since the card came.
+    /// The owner began to answer, and did not finish.
     pub(super) fn is_begun(&self) -> bool {
-        !self.own.is_empty()
+        self.begun || !self.own.is_empty()
     }
 
     /// The next of `asks` asks, from the active one on and around the end.

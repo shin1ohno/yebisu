@@ -904,7 +904,8 @@ failure. It reads `simulator-smoke`'s Cargo cache and saves none.
   failure hides no other.
 - A launch that XCTest gave up on (class L) is repeated once, as a `launch-retry` of the resend budget;
   the app's lines must show that nothing was pressed before.
-- `qa.state.deck.ready` says that the screen has not changed for 400 ms, so that a press counts.
+- `qa.state.deck.ready` says that the screen has not changed for 400 ms, so that a press counts, and
+  `return_counts` that Return does: it is dropped for 1 s after a number answered a card.
   `DeckQA` waits for it before each press and for a note that is due, and never repeats a press that
   the deck refused.
 - XCTest's Return key never reached the deck. Its line feed does, as `enter`, which herdr-uikit also

@@ -2,7 +2,7 @@
 //! act on the card, and only while the card has the keys: with the text
 //! field open every key is text, and an IME that composes there keeps even
 //! Return and Escape.
-use super::words;
+use super::{AnswerDeckState, TOO_SOON, words};
 use crate::{
     app::Smoke,
     ask::deck::{
@@ -21,6 +21,10 @@ const PAGE: f32 = 0.85;
 /// have stopped to think, and Return is how a text ends.
 const DEAF: Duration = Duration::from_secs(2);
 
+/// Return this long behind a number is its second step. On the next card,
+/// where the number took one, it is for nobody: nobody read that one yet.
+const BEHIND: Duration = Duration::from_secs(1);
+
 /// The digit of a key, a full-width one too.
 fn digit(key: &str) -> Option<u8> {
     let mut chars = key.chars();
@@ -35,6 +39,17 @@ fn digit(key: &str) -> Option<u8> {
         .to_digit(10)
         .and_then(|digit| u8::try_from(digit).ok())
         .filter(|digit| *digit > 0)
+}
+
+impl AnswerDeckState {
+    /// Whether Return can be for the card on the screen: a number has not
+    /// just answered the one before, or a choice waits for its second step
+    /// here.
+    pub(super) fn return_counts(&self, now: Instant) -> bool {
+        let numbered = self.visit.as_ref().and_then(|visit| visit.numbered);
+        let behind = numbered.is_some_and(|at| now.saturating_duration_since(at) < BEHIND);
+        !behind || self.deck.armed(now).is_some()
+    }
 }
 
 impl Smoke {
@@ -64,8 +79,10 @@ impl Smoke {
         };
         let on_card = visit.focus.is_focused(window);
         if self.deck_is_leaving() {
-            if event.keystroke.key == "escape" && !event.is_held {
-                self.stay_in_deck(None, cx);
+            match event.keystroke.key.as_str() {
+                _ if event.is_held => {}
+                "escape" => self.stay_in_deck(None, cx),
+                _ => self.shell.deck.deck.lose(None),
             }
             self.end_deck_key(window, cx);
             return;
@@ -108,10 +125,12 @@ impl Smoke {
             && key != "escape"
         {
             if !event.is_held {
+                self.shell.deck.deck.lose(None);
                 if Instant::now() < until {
                     self.deafen_deck();
                 } else {
                     self.hear_keys_again(cx);
+                    self.say_in_deck("answer-deck-keys-again", cx);
                 }
             }
             self.end_deck_key(window, cx);
@@ -153,6 +172,10 @@ impl Smoke {
         match key {
             "enter" => match standing {
                 None | Some(Standing::Void(_)) => self.next_deck_card(cx),
+                // It was for the card before: this one lost no press.
+                Some(_) if !self.shell.deck.return_counts(Instant::now()) => {
+                    self.ignore_deck_press(Ignored::TooSoon, cx);
+                }
                 Some(_) => self.deck_key_press(Press::Suggested, window, cx),
             },
             "r" => {
@@ -183,11 +206,15 @@ impl Smoke {
                     .visit
                     .as_mut()
                     .is_some_and(|visit| visit.aside.take().is_some());
-                let now = Instant::now();
-                if !self.shell.deck.deck.disarm(now) && !reading {
-                    self.close_answer_deck(window, cx);
-                    self.shell.deck.escaped = Some(now);
+                let deck = &mut self.shell.deck.deck;
+                if deck.disarm() || reading {
+                    return;
                 }
+                if deck.was_unarmed() {
+                    return self.say_in_deck("answer-deck-unarmed", cx);
+                }
+                self.close_answer_deck(window, cx);
+                self.shell.deck.escaped = Some(Instant::now());
             }
             // A letter that means nothing here is the first of a word.
             letter if letter.chars().count() == 1 => {
@@ -230,27 +257,48 @@ impl Smoke {
         let visit = self.shell.deck.visit.as_ref();
         let hasty = visit.and_then(|visit| visit.hasty);
         let hasty = hasty.is_some_and(|at| now.saturating_duration_since(at) < GUARD);
-        let soon = match self.shell.deck.deck.number(digit) {
+        let answered = visit.and_then(|visit| visit.last_answer);
+        let deck = &mut self.shell.deck.deck;
+        let press = deck.number(digit);
+        let mut soon = hasty;
+        match press {
             _ if hasty => {
+                deck.lose(press.as_ref());
                 self.ignore_deck_press(Ignored::TooSoon, cx);
-                true
             }
             Some(press) => {
+                let takes = deck.takes_tick_away(&press);
                 self.deck_key_press(press, window, cx);
                 let visit = self.shell.deck.visit.as_ref();
-                visit.is_some_and(|visit| visit.ignored == Some(Ignored::TooSoon))
+                let ignored = visit.and_then(|visit| visit.ignored);
+                soon = ignored == Some(Ignored::TooSoon);
+                if takes && ignored.is_none() {
+                    self.shell.deck.deck.read_first();
+                }
             }
             None => {
+                deck.lose(None);
                 self.ignore_deck_press(Ignored::Nothing, cx);
                 if let Some(visit) = &mut self.shell.deck.visit {
                     visit.hint = Some(words::text("answer-deck-no-number"));
                 }
-                false
             }
-        };
+        }
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.hasty = soon.then_some(now);
+            if visit.last_answer != answered {
+                visit.numbered = Some(now);
+            }
         }
+    }
+
+    /// Says `id` for a moment.
+    fn say_in_deck(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(visit) = &mut self.shell.deck.visit {
+            visit.hint = Some(words::text(id));
+            visit.hint_until = Some(Instant::now() + TOO_SOON);
+        }
+        cx.notify();
     }
 
     fn hear_keys_again(&mut self, cx: &mut Context<Self>) {

@@ -7,7 +7,7 @@ use super::{
 use crate::ask::{deck::Flag, journal::Journal, ledger::NotSent};
 
 impl Test<'_> {
-    fn drop_link(&mut self) {
+    pub(super) fn drop_link(&mut self) {
         self.view.update(self.cx, |this, _| {
             let core = this.terminal.core.as_ref();
             let backend = core.and_then(|core| core.backend());
@@ -18,7 +18,7 @@ impl Test<'_> {
         });
     }
 
-    fn connect_again(&mut self) {
+    pub(super) fn connect_again(&mut self) {
         let (backend, _) = self
             .host
             .recorded(false)

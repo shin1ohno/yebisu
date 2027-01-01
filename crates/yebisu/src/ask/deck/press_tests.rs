@@ -303,7 +303,11 @@ fn a_recommendation_that_comes_under_the_finger_changes_no_press() {
     assert_eq!(table.press(Press::Submit), soon);
     assert_eq!(table.press(unit), soon);
     table.look();
-    assert_eq!(table.press(Press::Submit), Pressed::Answered);
+    // Presses were lost here: what Send would send is read first.
+    let read_first = Pressed::Armed(Caution::NotSaid);
+    assert_eq!(table.press(Press::Submit), read_first);
+    table.look();
+    assert_eq!(table.press(Press::Confirm), Pressed::Answered);
 }
 
 /// A recommendation can take the second step away from Yes. Not while the
@@ -414,7 +418,7 @@ fn a_suggested_answer_in_words_is_read_before_it_is_sent() {
         Pressed::Armed(Caution::NotSaid)
     );
     // The reply key offers them as well, to be changed.
-    table.deck.disarm(table.now);
+    table.deck.disarm();
     table.deck.write_for(Some(Target::Ask(0)));
     let typing = table.deck.typing().map(|(_, _, words)| words);
     assert_eq!(typing.as_deref(), Some("MariaDB"));
@@ -619,6 +623,10 @@ fn a_set_is_sent_when_every_question_is_answered() {
     assert_eq!(taken, Pressed::Picked);
     assert!(!table.deck.has_words(), "the set has them now");
     table.look();
+    // The double tap was a press that did nothing.
+    let read_first = Pressed::Armed(Caution::NotSaid);
+    assert_eq!(table.press(Press::Suggested), read_first);
+    table.look();
     assert_eq!(table.press(Press::Suggested), Pressed::Answered);
     assert_eq!(
         table.deck.last_held().map(|held| held.0),
@@ -783,7 +791,7 @@ fn a_lasting_choice_is_confirmed_with_all_its_rules_in_sight() {
             .map_or(0, |armed| armed.rows().len())
     };
     assert_eq!(rows(&table), 0, "its button says it all");
-    table.deck.disarm(table.now);
+    table.deck.disarm();
     table.deck.covered(table.now);
     table.cut = vec![Said::Grants("always".into())];
     table.look();
@@ -874,7 +882,7 @@ fn a_shorter_label_of_before_says_nothing_of_the_ticks_now() {
         table.press(Press::Suggested),
         Pressed::Armed(Caution::NotSaid)
     );
-    table.deck.disarm(table.now);
+    table.deck.disarm();
     table.cut = vec![Said::Ticks(String::new())];
     table.look();
     assert_eq!(

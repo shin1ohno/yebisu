@@ -10,6 +10,7 @@
 //! changes in that time gets nothing.
 mod draft;
 mod items;
+mod lost;
 mod news;
 mod order;
 pub(crate) mod press;
@@ -81,6 +82,11 @@ pub(crate) struct Front {
     /// The owner began to confirm a choice of this card: Return means
     /// nothing else on it any more, whatever became of that choice.
     confirms_only: bool,
+    /// An armed choice went away without the owner: the next Escape means it.
+    unarmed: bool,
+    /// A press for an answer did nothing on it (`Deck::lose`): what Return
+    /// and Send would send is read before it goes.
+    read_first: bool,
 }
 
 /// Which edges of a row were on the screen: a row taller than the pane is
@@ -254,8 +260,6 @@ pub(crate) struct Deck {
     record: news::Record,
     draft: Draft,
     armed: Option<press::Armed>,
-    /// When an armed choice went away by itself.
-    unarmed: Option<Instant>,
     /// Which page of the choices is shown when they do not fit.
     page: usize,
     stage: Option<stage::Stage>,
@@ -444,7 +448,7 @@ impl Deck {
             .map(|item| (item.key.clone(), item))
             .collect::<BTreeMap<_, _>>();
         let before = std::mem::replace(&mut self.items, items);
-        self.follow(now);
+        self.follow();
         for (key, item) in &mut self.items {
             item.flag = self.flags.get(key).cloned();
         }
@@ -514,7 +518,7 @@ impl Deck {
     /// What the last reading means for the card on the screen: the same
     /// words at another version or on another connection are the same card,
     /// and everything else takes the buttons away.
-    fn follow(&mut self, now: Instant) {
+    fn follow(&mut self) {
         let Some(front) = &mut self.front else {
             return;
         };
@@ -530,9 +534,7 @@ impl Deck {
                 return;
             }
             front.standing = standing;
-            if self.armed.take().is_some() {
-                self.unarmed = Some(now);
-            }
+            front.unarmed |= self.armed.take().is_some();
             if standing == Standing::Void(Void::Changed)
                 && let Some(old) = front.item.card()
                 && let Some(new) = host.and_then(|host| host.open(&old.id))
@@ -547,12 +549,10 @@ impl Deck {
         };
         if front.standing != Standing::Live || front.item.drawn() != item.drawn() {
             front.standing = Standing::Live;
-            if self.armed.take().is_some() {
-                self.unarmed = Some(now);
-            }
+            front.unarmed |= self.armed.take().is_some();
         }
-        if front.item.recommendation() != item.recommendation() && self.armed.take().is_some() {
-            self.unarmed = Some(now);
+        if front.item.recommendation() != item.recommendation() {
+            front.unarmed |= self.armed.take().is_some();
         }
         if front.item != *item {
             front.item = item.clone();
@@ -763,6 +763,8 @@ impl Deck {
             standing: Standing::Live,
             since: None,
             confirms_only: false,
+            unarmed: false,
+            read_first: false,
         });
         if let Some(front) = &self.front {
             self.begun = true;
@@ -778,8 +780,7 @@ impl Deck {
         if let Some(front) = &self.front
             && draft.is_touched()
         {
-            let kept = Draft::of(draft.answers());
-            self.drafts.insert(front.item.key.clone(), kept);
+            self.drafts.insert(front.item.key.clone(), draft.left());
         }
     }
 
@@ -842,6 +843,10 @@ impl Deck {
             card.cwd.clone(),
         ));
         self.leave(now);
+        // Undone, it is the answer that was given, not one he is at.
+        if let Some(draft) = self.drafts.get_mut(&key) {
+            *draft = Draft::of(draft.answers());
+        }
         self.items.remove(&key);
         self.held.push(Held {
             key,

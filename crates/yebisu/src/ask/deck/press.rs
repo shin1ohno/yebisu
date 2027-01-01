@@ -259,6 +259,7 @@ impl Armed {
 /// One of the numbered buttons of a card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Numbered {
+    /// 0 when no digit presses it.
     pub(crate) number: u8,
     /// The number is the agent's own, not just a place.
     pub(crate) own: bool,
@@ -269,6 +270,8 @@ pub(crate) struct Numbered {
 /// what answers the whole form otherwise, or the choices by the agent's own
 /// numbers. A choice without one takes the next number that no label of the
 /// terminal uses. The refusal behind Cancel (`cancel`) has its own button.
+/// An ask without options wants text, which may begin with a digit: no
+/// number refuses the form then.
 pub(crate) fn numbered(card: &Card, active: usize) -> Vec<Numbered> {
     if card.is_form() {
         let asked = card.question.asks.get(active);
@@ -281,7 +284,8 @@ pub(crate) fn numbered(card: &Card, active: usize) -> Vec<Numbered> {
             .drawn_choices()
             .filter(|choice| choice.key != ANSWER && Some(choice.key.as_str()) != cancel)
             .map(|choice| Press::Choice(choice.key.clone()));
-        let numbers = 1..=u8::MAX;
+        let wants_text = asked.is_some_and(|ask| ask.options.is_empty());
+        let numbers = (1..=u8::MAX).map(|number| if wants_text { 0 } else { number });
         return numbers
             .zip(options.chain(others))
             .map(|(number, press)| Numbered {
@@ -373,17 +377,14 @@ impl Deck {
         let over = self.armed.is_some() && self.armed(now).is_none();
         if over {
             self.armed = None;
-            self.unarmed = Some(now);
+            self.unarm();
         }
         over
     }
 
-    /// Takes the first of two steps back; false when there was none. One
-    /// that went away by itself just before is what the owner means as well.
-    pub(crate) fn disarm(&mut self, now: Instant) -> bool {
-        let gone = self.unarmed.take();
-        let gone = gone.is_some_and(|at| now.saturating_duration_since(at) < GUARD);
-        self.armed.take().is_some() || gone
+    /// Takes the first of two steps back; false when there was none.
+    pub(crate) fn disarm(&mut self) -> bool {
+        self.armed.take().is_some()
     }
 
     /// The options of the next (or previous) ask.
@@ -507,16 +508,24 @@ impl Deck {
     }
 
     /// A finger or a key goes down for `press`.
-    pub(crate) fn down(&self, press: Press, now: Instant) -> Result<Down, Ignored> {
+    pub(crate) fn down(&mut self, press: Press, now: Instant) -> Result<Down, Ignored> {
+        let down = self.down_on(&press, now);
+        if down.is_err() {
+            self.lose(Some(&press));
+        }
+        down
+    }
+
+    fn down_on(&self, press: &Press, now: Instant) -> Result<Down, Ignored> {
         let front = self.front.as_ref().ok_or(Ignored::Nothing)?;
         if front.standing != Standing::Live {
             return Err(Ignored::NotLive);
         }
         let drawn = front.item.drawn().ok_or(Ignored::Nothing)?.clone();
         let generation = self.ready(now).ok_or(Ignored::TooSoon)?;
-        let means = self.means(front, &press, now);
+        let means = self.means(front, press, now);
         Ok(Down {
-            press,
+            press: press.clone(),
             drawn,
             means,
             generation,
@@ -525,6 +534,16 @@ impl Deck {
 
     /// It is released on the same button.
     pub(crate) fn up(&mut self, down: &Down, now: Instant) -> Pressed {
+        use Ignored::{NotLive, Nothing, Stale, TooSoon};
+        let pressed = self.up_on(down, now);
+        // The others say what is missing, and stand for it.
+        if let Pressed::Ignored(Stale | TooSoon | NotLive | Nothing) = pressed {
+            self.lose(Some(&down.press));
+        }
+        pressed
+    }
+
+    fn up_on(&mut self, down: &Down, now: Instant) -> Pressed {
         // The generation it went down in and what the last reading found
         // must be one, and the press must mean what it meant.
         let stale = Pressed::Ignored(Ignored::Stale);
@@ -574,10 +593,10 @@ impl Deck {
                         };
                         // A suggestion, or the ticks of a set, that are read
                         // before they are sent are still what Return means.
-                        if !matches!(down.press, Press::Suggested | Press::Submit)
-                            && let Some(front) = &mut self.front
-                        {
-                            front.confirms_only = true;
+                        if let Some(front) = &mut self.front {
+                            front.unarmed = false;
+                            front.confirms_only |=
+                                !matches!(down.press, Press::Suggested | Press::Submit);
                         }
                         self.armed = Some(Armed {
                             press: down.press.clone(),
@@ -625,7 +644,7 @@ impl Deck {
         }
     }
 
-    fn asked(&self, place: usize) -> Option<&Ask> {
+    pub(super) fn asked(&self, place: usize) -> Option<&Ask> {
         self.current()?.card()?.question.asks.get(place)
     }
 
@@ -661,8 +680,12 @@ impl Deck {
     }
 
     /// Whether all that `press` sends stands on the screen: on its button, or
-    /// in the suggestion's box.
+    /// in the suggestion's box. After a press that did nothing that is not
+    /// enough for what the owner did not choose by its own button just now.
     fn said_in_full(&self, press: &Press, reply: &Reply) -> bool {
+        if self.reads_first(press) {
+            return false;
+        }
         match press {
             // The owner's own words, and a button that says what it opens.
             Press::Text | Press::Words(_) | Press::Confirm => true,

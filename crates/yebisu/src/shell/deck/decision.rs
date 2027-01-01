@@ -47,6 +47,8 @@ const CHOICE: f32 = 60.;
 /// Three lines of it fit a choice.
 const LABEL_LINE: f32 = 18.;
 const OPTION: f32 = 72.;
+/// The least its label and two lines of description fit in.
+const TIGHT_OPTION: f32 = 64.;
 const LOW_CHOICE: f32 = 48.;
 /// In a narrow window the evidence needs every line.
 const NARROW_CHOICE: f32 = metric::TOUCH;
@@ -393,7 +395,12 @@ impl Smoke {
         let mut left = space;
         left -= if alerts.is_empty() { 0. } else { ALERTS + GAP };
         left -= if steps { STEPS + GAP } else { 0. };
-        let fit = (((left + GAP) / (height + GAP)).floor() as usize).max(2);
+        let fit = |height: f32| (((left + GAP) / (height + GAP)).floor() as usize).max(2);
+        // Tighter when that brings one more of them on the page.
+        let tight =
+            height == OPTION && numbered.len() > fit(OPTION) && fit(TIGHT_OPTION) > fit(OPTION);
+        let height = if tight { TIGHT_OPTION } else { height };
+        let fit = fit(height);
         let (from, to) = page_of(numbered.len(), fit, page);
         let more = numbered.len() - (to - from);
         let suggestion = item
@@ -559,7 +566,7 @@ impl Smoke {
             _ => None,
         };
         let said = part.map(|part| self.deck_said(part, &shown.label, lines, cx));
-        let more_lines = if height >= OPTION { 2 } else { 1 };
+        let more_lines = if height > CHOICE { 2 } else { 1 };
         let rules = match &button.press {
             Press::Choice(key) if shown.lasting => {
                 let part = Said::Grants(key.clone());
@@ -586,7 +593,7 @@ impl Smoke {
             .bg(fill)
             .border_1()
             .border_color(rgb(edge))
-            .child(keycap(number, button.own, shown.picked))
+            .children((number > 0).then(|| keycap(number, button.own, shown.picked)))
             .child(
                 div()
                     .flex_1()

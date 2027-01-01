@@ -128,15 +128,18 @@ impl Smoke {
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         self.note_deck_down("touch", &super::qa::tapped(&tap));
         if self.deck_is_leaving() && tap != Tap::Close {
+            if let Tap::Press(press) = &tap {
+                self.shell.deck.deck.lose(Some(press));
+            }
             return;
         }
         self.take_deck_words(cx);
         let now = Instant::now();
-        let deck = &self.shell.deck.deck;
+        let deck = &mut self.shell.deck.deck;
         let generation = deck.ready(now);
         let down = match &tap {
             Tap::Press(press) => deck.down(press.clone(), now).map(Some),
-            Tap::Close => Ok(None),
+            Tap::Close | Tap::Nowhere => Ok(None),
             _ if generation.is_none() => Err(Ignored::TooSoon),
             _ => Ok(None),
         };
@@ -174,8 +177,10 @@ impl Smoke {
         }
         // Something else came under the finger: its button was not pressed.
         let now = self.shell.deck.deck.ready(Instant::now());
-        if now != generation && *tap != Tap::Close {
-            return;
+        match tap {
+            Tap::Close | Tap::Nowhere => {}
+            _ if now != generation => return self.ignore_deck_press(Ignored::Stale, cx),
+            _ => {}
         }
         self.do_deck_tap(tap, window, cx);
     }

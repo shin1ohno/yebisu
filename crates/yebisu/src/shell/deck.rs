@@ -94,6 +94,8 @@ pub(crate) struct Visit {
     deaf_until: Option<Instant>,
     /// When a digit came too soon: until there was a pause none counts.
     hasty: Option<Instant>,
+    /// When a number answered a card in one step.
+    numbered: Option<Instant>,
     /// The deck goes once the answers for this terminal's host are written.
     leaving: Option<leave::Leaving>,
     /// The finger or the button that is down, and what it went down on.
@@ -200,6 +202,7 @@ impl Smoke {
             sight: Sight::default(),
             deaf_until: None,
             hasty: None,
+            numbered: None,
             leaving: None,
             down: None,
             keys: BTreeSet::new(),

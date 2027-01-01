@@ -225,3 +225,58 @@ fn a_set_that_does_not_fit_its_button_is_spelled_out(cx: &mut TestAppContext) {
         assert_eq!(test.held(), 1, "{width}");
     }
 }
+
+/// A small iPad in landscape, without and with the bar below its screen: the
+/// usual question, three options with a description and the refusal, needs no
+/// second page. Its buttons stay where they are while the card does.
+#[gpui::test]
+fn three_described_options_stand_on_one_page(cx: &mut TestAppContext) {
+    let question = |options: &[&str]| {
+        let mut ask = sets::ask("How are empty notes shown?", false, options);
+        for option in ask["options"].as_array_mut().into_iter().flatten() {
+            option["description"] = "One line for all of them, and two golden files change".into();
+        }
+        sets::set(&[ask])
+    };
+    let names = ["1", "2", "3", "4"].map(|number| {
+        let name = format!("answer-deck-choice-{number}");
+        &*Box::leak(name.into_boxed_str())
+    });
+    let value = question(&["One line", "A new line", "Nothing"]);
+    let mut test = connected(cx, "default", &[(3, value.clone())]);
+    test.open_with(1);
+    for height in [744., 724.] {
+        test.resize(1133., height);
+        assert!(!test.drawn("answer-deck-more"), "{height}");
+        let places = |test: &mut Test<'_>| {
+            names.map(|name| {
+                let place = test.cx.debug_bounds(name);
+                place.unwrap_or_else(|| panic!("{name} at {height}"))
+            })
+        };
+        let before = places(&mut test);
+        // The label and both lines of the description.
+        assert!(before.iter().all(|one| one.size.height >= px(64.)));
+        let above = test.cx.debug_bounds("answer-deck-confirm-row");
+        let above = above.unwrap_or_else(|| panic!("no row"));
+        assert!(above.bottom() <= before[0].top(), "{height}");
+        let area = test.cx.debug_bounds("answer-deck-decision");
+        let area = area.unwrap_or_else(|| panic!("no area"));
+        assert!(before[3].bottom() <= area.bottom(), "{height}");
+        if height > 730. {
+            let mut made = recommend(&value, "answer", "low");
+            made["answers"] = json!([{"options": [1], "text": ""}]);
+            test.recommend(3, made);
+            assert_eq!(places(&mut test), before);
+        }
+    }
+    // One more is one more on the page, and where there is room they are as
+    // high as ever.
+    test.slot(4, question(&["One line", "A new line", "Nothing", "Ask"]));
+    test.wait("the other", |this| this.answer_deck_waiting() == 2);
+    test.slowly("right");
+    assert!(test.drawn("answer-deck-more") && test.drawn(names[2]));
+    test.resize(1366., 1024.);
+    let high = test.cx.debug_bounds(names[3]);
+    assert_eq!(high.map(|one| one.size.height), Some(px(72.)));
+}

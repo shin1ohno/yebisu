@@ -157,7 +157,7 @@ impl Table {
     }
 
     /// A finger goes down on `press`.
-    pub(crate) fn finger(&self, press: Press) -> Down {
+    pub(crate) fn finger(&mut self, press: Press) -> Down {
         let down = self.deck.down(press, self.now);
         down.unwrap_or_else(|ignored| panic!("{ignored:?}"))
     }

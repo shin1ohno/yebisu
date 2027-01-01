@@ -2,7 +2,7 @@
 use super::*;
 use gpui::TouchPhase::{Ended, Started};
 
-fn ask(question: &str, multi: bool, labels: &[&str]) -> Value {
+pub(super) fn ask(question: &str, multi: bool, labels: &[&str]) -> Value {
     let options = labels
         .iter()
         .map(|label| json!({"label": label, "description": "", "preview": ""}));
@@ -10,13 +10,13 @@ fn ask(question: &str, multi: bool, labels: &[&str]) -> Value {
         "options": options.collect::<Vec<_>>()})
 }
 
-fn choice(key: &str, label: &str, then: &str, text: &str) -> Value {
+pub(super) fn choice(key: &str, label: &str, then: &str, text: &str) -> Value {
     json!({"key": key, "n": null, "label": label, "then": then, "style": "default",
         "grants": [], "text": text})
 }
 
 /// A form as the helper makes it for Claude Code.
-fn set(asks: &[Value]) -> Value {
+pub(super) fn set(asks: &[Value]) -> Value {
     with_card(&form(1, 1), |card| {
         card["question"]["asks"] = asks.to_vec().into();
         card["choices"] = json!([
@@ -33,7 +33,7 @@ fn set(asks: &[Value]) -> Value {
     })
 }
 
-fn three() -> Value {
+pub(super) fn three() -> Value {
     set(&[
         ask("Keep the old table?", false, &["Yes", "No"]),
         ask("Run the tests?", false, &["Yes", "No"]),
@@ -42,32 +42,32 @@ fn three() -> Value {
 }
 
 /// Claude ticks the first option of every question.
-fn ticked(value: &Value, asks: usize) -> Value {
+pub(super) fn ticked(value: &Value, asks: usize) -> Value {
     let mut made = recommend(value, "answer", "low");
     made["answers"] = vec![json!({"options": [0], "text": ""}); asks].into();
     made
 }
 
 impl Test<'_> {
-    fn ticks(&mut self) -> Vec<Vec<usize>> {
+    pub(super) fn ticks(&mut self) -> Vec<Vec<usize>> {
         self.read(|this| {
             let answers = this.shell.deck.deck.draft().answers();
             answers.into_iter().map(|given| given.options).collect()
         })
     }
 
-    fn active(&mut self) -> usize {
+    pub(super) fn active(&mut self) -> usize {
         self.read(|this| this.shell.deck.deck.draft().active)
     }
 
-    fn says(&mut self) -> Option<String> {
+    pub(super) fn says(&mut self) -> Option<String> {
         self.read(|this| {
             let visit = this.shell.deck.visit.as_ref();
             visit.and_then(|visit| visit.hint.clone())
         })
     }
 
-    fn paced(&mut self, keys: &str, ms: u64) {
+    pub(super) fn paced(&mut self, keys: &str, ms: u64) {
         for key in keys.split(' ') {
             self.keys(key);
             std::thread::sleep(Duration::from_millis(ms));
@@ -253,7 +253,7 @@ fn a_number_for_words_always_opens_the_field(cx: &mut TestAppContext) {
     assert!(test.says().is_some(), "it is still so");
     test.slowly("enter");
     assert_eq!((test.command().as_str(), test.held()), ("make", 1));
-    assert_eq!(test.says(), None);
+    assert!(test.says().is_some_and(|hint| hint.contains("count again")));
     test.keys("1");
     assert_eq!(test.held(), 2);
 }
@@ -287,6 +287,9 @@ fn what_is_drawn_while_the_app_is_inactive_was_not_seen(cx: &mut TestAppContext)
     test.keys("enter");
     assert_eq!(test.held(), 0);
     test.pass();
+    // Both presses did nothing: what Return would send is read first.
+    test.slowly("enter");
+    assert_eq!((test.held(), test.spelled()), (0, true));
     test.keys("enter");
     assert_eq!(test.held(), 1);
 }

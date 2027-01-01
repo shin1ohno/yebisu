@@ -472,6 +472,7 @@ impl Smoke {
                 .and_then(|front| Some(suggested(&front.item, front.item.card()?))),
             "phase": phase,
             "ready": deck.ready(Instant::now()).is_some(),
+            "return_counts": self.shell.deck.return_counts(Instant::now()),
             "armed": armed.map(|armed| armed.caution.word()),
             "flags": card.map_or(0, |card| card.flags.len()),
             "unseen_rows": unseen,
@@ -549,8 +550,8 @@ mod simulator {
     }
 
     /// Connects the one host and opens the deck once its cards are read.
-    /// Then it has `qa.state` tell when what is on the screen takes presses:
-    /// nothing else draws at that moment.
+    /// Then it has `qa.state` tell when what is on the screen takes presses,
+    /// and Return: nothing else draws at that moment.
     pub(crate) fn launch(
         view: &mut Smoke,
         window: &mut gpui::Window,
@@ -579,20 +580,22 @@ mod simulator {
                     break;
                 }
             }
-            let mut told = false;
+            let mut told = (false, false);
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
                 let seen = weak.update(cx, |this, cx| {
-                    let ready = this.shell.deck.deck.ready(Instant::now()).is_some();
-                    if ready != told {
+                    let now = Instant::now();
+                    let deck = &this.shell.deck;
+                    let takes = (deck.deck.ready(now).is_some(), deck.return_counts(now));
+                    if takes != told {
                         cx.notify();
                     }
-                    ready
+                    takes
                 });
-                let Ok(ready) = seen else { break };
-                told = ready;
+                let Ok(takes) = seen else { break };
+                told = takes;
             }
         })
         .detach();

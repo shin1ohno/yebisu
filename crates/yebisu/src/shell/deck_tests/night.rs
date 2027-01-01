@@ -23,6 +23,10 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
     while test.standing().is_some() {
         presses += 1;
         assert!(presses < 4 * cards, "the night does not end");
+        // Behind a number Return waits a second.
+        test.wait("Return", |this| {
+            this.shell.deck.return_counts(Instant::now())
+        });
         test.pass();
         let before = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
         let shown = test.read(|this| {
@@ -41,8 +45,12 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
         test.keys("enter");
         let now = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
         if now == before && test.standing() == Some(Standing::Live) {
-            // It takes two steps: the first number, then Return.
-            test.keys("1 enter");
+            // It takes two steps: the first number, or what has to be read,
+            // then Return.
+            if !test.spelled() {
+                test.keys("1");
+            }
+            test.keys("enter");
         }
         let now = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
         if now != before {

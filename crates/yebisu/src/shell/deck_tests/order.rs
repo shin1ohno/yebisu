@@ -18,7 +18,7 @@ fn two(cx: &mut TestAppContext) -> Test<'_> {
 
 impl Test<'_> {
     /// The terminal below the deck is drawn and takes input.
-    fn terminal(&mut self, mode: &str) {
+    pub(super) fn terminal(&mut self, mode: &str) {
         self.wait("the terminal", |this| {
             this.terminal.live.surface.is_some() && this.terminal.live.connected
         });
@@ -435,6 +435,7 @@ fn a_trackpad_scroll_ends_with_the_deck(cx: &mut TestAppContext) {
         }
         assert_eq!(test.wired(), Vec::<String>::new(), "{key}");
         // A new one is the terminal's.
+        std::thread::sleep(READ);
         test.terminal("");
         scroll(&mut test, Started, pixels);
         scroll(&mut test, Moved, pixels);
@@ -493,4 +494,86 @@ fn escape_after_an_armed_choice_went_away_closes_nothing(cx: &mut TestAppContext
     test.pass();
     test.keys("escape");
     assert!(!test.read(|this| this.answer_deck_open()));
+}
+
+/// The terminal comes just as the owner takes the opening back.
+#[gpui::test]
+fn the_escape_that_comes_with_the_terminal_reaches_nobody(cx: &mut TestAppContext) {
+    for late in [0, 250] {
+        let value = with_card(&permission(2, "make"), |card| {
+            card["terminal"] = "t2".into()
+        });
+        let mut test = connected(cx, "default", &[(3, value)]);
+        test.terminal("");
+        test.open_with(1);
+        test.keys("cmd-o");
+        test.wait("the terminal", |this| !this.answer_deck_open());
+        std::thread::sleep(Duration::from_millis(late));
+        test.keys("escape 1");
+        assert_eq!(test.wired(), Vec::<String>::new(), "{late}");
+        test.keys("1");
+        assert_eq!(test.wired(), ["1"], "{late}: it is his terminal now");
+    }
+}
+
+/// A second step that ran out while he thought: the first Escape means it,
+/// however long that is ago, and says that nothing waits for it.
+#[gpui::test]
+fn escape_long_after_an_armed_choice_ran_out_closes_nothing(cx: &mut TestAppContext) {
+    let value = permission(1, "rm -rf build");
+    let made = recommend(&value, "stop", "low");
+    let mut test = connected(cx, "default", &[(3, value)]);
+    test.terminal("");
+    test.open_with(1);
+    test.recommend(3, made);
+    test.keys("1");
+    test.rest(crate::ask::deck::press::ARMED.as_secs() * 1000 + 700);
+    assert!(test.read(|this| this.shell.deck.deck.armed(Instant::now()).is_none()));
+    test.keys("escape");
+    assert!(test.read(|this| this.answer_deck_open()));
+    assert!(test.says().is_some_and(|hint| hint.contains("Escape")));
+    test.rest(500);
+    // Return is still no suggestion, and 3 is for the card.
+    test.keys("enter");
+    assert_eq!(test.held(), 0);
+    test.rest(450);
+    test.keys("3");
+    assert_eq!((test.held(), test.wired()), (1, Vec::new()));
+    test.keys("escape");
+    assert!(!test.read(|this| this.answer_deck_open()));
+}
+
+/// The next flick of the same hand, and fingers that stop the coast.
+#[gpui::test]
+fn a_scroll_that_begins_right_after_the_close_ends_there(cx: &mut TestAppContext) {
+    for notch in [false, true] {
+        let mut test = two(cx);
+        test.resize(1366., 1024.);
+        test.terminal("\u{1b}[?1049h");
+        test.open();
+        test.pass();
+        let at = test.center("answer-deck-evidence");
+        let flick = |test: &mut Test<'_>| {
+            for phase in [Started, Moved, Moved, Ended] {
+                test.cx.simulate_event(ScrollEvent {
+                    position: at,
+                    delta: if notch {
+                        ScrollDelta::Lines(point(0., 3.))
+                    } else {
+                        ScrollDelta::Pixels(point(px(0.), px(60.)))
+                    },
+                    modifiers: Modifiers::none(),
+                    touch_phase: if notch { Moved } else { phase },
+                    source: ScrollSource::Pointer,
+                });
+                test.cx.run_until_parked();
+            }
+        };
+        test.keys("escape");
+        std::thread::sleep(Duration::from_millis(100));
+        flick(&mut test);
+        assert_eq!(test.wired(), Vec::<String>::new(), "{notch}");
+        flick(&mut test);
+        assert!(!test.wired().is_empty(), "{notch}: a later one is its own");
+    }
 }

@@ -157,6 +157,8 @@ impl Smoke {
             let keys = self.end_deck_visit(cx).unwrap_or_default();
             self.return_keys_to_terminal(window, cx);
             self.actions.consumed.extend(keys);
+            // An Escape that should have called this off comes too late.
+            self.shell.deck.escaped = Some(Instant::now());
             cx.notify();
             return;
         }

@@ -91,6 +91,8 @@ final class DeckQA: XCTestCase {
                 // Return takes the suggestion where one step is enough; where it does not, the
                 // number comes first.
                 let digit = String(deck.choices[place].number)
+                // No digit presses it; a finger does.
+                if digit == "0" { return try self.tapChoice(qa, place, deck) }
                 let suggested = deck.suggestedPlace == place && deck.asks != "multi" && deck.armed == nil
                 if suggested && deck.answered % 2 == 0, let done = try self.returnKey(app, qa, deck), done.moved(from: deck) {
                     return done
@@ -164,7 +166,8 @@ extension DeckQA {
     /// Return, and what it did; nil when XCTest cannot press it here.
     private func returnKey(_ app: XCUIApplication, _ qa: QAAx, _ deck: QADeck) throws -> QADeck? {
         while let way = Self.returns.first {
-            try ready(qa)
+            // Right behind a number that answered a card, Return is dropped.
+            try wait(qa, "the screen takes Return", timeout: 10) { $0.ready && $0.returnCounts }
             way.press(app)
             guard let arrived = try? wait(qa, "Return (\(way.name)) reaches the deck", timeout: 2, { $0.keys > deck.keys }) else {
                 print("DECK RETURN \(way.name) never reached the deck")
@@ -585,6 +588,8 @@ struct QADeck: CustomStringConvertible {
     var open: Bool { raw["open"] as? Bool ?? false }
     /// The screen has not changed for 400 ms, so a press counts.
     var ready: Bool { raw["ready"] as? Bool ?? false }
+    /// Return is not dropped as one that was meant for the card before.
+    var returnCounts: Bool { raw["return_counts"] as? Bool ?? false }
     /// The first eight characters of the question's id; empty on the end screen and on a card
     /// without a question.
     var card: String { text("card") ?? "" }
