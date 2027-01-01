@@ -373,6 +373,32 @@ fn new_space_create_explains_why_connection_was_refused(cx: &mut gpui::TestAppCo
     });
 }
 
+/// Create on a connection that ended makes no space; the closed sheet alone
+/// would look as if it had.
+#[gpui::test]
+fn new_space_create_says_why_an_ended_connection_made_none(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
+    view.update(cx, |this, cx| {
+        // No host test dials, so this connection ends at once.
+        this.connect_named_core(HOST.into(), "default".into(), None, cx)
+            .unwrap_or_else(|error| panic!("worker start: {error}"));
+    });
+    wait(&view, cx, |this| {
+        let core = this.terminal.core.as_ref();
+        core.is_some_and(crate::core::Session::finished)
+    });
+    choose(&view, cx, HerdrKind::Herdr2);
+    click(cx, "new-space-create-0");
+    cx.run_until_parked();
+    let why = view.read_with(cx, |this, _| {
+        assert!(!this.new_space_open());
+        this.terminal.reason().map(str::to_owned)
+    });
+    let why = why.unwrap_or_else(|| panic!("Create said nothing"));
+    assert_eq!(crate::reason::tests::drawn(&view, cx, &why), Ok(()));
+}
+
 #[gpui::test]
 fn new_space_keeps_focus_keys_and_paste_off_the_terminal_wire(cx: &mut gpui::TestAppContext) {
     use sheprd_backend::ClientPaneInputEvent;

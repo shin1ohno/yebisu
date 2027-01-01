@@ -199,7 +199,7 @@ impl Smoke {
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
                 if started {
-                    let _ = self.try_core_command(crate::core::Command::NewDocSpace);
+                    self.core_command(crate::core::Command::NewDocSpace);
                 }
             }
         }
