@@ -176,8 +176,18 @@ pub struct GalleryFacts {
     /// Hosts its code names.
     pub hosts: Vec<String>,
     pub writes_files: bool,
-    /// Programs its documents tell the owner to install.
+    /// Programs it wants on the host.
     pub tools: Vec<GalleryTool>,
+    /// What the host does once, before the entry first opens, in this order. The
+    /// approval is for these too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<GalleryStep>,
+    /// What only the person can do, in the words of its documents: an account, a key.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub yours: Vec<String>,
+    /// What its documents ask for and the host leaves out, each with the reason.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// Parts that come from other repositories.
     pub others: Vec<String>,
     pub notes: Vec<String>,
@@ -188,12 +198,56 @@ pub struct GalleryFacts {
     pub picture: String,
 }
 
+/// Something an entry needs beside its files. The host does it as its user, with a time
+/// limit and a log, and never as an administrator.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GalleryStep {
+    /// What it does, in words.
+    pub title: String,
+    pub why: String,
+    /// The whole text that a shell of the host runs; empty if nothing runs.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    /// The folder it runs in, in words.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    /// The file it makes or changes.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub file: String,
+    /// How a file of the person changes: lines that start with `-` go and lines that
+    /// start with `+` come. Empty for a file that is new.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub difference: String,
+    pub state: GalleryStepState,
+    /// What came of it: why it failed, and the end of what it said.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GalleryStepState {
+    /// Not done yet.
+    #[default]
+    Waiting,
+    Done,
+    /// The entry opens all the same.
+    Failed,
+    /// A script that ran wants to change a file of the person. It changes when the
+    /// person approves that.
+    Asks,
+    #[serde(other)]
+    Unknown,
+}
+
 /// A program that an entry wants on the host. The host never installs it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GalleryTool {
     pub name: String,
-    /// The command from the entry's documents, as it stands there.
+    /// The command that installs it: the one of this host's package manager if the
+    /// host knows it, or that of the entry's documents, as it stands there.
     pub command: String,
     pub missing: bool,
 }
@@ -235,6 +289,9 @@ impl GalleryAnswer {
                 facts.tools.len(),
                 facts.others.len(),
                 facts.notes.len(),
+                facts.steps.len(),
+                facts.yours.len(),
+                facts.left_out.len(),
             ]),
             Self::Done { ways, notes, .. } => rows(&[ways.len(), notes.len()]),
             _ => Ok(()),

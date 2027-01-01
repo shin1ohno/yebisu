@@ -41,7 +41,10 @@ pub use decoder::{FrameDecoder, Update};
 pub use encoder::{Budget, Encoded, FrameEncoder};
 pub use envelope::{MessageType, RawMessage, read_message};
 pub use error::{Error, Result};
-pub use gallery::{GalleryAnswer, GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryTool};
+pub use gallery::{
+    GalleryAnswer, GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryStep,
+    GalleryStepState, GalleryTool,
+};
 pub use geometry::{Area, Fix, Matrix, Rect, Rgba, Viewport};
 pub use message::{ClientMessage, ResyncReason};
 pub use notes::{Kinds, Notes, Region, TextLine};

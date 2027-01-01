@@ -9,8 +9,8 @@ use support::{
 };
 use yebisu_scene_wire::{
     Button, ClientControl, ClientMessage, Error, FrameDecoder, GalleryAnswer, GalleryAsk,
-    GalleryFacts, GalleryItem, GalleryKind, GalleryTool, HostControl, MessageType, Mods, Phase,
-    ResyncReason, Strikes, Update, Verdict, Viewport,
+    GalleryFacts, GalleryItem, GalleryKind, GalleryStep, GalleryStepState, GalleryTool,
+    HostControl, MessageType, Mods, Phase, ResyncReason, Strikes, Update, Verdict, Viewport,
     limits::{MAX_BADGE_BYTES, MAX_CONTROL_MESSAGE, STRIKE_WINDOW},
 };
 
@@ -236,6 +236,13 @@ fn the_json_of_the_host() -> Outcome {
             command: "brew install jq".to_owned(),
             missing: true,
         }],
+        steps: vec![GalleryStep {
+            title: "Build x".to_owned(),
+            command: "cargo install --path .".to_owned(),
+            state: GalleryStepState::Failed,
+            ..GalleryStep::default()
+        }],
+        yours: vec!["gh auth login".to_owned()],
         writes_files: true,
         ..GalleryFacts::default()
     });
@@ -537,5 +544,20 @@ fn a_decoder_for_a_later_link_starts_at_a_later_epoch() -> Outcome {
         assert_eq!(decoder.apply(&message)?, Update::None);
     }
     assert!(FrameDecoder::starting_at(0, viewport).is_err());
+    Ok(())
+}
+
+/// A host without steps and one with more kinds of them than this client knows.
+#[test]
+fn steps_of_other_hosts_are_read() -> Result<(), Box<dyn std::error::Error>> {
+    let old: GalleryFacts = serde_json::from_value(json!({"hash": "0f", "tools": []}))?;
+    assert!(old.steps.is_empty() && old.yours.is_empty() && old.left_out.is_empty());
+    let new = json!({"steps": [{"title": "Build x", "state": "paused", "more": 1}]});
+    let new: GalleryFacts = serde_json::from_value(new)?;
+    assert_eq!(new.steps.len(), 1);
+    assert_eq!(
+        new.steps.first().map(|step| step.state),
+        Some(GalleryStepState::Unknown)
+    );
     Ok(())
 }

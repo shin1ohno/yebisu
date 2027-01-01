@@ -183,13 +183,30 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 
 - **Reading runs nothing.** `list` is the official index, kept on the host and asked for again at most once an hour.
   `details` fetches the entry's files at the indexed commit and says what reading them tells: the programs its code
-  starts, the hosts it names, whether it writes files, the programs its documents want on the host. The host shows the
-  command for a missing one and never installs it.
+  starts, the hosts it names, whether it writes files, the programs it wants on the host. For a missing one the host
+  shows the command of its own package manager, or that of the entry's documents, and never runs it. Reading takes at
+  most 20 seconds; an entry that takes longer, or brings more than 150 mods, is refused.
 - **Approval.** `install` answers `approval` unless the person approved exactly this content. The client shows its
   `statement`, `needs` and `facts` and sends `approve` with their `hash`. The hash covers everything that would be
   installed, parts from other repositories included, so an update asks again. Before that nothing of the entry is
   copied to where the app loads code from. An approved entry has the full power of the host's user; there is no
   sandbox, and the statement says so.
+- **Steps.** Some entries need more than their files: packages, a build, their own install script, a file in the home
+  folder, a hook in an agent's settings. Reading finds these; `facts.steps` shows each with the whole text that would
+  run or the file that would change, and the hash covers them. `needs` says the same in words, for a client that knows
+  no steps. After the approval the host runs the commands once, in order, each with a time limit and a log, and never as
+  an administrator. They run in a folder of the entry with a copy of its repository, and `HOME` leads to a folder there,
+  so what they install for the user lies beside them and not in the home folder. Programs they made come last in the
+  `PATH` of the window. A command whose program is on the host already is not run.
+- **A step that fails** is told in `notes`, with the end of what it said and where the log is, and its `state` is
+  `failed`. The entry opens all the same. `install` tries only the failed ones again.
+- **Files of the person.** What has to lie in the home folder is linked or written there when the entry comes in, and
+  goes with `stop` and `remove`. A file that is there and would change is shown as a `difference` first and kept whole
+  beside the log; it comes back to the last space, unless somebody else changed it since, which `notes` say. What an
+  agent's settings get is taken out of them alone. A script works on copies of the agents' settings: if it changed one,
+  the entry is installed without that, and `install` then answers `approval` with the difference and the state `asks`.
+- **`facts.yours`** are lines of the documents about what only the person can do, such as an account or a key;
+  `facts.left_out` are commands that are no step, each with the reason.
 - **The files of an entry** are listed once, and reading, hashing, comparing and installing go by that list. Links inside
   a repository are followed, and the files they lead to stand in their place. Links that lead out of it, or nowhere, are
   taken out when it is fetched. A repository may have 100,000 files and folders and 1 GiB, where an empty one counts as
@@ -198,21 +215,30 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   file beside the mods has one place for all entries: if something else is there, an entry that brings another one is
   refused, except for pictures, sounds and fonts, where the first one stays.
 - **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
-- **`stop`** takes the entry's code out of the app and ends the window's processes, so nothing of it still runs;
+  Parts that an entry's own files say are in a repository outside the gallery come from there, at the commit its link
+  leads to now; `facts.others` and `needs` name both.
+- **`stop`** takes the entry's code out of the app and ends the window's processes, and the step that runs for it;
   approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
   keeps new ones from starting. Then no mod runs but those that Herdr ships: all others, the person's own and what
-  mods wrote there, are put aside in `mods-stopped` and come back with `start`. **`remove`** undoes everything the
-  installation wrote, and forgets the approval. What the entry's mods saved in the app home stays, and `notes` say
-  where. Terminals they opened are Herdr's and stay too.
+  mods wrote there, are put aside in `mods-stopped` and come back with `start`. Herdr's own are put aside too, because
+  it writes them anew and would keep and run a changed copy, and the window goes back to a layout of Herdr's.
+- **What `stop` ends** are all programs below the window or with its mark. On Linux that holds for those that detached
+  themselves too. Not ended are the core and what runs in its terminals, a program that another service of the
+  computer started for the entry (cron, systemd, launchd), and on macOS one that left the tree of the window and its
+  mark behind. So a client says that no mod of the gallery runs, and not that nothing of it does.
+- **`remove`** undoes everything the installation wrote, and forgets the approval. What the entry's mods saved in the app
+  home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
 - **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
   a first installation does not. The answer comes over the link that asked, before that link closes.
 - **At every start** `serve` compares what it installed in the app home with what is approved, installed and not
   stopped, and takes out the rest before the window starts. It does not look whether a mod changed files since, its own or
   others: an approved mod has the rights of the person, so it could leave code anywhere, and no start could tell that from
   the person's own work. Removing and installing an entry writes its files anew.
-- `progress` may come any number of times before the last answer. One request works at a time and others wait. `list`,
-  `stop` and `remove` never do: nothing an entry does can hold them up. What was being installed meanwhile is then not
-  started. A request goes on when the link ends, and its outcome shows in the next `list`.
+- `progress` may come any number of times before the last answer. One `install`, `approve` or `start` works at a time
+  and others wait, which can take long while an entry is built. `details` have a queue of their own, `open` and `close`
+  another one, and `list`, `stop` and `remove` never wait: nothing an entry does can hold them up. An entry's files are
+  made ready beside the app's, so these wait for a few names to change at most. What was being installed meanwhile is
+  then not started. A request goes on when the link ends, and its outcome shows in the next `list`.
 - **New entries** are read, and their mods loaded once, by `yebisu-modhost refresh`; `tried` of a `list` item says what
   came of it. Nobody approved them, so their code runs only in an isolation without the person's files and without a
   network (bubblewrap, or a program the person names). Where there is none, they are read and not run.
