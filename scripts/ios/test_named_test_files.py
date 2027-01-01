@@ -258,6 +258,7 @@ HELPER_USERS = {
     "settings_pages/tests/support.rs": [
         "settings_pages/tests/host_switch.rs", "settings_pages/tests/persistence.rs",
         "settings_pages/tests/save_status.rs", "settings_pages/tests/toolbar_sync.rs"],
+    "reason_tests.rs": ["shell/herdr2_frame/new_space_tests.rs"],
     "hosts/test_support.rs": [
         "actions/herdr_keys/host_tests.rs", "shell/compact/tests.rs", "shell/herdr2_frame/new_space_tests.rs",
         "shell/herdr2_frame_tests/session.rs", "shell/rail_tests/a11y.rs", "shell/rail_tests/canvas.rs",
