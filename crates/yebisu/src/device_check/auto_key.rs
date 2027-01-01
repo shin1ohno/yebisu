@@ -338,6 +338,10 @@ fn copied(label: Label, provider: Arc<dyn Provider>, cx: &mut Context<Smoke>) {
     cx.spawn(async move |weak, cx| {
         let end = super::super::tap::now() + READ;
         let read = loop {
+            // What is on the pasteboard then belongs to the next gesture.
+            if label.turn.over() {
+                return;
+            }
             let read = weak.update(cx, |app, cx| {
                 let line = app.settings.as_ref()?.keys.line()?.to_owned();
                 app.copy_device_key(cx)

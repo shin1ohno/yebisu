@@ -1,5 +1,9 @@
 use super::*;
-use crate::{device_check::bench_tests::scratch, settings::key_ops::Failure};
+use crate::{
+    device_check::bench_tests::{Bench, scratch, turn},
+    settings::key_ops::Failure,
+};
+use gpui::TestAppContext;
 use p256::ecdsa::SigningKey;
 use yebisu_check::event::Stamped;
 
@@ -255,6 +259,64 @@ fn the_key_outlives_the_process() {
     bad(&of(&[launch(1), read(2), launch(2)]), "another one");
     // The mark says nothing outside its session.
     assert_ne!(mark("s", b"k"), mark("t", b"k"));
+}
+
+/// The gesture is over before the key is read. A copy after that would take away
+/// what the next one put on the pasteboard.
+#[gpui::test]
+fn a_copy_ends_with_its_gesture(cx: &mut TestAppContext) {
+    struct Ready;
+    impl Provider for Ready {
+        fn injected(&self) -> bool {
+            true
+        }
+        fn supported(&self) -> bool {
+            true
+        }
+        fn read_or_initialize(&self) -> std::result::Result<String, Failure> {
+            Ok(format!("restrict {}", key_line(1, "herdr-ipad")))
+        }
+        fn replace(&self) -> std::result::Result<String, Failure> {
+            Err(Failure::Unsupported)
+        }
+    }
+    let _bench = Bench::new("auto-key-copy");
+    let root = scratch("auto-key-copy-settings");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (turn, alive) = turn();
+    let (record, _records) = std::sync::mpsc::sync_channel(256);
+    view.update(cx, |this, cx| {
+        let host = crate::settings::SettingsHost::open(root.clone());
+        let mut host = host.unwrap_or_else(|error| panic!("{error}"));
+        host.keys = crate::settings::key_ops::Owner::new(Arc::new(Ready));
+        this.settings = Some(host);
+        this.observation = crate::observation::Observation::injected(record);
+        crate::device_check::auto::start(this, "key_copied", &turn, cx)
+            .unwrap_or_else(|error| panic!("{error}"));
+    });
+    cx.run_until_parked();
+    drop(alive);
+    view.update(cx, |this, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("the next gesture's".into()));
+        this.read_device_key(cx);
+    });
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while view.update(cx, |this, cx| {
+        this.poll_settings(cx);
+        this.settings
+            .as_ref()
+            .is_none_or(|host| host.keys.line().is_none())
+    }) {
+        assert!(std::time::Instant::now() < end, "the key was never read");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    let left = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(left.as_deref(), Some("the next gesture's"));
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// A provider that refuses is no key, and no host test has a Keychain.
