@@ -236,21 +236,29 @@ def build(copy, program):
         raise SystemExit(built.stdout)
 
 
+def shortest(output):
+    """Each fault that `explore` printed, and the steps of its shortest path."""
+    found, fault, steps = {}, None, 0
+    for line in output.splitlines():
+        if head := re.match(r"  ([a-z]+) x\d+$", line):
+            fault, steps = head[1], 0
+        elif line == "  deepest":
+            # An order without a fault, if the search did not end.
+            break
+        elif " -> " in line:
+            steps += 1
+        elif line.startswith("    probe"):
+            found[fault] = steps
+    return found
+
+
 def explore(copy, search):
     """The faults one search of the lab reports: {fault: steps of a shortest path}."""
     program = copy.home / "build" / "release" / "explore"
     ran = bounded([str(program), *search.split()], 600, copy.jobs, cwd=copy.tree)
     if ran.returncode != 0 or not re.search(r" states \d+ steps \d+ ", ran.stdout):
         raise SystemExit(f"explore {search} did not finish:\n{ran.stdout[-2000:]}")
-    found, steps = {}, 0
-    for line in ran.stdout.splitlines():
-        if head := re.match(r"  ([a-z]+) x\d+$", line):
-            fault, steps = head[1], 0
-        elif " -> " in line:
-            steps += 1
-        elif line.startswith("    probe"):
-            found[fault] = steps
-    return found
+    return shortest(ran.stdout)
 
 
 def spec(specs, jobs):
