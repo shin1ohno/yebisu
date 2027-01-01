@@ -162,6 +162,9 @@ pub(super) fn summary_page(summary: &Summary, cx: &mut Context<Smoke>) -> AnyEle
                 )
                 .child(count("違う", summary.failed, color::RED))
                 .child(count("見られなかった", summary.not_observed, color::YELLOW))
+                .children((summary.not_reached > 0).then(|| {
+                    count("ここまで来なかった", summary.not_reached, color::MUTED)
+                }))
                 .child(count(
                     "今はできなかった",
                     summary.not_possible,

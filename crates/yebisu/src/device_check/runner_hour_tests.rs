@@ -320,8 +320,9 @@ fn the_owner_ends_the_session_and_the_rest_is_not_reached(cx: &mut TestAppContex
     let summary = summary_of(&view, cx);
     assert_eq!(
         (summary.passed, summary.failed, summary.not_observed),
-        (1, 1, 1)
+        (1, 1, 0)
     );
+    assert_eq!(summary.not_reached, 1, "as the page before said it");
     files_written(&view, cx);
     let results = bench.results();
     assert_eq!(results["finished"], true);

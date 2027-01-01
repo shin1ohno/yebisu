@@ -193,3 +193,30 @@ fn only_an_answer_is_missing_when_the_hand_did_it_all(cx: &mut TestAppContext) {
     files_written(&view, cx);
     assert_eq!(statuses(&bench.results()), [pair("i/plain", "pass")]);
 }
+
+/// Hosts and settings come back, and the page says so. What the owner had copied
+/// does not.
+#[gpui::test]
+fn the_start_page_says_what_does_not_come_back(cx: &mut TestAppContext) {
+    let bench = Bench::new("back-copied");
+    let mut copying = words();
+    let (view, cx) = bench.launch(copying.clone(), cx);
+    let about = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| match &this.device_check.card {
+            Some(Card::Start(start)) => start.about.clone(),
+            other => panic!("no start page: {other:?}"),
+        })
+    };
+    assert!(!about(&view, cx).contains("クリップボード"));
+    copying.gestures[1]
+        .prepare
+        .push(yebisu_check::catalog::Act::CopyText { text: "x".into() });
+    let root = bench.root.join("sessions");
+    view.update(cx, |this, cx| {
+        this.start_device_check_in(root, Some(copying), Some(hosts), cx);
+    });
+    wait(&view, cx, "the start page", |this| {
+        matches!(this.device_check.card, Some(Card::Start(_)))
+    });
+    assert!(about(&view, cx).contains("クリップボード"));
+}

@@ -31,7 +31,7 @@ pub(super) fn setup_card(
     cx: &mut Context<Smoke>,
 ) -> (AnyElement, AnyElement) {
     const READY: &str = "準備できた";
-    const SKIP: &str = "この段はできない";
+    const SKIP: &str = "今は準備できない";
     let body = column()
         .gap(px(metric::INLINE_GAP))
         .child(title(setup.title.clone()))
@@ -43,7 +43,7 @@ pub(super) fn setup_card(
         .children(setup.lines.iter().map(|line| bullet("・", line.clone())))
         .into_any_element();
     if app.device_check.look.reasons {
-        return (body, reasons(&setup.drawn, true, cx));
+        return (body, reasons(&setup.drawn, Some(setup.gestures), cx));
     }
     let actions = row()
         .child(
@@ -67,14 +67,18 @@ fn open_reasons(cx: &mut Context<Smoke>) -> impl Fn(&ClickEvent, &mut Window, &m
     })
 }
 
-/// The short list of reasons, and the way back.
-fn reasons(drawn: &Drawn, stage: bool, cx: &mut Context<Smoke>) -> AnyElement {
+/// The short list of reasons, and the way back. `stage` is how many gestures it
+/// is about when it is not about one.
+fn reasons(drawn: &Drawn, stage: Option<usize>, cx: &mut Context<Smoke>) -> AnyElement {
     const BACK: &str = "戻る";
-    let mut list = row().child(muted(
-        "理由を選ぶと、できなかったこととして記録して次へ進みます。あとで「中断」からやり直せます。",
-    ));
+    let what = stage.map_or_else(String::new, |count| {
+        format!("この準備が要る操作{count}個を")
+    });
+    let mut list = row().child(muted(format!(
+        "理由を選ぶと、{what}できなかったこととして記録して次へ進みます。あとで「中断」からやり直せます。",
+    )));
     for (index, reason) in REASONS.into_iter().enumerate() {
-        let press = if stage {
+        let press = if stage.is_some() {
             Press::SkipStage(reason)
         } else {
             Press::Cannot(reason)
@@ -188,7 +192,7 @@ pub(super) fn step_card(
         .children(other.into_iter().map(claim_line))
         .into_any_element();
     let actions = if app.device_check.look.reasons {
-        reasons(&step.drawn, false, cx)
+        reasons(&step.drawn, None, cx)
     } else {
         step_actions(step, cx)
     };

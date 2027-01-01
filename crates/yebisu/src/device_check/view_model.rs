@@ -8,9 +8,9 @@ use super::{
 };
 use std::collections::BTreeSet;
 use yebisu_check::{
-    catalog::{self, Catalog, Gesture, Need, Source},
+    catalog::{self, Act, Catalog, Gesture, Need, Source},
     checks::{Check, Note, OWNER_SAW, Verdict},
-    result::{ClaimResult, ItemResult, Status, failures, items},
+    result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items},
     session::{ClaimProgress, Session, Standing, Unsettled},
 };
 
@@ -169,6 +169,8 @@ pub(crate) struct Summary {
     pub(super) recorded: usize,
     pub(super) failed: usize,
     pub(super) not_observed: usize,
+    /// The session ended before their gesture.
+    pub(super) not_reached: usize,
     pub(super) not_possible: usize,
     pub(super) failures: Failures,
     /// Whether the buttons that do a gesture again work yet.
@@ -219,6 +221,16 @@ pub(super) struct Left<'a> {
     pub(super) paused: bool,
 }
 
+/// Whether the app itself puts something on the pasteboard.
+fn copies(catalog: &Catalog) -> bool {
+    let mut gestures = catalog.gestures.iter();
+    gestures.any(|gesture| {
+        let cued = gesture.cues.iter().map(|cue| &cue.act);
+        let mut acts = gesture.prepare.iter().chain(cued);
+        acts.any(|act| matches!(act, Act::CopyText { .. } | Act::CopyImage { .. }))
+    })
+}
+
 impl Start {
     pub(super) fn new(
         catalog: Option<&Catalog>,
@@ -231,8 +243,14 @@ impl Start {
         let about = if gestures == 0 {
             "このビルドには確認の手順が入っていません。".to_owned()
         } else {
+            // iPadOS would ask before yebisu could keep what is there.
+            let copies = if catalog.is_some_and(copies) {
+                "クリップボードの中身は入れ替わり、元に戻りません。"
+            } else {
+                ""
+            };
             format!(
-                "全部で{gestures}個の操作、約{}分です。途中でやめても続きから再開できます。",
+                "全部で{gestures}個の操作、約{}分です。途中でやめても続きから再開できます。{copies}",
                 minutes(seconds)
             )
         };
@@ -565,11 +583,13 @@ pub(super) fn summary(session: &Session, redo: bool) -> Summary {
             .filter(|item: &&ItemResult| item.status == status)
             .count()
     };
+    let not_reached = items.iter().filter(|item| item.why == NOT_REACHED).count();
     Summary {
         passed: count(Status::Pass) - recorded,
         recorded,
         failed: count(Status::Fail),
-        not_observed: count(Status::NotObserved),
+        not_observed: count(Status::NotObserved) - not_reached,
+        not_reached,
         not_possible: count(Status::NotPossible),
         failures: Failures::of(session, redo),
         ready: false,

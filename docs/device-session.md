@@ -364,7 +364,7 @@ On the card:
   the gestures ahead at the pace of those the owner did so far. The bar under it
   is the part of the planned hour that is done.
 - A stage begins with a page that lists what to connect or change. 「準備できた」
-  begins its first gesture; 「この段はできない」 asks for a reason and records
+  begins its first gesture; 「今は準備できない」 asks for a reason and records
   every gesture of the stage as not possible.
 - A gesture closes by itself once every claim was seen. When one is wrong the
   card waits: 「もう一度」 repeats the gesture (the failure stays in the record),
@@ -414,7 +414,7 @@ On the card:
   own terminal takes no input before a tap on it: the hand may still type.
 - The pasteboard is not given back. A gesture that puts something there replaces
   what the owner had copied; iPadOS would ask before yebisu could read and keep
-  that.
+  that. The start page says so when the catalog has such a gesture.
 
 Whatever ends a session before its last gesture gives every claim ahead a result
 "not reached": 「ここで終える」, a new session in its place, and a new build, under
