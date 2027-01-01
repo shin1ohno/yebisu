@@ -82,6 +82,11 @@ started for it is ended again, the reason is said (`Could not split the Herdr 2 
 and what was typed meanwhile reaches the pane that is still there. Only a lost link ends
 the connection. A layout file that cannot be written says so in the same way.
 
+What follows a tap obeys one rule for a tab, a pane, a space and an agent. A tap on what
+is on the screen already moves nothing, so the next word goes to the pane that is seen.
+After one that shows another pane, nothing typed, composed or pasted before that pane is
+drawn arrives anywhere; a paste then says `Paste cancelled: target changed`.
+
 A reason can quote a host, so it is data: one line of at most 300 characters, control
 characters become spaces, characters that reorder text are dropped, and nothing in it can
 be pressed. `crates/yebisu/src/reason.rs` keeps it, one for each terminal view;

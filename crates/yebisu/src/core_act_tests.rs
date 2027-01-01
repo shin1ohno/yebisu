@@ -1,29 +1,34 @@
 //! Herdr 2, in the app's window on a real connection: an act that the host
 //! refuses or never answers ends alone (docs/terminal.md, "Herdr 2: one act
-//! and the connection").
+//! and the connection"), and what is typed right behind a tap follows one
+//! rule for a tab, a pane, a space and a host.
 use crate::{
     core::{Command as Core, TabInfo},
     handoff_switch_tests::rig::Rig,
 };
-use gpui::TestAppContext;
+use gpui::{EntityInputHandler, TestAppContext};
 use serde_json::json;
 use sheprd_commands::Command;
 
+const SPACE_A: &str = "sidebar-core-space-a-default\0sp00000000000000000000000000000015";
 const SPACE_A2: &str = "sidebar-core-space-a-default\0sp00000000000000000000000000000016";
+const SPACE_B: &str = "sidebar-core-space-b-default\0sp00000000000000000000000000000015";
 
 #[derive(Clone, Copy, Debug)]
 enum Act {
     Click(&'static str),
+    Menu(&'static str),
     /// A command of the palette and the keyboard.
     Run(Command),
     /// A command whose control asks first, or draws only with an agent.
     Send(fn(&TabInfo) -> Core),
 }
-use Act::{Click, Run, Send};
+use Act::{Click, Menu, Run, Send};
 
 fn act(rig: &mut Rig, act: Act) {
     match act {
         Click(selector) => rig.click(selector),
+        Menu(item) => rig.menu(item),
         Run(command) => rig.view.update(rig.cx, |this, _| {
             this.run_action(command)
                 .unwrap_or_else(|e| panic!("{command:?}: {e}"));
@@ -307,4 +312,98 @@ fn a_link_lost_during_an_act_is_the_end(cx: &mut TestAppContext) {
     let text = rig.view.read_with(rig.cx, |this, _| this.terminal_status());
     assert!(text.contains("lost"), "{text}");
     rig.end();
+}
+
+/// Types, pastes and composes as fast as a hand can after a tap: the app has
+/// not heard from the host yet.
+fn everything(rig: &mut Rig) {
+    rig.copy_text("pasted");
+    rig.view.update_in(rig.cx, |this, window, cx| {
+        this.replace_text_in_range(None, "typed", window, cx);
+        this.start_paste(false, cx);
+        this.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+        this.replace_text_in_range(None, "仮名", window, cx);
+    });
+}
+
+fn lines(terminal: &str, more: &[&str]) -> Vec<String> {
+    let all = ["text typed", "paste pasted", "text 仮名"];
+    let all = all.iter().chain(more);
+    all.map(|what| format!("{terminal} {what}")).collect()
+}
+
+/// A tap on what is on the screen already moves nothing, so the next word is
+/// for the pane that is seen.
+#[gpui::test]
+fn what_follows_a_tap_on_what_is_shown_arrives(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (name, tap, connection) in [
+        ("the tab on the screen", Click("shell-tab-body-0"), 1),
+        ("the space on the screen", Click(SPACE_A), 1),
+        ("the pane in use", Menu("shell-overflow-item-Pane 1"), 1),
+        (
+            "the agent on the screen",
+            Send(|tab| Core::FocusAddress(tab.panes[0].clone())),
+            1,
+        ),
+        ("the space another host shows", Click(SPACE_B), 0),
+    ] {
+        let mut rig = Rig::new(cx, true, &["b", "a"]);
+        rig.row = name.into();
+        rig.shows("a", "t1");
+        act(&mut rig, tap);
+        everything(&mut rig);
+        rig.until_ready("not ready");
+        rig.commit("end");
+        let end = "t1 text end";
+        rig.arrives(connection, end);
+        let got = rig.connections[connection].received();
+        if got != lines("t1", &["text end"]) {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+        let other = rig.connections[1 - connection].received();
+        if !other.is_empty() {
+            wrong.push(format!("{name}: the other host got {other:?}"));
+        }
+        rig.end();
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A tap that shows another pane: nothing made before that pane is on the
+/// screen reaches it or the one before, and a paste says so.
+#[gpui::test]
+fn what_follows_a_tap_on_another_pane_waits_for_it(cx: &mut TestAppContext) {
+    for (name, tap, terminal) in [
+        ("another tab", Click("shell-tab-body-1"), "t3"),
+        ("another space", Click(SPACE_A2), "t30"),
+        ("another pane", Menu("shell-overflow-item-Pane 2"), "t2"),
+        (
+            "another agent",
+            Send(|_| Core::FocusAddress("t30".into())),
+            "t30",
+        ),
+    ] {
+        let mut rig = Rig::new(cx, true, &["a"]);
+        rig.row = name.into();
+        rig.shows("a", "t1");
+        rig.while_the_worker_waits(|rig| {
+            act(rig, tap);
+            everything(rig);
+        });
+        rig.shows("a", terminal);
+        rig.wait("the paste says nothing", |this| {
+            this.terminal.reason().is_some()
+        });
+        assert_eq!(
+            rig.said("Paste cancelled: target changed"),
+            Ok(()),
+            "{name}"
+        );
+        assert_eq!(rig.types(0, "end"), terminal, "{name}");
+        let mut got = rig.connections[0].received();
+        got.retain(|line| !line.contains(" text end-"));
+        assert_eq!(got, [""; 0], "{name}");
+        rig.end();
+    }
 }

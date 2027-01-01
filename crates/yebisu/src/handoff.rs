@@ -379,7 +379,7 @@ impl PublicationGate {
     pub fn wait(self) -> crate::Result<()> {
         self.entered.send(()).map_err(|_| crate::Error::CoreQueue)?;
         self.release
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .map_err(|_| crate::Error::CoreQueue)
     }
 }

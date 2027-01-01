@@ -8,7 +8,7 @@ use super::{
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
-use sheprd_backend::{Size, Terminal as _};
+use sheprd_backend::{ClientPaneInputEvent, Size, Terminal as _};
 use sheprd_core_client::{
     CoreBackend,
     wire::{Run, Terminal as ListedTerminal},
@@ -319,6 +319,12 @@ pub(super) fn run(
                             probe.hold(&destination, &event, queued_epoch)?;
                         }
                         active.terminals[saved.active].input(&event)?;
+                    } else if queued_epoch == input_epoch.load(Ordering::Acquire)
+                        && matches!(event, ClientPaneInputEvent::Paste(_))
+                    {
+                        // Made behind an act that showed another pane, for the
+                        // one before. Typing is dropped silently, as ever.
+                        command_error = Some(PASTE_TARGET_CHANGED.into());
                     }
                 }
                 Command::Wheel {

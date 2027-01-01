@@ -12,7 +12,7 @@ use crate::core::{
     Command,
     doc_tabs::drawn,
     herdr_doc_sync::DocWriter,
-    store::Workspace,
+    store::{DocView, Workspace},
 };
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
@@ -91,9 +91,15 @@ impl Acts<'_> {
                 }))
             }
             Command::SelectDocSpace(space) => {
-                let before = drawn(workspace);
+                let before = shown(workspace);
+                let (drawn_before, _) = &before;
                 doc.select(space, workspace);
-                if before != drawn(workspace) {
+                // The row of the space on the screen: what is typed next is
+                // for the pane on the screen, as after a tap on its tab.
+                if before == shown(workspace) {
+                    return Ok(Done::Nothing);
+                }
+                if *drawn_before != drawn(workspace) {
                     *active = Active::attach(backend, workspace, size, column)?;
                 }
                 Ok(Done::Changed)
@@ -104,6 +110,9 @@ impl Acts<'_> {
             }
             Command::Focus(index) if index < active.terminals.len() => {
                 let saved = active_layout_mut(workspace).ok_or(crate::Error::CoreState)?;
+                if saved.active == index {
+                    return Ok(Done::Nothing);
+                }
                 active.focus(saved, index)?;
                 Ok(Done::Changed)
             }
@@ -134,6 +143,13 @@ impl Acts<'_> {
             _ => Ok(Done::Nothing),
         }
     }
+}
+
+type Shown = (Option<(String, Vec<String>)>, DocView);
+
+/// The drawn tabs and panes, and the space and tab chosen.
+fn shown(workspace: &Workspace) -> Shown {
+    (drawn(workspace), workspace.doc_view.clone())
 }
 
 /// What the status line says before the host's reason.

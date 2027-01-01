@@ -67,6 +67,8 @@ pub(super) fn focus_address(
             saved.active = pane;
             workspace.active = tab;
             *active = Active::attach(backend, workspace, size, column)?;
+        } else if saved.active == pane {
+            return Ok(Done::Nothing);
         } else {
             active.focus(saved, pane)?;
         }
