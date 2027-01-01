@@ -268,6 +268,18 @@ fn the_settings_say_how_they_were_saved_on_each_return() {
                 done(plain().with(&[status("saving"), back()])),
             ),
             (
+                "the new process did not say",
+                Want::Open,
+                "not read",
+                done(plain().with(&[status("saved"), launch()])),
+            ),
+            (
+                "only the new process said",
+                Want::Open,
+                "not read",
+                done(plain().with(&[back(), launch(), status("saved")])),
+            ),
+            (
                 "never left",
                 Want::Open,
                 "never left",

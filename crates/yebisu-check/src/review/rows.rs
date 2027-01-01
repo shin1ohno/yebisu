@@ -560,10 +560,14 @@ pub(super) fn settings_state(files: &Files<'_>, of: &str) -> Finding {
             for (index, _) in attempt.turn.iter().enumerate().filter(|(_, e)| back(e)) {
                 let (before, after) = attempt.turn.split_at(index);
                 let settled = |status: &String| status != "saving";
-                let now = after.iter().filter_map(status).find(settled);
-                let now = now.or_else(|| {
+                let launched = |event: &&Stamped| matches!(event.event, Event::Launch { .. });
+                // A process knows nothing of what another one said.
+                let begins = after.iter().take(1).any(|event| launched(&event));
+                let now = after.iter().skip(1).take_while(|event| !launched(event));
+                let now = now.filter_map(status).find(settled).or_else(|| {
                     let before = attempt.before.iter().chain(before).rev();
-                    before.filter_map(status).next()
+                    let own = before.take_while(|event| !begins && !launched(event));
+                    own.filter_map(status).next()
                 });
                 match now.as_deref() {
                     Some("saved") => readings += 1,
