@@ -272,7 +272,8 @@ HELPER_USERS = {
         "input_port/tests/recovery.rs", "input_port/tests/switches.rs", "input_port/tests/terminal.rs",
         "native_menus_tests.rs", "p15_settings_view/field_tests.rs", "palette/tests/input.rs",
         "settings_sheet/tests.rs", "shell/forward_sheet_tests.rs", "shell/hosts_sheet/fields_tests.rs",
-        "shell/hosts_sheet/options_et_tests.rs", "shell/hosts_sheet_tests/ssh_options.rs",
+        "shell/hosts_sheet/options_et_tests.rs", "shell/hosts_sheet_tests/first_run.rs",
+        "shell/hosts_sheet_tests/ssh_options.rs",
         "shell/rename_tests/field.rs", "shell/rename_tests/isolation.rs", "shell/rename_tests/reconnect.rs",
         "shell/rename_tests/terminal.rs", "shell/search_tests/field.rs", "shell/sidebar_tests/tap.rs",
         "text_scale_tests.rs"],
@@ -292,7 +293,8 @@ HELPER_USERS = {
         "palette/tests/entry_points.rs", "palette/tests/retirement.rs", "palette/tests/support.rs",
         "palette/tests/view.rs", "shell/edit_bar_tests/support.rs",
         "shell/fit_tests/too_small.rs", "shell/footer_tests.rs", "shell/herdr2_frame/new_space_tests.rs",
-        "shell/host_menus_tests/support.rs", "shell/sidebar_tests.rs", "shell/single_pane_tests/support.rs",
+        "shell/host_menus_tests/support.rs", "shell/hosts_sheet_tests/first_run.rs", "shell/sidebar_tests.rs",
+        "shell/single_pane_tests/support.rs",
         "shell/tab_row_tests.rs"],
     "mock_peer/barrier.rs": ["mock_peer.rs"],
     "mock_peer/kind.rs": ["mock_peer.rs"],
@@ -430,7 +432,7 @@ class CrateHelpers(unittest.TestCase):
     def test_a_mock_for_tests_and_the_simulator_selects_its_users(self):
         # Answer 1: mock_peer.rs selects every case whose tests run against it (about 78).
         p12, layout = self.scripts["p12"], self.scripts["layout"]
-        self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (62, 15))
+        self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (62, 16))
         self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 61)
         self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 8)
 

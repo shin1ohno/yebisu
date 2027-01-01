@@ -146,7 +146,7 @@ class LayoutMutationSelection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), expected)
         # A mock built only for tests and the Simulator is a helper too (answer 1 of task 9b300954581f4554).
-        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 15)
+        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 16)
 
     def test_select_prints_names_or_all(self):
         with tempfile.TemporaryDirectory() as tmp:
