@@ -49,7 +49,7 @@ LAB_FILES = ('scripts/ux-lab', str(APP / 'src/ux_lab'), str(APP / 'Cargo.toml'),
 PRODUCT = ('crates', 'assets', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'scripts/ios/fixtures')
 #: Its own tests of the product's insides. They run on this checkout, and an
 #: older laboratory must not fail to build because the product changed them.
-LAB_TESTS = ('cards', 'docked', 'facts', 'pane_tests', 'whole')
+LAB_TESTS = ('cards', 'docked', 'facts', 'pane_tests', 'switch', 'whole')
 PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', re.M)
 # Test modules the lab does not need: without them the app builds in half the time.
 TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
@@ -169,9 +169,10 @@ def replace(path, old, new):
     path.write_text(text.replace(old, new, 1))
 
 
-def seams(tree, files):
-    """Adds the lab of `files` to a commit, whether it has one or not. By
-    content: size and time of a file are what its commit says they are."""
+def seams(tree, files=ROOT, tests=False):
+    """Adds the lab of `files` to a commit, whether it has one or not, with its
+    own `tests` only when they are asked for. By content: size and time of a
+    file are what its commit says they are."""
     app = tree / APP
     if files != ROOT:
         sync(files / '.cargo', tree / '.cargo', '--checksum')
@@ -180,7 +181,7 @@ def seams(tree, files):
         # A commit with a lab of its own gets this one's files as well: two
         # commits are only comparable when the same tasks and people meet them.
         sync(files / APP / 'src/ux_lab', app / 'src/ux_lab', '--checksum')
-        if files != ROOT:
+        if files != ROOT or not tests:
             module = app / 'src/ux_lab/mod.rs'
             text = module.read_text()
             for name in LAB_TESTS:
@@ -234,7 +235,7 @@ def prepare(name, commit, app_level, tests=False, files=ROOT):
         sync(ROOT, fresh, '--exclude', '/target', '--exclude', '/.git')
     else:
         export(commit, fresh, *(() if files == ROOT else PRODUCT))
-        seams(fresh, files)
+        seams(fresh, files, tests)
     for path in (fresh / APP / 'src').rglob('*.rs'):
         if not tests and not any(kept in str(path) for kept in KEEP):
             text = path.read_text()
