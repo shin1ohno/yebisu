@@ -469,11 +469,11 @@ impl Mind<'_> {
         let options: Vec<&str> = asked.options.iter().map(|o| o.words.as_str()).collect();
         let mut read = String::new();
         let all = join(lines[..asked.above].iter());
-        self.recognise(self.is_familiar(&all, meant));
+        self.recognise(self.is_familiar(&all, &self.shown_who(), meant));
         let mut decision = self.read_up(&lines[..asked.above], &mut read, &options, meant)?;
         if matches!(decision, Decision::Unclear) {
             self.recall_place(&mut read, meant)?;
-            self.recognise(self.is_familiar(&read, meant));
+            self.recognise(self.is_familiar(&read, &self.shown_who(), meant));
             decision = self.decide(&read, options.iter().copied(), meant);
         }
         // The rest stands above the edge of a low terminal.

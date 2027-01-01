@@ -74,7 +74,7 @@ impl Mind<'_> {
             return self.answer_shared(card, meant);
         }
         self.search(card)?;
-        self.recognise(self.is_familiar(&card.text(), meant));
+        self.recognise(self.is_familiar(&card.text(), &card.who(), meant));
         let answers = self.pic.answers_on(card);
         let labels: Vec<String> = answers.iter().map(|a| option_of(a).1).collect();
         let read = self.read_card(card, &labels, meant)?;

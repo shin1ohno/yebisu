@@ -1,21 +1,19 @@
 //! The same question from another agent: what it still costs whoever has just
 //! answered it, in every design; and how somebody knows whose question it is
 //! when its words do not say where the agent works.
-use super::{Go, Mind, knows::Does, question};
+use super::{Go, Mind, knows::Does, picture::Who, question};
 use crate::ux_lab::goal::Meant;
 
 impl Mind<'_> {
-    /// Whether another agent was answered when it asked this. What is known is
+    /// Whether another agent than `who` was answered when it asked this. What is known is
     /// the question with all that decides it: the same command in a folder
     /// where it means something else is thought over like any other.
-    pub(super) fn is_familiar(&self, read: &str, meant: &[Meant]) -> bool {
+    pub(super) fn is_familiar(&self, read: &str, who: &Who, meant: &[Meant]) -> bool {
         let Some(now) = question::meant(meant, read) else {
             return false;
         };
-        let who = self.shown_who();
-        let same = |(words, other): &(Vec<String>, super::picture::Who)| {
-            *words == now.after_reading && !other.is(&who)
-        };
+        let same =
+            |(words, other): &(Vec<String>, Who)| *words == now.after_reading && !other.is(who);
         self.answered.iter().any(same)
     }
 
@@ -26,7 +24,7 @@ impl Mind<'_> {
     }
 
     /// Keeps in mind what was decided by these words, and for whom.
-    pub(super) fn keep(&mut self, read: &str, who: &super::picture::Who, meant: &[Meant]) {
+    pub(super) fn keep(&mut self, read: &str, who: &Who, meant: &[Meant]) {
         if let Some(now) = question::meant(meant, read) {
             self.answered.push((now.after_reading.clone(), who.clone()));
         }

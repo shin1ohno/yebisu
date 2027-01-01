@@ -47,7 +47,7 @@ impl Mind<'_> {
         let options: Vec<&str> = options.iter().map(String::as_str).collect();
         let lines: Vec<Words> = card.words.clone();
         let whole = join(lines.iter());
-        self.recognise(self.is_familiar(&whole, meant));
+        self.recognise(self.is_familiar(&whole, &card.who(), meant));
         // As on the card of one agent the names come last, if at all.
         for member in all.iter().rev() {
             self.read(&about(member, false), "read")?;
@@ -92,7 +92,9 @@ impl Mind<'_> {
         self.habits.cards.0 += 1.0;
         self.think_over(answers.len(), format!("answer {} agents", all.len()))?;
         let mut given = Vec::new();
-        for (member, choice) in all.iter().zip(&chosen) {
+        // Whoever is left out already stays so.
+        let asking = all.iter().zip(&chosen).filter(|(member, _)| member.asks());
+        for (member, choice) in asking {
             if *choice == index {
                 given.push(member.clone());
                 continue;
