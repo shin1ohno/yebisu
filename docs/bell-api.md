@@ -135,6 +135,8 @@ hub without this call: nobody waits. The watch of a phone that waits is not list
 The app shows sixteen digits, and the person compares them with those on the new device: the first 8 bytes of
 `SHA-256(framed("yebisu-bell-endorse-v1", hub, everyday, presence or empty, seal))` in capital hexadecimal, as
 `1299 5AF0 33A9 30D4`. Only this comparison tells a device of the owner from a key that the hub made up.
+The app keeps the keys that it has shown first. When the hub names others for the same device, the app says so and lets
+nobody vouch for it any more; the signature always covers the keys whose digits were on the screen.
 `yebisu-bell devices` on a linked host shows the same digits. Then the app asks for Face ID and signs
 `framed("yebisu-bell-endorse-v1", hub, device, everyday, presence or empty, seal)`. `POST /v1/endorse` takes
 

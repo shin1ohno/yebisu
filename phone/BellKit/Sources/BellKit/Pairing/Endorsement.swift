@@ -143,9 +143,10 @@ extension HubClient {
         }
     }
 
-    /// Vouches for exactly the keys in `waiting`, which the person has compared. The
-    /// system asks for Face ID, Touch ID or the code.
-    public func endorse(_ waiting: WaitingDevice) async throws {
+    /// Vouches for exactly the keys in `waiting`. `shown` are the digits that the
+    /// person has compared. The system asks for Face ID, Touch ID or the code.
+    public func endorse(_ waiting: WaitingDevice, shown: String) async throws {
+        guard waiting.keys.check(hub: hub) == shown else { throw DeviceComparison.Changed() }
         // No host would take a device's word for itself.
         guard signer.hasPresenceKey, waiting.device != device else { throw SigningFailure.needsApp }
         let signature = try await signer.sign(waiting.signedBytes(hub: hub), level: .presence)

@@ -121,7 +121,11 @@ struct EndorsementTests {
         let waiting = try await client.waitingDevices()
         #expect(waiting.count == 1 && waiting[0].name == "i\u{FFFD}Pad 2" && waiting[0].kind == .tablet)
         #expect(waiting[0].pairedMs == start - 60_000 && waiting[0].hosts == ["mini"])
-        try await client.endorse(waiting[0])
+        await #expect(throws: DeviceComparison.Changed()) {
+            try await client.endorse(waiting[0], shown: waiting[0].keys.check(hub: byte(1)))
+        }
+        #expect(hub.state.withLock { $0.signed.isEmpty })
+        try await client.endorse(waiting[0], shown: waiting[0].keys.check(hub: Sample.host))
         let signed = hub.state.withLock { $0.signed }
         #expect(signed.count == 1 && signed[0].device == waiting[0].device.hex)
         let signature = try P256.Signing.ECDSASignature(rawRepresentation: signed[0].signature)
@@ -134,9 +138,9 @@ struct EndorsementTests {
         let hub = try LinkedHub([Self.entry(device: Sample.device)])
         let own = try await client(hub, SoftwareSigner()).waitingDevices()
         #expect(own.map(\.device) == [Sample.device])
-        await #expect(throws: SigningFailure.needsApp) { try await client(hub, SoftwareSigner()).endorse(own[0]) }
+        await #expect(throws: SigningFailure.needsApp) { try await client(hub, SoftwareSigner()).endorse(own[0], shown: own[0].keys.check(hub: Sample.host)) }
         let other = try Self.read(Self.entry())
-        await #expect(throws: SigningFailure.needsApp) { try await client(hub, SoftwareSigner(presence: nil)).endorse(other) }
+        await #expect(throws: SigningFailure.needsApp) { try await client(hub, SoftwareSigner(presence: nil)).endorse(other, shown: other.keys.check(hub: Sample.host)) }
         #expect(hub.state.withLock { $0.signed.isEmpty })
     }
 
@@ -171,7 +175,7 @@ struct EndorsementTests {
         let client = HubClient(paired, signer: SampleHub.signer(), transport: hub)
         let waiting = try await client.waitingDevices()
         #expect(waiting.map(\.name) == ["iPad"])
-        try await client.endorse(waiting[0])
+        try await client.endorse(waiting[0], shown: waiting[0].keys.check(hub: paired.hub))
         #expect(try await client.waitingDevices().isEmpty)
         #expect(try await HubClient(paired, signer: SampleHub.signer(), transport: SampleHub(.list)).waitingDevices().isEmpty)
     }

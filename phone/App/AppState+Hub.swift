@@ -49,11 +49,15 @@ extension AppState {
               let devices = try? await session.client.waitingDevices(), session.paired.device == ownDevice
         else { return }
         waitingDevices = devices
+        comparison.take(devices, hub: session.paired.hub)
     }
 
-    /// Vouches for a new device. iOS asks for Face ID, Touch ID or the code.
-    func endorse(_ device: WaitingDevice) async throws {
-        try await Bell.shared.session().client.endorse(device)
+    /// Vouches for a new device with the keys that the person has compared. iOS asks
+    /// for Face ID, Touch ID or the code.
+    func endorse(_ row: DeviceComparison.Row) async throws {
+        let device = try comparison.compared(row)
+        try await Bell.shared.session().client.endorse(device, shown: row.digits)
+        comparison.finish(row)
     }
 
     /// The agent that asked a question, for the way to its terminal.

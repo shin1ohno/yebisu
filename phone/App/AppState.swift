@@ -63,6 +63,8 @@ final class AppState {
     var delivery: Delivery?
     /// New devices that some hosts do not accept yet (`loadWaitingDevices`).
     var waitingDevices: [WaitingDevice] = []
+    /// The same devices as the person compares them, which the hub cannot change.
+    var comparison = DeviceComparison()
 
     /// The page to go to. `RootScreen` follows it and sets it back to `nil`.
     var route: Route?
@@ -262,7 +264,7 @@ final class AppState {
                 follower = nil
                 await follow(session)
                 pairingStep = .idle
-                (reports, waitingDevices) = ([:], [])
+                (reports, waitingDevices, comparison) = ([:], [], DeviceComparison())
                 // Before the question about notices, which may stay open for as long
                 // as the person likes.
                 if isActive { then { await Bell.shared.activate() } }
@@ -291,6 +293,7 @@ final class AppState {
     /// Nothing of the hub stays on the screen.
     private func emptyPages() {
         (inbox, reports, delivery, clock, waitingDevices) = (QuestionInbox(), [:], nil, nil, [])
+        comparison = DeviceComparison()
     }
 
     /// Unpairs this device. Returns false when the hub could not be told: then the

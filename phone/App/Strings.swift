@@ -23,6 +23,7 @@ enum Strings {
             "ホストに接続できません。同じネットワークか VPN につながっているか確認してください。"
         case KeyRing.Failure.noPasscode: "先にこのデバイスのパスコードを設定してください。"
         case BellError.digest: "表示した内容と一致しません。開き直してください。"
+        case is DeviceComparison.Changed: deviceChanged
         case is BellError: "ホストの応答を読めません。アプリとホストの版を確認してください。"
         case HubStore.Failure.stillThere: "登録を削除できませんでした。もう一度試してください。"
         default: "うまくいきませんでした。もう一度試してください。"
@@ -179,6 +180,8 @@ enum Strings {
     static let pairedAt = "登録した時期"
     static let waitingHosts = "承認を待っているホスト"
     static let acceptDevice = "このデバイスを承認する"
+    static let deviceChanged = "表示したあとで、ホストがこのデバイスの鍵を変えました。承認できません。心当たりがないときは、ホストを確認してください。"
+    static let deviceGone = "このデバイスは、もう承認を待っていません。"
 
     static func devices(_ count: Int) -> String { "\(count)台" }
     static func devicesWait(_ count: Int) -> String { "承認待ちのデバイスが\(count)台あります" }
