@@ -169,7 +169,9 @@ impl Smoke {
             || self.terminal.navigating.is_some()
             || self.find.is_some()
             || self.input_modal()
-            || self.actions.palette.is_open()
+            // The palette, or UIKit's own search or rename field: it would
+            // lose the keyboard under the typing hand.
+            || self.native_field_open()
         {
             return;
         }

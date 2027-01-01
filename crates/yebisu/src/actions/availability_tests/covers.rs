@@ -416,3 +416,26 @@ fn a_key_pressed_under_a_cover_never_repeats_behind_it(cx: &mut TestAppContext) 
         }
     }
 }
+
+/// A sheet that closed while the host was away leaves the keyboard for the
+/// terminal to take later. The sidebar's search, opened meanwhile, keeps it
+/// when the host is back, and the terminal follows after the search.
+#[gpui::test]
+fn a_search_keeps_the_keyboard_when_the_host_is_back(cx: &mut TestAppContext) {
+    for herdr2 in [false, true] {
+        let case = format!("Herdr 2: {herdr2}");
+        let mut rig = Rig::on(cx, herdr2);
+        rig.lose_host();
+        settings(&mut rig);
+        rig.press_keys("escape");
+        let requests = keyboard_requests(&mut rig);
+        search_panel(&mut rig);
+        rig.reconnect();
+        let open = rig.view.read_with(rig.cx, |this, _| this.search_open());
+        assert!(open, "{case}: the search closed by itself");
+        assert_eq!(requests(), 0, "{case}: taken from the search field");
+        rig.close_native();
+        assert_eq!(requests(), 1, "{case}: requests after the search");
+        rig.received_until_now();
+    }
+}
