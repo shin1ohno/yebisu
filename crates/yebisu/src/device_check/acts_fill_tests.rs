@@ -587,6 +587,38 @@ fn a_host_that_was_never_there_is_opened_as_such(cx: &mut TestAppContext) {
     assert!(links(&stage) >= 1);
 }
 
+/// What the hand does before the host is back is the gesture, so the app goes on while a
+/// dial is held, here as on the iPad, and the cue lets it go.
+#[gpui::test]
+fn a_dial_that_is_held_back_leaves_the_app_running(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    for act in [
+        r#"{"do":"drop","host":"h1"}"#,
+        r#"{"do":"fault","host":"h1","kind":{"slow_dial":60000}}"#,
+        r#"{"do":"restore","host":"h1"}"#,
+    ] {
+        stage.act(&view, cx, act);
+    }
+    wait(&view, cx, "the link's end", |this| {
+        !this.terminal.live.connected
+    });
+    view.update(cx, |this, cx| {
+        this.reset_redials();
+        this.start_host_connection(practice::address("h1"), cx);
+    });
+    wait(&view, cx, "the slow dial", |_| {
+        let held =
+            |event: &Event| matches!(event, Event::Host { did, .. } if did == "fault slow_dial");
+        stage.rig.events().iter().any(held)
+    });
+    assert!(!view.read_with(cx, |this, _| this.terminal.live.connected));
+    stage.act(&view, cx, r#"{"do":"let_go","host":"h1"}"#);
+    wait(&view, cx, "the new link", |this| {
+        this.terminal.live.connected
+    });
+}
+
 /// A host that hangs looks connected to yebisu. The next gesture dials it anew.
 #[gpui::test]
 fn a_gesture_begins_behind_a_host_that_hung(cx: &mut TestAppContext) {

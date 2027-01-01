@@ -395,8 +395,21 @@ fn is_prefix(prefix: &str) -> bool {
 
 /// Connects the production Herdr 1 client to a running practice host. Waits
 /// for the host: never call it on the UI thread.
+#[cfg(test)]
 pub(crate) fn dial_herdr1(name: &str) -> crate::Result<sheprd_client::Client> {
-    let stream = Practice::connect(name, HERDR1)?;
+    client(Practice::connect(name, HERDR1)?)
+}
+
+/// The same for the app, whose dial goes on while the host holds it back.
+pub(crate) async fn reach_herdr1(
+    name: &str,
+    executor: &gpui::BackgroundExecutor,
+) -> crate::Result<sheprd_client::Client> {
+    let dialed = Practice::running()?.dial(name, HERDR1)?;
+    client(dialed.ready(executor).await)
+}
+
+fn client(stream: std::os::unix::net::UnixStream) -> crate::Result<sheprd_client::Client> {
     sheprd_client::connect_with_connector(
         sheprd_client::ConnectTarget::Local,
         sheprd_client::ConnectOptions::default(),

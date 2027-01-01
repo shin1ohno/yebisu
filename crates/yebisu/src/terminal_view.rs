@@ -188,6 +188,8 @@ impl Smoke {
         #[cfg(any(test, feature = "device-check"))]
         crate::device_check::recorder::dialed(&target);
         let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
+        #[cfg(any(test, feature = "device-check"))]
+        let executor = cx.background_executor().clone();
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(client) = test_client {
@@ -195,7 +197,7 @@ impl Smoke {
             }
             #[cfg(any(test, feature = "device-check"))]
             if let Some(name) = crate::device_check::practice::name(&target) {
-                return crate::device_check::practice::dial_herdr1(name);
+                return crate::device_check::practice::reach_herdr1(name, &executor).await;
             }
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             if std::env::var_os("YEBISU_TERMINAL_QA").is_some() {
