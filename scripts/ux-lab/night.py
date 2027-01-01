@@ -72,10 +72,12 @@ def settings_for(tasks, devices, persons, seeds, start=0):
             for turn, seed in enumerate(seeds) for index, task in enumerate(tasks)]
 
 
-def first_settings(tasks, devices, persons, base):
-    """Two tasks on two devices, each with a seed and, in turn, a person of its own."""
-    return [[task, device, persons[index % len(persons)], base + 1 + index] for index, (device, task) in
-            enumerate((device, task) for device in devices[:2] for task in tasks[:2])]
+def first_settings(tasks, devices, persons, base, turns=1):
+    """Two tasks on two devices, `turns` times: each time with new seeds, and
+    with the next person for each pair, so that one slip sends no design home."""
+    pairs_of_them = [(device, task) for device in devices[:2] for task in tasks[:2]]
+    return [[task, device, persons[(index + turn) % len(persons)], base + 1 + turn * len(pairs_of_them) + index]
+            for turn in range(turns) for index, (device, task) in enumerate(pairs_of_them)]
 
 
 def plan(space_file, defaults, weights, night, count, named, previous, commit, sizes=None, seeds=(2, 6, 24, 48)):
@@ -102,7 +104,8 @@ def plan(space_file, defaults, weights, night, count, named, previous, commit, s
         'persons': space_file['persons'], 'sizes': sizes, 'seeds': list(seeds),
         'always': [genome.design_id({}), *controls], 'designs': designs, 'notes': notes,
         'rounds': [{'number': 1, 'kind': 'rank', 'designs': list(designs),
-                    'settings': first_settings(first, space_file['devices'], space_file['persons'], base)}],
+                    'settings': first_settings(first, space_file['devices'], space_file['persons'], base,
+                                               space_file.get('first_turns', 1))}],
     }
 
 

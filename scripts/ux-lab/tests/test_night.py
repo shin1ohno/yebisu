@@ -73,6 +73,10 @@ class Settings(unittest.TestCase):
         self.assertEqual({(task, device) for task, device, _, _ in found},
                          {('a', 'x'), ('a', 'y'), ('b', 'x'), ('b', 'y')})
         self.assertEqual(len({seed for *_, seed in found}), 4)
+        again = nights.first_settings(['a', 'b', 'c'], ['x', 'y', 'z'], ['p', 'q', 'r', 's'], 7000, 3)
+        self.assertEqual(again[:4], nights.first_settings(['a', 'b'], ['x', 'y'], ['p', 'q', 'r', 's'], 7000))
+        self.assertEqual(sorted(seed for *_, seed in again), list(range(7001, 7013)))
+        self.assertEqual(len({(task, device, person) for task, device, person, _ in again}), 12)
 
 
 class Halving(Folder):

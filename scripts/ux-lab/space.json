@@ -50,6 +50,7 @@
  "never": ["hidden_waiting", "tiny_targets"],
  "tasks": {"notice-one": 4, "clear-ten": 3, "morning": 2, "find-back": 1, "compare": 1, "start-agent": 1, "prompt-ja": 1, "copy-line": 1, "open-link": 1, "recover": 1},
  "first_round": ["notice-one", "clear-ten"],
+ "first_turns": 3,
  "devices": ["pro13", "mini", "pro13-keys", "pro11"],
  "persons": ["desk_expert", "couch_thumbs", "interrupted", "careful_newcomer"]
 }
