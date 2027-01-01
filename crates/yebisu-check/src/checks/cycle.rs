@@ -277,9 +277,9 @@ fn pressed(
         .filter(inside)
         .filter(|press| press.chord == wanted)
         .collect();
-    let Some(first) = mine.first() else {
+    if mine.is_empty() {
         return (Standing::Open, false);
-    };
+    }
     let Some(gives) = key.in_state(state) else {
         return (Standing::Spoiled("nobody says what it gives"), false);
     };
@@ -304,7 +304,7 @@ fn pressed(
         }
     }
     if standing == Standing::Clean
-        && let Some(wrong) = beside(part, first, gives, seen.now)
+        && let Some(wrong) = beside(part, &mine, presses, gives, seen.now)
     {
         standing = wrong;
     }
@@ -374,9 +374,22 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
     }
 }
 
-/// What the press did to the pasteboard, when that is not what it has to do.
-fn beside(part: &Seen<'_>, press: &Press<'_>, gives: &Gives, now: u64) -> Option<Standing> {
-    let after = part.events.iter().filter(|e| e.seq > press.down.seq);
+/// What the presses of the key did to the pasteboard, when that is not what each of
+/// them has to do. What another key did behind them is that one's.
+fn beside(
+    part: &Seen<'_>,
+    mine: &[&Press<'_>],
+    presses: &[Press<'_>],
+    gives: &Gives,
+    now: u64,
+) -> Option<Standing> {
+    let press = mine.last()?;
+    let times = mine.len();
+    let of_mine = |seq: u64| {
+        let by = presses.iter().rev().find(|press| press.down.seq < seq);
+        by.is_some_and(|by| mine.iter().any(|press| press.down.seq == by.down.seq))
+    };
+    let after = part.events.iter().filter(|event| of_mine(event.seq));
     let mut copied = Vec::new();
     let mut read = Vec::new();
     for event in after {
@@ -407,28 +420,32 @@ fn beside(part: &Seen<'_>, press: &Press<'_>, gives: &Gives, now: u64) -> Option
         (None, [(seq, text), ..]) => {
             return wrong(format!("{chord} copied {text:?}"), vec![*seq]);
         }
-        (Some(_), []) if waits => return Some(Standing::Open),
-        (Some(_), []) => {
-            return wrong(format!("{chord} copied nothing"), vec![press.down.seq]);
+        (Some(_), all) if all.len() < times && waits => return Some(Standing::Open),
+        (Some(_), all) if all.len() != times => {
+            let at = std::iter::once(press.down.seq).chain(all.iter().map(|(seq, _)| *seq));
+            return wrong(
+                match all.len() {
+                    0 => format!("{chord} copied nothing"),
+                    copies => format!("{chord} copied {copies} times, pressed {times} times"),
+                },
+                at.collect(),
+            );
         }
-        (Some(wanted), [(seq, text)]) => {
-            let same = text.is_some_and(|text| selects::trimmed(text) == selects::trimmed(wanted));
-            if !same {
+        (Some(wanted), all) => {
+            let same = |text: &str| selects::trimmed(text) == selects::trimmed(wanted);
+            let other = all.iter().find(|(_, text)| !text.is_some_and(same));
+            if let Some((seq, text)) = other {
                 return wrong(
                     format!("{chord} copied {text:?}, wanted {wanted:?}"),
                     vec![*seq],
                 );
             }
         }
-        (Some(_), all) => {
-            let at = all.iter().map(|(seq, _)| *seq).collect();
-            return wrong(format!("{chord} copied {} times", all.len()), at);
-        }
     }
     match (gives.reads, read.first()) {
         (Some(false), Some(_)) => wrong(format!("{chord} read the pasteboard"), read),
-        (Some(true), None) if waits => Some(Standing::Open),
-        (Some(true), None) => wrong(
+        (Some(true), _) if read.len() < times && waits => Some(Standing::Open),
+        (Some(true), _) if read.len() < times => wrong(
             format!("{chord} did not read the pasteboard"),
             vec![press.down.seq],
         ),

@@ -14,6 +14,7 @@ mod marks;
 mod moved;
 mod painted;
 mod printed;
+mod slips;
 mod state;
 mod state_facts;
 mod stream;
@@ -97,6 +98,7 @@ fn tables() -> Vec<Table> {
         cycle::tables(),
         moved::tables(),
         printed::tables(),
+        slips::tables(),
     ]
     .into_iter()
     .flatten()
