@@ -408,6 +408,8 @@ fn issue_99_an_ended_agent_keeps_its_row_and_starts_once_in_its_folder(cx: &mut 
         assert_eq!(agents(this), [row], "the agent left AGENTS");
     });
     assert!(!inbox(&view, cx), "an ended agent is no finished one");
+    // The window may still be changing the terminal's size.
+    wait(&view, cx, |this| this.terminal.input.ready);
     view.update(cx, |this, _| {
         assert_eq!(
             this.resume_row(),
