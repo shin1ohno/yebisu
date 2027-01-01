@@ -749,6 +749,8 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn set_text(&mut self, id: FieldId, text: &str) {
         let front = self.front == Place::Field(id);
         if front && (self.busy || self.syllable || self.front_composing()) {
+            let shown = self.front_text().to_owned();
+            self.can_come_again(&shown);
             self.stale = true;
             self.deaf = true;
         }

@@ -282,6 +282,10 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// UIKit moves the caret in the document it works on.
     pub fn select(&mut self, range: Range<usize>) {
+        if self.deaf {
+            // It counts in a text that is not there any more.
+            return;
+        }
         if let Some(document) = self.front_document_mut() {
             document.select(range);
         }
@@ -510,7 +514,7 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// The app ended what UIKit has marked, or never took it. UIKit is told,
     /// and can mark `text` once more all the same.
-    fn can_come_again(&mut self, text: &str) {
+    pub(crate) fn can_come_again(&mut self, text: &str) {
         if !text.is_empty() {
             self.ends(text);
             self.no_letter_repeats();

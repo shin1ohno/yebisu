@@ -111,6 +111,8 @@ of key listeners, all at the root of the window.
   `Core::select_in`; `Core::select` is UIKit's caret.
 - After `Core::set_text` the app calls `Core::sync` at once, so that UIKit is
   told: until then it can only speak of the old text, and is not listened to.
+  A word that was composed in the old text and that UIKit marks once more after
+  that (F78) is not taken either.
 - UIKit reads the document of the place before until the block ran, but its
   candidates go to the cursor that is drawn.
 - What the terminal shows at the cursor is `Core::waiting`: text and its
