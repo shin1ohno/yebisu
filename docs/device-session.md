@@ -5,7 +5,8 @@ other documents) are split into single observations. Each observation gets a
 dated result from the cheapest evidence that proves its exact wording. What
 only a hand on a real iPad can produce is asked for once, inside the app, in an
 order that changes the hardware as rarely as possible. The app watches what
-happens and writes the result itself.
+happens and writes the result itself. What the hour's iPad cannot show (an iPad
+mini, a Mac, a prepared host) has a short session of its own ("Sessions").
 
 ## Rules
 
@@ -41,9 +42,9 @@ happens and writes the result itself.
 | `crates/yebisu-check` | Event format, checks, catalog of gestures, session state, result format. No GPUI, no UIKit, no clock | events, answers, time | progress, results | new; used by the app, the host tests and the try-it page |
 | `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events; what was painted (`parts`, `canvas`), what the fields hold (`fields`), what UIKit and the system say (`native`, `trace`, `system`) | taps in the input and the paint path | bounded queue of events | additive calls that compile to nothing without the feature |
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell ("Practice hosts" below) | the real client wire, acts | receipts as events | same wire crates as `mock_peer` and `core_mock` |
-| `crates/yebisu/src/device_check/runner`, `runner_step`, `runner_pages` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
+| `crates/yebisu/src/device_check/runner`, `runner_step`, `runner_arrange`, `runner_end`, `runner_pages` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, turns a cycle, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
 | `crates/yebisu/src/device_check/acts`, `acts_run`, `auto`, `auto_*` | What the app does itself: open a practice host, set an option, fill the pasteboard, run one of its own commands or a check alone | acts | events | the same functions a tap or the settings sheet uses |
-| `crates/yebisu/src/device_check/view`, `view_step`, `view_pages`, `view_place`, `view_read`, `view_words` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies; from when on a tap counts | session progress | answers | never takes text focus; never changes the terminal's size |
+| `crates/yebisu/src/device_check/view`, `view_step`, `view_drawing`, `view_pages`, `view_place`, `view_read`, `view_words` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies; from when on a tap counts | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there. `interrupted` plays the hour with pauses, skips and crashes at places that a seed chooses |
 | `scripts/ios/session-check.py` | Runs the session in the iPad Simulator with an XCUITest, which shows that it works under UIKit and nothing else | a build for the Simulator | a verdict, the record and a picture of each step | dispatch of `ci.yml` with `scope=session`; docs/ci-simulator.md, "Guided device session" |
@@ -77,6 +78,9 @@ reads it, because "it never happened" would be true of each.
 | `log` | the line is in the diagnostics log |
 | `picture` | iPadOS reported a screenshot; `parts` are those that could be seen then |
 | `header` | the owner's turn began under these conditions: date, commits, the host on the screen with its kind, version, protocol and prefix, keyboard and language, report-all on both sides, what typing does to a selection, whether text was composed before, the focused pane's size and filled rows, the options. What could not be read is missing |
+| `round` | the card asks for a round of a cycle (`what`, and how many are `left`), or the hand did it (`over`) |
+| `modifiers` | which modifier keys are down, with `origin`, as a key has it |
+| `reopened` | the window was closed and the same process opened another one (on a Mac) |
 | `hello` | what a practice host said of itself when yebisu connected, once for each link |
 | `auto` | a check of the app alone passed, failed, or (`open`) found nothing to judge |
 | `nothing_happened` | the owner says that the hand did its part and nothing came of it |
@@ -146,7 +150,13 @@ language.
 
 Rows and columns count from 0 on the whole painted grid, not inside a pane. A
 practice host that prints a text to be selected records `block` with the cell it
-begins at and the width of its pane; `selects` computes the rest from the text.
+begins at, the width of its pane and the text; `selects`, `on_cells` and
+`touched` on `text:TEXT` compute the rest from it.
+
+GPUI delivers every step of a finger's pan at the place where the pan began. The
+record adds up its distances instead, so a `touch` lies where the finger was, on
+the axis of the pan; at the lift of a flick it may be off by the few points that
+iPadOS had predicted.
 
 ### How UIKit is read
 
@@ -249,8 +259,8 @@ the middle clause, turn the iPad twice, confirm". It has
   then only the new answer counts.
 
 Each stage has a file of its own in `crates/yebisu-check/catalog/`; `index.json`
-gives their order, and `src/catalog/shipped.rs` names each of them once more, so
-that it is compiled in.
+names the sessions and their stages, and `src/catalog/program.rs` names each file
+once more, so that it is compiled in.
 
 A gesture with `"alone": true` needs nobody: its claims have the source `auto`,
 and it ends by itself once every check has answered, also when one failed or found
@@ -261,6 +271,141 @@ answered, or an act that could not be done, leaves the claim open. A stage whose
 `setup` is empty has no page and begins by itself. So the stages `alone` and `end`
 cost the owner no tap. `start.build` is not alone: a build that belongs to no commit
 has to be seen before the hour begins.
+
+### Sessions
+
+`index.json` names them, each with its device (`for`: `ipad`, `ipad_mini`, `mac`)
+and its stages:
+
+```json
+{ "id": "mini", "title": "iPad mini での確認", "for": "ipad_mini", "stages": ["mini"] }
+```
+
+The start page offers the first session of this device, with its number of gestures
+and its time, and a button for each further one. `results.json` names it in
+`catalog`. A stage may stand in several sessions. A claim counts on every iPad;
+`"for": ["ipad_mini"]` keeps it for one device, so what an iPad mini does alone
+settles nothing that is about the large one. Where an item is asked for in two
+sessions, `status.py` wants both.
+
+Eight items are the sum of others ("every P5 lock claim still holds"). `JOINED` in
+`scopes.py` lists of which; they pass when all of them have, by a machine or on the
+device, and need no gesture.
+
+### Gestures that belong together
+
+| Field | What it is for | Example |
+|---|---|---|
+| `goes_on` | goes on where the gesture before ended, with nothing arranged and no pause. `prepare` is done only when it is repeated alone, or when the one before did not pass | `"goes_on": true, "prepare": [{"do":"open","host":"h1"}, {"do":"run","command":"find"}]` |
+| `keeps` | lets a later gesture ask about this one, by the fact `{"kept":"GESTURE/NAME"}`: a fact at a moment (`at`), an answer (`question`) or how an item went (`item`: `pass`, `fail`, `open`). It is gone with `until` | in `mini.split`: `"keeps": [{"name":"halves","what":{"question":"halves"},"until":{"is":"keyboard","placement":"docked"}}]`, later `"only_if": [{"check":"is","fact":{"kept":"mini.split/halves"},"value":"two","given":{"is":"start"}}]` |
+| `words` | `{word}` in the gesture stands for the first of them in the first attempt, the second in the next: a text the owner did not see before, or a simpler case after a failure | `"words": ["links long 150", "links plain"]`, `{"do":"shell","host":"h2","line":"{word}"}` |
+| `instead_of` (of a claim) | counts only where the named gesture decided nothing about the item | `"instead_of": "float.soft_detach"` |
+| `hints` | a line on the card (`say`), or a ring around the last place of a part (`at`), from `when` to `until`. A finger goes through the ring | `{"say":"元のメニューの Paste を選びます。", "when":{"is":"lifecycle","phase":"active"}, "until":{"is":"menu","name":"edit","picked":"paste"}}`, `{"at":"link_card.open"}` |
+| a step with `done` | ticks it off and shows the next one on the strip | `{"say":"Return を押します。","done":{"is":"key","chord":"enter","phase":"up"}}` |
+
+An item that several gestures name passes only when each of them passed.
+
+### Cycles
+
+The same motion again and again, while the app changes what it is done under. The
+card shows the key, the two marks or the word, large, with how many are left, and
+goes on by itself. A round begins when the app is through with its part. A missed
+press leaves the round open, a doubled one fails it, and neither spoils the next.
+
+```json
+"cycle": {"host": "h1",
+  "vary": [{"option": "key_reports", "values": [false, true]},
+           {"option": "option_key", "values": ["native", "alt"]}],
+  "keys": [
+    {"press": "up", "gives": [{"when": {"key_reports": true}, "input": "<up><up:up>"}, {"input": "<up>"}]},
+    {"press": "alt-x", "in": {"option_key": "alt"}, "repeats": 5, "gives": [{"input": "<alt-x>{repeats}"}]},
+    {"press": "cmd-c", "label": "fn ⌘C", "gives": [{"copies": "abc", "reads": false, "runs": "copy"}]}]}
+```
+
+- `keys` are pressed once in every combination of `vary` (or in each of `states`),
+  or only where `in` holds. `gives` says all that one press may do: what the host
+  receives, what is copied, whether the pasteboard is read, which command runs.
+  `key_reports` is the host's, every other name an option. Judged by
+  `{"check":"key_cycle","press":"up","in":{"option_key":"alt"}}`, one claim for each
+  item, or without `press` for all of them.
+- `targets` are texts to be selected from one mark to another by `finger` or
+  `trackpad`: `{"name":"wrapped","by":"trackpad","block":"…","from":{"row":0},"to":{"row":-1,"column":3},"ends":{"is":"selected"}}`.
+  Judged by `{"check":"in_round","round":"wrapped","checks":[{"check":"selects","pointer":"trackpad","block":"…"}]}`.
+- `asks` are single words, such as the controls of a sheet, or ロック as the last:
+  `{"name":"compact","say":"Compact","hand":{"is":"touched","on":"setting:density-Compact","phase":"ended"},"done":{"is":"drawn","part":"setting:density-Compact","on":true}}`.
+  Judged by `in_round` too.
+- `before` arranges something for the rounds of a state, `before` and `after` of a
+  target or a word for that one. `rest_ms` waits for what must not come.
+- `noted` with `"what": "rounds"` writes down which chords came for each key.
+
+### What a claim can ask
+
+Besides what the sections above name. The comments in `checks.rs`, `facts.rs` and
+`pattern.rs` say more.
+
+| Pattern | Example |
+|---|---|
+| a contact that moved, by distance and time | `{"is":"dragged","pointer":"trackpad","on":"text:https://a.example","at_least":44,"within":600}` |
+| a double tap | `{"is":"twice","of":{"is":"touched","on":"terminal","phase":"began"}}` |
+| the n-th time | `{"is":"nth","n":2,"of":{"is":"lifecycle","phase":"background"}}` |
+| a contact on a printed text, near the middle of a part, or that ended beside one | `{"is":"touched","on":"text:beta"}`, `{"is":"touched","on":"tab:h1/t2","within":12}`, `{"is":"touched","on":"terminal","ended_off":"terminal"}` |
+| modifier keys that are down | `{"is":"modifiers","cmd":true}` |
+| a word that is complete, by letters or in one piece | `{"is":"typed","text":"mikan","at":"h1/p1"}` |
+| the software keyboard by its place and size | `{"is":"keyboard","raised_over":1,"raised_up_to":40}`, `{"is":"keyboard","wide":false}`, `{"is":"keyboard","high":300}` |
+| any key with Option, any code that begins like this | `{"is":"key","chord":"alt-*"}`, `{"is":"log","code":"grace_*"}` |
+| a window that was opened again, a round of a cycle | `{"is":"reopened"}`, `{"is":"round","what":"compact","over":true}` |
+
+| Fact | Value |
+|---|---|
+| `{"text":"status_line"}`, `{"painted":"key_row:*"}` | the text a part was painted with; how many parts of this name can be seen |
+| `{"first_of":"palette.rows"}`, `{"last_of":"palette.rows"}` | the ends of a list, to compare with `same_as` |
+| `window_kind`, `terminal_height`, `modifiers`, `reopened` | `full`, `beside` or `free`; points; the keys that are down; true after a window that was opened again |
+
+| Check | Passes when |
+|---|---|
+| `was` | the fact had this value right before the moment, as a condition on what the hand met: `{"check":"was","fact":{"screen":"find.open"},"value":true,"moment":{"is":"key","chord":"escape"}}` |
+| `between`, `grows`, `faster` | a number stayed in its bounds; went on growing with no gap longer than `gap_ms` (`mode.heard.h1`); events came closer together after `across` than before (key repeats after a finger moved outwards) |
+| `panes_resized` | one side gained what the other gave up, and every other pane stayed: `{"check":"panes_resized","across":{"is":"touched","phase":"ended"},"gone":"p2"}` |
+| `on_cells` | the part lay exactly on the cells of a printed text: `{"check":"on_cells","part":"underline","text":"https://a.example","given":…}` |
+| `aims` | every finger on a row or tab made one request for just that one: `{"check":"aims","on":"row:h1/w*","method":"space.focus"}` |
+| `arrives` | of many quick presses, `complete`, `in_order` or `chord_in_place`: three claims that fail apart where `each_press_once` fails as one |
+| `image_of_the_screen`, `joined_emoji` | an image that came has the shape of the iPad's screen; a field holds one emoji joined out of several |
+| `placed` | also `below`, `left_of`, `spans`, `centred_on` with `off`, and the part may be `last_row`, `terminal`, `window` or `keyboard`: `{"check":"placed","part":"last_row","above":"keyboard","gap":20,"given":…}` |
+
+`noted` can write down `{"presses":["focus"]}` (every hardware key, what came of it
+and what each of these facts was then), `{"values":"language"}`, `longest_stall` and
+`rounds`. An
+expected line may hold `{one}` (any one character), `{last_commit}`, and `{repeats}`
+behind a letter too.
+
+### The card of a busy hand
+
+- While a hint, a round or a step with `done` stands, a card that had to shrink is a
+  strip with just that line, large.
+- A question with more than three choices has them in two columns. `"drawing":
+  "sample"` puts a box, an underlined line and an image beside it, drawn by GPUI on
+  this screen; `{"parts":["key_row","terminal"]}` draws where the parts lay.
+- `text` is set in the terminal's font.
+- A setup page with `ready_when` begins by itself once that is so, and `copy` puts a
+  text on the pasteboard for another app:
+  `"ready_when": {"check":"is","fact":"hardware_keyboard","value":true,"given":{"is":"start"}}`.
+
+### Playing it in a test
+
+Each gesture has a play in `hand_tests`, a few lines that do what the card says:
+
+```rust
+fn drag(hand: &mut Hand<'_>) {
+    let (from, to) = hand.ipad.text("beta gamma"); // the cells it is drawn on
+    hand.ipad.pointer_drag(&[from, to]);
+}
+```
+
+`glass.rs` has `finger_drag`, `hold_and_drag`, `hover`, `click`, `secondary_click`,
+`pointer_scroll`, `finger_on_part`, `chord("ctrl-shift-c", 600)` and
+`soft_keyboard(Soft::Docked(400.))`; `ipad.rs` has `leave`, `come_back`, `turn` and
+`idle`. `hand.cycle(|ipad, name| …)` goes through every round by itself and asks the
+play only for what no card can tell it, such as the lock. `moves.rs` shows each.
 
 ### Conditions and silence
 
@@ -283,7 +428,9 @@ Silence is a failure. A claim names an act of the hand, by `only_if` or by
 waits for yebisu fails: "wanted ..., nothing came". An effect that comes later
 does not take that back. The time yebisu is not on the screen does not count, and
 `nothing_happened` ends the wait at once. A gesture whose host holds an answer
-back for longer needs a longer `settle_ms`, or the catalog is refused. Nothing
+back for longer needs a longer `settle_ms`, or a cue that has the host go on
+(`let_go`), or the catalog is refused; while a host holds a dial back, silence
+says nothing. Nothing
 fails while the hand is not through: when a check of the claim waits for the
 hand, silence says nothing. So
 
@@ -307,6 +454,7 @@ open for good.
 | `scrolls` | the history `follows` the finger, `coasts` after it, or is `caught`. A pan that runs into an end of the history says nothing |
 | `placed` | where a part was painted: inside, above or clear of something, at the end or `always` |
 | `painted_as_marked` | the painted composition is the marked one, and gone with it |
+| `key_cycle`, `in_round` | the rounds of a cycle ("Cycles") |
 
 After the host moved the focus, a Return that should have confirmed the old text
 is a key and may reach the new pane without a tap (docs/variants.md). So
@@ -357,7 +505,9 @@ and `pane:ID` are none, because the card has to lie on something. So name the
 part in a claim, or the card may cover it.
 
 A gesture ends when all its claims are settled and nothing more arrived for its
-quiet time. A text the practice host receives that the running gesture did not
+quiet time: 0.9 s when a claim minds what comes later (`receives`, `never`, a
+count with `exactly` or `at_most`), 1 s after a cycle, none for a gesture that has
+only `auto` checks, and 0.5 s otherwise. `quiet_ms` says another one. A text the practice host receives that the running gesture did not
 ask for fails the session's `no stray input` claim, so a late or doubled
 delivery cannot hide between two gestures.
 
@@ -379,6 +529,7 @@ app run, also during the 20 s grace; that has not been tried on an iPad.
 | `shell`, `print` | runs a line in the practice shell or prints a text, in front or in `pane` |
 | `agent` | an agent takes the state `idle`, `working`, `blocked` or `done`; a pane without one gets one |
 | `fault` | `slow_dial` holds every dial back (at most a minute), also over a `restart`, until the next `open` or the end of the session, which also let a dial go on that still waits. On Herdr 1, for the next command only: `snapshot_first` shows the change at once and sends only the reply after the `delay`, `burst` sends the snapshot, the reply and the next snapshot with its surface (the focus on the pane after) in one write, `ack_only` answers and changes nothing |
+| `let_go` | what `slow_dial` and `delay` hold back goes on, and nothing is held back any more. As a cue on the hand, such as the first letter typed under "Connecting…" |
 | `delay`, `refuse`, `drop`, `restore`, `restart`, `incompatible`, `report_keys`, `indent`, `focus_pane`, `popup` | as `crates/yebisu-check/src/catalog/act.rs` says |
 
 The two Herdrs have different commands, requests, arguments and receipts.
@@ -566,7 +717,7 @@ stopped.
 |---|---|
 | `events.jsonl` | every event, in order and without a gap in the numbers. One that could not be written, because the disk stood still for more than a minute or refused for long, is a `lost` in its place |
 | `state.json` | `yebisu_check::session::Saved`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among those of `results.json`); replaced at every gesture and whenever the app leaves the foreground; gone once the session ended, and of no use beside results that are `finished` |
-| `results.json` | `build` (with the commits of herdr-uikit and of the Herdr fork), `session` (the start time in UTC), `started` (the same where the iPad is, with its offset), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached") and `items` (an item that a gesture ahead names too has not passed yet) |
+| `results.json` | `build` (with the commits of herdr-uikit and of the Herdr fork), `session` (the start time in UTC), `started` (the same where the iPad is, with its offset), `catalog` (the session by its name in `index.json`), `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached") and `items` (an item that a gesture ahead names too has not passed yet) |
 | `old-key.pub` | the old app's public key, once the owner copied it. It stays in `target/` |
 | `mac.json` | added on the Mac ("What the Mac settles") |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
