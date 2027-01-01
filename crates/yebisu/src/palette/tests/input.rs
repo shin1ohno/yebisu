@@ -385,12 +385,12 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.controlled_text_retirement());
         cx.run_until_parked();
         cx.simulate_input("fresh-after-escape");
-        // As `assert_fresh_input` waits: each letter is a write of its own, late
-        // on a busy machine; a lost one never comes.
+        // As `assert_fresh_input` waits; a lost letter never comes.
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut received = String::new();
         loop {
             cx.run_until_parked();
+            view.update(cx, |this, cx| this.poll_terminal(cx));
             match &wire {
                 Wire::Legacy(rx) => {
                     for message in rx.try_iter() {

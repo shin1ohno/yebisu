@@ -27,6 +27,8 @@ mod paste_behind_resize;
 mod paste_table;
 #[path = "hardware/popup_target.rs"]
 mod popup_target;
+#[path = "hardware/waiting.rs"]
+mod waiting;
 #[path = "hardware/window.rs"]
 mod window;
 

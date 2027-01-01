@@ -132,11 +132,13 @@ pub(super) fn assert_fresh_input(
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");
     // Each letter is a write of the connection's own thread, which a busy
-    // machine runs late. A lost letter never comes, however long this is.
+    // machine runs late, and one typed while the terminal changes its size
+    // leaves with a later poll. A lost letter never comes, however long this is.
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut received = String::new();
     loop {
         cx.run_until_parked();
+        view.update(cx, |this, cx| this.poll_terminal(cx));
         wire.drain_text(&mut received);
         if received.contains("palette-fifo-fence") {
             break;

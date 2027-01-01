@@ -406,7 +406,7 @@ impl Smoke {
             self.answer_clipboard_reads(asks, cx);
             self.flush_terminal();
             cx.notify();
-        } else if self.terminal.input.stalled() {
+        } else if self.terminal.input.may_leave() {
             self.flush_terminal();
         }
     }

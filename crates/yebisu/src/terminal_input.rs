@@ -648,8 +648,16 @@ impl TerminalInput {
         }
     }
     /// Whether input waits for room in the connection's queue.
+    #[cfg(test)]
     pub fn stalled(&self) -> bool {
         self.stalled
+    }
+    /// Whether typed input waits that may leave now: a paint found the size
+    /// right again, and no frame has to come after it.
+    pub fn may_leave(&self) -> bool {
+        (self.ready || self.stalled)
+            && !self.size_hold
+            && self.pending.as_ref().is_some_and(|held| !held.is_empty())
     }
     /// Whether typed input still waits for a frame of the requested size, or
     /// nothing may be sent at all (L9): a paste sent past the queue now would
