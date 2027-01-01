@@ -23,6 +23,9 @@ pub(crate) struct TerminalView {
     pub core_test_backend: Option<sheprd_core_client::CoreBackend>,
     #[cfg(test)]
     pub test_client: Option<sheprd_client::Client>,
+    /// The catalog's keys as on the iPad, whatever system runs the test.
+    #[cfg(test)]
+    pub ipad_keys: bool,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
     pub painter: TerminalPainter,

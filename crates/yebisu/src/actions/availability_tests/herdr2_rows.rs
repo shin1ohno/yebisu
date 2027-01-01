@@ -659,8 +659,7 @@ fn key_of(chord: &str) -> Keystroke {
     key
 }
 
-/// pal/5.12. The ⌘ chords themselves are drawn and pressed where the catalog
-/// has them, in the macOS run of this test.
+/// pal/5.12, with the iPad's own ⌘ chords on every system.
 #[gpui::test]
 fn every_keycap_runs_its_command(cx: &mut TestAppContext) {
     // Each command where it can run, from three tabs, the last one current
@@ -698,6 +697,7 @@ fn every_keycap_runs_its_command(cx: &mut TestAppContext) {
         run(rig, Command::Tab, tabs(3, 2));
         run(rig, Command::SplitRight, panes(2, 1));
         rig.view.update(rig.cx, |this, _| {
+            this.terminal.ipad_keys = true;
             this.actions.herdr_prefix = prefix;
             this.actions.host_keys.set_test_config(
                 &this.terminal,
@@ -707,6 +707,8 @@ fn every_keycap_runs_its_command(cx: &mut TestAppContext) {
         });
         // What the palette names, for the rows that can run and the others.
         let (runnable, refused) = keycaps(rig);
+        let new_tab = if prefix { "ctrl+a t / alt+t" } else { "⌘T" };
+        assert_eq!(runnable["new_tab"], new_tab, "pal/5.12: the keys in use");
         for name in runnable.keys().filter(|name| !ORDER.contains(name)) {
             assert_eq!(
                 runnable[name], "—",

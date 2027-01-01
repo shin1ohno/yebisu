@@ -73,7 +73,11 @@ fn native_menu_palette_names_its_host_and_draws_its_rows(cx: &mut TestAppContext
             let names = browse(&rows)
                 .into_iter()
                 .filter_map(|(_, row)| match row {
-                    BrowseRow::Command(index) => Some(rows[index].info.name),
+                    BrowseRow::Command(index) => {
+                        let row = &rows[index];
+                        let off = if row.available { "" } else { "⊘ " };
+                        Some((row.info.name, format!("palette-label-{off}{}", row.label)))
+                    }
                     BrowseRow::MissingTabs { .. } => None,
                 })
                 .collect::<Vec<_>>();
@@ -87,11 +91,16 @@ fn native_menu_palette_names_its_host_and_draws_its_rows(cx: &mut TestAppContext
         });
         assert!(names.len() > 25, "{list}: only {names:?}");
         let mut above = None::<Pixels>;
-        for name in names {
+        for (name, label) in names {
             let row = rig
                 .painted(&format!("palette-row-{name}"))
                 .unwrap_or_else(|| panic!("{list}: {kind} draws no row for {name}"));
             assert!(row.size.height >= px(44.), "{list}: {name}: {row:?}");
+            let label = rig.painted(&label);
+            assert!(
+                label.is_some_and(|at| at.size.height > px(0.) && row.contains(&at.center())),
+                "{list}: {name} draws its name at {label:?}, its row at {row:?}"
+            );
             match above {
                 None => assert!(
                     viewport.contains(&row.center()) && row.top() >= viewport.top(),
@@ -109,7 +118,7 @@ fn native_menu_palette_names_its_host_and_draws_its_rows(cx: &mut TestAppContext
 fn the_missing_tabs_are_one_row_with_the_count(cx: &mut TestAppContext) {
     let mut rig = Rig::on(cx, true);
     let rig = &mut rig;
-    for count in [1, 3] {
+    for count in [1, 3, 8] {
         while tabs(rig) < count {
             let more = tabs(rig) + 1;
             rig.press_shortcut("new_tab");
@@ -352,6 +361,8 @@ fn the_closing_tap_does_nothing_behind_the_backdrop(cx: &mut TestAppContext) {
             let before = behind(rig);
             rig.click(at);
             rig.assert_palette(false, &case);
+            // At once, for what typing ends, and when the host has answered.
+            assert_eq!(behind(rig), before, "{case}: right after the tap");
             assert_eq!(
                 rig.received_until_now(),
                 Received::default(),
@@ -360,6 +371,14 @@ fn the_closing_tap_does_nothing_behind_the_backdrop(cx: &mut TestAppContext) {
             assert_eq!(behind(rig), before, "{case}");
         }
         // The same taps with no palette over them do change the view.
+        let grid = rig
+            .view
+            .read_with(rig.cx, |this, _| this.terminal.geometry.grid);
+        rig.click(point(grid.right() - px(3.), grid.center().y));
+        assert!(
+            behind(rig).selection,
+            "{item}: without the palette a tap on the terminal does nothing either"
+        );
         for target in [tab, space] {
             let before = behind(rig);
             rig.click_on(target);

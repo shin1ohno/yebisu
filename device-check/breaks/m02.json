@@ -216,6 +216,18 @@
   ]
  },
  {
+  "id": "m02-command-drawn-as-control",
+  "file": "crates/yebisu/src/actions/presentation.rs",
+  "old": ".replace(\"cmd-\", \"⌘\")",
+  "new": ".replace(\"cmd-\", \"⌃\")",
+  "tests": [
+   "actions::availability_tests::herdr2_rows::every_keycap_runs_its_command"
+  ],
+  "items": [
+   "pal/5.12"
+  ]
+ },
+ {
   "id": "m02-prefix-left-out-of-the-keycap",
   "file": "crates/yebisu/src/actions/herdr_keys/host.rs",
   "old": "labels.push(format!(\"{label} {}\", binding.label));",
@@ -325,6 +337,54 @@
   ]
  },
  {
+  "id": "m02-tap-goes-on-behind-herdr1",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                .occlude()\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, _, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        cx.stop_propagation();\n                    }),\n                )\n                .child(panel)",
+  "new": "                .when(self.terminal.core_mode, |backdrop| backdrop.occlude())\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, _, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        if this.terminal.core_mode {\n                            cx.stop_propagation();\n                        }\n                    }),\n                )\n                .child(panel)",
+  "tests": [
+   "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
+  ],
+  "items": [
+   "pal/4.9"
+  ]
+ },
+ {
+  "id": "m02-tap-goes-on-behind-herdr2",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                .occlude()\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, _, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        cx.stop_propagation();\n                    }),\n                )\n                .child(panel)",
+  "new": "                .when(!self.terminal.core_mode, |backdrop| backdrop.occlude())\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, _, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        if !this.terminal.core_mode {\n                            cx.stop_propagation();\n                        }\n                    }),\n                )\n                .child(panel)",
+  "tests": [
+   "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
+  ],
+  "items": [
+   "pal/4.22"
+  ]
+ },
+ {
+  "id": "m02-tap-selects-in-the-terminal-herdr1",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                .occlude()\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, _, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        cx.stop_propagation();\n                    }),\n                )\n                .child(panel)",
+  "new": "                .occlude()\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, event, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        if !this.terminal.core_mode {\n                            this.selection_down(event, window, cx);\n                        }\n                        cx.stop_propagation();\n                    }),\n                )\n                .child(panel)",
+  "tests": [
+   "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
+  ],
+  "items": [
+   "pal/4.9"
+  ]
+ },
+ {
+  "id": "m02-tap-selects-in-the-terminal-herdr2",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                .occlude()\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, _, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        cx.stop_propagation();\n                    }),\n                )\n                .child(panel)",
+  "new": "                .occlude()\n                .children(crate::qa_ax::mark(\n                    crate::qa_ax::ids::PALETTE_BACKDROP,\n                    \"Close command palette\",\n                ))\n                .on_mouse_down(\n                    MouseButton::Left,\n                    cx.listener(|this, event, window, cx| {\n                        this.close_palette_for(window, cx, \"outside\");\n                        if this.terminal.core_mode {\n                            this.selection_down(event, window, cx);\n                        }\n                        cx.stop_propagation();\n                    }),\n                )\n                .child(panel)",
+  "tests": [
+   "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
+  ],
+  "items": [
+   "pal/4.22"
+  ]
+ },
+ {
   "id": "m02-footer-hides-the-defaults",
   "file": "crates/yebisu/src/palette/view.rs",
   "old": "                    .children(key_notice.map(|text| drawn_text(\"palette-footer\", text.to_owned())))\n",
@@ -341,6 +401,18 @@
   "file": "crates/yebisu/src/palette/view.rs",
   "old": "            return if from_host && !host.display().is_empty() {",
   "new": "            return if (from_host || server || !server) && !host.display().is_empty() {",
+  "tests": [
+   "palette::view::tests::the_footer_names_the_source_of_the_host_keys"
+  ],
+  "items": [
+   "pal/8.2"
+  ]
+ },
+ {
+  "id": "m02-footer-never-names-the-host",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "            return if from_host && !host.display().is_empty() {",
+  "new": "            return if from_host && host.display().is_empty() && !host.display().is_empty() {",
   "tests": [
    "palette::view::tests::the_footer_names_the_source_of_the_host_keys"
   ],
@@ -577,10 +649,10 @@
   ]
  },
  {
-  "id": "m02-command-leaves-the-palette",
+  "id": "m02-command-leaves-the-palette-herdr2",
   "file": "crates/yebisu/src/palette/controller.rs",
   "old": "self.close_palette_for(window, cx, \"command\");",
-  "new": "",
+  "new": "if !self.terminal.core_mode {\n                            self.close_palette_for(window, cx, \"command\");\n                        }",
   "tests": [
    "palette::tests::input::return_runs_local_command_once_and_closes",
    "palette::tests::keyboard_requests::each_close_path_requests_the_keyboard_once_on_both_hosts"

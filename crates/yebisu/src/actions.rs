@@ -188,13 +188,27 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: info.default_shortcuts(),
+                shortcuts: shortcuts(terminal, info),
                 available,
                 reason,
                 unavailable_reason,
             }
         })
         .collect()
+}
+#[cfg(not(test))]
+fn shortcuts(_: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
+    info.default_shortcuts()
+}
+/// The keys follow the system of the build, so a test on Linux has to ask for
+/// the iPad's.
+#[cfg(test)]
+fn shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
+    if terminal.ipad_keys {
+        info.base_shortcuts()
+    } else {
+        info.default_shortcuts()
+    }
 }
 /// Terminal priority over Command-held control: no iPad ⌘ shortcut or OS menu
 /// row runs then (the keys belong to the terminal).

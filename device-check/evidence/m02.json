@@ -142,7 +142,7 @@
     {
      "kind": "host-test",
      "name": "palette::view::tests::the_missing_tabs_are_one_row_with_the_count",
-     "shows": "With one and with three tabs, no missing number has a row of its own, exactly one folded row is painted, and the arrows stop on it once per round."
+     "shows": "With one, three and eight tabs, no missing number has a row of its own, exactly one folded row is painted, and the arrows stop on it once per round."
     }
    ],
    "breaks": [
@@ -155,7 +155,7 @@
     {
      "kind": "host-test",
      "name": "palette::view::tests::the_missing_tabs_are_one_row_with_the_count",
-     "shows": "The folded row paints \"Only 1 tabs here\" with one tab and \"Only 3 tabs here\" with three, and no other count."
+     "shows": "The folded row paints \"Only 1 tabs here\" with one tab, \"Only 3 tabs here\" with three and \"Only 8 tabs here\" with eight, and no other count."
     }
    ],
    "breaks": [
@@ -168,11 +168,12 @@
     {
      "kind": "host-test",
      "name": "actions::availability_tests::herdr2_rows::every_keycap_runs_its_command",
-     "shows": "Every painted keycap of a row that can run is pressed as drawn, in the iPad and the Herdr prefix style, and changes the tabs, panes, zoom, sidebar, text size or Close Pane question as that command does and nothing else; a struck-out keycap runs nothing. Linux draws the Linux chords; the ⌘ chords need the macOS run of the same test."
+     "shows": "With the iPad's own key table on every system, every painted keycap of a row that can run is pressed as drawn, in the iPad style (the ⌘ chords) and the Herdr prefix style, and changes the tabs, panes, zoom, sidebar, text size or Close Pane question as that command does and nothing else; a struck-out keycap runs nothing. That UIKit delivers these chords so is not shown."
     }
    ],
    "breaks": [
     "m02-option-drawn-as-shift",
+    "m02-command-drawn-as-control",
     "m02-prefix-left-out-of-the-keycap"
    ]
   },
@@ -235,12 +236,14 @@
     {
      "kind": "host-test",
      "name": "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop",
-     "shows": "On Herdr 1, a tap over the other tab, over the other space's sidebar row and over a terminal cell closes the palette and changes no space, tab, pane, sidebar, menu, selection or link card; the host receives nothing. The same taps without the palette do change the tab and the space."
+     "shows": "On Herdr 1, a tap over the other tab, over the other space's sidebar row and over a terminal cell closes the palette and changes no space, tab, pane, sidebar, menu, selection or link card, neither at once nor after the host answered; the host receives nothing. The same taps without the palette do change the tab and the space and mark the cell."
     }
    ],
    "breaks": [
     "m02-backdrop-below-the-tabs-herdr1",
-    "m02-backdrop-beside-the-sidebar-herdr1"
+    "m02-backdrop-beside-the-sidebar-herdr1",
+    "m02-tap-goes-on-behind-herdr1",
+    "m02-tap-selects-in-the-terminal-herdr1"
    ]
   },
   {
@@ -249,12 +252,14 @@
     {
      "kind": "host-test",
      "name": "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop",
-     "shows": "The same three taps on Herdr 2, with two tabs and two document spaces."
+     "shows": "The same three taps on Herdr 2, with two tabs and two document spaces; without the palette they change the tab and the space and mark the cell."
     }
    ],
    "breaks": [
     "m02-backdrop-below-the-tabs-herdr2",
-    "m02-backdrop-beside-the-sidebar-herdr2"
+    "m02-backdrop-beside-the-sidebar-herdr2",
+    "m02-tap-goes-on-behind-herdr2",
+    "m02-tap-selects-in-the-terminal-herdr2"
    ]
   },
   {
@@ -268,7 +273,8 @@
    ],
    "breaks": [
     "m02-footer-hides-the-defaults",
-    "m02-footer-always-names-the-host"
+    "m02-footer-always-names-the-host",
+    "m02-footer-never-names-the-host"
    ]
   },
   {
@@ -303,7 +309,7 @@
     {
      "kind": "host-test",
      "name": "palette::view::tests::native_menu_palette_names_its_host_and_draws_its_rows",
-     "shows": "After the OS menu command on Herdr 1, every command row the palette lists is painted, 44 pt or higher and in order, the first inside the visible list."
+     "shows": "After the OS menu command on Herdr 1, every command row the palette lists is painted with its name, 44 pt or higher and in order, the first inside the visible list."
     }
    ],
    "breaks": [
@@ -316,7 +322,7 @@
     {
      "kind": "host-test",
      "name": "palette::view::tests::native_menu_palette_names_its_host_and_draws_its_rows",
-     "shows": "After the OS menu command on Herdr 2, every command row the palette lists is painted, 44 pt or higher and in order, the first inside the visible list."
+     "shows": "After the OS menu command on Herdr 2, every command row the palette lists is painted with its name, 44 pt or higher and in order, the first inside the visible list."
     }
    ],
    "breaks": [
@@ -507,7 +513,7 @@
     }
    ],
    "breaks": [
-    "m02-command-leaves-the-palette"
+    "m02-command-leaves-the-palette-herdr2"
    ]
   },
   {
