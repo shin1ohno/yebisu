@@ -216,7 +216,8 @@ pub struct GalleryStep {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub file: String,
     /// How a file of the person changes, or what comes into an agent's settings: lines
-    /// that start with `-` go and lines that start with `+` come. Empty for another file
+    /// that start with `-` go and lines that start with `+` come. An update also shows
+    /// how this differs from what the installed version has there. Empty for another file
     /// that is new.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub difference: String,
@@ -233,6 +234,7 @@ pub enum GalleryStepState {
     /// Not done yet.
     #[default]
     Waiting,
+    /// For this very content: what another version has in the same place does not count.
     Done,
     /// The entry opens all the same.
     Failed,
