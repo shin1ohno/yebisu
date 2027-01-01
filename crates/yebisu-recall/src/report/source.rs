@@ -53,6 +53,20 @@ pub trait Source {
     /// The lines that first appeared in that time, in order.
     fn lines(&mut self, uid: TerminalUid, from: Moment, to: Moment) -> Result<Vec<Line>>;
 
+    /// The same, one by one. A program can print more in a night than fits into
+    /// memory; whoever reads files does not have to keep it. After an error some
+    /// may be missing.
+    fn each_line(
+        &mut self,
+        uid: TerminalUid,
+        from: Moment,
+        to: Moment,
+        each: &mut dyn FnMut(Line),
+    ) -> Result<()> {
+        self.lines(uid, from, to)?.into_iter().for_each(each);
+        Ok(())
+    }
+
     /// The rows of the screen after every entry up to `place`, compared by
     /// moment and then by number. `None` when it does not replay.
     fn screen(&mut self, place: Place) -> Option<Vec<String>>;

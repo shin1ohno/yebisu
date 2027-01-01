@@ -327,7 +327,11 @@ fn a_real_night_in_segments_is_that_of_the_whole() {
         let words = |lines: &[Line]| {
             let mut words: std::collections::HashMap<String, i64> = Default::default();
             for (_, text) in sorted(lines) {
-                *words.entry(text.to_owned()).or_default() += 1;
+                // As search sees it, and whichever sign a spinner shows.
+                let mut folded = String::new();
+                yebisu_recall::normal::fold(text, &mut folded);
+                let folded = folded.trim_start_matches('*').to_owned();
+                *words.entry(folded).or_default() += 1;
             }
             words
         };

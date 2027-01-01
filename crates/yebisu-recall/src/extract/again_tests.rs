@@ -186,3 +186,54 @@ fn the_history_of_a_drawing_is_written() {
         }
     }
 }
+
+/// Segments of one recording are read by an extractor each, which begins some time
+/// before its own: there it only has to know what the screen shows.
+#[test]
+fn what_was_skimmed_is_not_written_and_all_that_follows_is() {
+    let full_screen = |skims: bool| {
+        let mut play = Play::new(80, 12);
+        play.skims = skims;
+        play.show("\x1b[?1049h\x1b[Hthe plan of the night\r\n", 2_000);
+        for second in 0..300 {
+            // A step is done every ten seconds, and the older ones move up.
+            let step = second / 10;
+            if second % 10 == 0 {
+                let steps: String = (step..step + 4)
+                    .map(|step| format!("\x1b[Kstep {step} of thirty is done\r\n"))
+                    .collect();
+                play.show(format!("\x1b[3H{steps}"), 20);
+            }
+            play.show(format!("\x1b[9H* Working… ({second}s)\x1b[K"), 1_000);
+            // Some time before those that are wanted it begins to read.
+            play.skims &= second < 130;
+            if second == 150 {
+                play.publish().lines.clear();
+            }
+        }
+        play
+    };
+    let (mut skimmed, mut read) = (full_screen(true), full_screen(false));
+    let text = skimmed.book();
+    assert!(
+        text.contains("(299s)") && !text.contains("theplan"),
+        "{text}"
+    );
+    let missing = read.texts().into_iter().find(|text| !skimmed.finds(text));
+    assert_eq!(missing, None);
+    let more = skimmed.texts().len().abs_diff(read.texts().len());
+    assert!(more <= 2, "{more}");
+}
+
+#[test]
+fn a_transcript_that_was_skimmed_is_still_known() {
+    let mut play = Play::new(80, 30);
+    play.skims = true;
+    let transcript: String = (0..25).map(|row| format!("result {row}\r\n")).collect();
+    play.show(&transcript, 5_000);
+    play.skims = false;
+    play.publish().lines.clear();
+    play.show(format!("\x1b[2J\x1b[H{transcript}"), 5_000);
+    play.show("the next result\r\n", 5_000);
+    assert_eq!(play.texts(), ["the next result"]);
+}

@@ -208,6 +208,11 @@ pub fn every(
             let hits = memchr::memmem::find_iter(book.text.as_bytes(), text.as_bytes());
             spans.extend(hits.map(|at| book.span(at..at + text.len())));
         }
+        let bare = text.strip_prefix('*');
+        let kind = match bare.filter(|bare| spans.is_empty() && book.text.contains(*bare)) {
+            Some(_) if kind == Kind::Line => Kind::Bullet,
+            _ => kind,
+        };
         let near = |(from, to): &(u64, u64)| *from <= until && to + NEAR_MS >= since;
         let counts = all.counts.entry((kind, bucket(until - since))).or_default();
         counts[2] += 1;

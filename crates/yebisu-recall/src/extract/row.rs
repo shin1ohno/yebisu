@@ -11,7 +11,7 @@ const MAX_MARKS: usize = 8;
 pub(super) struct Row {
     /// Without trailing blanks, unless the row goes on in the next one.
     pub text: String,
-    /// `text` as search compares it.
+    /// `text` as search compares it, but for [`without_bullet`].
     pub folded: String,
     /// Tells rows apart; see [`Prints::of`].
     pub print: u64,
@@ -46,26 +46,40 @@ impl Prints {
         (wide >> 64) as u64 ^ wide as u64
     }
 
-    /// The fingerprint of a row's characters; equal rows have equal ones.
+    /// The fingerprint of a row's characters; equal rows have equal ones. Every
+    /// look asks for every row, so three characters are mixed at a time.
     pub fn of(&self, cells: &[Cell]) -> u64 {
+        // What is no three characters: fewer, marks, and blanks at the end.
+        const FEWER: u64 = 1 << 63;
+        const MARK: u64 = FEWER | 3 << 61;
+        let blank = |cell: &Cell| cell.c == ' ' && cell.extra.is_none();
+        let end = cells.iter().rposition(|cell| !blank(cell));
+        let end = end.map_or(0, |last| last + 1);
         let mut state = self.0;
-        // Blanks at the end say nothing, unless the row goes on.
-        let mut blanks = 0;
-        for cell in cells {
-            if cell.c == ' ' && cell.extra.is_none() {
-                blanks += 1;
-                continue;
+        let (mut held, mut count) = (0, 0);
+        let few = |held: u64, count: u64| match count {
+            3 => held,
+            _ => held | FEWER | count << 61,
+        };
+        for cell in &cells[..end] {
+            held = held << 21 | u64::from(u32::from(cell.c));
+            count += 1;
+            if count == 3 || cell.extra.is_some() {
+                state = Self::mix(state, few(held, count));
+                (held, count) = (0, 0);
             }
-            state = Self::mix(state, u64::from(u32::from(cell.c)) | blanks << 32);
-            blanks = 0;
             if cell.extra.is_some() {
                 for mark in cell.zerowidth().unwrap_or(&[]).iter().take(MAX_MARKS) {
-                    state = Self::mix(state, u64::from(u32::from(*mark)) | 1 << 63);
+                    state = Self::mix(state, u64::from(u32::from(*mark)) | MARK);
                 }
             }
         }
+        if count > 0 {
+            state = Self::mix(state, few(held, count));
+        }
+        // Blanks at the end say nothing, unless the row goes on.
         if wraps(cells) {
-            Self::mix(state, blanks | 1 << 62)
+            Self::mix(state, (cells.len() - end) as u64 | FEWER)
         } else {
             state
         }
@@ -96,6 +110,14 @@ fn column(at: usize) -> u16 {
 /// A blank, or a line that frames text without being part of it.
 pub(super) fn frames(c: char) -> bool {
     matches!(c, ' ' | '\t' | '|' | '\u{2500}'..='\u{259f}')
+}
+
+/// A row without an asterisk that stands alone before its words. Programs turn a
+/// spinner through `·`, `*` and `✻`, or mark a choice with it: a row that differs
+/// in this sign only says nothing new. Search knows `*`, so it stays in the text.
+pub(super) fn without_bullet(text: &str) -> &str {
+    let words = text.trim_start_matches(frames);
+    words.strip_prefix("* ").unwrap_or(text)
 }
 
 impl Row {
@@ -156,7 +178,7 @@ impl Row {
         }
         row.edge = frame.filter(|_| row.right > 0).unwrap_or(row.edge);
         row.folded.reserve(row.text.len());
-        crate::normal::fold(&row.text, &mut row.folded);
+        crate::normal::fold(without_bullet(&row.text), &mut row.folded);
         row.words = prints.bytes(row.folded.as_bytes());
         row
     }

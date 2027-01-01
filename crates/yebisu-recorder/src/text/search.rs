@@ -3,10 +3,13 @@
 use super::{Rest, cache, indexer::last_covered};
 use crate::{
     Result,
-    store::reader::{Reader, Recorded},
+    store::{
+        TRIES, TextInfo, is_gone,
+        reader::{Reader, Recorded},
+    },
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -16,6 +19,7 @@ use std::{
 use yebisu_recall::{
     index::{Builder, Hit, Hunt, IndexFile, Limits, Query, Source},
     model::{Moment, Origin, TerminalUid},
+    normal,
 };
 
 /// Unsealed blocks of index files that are kept during a search.
@@ -23,6 +27,9 @@ const CACHE: usize = 32 << 20;
 /// Threads that search, and that read what is in no index file. Whatever runs on
 /// the host matters more.
 const THREADS: usize = 4;
+/// How often the search goes on for lines in the place of those that were there
+/// twice. A row is written two or three times at most.
+const PAGES: usize = 8;
 /// A session record says what its terminal showed at about the same time.
 const SAME: u64 = 10 * 60 * 1000;
 
@@ -45,20 +52,26 @@ pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Res
         return Ok(None);
     };
     let unread = AtomicU32::new(0);
-    let infos = reader.texts()?;
-    let covered = last_covered(&infos);
     let cache = cache(CACHE);
-    let mut files: Vec<File> = Vec::new();
-    for info in &infos {
-        let opened = reader.text(info.id).and_then(|file| {
-            let (_, source) = file.source(&cache)?;
+    let mut tries = TRIES;
+    let (infos, opened) = loop {
+        let infos = reader.texts()?;
+        let open = |info: &TextInfo| -> Result<File> {
+            let (_, source) = reader.text(info.id)?.source(&cache)?;
             Ok(File::open(Box::new(source))?)
-        });
-        match opened {
-            Ok(file) => files.push(file),
-            Err(_) => drop(unread.fetch_add(1, Ordering::Relaxed)),
+        };
+        let opened: Vec<Result<File>> = infos.iter().map(open).collect();
+        // Its text is in another file now.
+        let is_gone = |file: &Result<File>| file.as_ref().is_err_and(is_gone);
+        if tries == 0 || !opened.iter().any(is_gone) {
+            break (infos, opened);
         }
-    }
+        tries -= 1;
+    };
+    let covered = last_covered(&infos);
+    let broken = opened.iter().filter(|file| file.is_err()).count();
+    unread.fetch_add(u32::try_from(broken).unwrap_or(u32::MAX), Ordering::Relaxed);
+    let mut files: Vec<File> = opened.into_iter().filter_map(Result::ok).collect();
     let (terminals, damaged) = reader.terminals()?;
     unread.fetch_add(
         u32::try_from(damaged.len()).unwrap_or(u32::MAX),
@@ -66,23 +79,61 @@ pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Res
     );
     files.extend(rests(&terminals, &covered, now, &unread));
 
-    let hunt = hunt(&files, query, most);
     let listing = reader.listing()?;
-    let mut hits = hunt.hits().to_vec();
-    // Its text may be on its way out of a file.
-    hits.retain(|hit| !listing.is_forgotten(hit.rank.uid));
-    // Words that are written twice at one place are one appearance.
-    let mut seen = HashSet::new();
-    hits.retain(|hit| {
-        let found = hit.text.get(hit.found.clone()).unwrap_or_default();
-        seen.insert((hit.rank.uid, hit.rank.seq, found.to_owned()))
-    });
+    let mut lines = Lines::default();
+    let mut limits = Limits::new(most);
+    let mut more = (0, true);
+    // What falls away makes room for others.
+    for _ in 0..PAGES {
+        let hunt = hunt(&files, query.clone(), &limits);
+        more = hunt.more();
+        for hit in hunt.hits() {
+            // Its text may be on its way out of a file.
+            if !listing.is_forgotten(hit.rank.uid) {
+                lines.add(hit);
+            }
+        }
+        limits.below = hunt.hits().last().map(|hit| hit.rank);
+        if lines.hits.len() >= most || hunt.hits().len() < most {
+            break;
+        }
+    }
+    let mut hits = lines.hits;
+    let over = hits.len().saturating_sub(most);
+    hits.truncate(most);
     terminals_first(&mut hits);
     Ok(Some(Found {
         hits,
-        more: hunt.more(),
+        more: (more.0 + over as u64, more.1),
         unread: unread.into_inner(),
     }))
+}
+
+/// Hits, one for each line. Words that are written twice at one place are one
+/// appearance: a sentence in a frame is there with the frame and without it.
+#[derive(Default)]
+struct Lines {
+    hits: Vec<Hit>,
+    /// Where the hit of a line is.
+    seen: HashMap<(TerminalUid, Moment, u64, String), usize>,
+}
+
+impl Lines {
+    fn add(&mut self, hit: &Hit) {
+        let mut folded = String::new();
+        normal::fold(&hit.text, &mut folded);
+        let place = (hit.rank.uid, hit.rank.at, hit.rank.seq, folded);
+        let before = *self.seen.entry(place).or_insert(self.hits.len());
+        match self.hits.get_mut(before) {
+            // What reads better is without the frame.
+            Some(before) if hit.text.len() < before.text.len() => {
+                before.text.clone_from(&hit.text);
+                before.found = hit.found.clone();
+            }
+            Some(_) => {}
+            None => self.hits.push(hit.clone()),
+        }
+    }
 }
 
 /// What is in no index file, as files in memory.
@@ -116,7 +167,7 @@ fn rests(
 fn index(rest: &Rest<'_>, origin: Origin, now: Moment) -> Result<Option<File>> {
     let mut builder = Builder::new()?;
     let mut pushed = Ok(());
-    rest.lines(now, &mut |line| {
+    rest.lines(now, &|| true, &mut |line| {
         if pushed.is_ok() {
             pushed = builder.push(origin, &line);
         }
@@ -133,9 +184,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn hunt(files: &[File], query: Query, most: usize) -> Hunt {
+fn hunt(files: &[File], query: Query, limits: &Limits) -> Hunt {
     let extents = files.iter().zip(0..).map(|(file, id)| file.extent(id));
-    let hunt = Mutex::new(Hunt::new(query, extents, &Limits::new(most)));
+    let hunt = Mutex::new(Hunt::new(query, extents, limits));
     let ready = Condvar::new();
     let work = || {
         let mut now = lock(&hunt);

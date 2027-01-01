@@ -246,6 +246,11 @@ impl Reader {
         }
     }
 
+    /// What was read so far.
+    pub fn so_far(&self) -> &History {
+        &self.history
+    }
+
     pub fn finish(mut self) -> History {
         if let Some(end) = &self.history.ended {
             self.history.to = end.place.at;

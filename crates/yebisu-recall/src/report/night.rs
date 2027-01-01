@@ -9,7 +9,7 @@ use super::{
     glance::Glance,
     history::{History, Reader},
     lanes,
-    marks::{self, Mark, What, Writer},
+    marks::{Mark, Marker, What, Writer},
     naming::{self, Hints},
     source::Source,
     supervision::{self, Helper},
@@ -156,15 +156,10 @@ fn read(
     if over && !any {
         return None;
     }
-    let lines = source.lines(uid, from, to);
-    if !readable || lines.is_err() {
-        // The recording exists, so silence about it would be a lie.
-        reader.broken();
-    }
-    let history = reader.finish();
-    let record = &history.known.record;
+    let history = reader.so_far();
+    let record = history.known.record.clone();
     let agent = naming::is_agent(&record.argv)
-        || tasks::statuses(&history).any(|(_, status)| status.is_some())
+        || tasks::statuses(history).any(|(_, status)| status.is_some())
         || history
             .programs
             .iter()
@@ -177,7 +172,16 @@ fn read(
         cwd: &record.cwd,
         old: history.old,
     };
-    let marks = marks::read(&lines.unwrap_or_default(), writer);
+    let mut marks = Marker::new(writer);
+    readable &= source
+        .each_line(uid, from, to, &mut |line| marks.take(line))
+        .is_ok();
+    let marks = marks.finish();
+    if !readable {
+        // The recording exists, so silence about it would be a lie.
+        reader.broken();
+    }
+    let history = reader.finish();
     let blind = together(history.gaps.iter().chain(host));
     Some(Read {
         history,

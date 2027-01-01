@@ -1,5 +1,8 @@
-use super::play::{Dice, Play, folded};
-use crate::model::{Event, PaintReason};
+use super::{
+    Extractor,
+    play::{Dice, Play, folded},
+};
+use crate::model::{Event, PaintReason, TerminalUid};
 
 #[test]
 fn plain_output_is_written_once_and_in_order() {
@@ -332,4 +335,85 @@ fn a_table_is_not_divided() {
     frame.push_str("└──────────┴────────────┘");
     play.show(frame, 3_000);
     assert!(play.book().contains("name4value4"));
+}
+
+/// After an interruption the history that was missed comes as drawings, a screen at a
+/// time and all at one moment. Every line is on the screen of its place.
+#[test]
+fn a_line_of_missed_history_is_on_the_screen_of_its_place() {
+    use crate::{
+        model::{Entry, Moment},
+        screen::Screen,
+    };
+    let rows = |numbers: std::ops::Range<u32>| -> Vec<String> {
+        numbers
+            .map(|number| format!("W{number:08} is said by t3"))
+            .collect()
+    };
+    for (height, missed) in [(40_usize, 31_u32), (40, 39), (40, 75), (24, 200), (5, 9)] {
+        let mut entries = Vec::new();
+        let mut push = |at: u64, event| {
+            let seq = entries.len() as u64;
+            let at = Moment(at);
+            entries.push(Entry { at, seq, event });
+        };
+        let size = Event::Size {
+            cols: 80,
+            rows: height as u16,
+        };
+        push(0, size);
+        push(
+            0,
+            Event::Paint {
+                reason: PaintReason::Attached,
+                bytes: Vec::new(),
+            },
+        );
+        for (at, row) in (1..).zip(rows(0..60)) {
+            push(at * 70, Event::Output(format!("{row}\r\n").into_bytes()));
+        }
+        let end = 60 + missed;
+        let all = rows(60..end + height as u32 - 1);
+        let (history, screen) = all.split_at(missed as usize);
+        for (at, part) in history.chunks(height - 1).enumerate() {
+            let text = part.join("\r\n").into_bytes();
+            let scroll = "\n".repeat(height).into_bytes();
+            if at == 0 {
+                let reason = PaintReason::AttachedAgain;
+                push(
+                    20_000,
+                    Event::Paint {
+                        reason,
+                        bytes: text,
+                    },
+                );
+            } else {
+                push(
+                    20_000,
+                    Event::Output([scroll, b"\r".to_vec(), text].concat()),
+                );
+            }
+        }
+        let scroll = "\n".repeat(height);
+        let drawing = format!("{scroll}\x1b[H\x1b[2J{}\r\n", screen.join("\r\n"));
+        push(20_000, Event::Output(drawing.into_bytes()));
+        push(22_000, Event::Output(b"$ ".to_vec()));
+        let mut extractor = Extractor::new(TerminalUid([1; 16]));
+        let mut lines = Vec::new();
+        for entry in &entries {
+            extractor.feed(entry, &mut |line| lines.push(line));
+        }
+        extractor.flush(Moment(40_000), &mut |line| lines.push(line));
+        assert!(lines.len() >= 60 + all.len(), "{} lines", lines.len());
+        let mut wrong = Vec::new();
+        for line in &lines {
+            let mut screen = Screen::new(80, height as u16);
+            let until = entries.iter().take_while(|one| one.seq <= line.place.seq);
+            until.for_each(|entry| screen.apply(&entry.event));
+            if !screen.text().contains(&line.text) {
+                wrong.push((line.place.seq, line.text.clone()));
+            }
+        }
+        assert!(wrong.is_empty(), "{height}, {missed}: {wrong:#?}");
+    }
 }

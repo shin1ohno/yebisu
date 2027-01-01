@@ -1,7 +1,7 @@
 //! The lines of a stretch of a recording that follow those of the segments
 //! before it, each once.
 
-use crate::{Result, store::reader::Recorded};
+use crate::{Error, Result, store::reader::Recorded};
 use yebisu_recall::{
     extract::{Extractor, Line},
     model::{Event, Moment, Record, TerminalUid},
@@ -26,6 +26,8 @@ pub(crate) struct Lines {
     at: Moment,
     /// The program ended, and nothing was drawn since.
     ended: bool,
+    /// What was there before this moment is only followed, to know the screen.
+    near: Moment,
 }
 
 impl Lines {
@@ -57,10 +59,13 @@ impl Lines {
             record: None,
             at: Moment(0),
             ended: false,
+            near: before.first().map_or(Moment(0), |last| {
+                Moment(last.head().last.at.0.saturating_sub(BEFORE_MS))
+            }),
         };
         let mut key = before.last().map_or(0, near_the_end);
         while let Some(segment) = before.pop() {
-            lines.take(&segment, key, &mut |_| {});
+            lines.take(&segment, key, &|| true, &mut |_| {});
             key = 0;
         }
         lines.close(until, &mut |_| {});
@@ -68,10 +73,26 @@ impl Lines {
     }
 
     pub fn read(&mut self, segment: &Segment, sink: &mut impl FnMut(Line)) {
-        self.take(segment, 0, sink);
+        self.read_while(segment, &|| true, sink);
     }
 
-    fn take(&mut self, segment: &Segment, key: usize, sink: &mut impl FnMut(Line)) {
+    /// The same, or a part of it once `goes_on` is false.
+    fn read_while(
+        &mut self,
+        segment: &Segment,
+        goes_on: &dyn Fn() -> bool,
+        sink: &mut impl FnMut(Line),
+    ) {
+        self.take(segment, 0, goes_on, sink);
+    }
+
+    fn take(
+        &mut self,
+        segment: &Segment,
+        key: usize,
+        goes_on: &dyn Fn() -> bool,
+        sink: &mut impl FnMut(Line),
+    ) {
         let entries = match key {
             0 => segment.entries(),
             _ => segment.entries_from(key),
@@ -82,7 +103,14 @@ impl Lines {
             .map_while(Result::ok)
             .filter_map(|entry| entry.known())
         {
-            self.extractor.feed(&entry, sink);
+            if !goes_on() {
+                return;
+            }
+            if entry.at < self.near {
+                self.extractor.skim(&entry);
+            } else {
+                self.extractor.feed(&entry, sink);
+            }
             self.at = entry.at;
             match entry.event {
                 Event::Record(record) => self.record = Some(*record),
@@ -136,8 +164,14 @@ impl<'a> Rest<'a> {
         Self { recorded, covered }
     }
 
-    /// Every such line up to `now`, and the terminal's record if it was read.
-    pub fn lines(&self, now: Moment, sink: &mut impl FnMut(Line)) -> Result<Option<Record>> {
+    /// Every such line up to `now`, and the terminal's record if it was read. It
+    /// ends with an error soon after `goes_on` is false.
+    pub fn lines(
+        &self,
+        now: Moment,
+        goes_on: &dyn Fn() -> bool,
+        sink: &mut impl FnMut(Line),
+    ) -> Result<Option<Record>> {
         let recorded = self.recorded;
         let is_new = |index: &u32| self.covered.is_none_or(|(covered, _)| *index > covered);
         let unfinished = recorded.unfinished()?;
@@ -155,14 +189,27 @@ impl<'a> Rest<'a> {
             Ok(recorded.decoded(index).ok())
         })?;
         for index in new {
+            if !goes_on() {
+                return Err(Error::Unwanted);
+            }
             if let Ok(segment) = recorded.decoded(index) {
-                lines.read(&segment, sink);
+                lines.read_while(&segment, goes_on, sink);
             }
         }
         if let Some((_, plain)) = unfinished {
-            lines.read(&Segment::decode(&plain)?, sink);
+            lines.read_while(&Segment::decode(&plain)?, goes_on, sink);
         }
-        lines.close(Some(now), sink);
+        if !goes_on() {
+            return Err(Error::Unwanted);
+        }
+        // While the clock is behind the recording, how long the screen has stood does
+        // not show. What is on it now is wanted now.
+        let until = if lines.at > now {
+            lines.at.plus(STANDS)
+        } else {
+            now
+        };
+        lines.close(Some(until), sink);
         Ok(lines.record)
     }
 }

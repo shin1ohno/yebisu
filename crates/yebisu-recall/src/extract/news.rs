@@ -20,8 +20,8 @@ use crate::model::{Moment, Place};
 use std::collections::{HashMap, VecDeque};
 
 /// Words that are back after less than this were only drawn again.
-const FLICKER_MS: u64 = 250;
-const AWAY_MS: u64 = 10_000;
+pub(super) const FLICKER_MS: u64 = 250;
+pub(super) const AWAY_MS: u64 = 10_000;
 /// How often the same words come back as news, and the time after which they
 /// may once more: a sign that blinks all night is not worth a line each time.
 pub(super) const RETURNS: u64 = 32;
@@ -77,6 +77,7 @@ impl News {
         self.leave(look);
         let appended = self.appended(look, new);
         let mut in_frame = look.redraw;
+        let mut is_cleared = false;
         if !look.redraw {
             self.frame.clear();
             self.frame_before.clear();
@@ -88,7 +89,7 @@ impl News {
                 if !self.frame.is_empty() {
                     self.frame_before = std::mem::take(&mut self.frame);
                 }
-                in_frame = true;
+                (in_frame, is_cleared) = (true, true);
             }
             let Shown { row, counted, .. } = &new[at];
             if row.is_blank() || new[at].spare {
@@ -97,7 +98,9 @@ impl News {
             let fresh = look.pairs.old_of[at].is_none();
             let words = row.words;
             if in_frame && !look.alternate {
-                if !counted || !look.clears.is_empty() {
+                // A row above the clear belongs to the drawing before, and counts
+                // once there. It would be news at the wrong place otherwise.
+                if !counted || is_cleared {
                     self.count(look, past, &mut new[at], fresh);
                 }
             } else if !fresh || self.came_back(words) {

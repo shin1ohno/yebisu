@@ -1,26 +1,34 @@
 //! Many small index files into few large ones, in the background: the small
-//! files of an hour soon, the larger ones of some days rarely. Text is written
-//! three times until it is in a file that stays, for each time takes about as
-//! much work as reading the terminal did.
+//! files of a quarter of an hour soon, the larger ones of a night rarely. Text is
+//! written three times until it is in a file that stays, for each time takes about
+//! as much work as reading the terminal did. So what a merge makes is not of the
+//! kind that it was made from.
 
 use super::cache;
 use crate::{
     Error, Result,
-    store::{Cover, Store, TextInfo, Texts},
+    store::{Cover, Store, TextInfo, Texts, text::Index},
 };
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+};
 use yebisu_recall::{
-    index::rewrite,
+    index::{FULL, rewrite},
     model::{Moment, TerminalUid},
     sync::FileName,
 };
 
-/// Bytes of a file that is not merged any more, and of one that is made at most:
-/// that is about 64 MB of text.
-const LARGE: u64 = 24 << 20;
+/// Bytes of a file that is not merged any more, and of one that is made at most.
+const LARGE: u64 = 8 << 20;
 const MOST: u64 = 48 << 20;
-/// Files below each size are merged with their like, once there are so many.
-const KINDS: [(u64, usize); 2] = [(1 << 20, 16), (LARGE, 24)];
+/// Bytes of text of one that is made at most. Ten minutes of a program that counts
+/// its seconds take a seventh of their text, those of a build nearly all of it.
+const TEXT: u64 = 2 * FULL;
+/// Files below each size are merged with their like, once there are so many: what
+/// the segments of ten minutes give, and what sixteen of those give. Until they are
+/// merged, each of the first is read whole by every search.
+const KINDS: [(u64, usize); 2] = [(256 << 10, 16), (LARGE, 32)];
 /// Or so many bytes of one kind.
 const MUCH: u64 = 32 << 20;
 /// Unsealed blocks that are kept during a merge.
@@ -32,6 +40,8 @@ struct Item {
     info: TextInfo,
     len: u64,
     spans: Spans,
+    /// It has as much text as a file should, though it is not long.
+    full: bool,
 }
 
 /// Where the text of each terminal begins and ends: numbers of segments, or
@@ -48,6 +58,7 @@ impl Item {
             spans: spans.collect(),
             info,
             len,
+            full: false,
         }
     }
 }
@@ -61,23 +72,46 @@ fn span(cover: &Cover) -> Option<(u64, u64)> {
 /// Merges some files if there are enough that are alike. Returns whether it did:
 /// then there may be more to do. Whoever records does not wait for it.
 pub fn merge(store: &Store) -> Result<bool> {
-    let texts = store.texts();
-    let items = items(store, &texts)?;
-    match choose(&items) {
-        Some(chosen) => merge_these(&texts, &chosen),
-        None => Ok(false),
+    // Most of the time there are too few, and nothing needs to be read for that.
+    let lens: Vec<u64> = lens(store).into_values().collect();
+    if !kinds().any(|kind| kind.is_due(lens.iter().copied())) {
+        return Ok(false);
     }
+    let texts = store.texts();
+    let mut items = items(store, &texts)?;
+    while let Some(mut chosen) = choose(&items) {
+        let files = open(&texts, &chosen, TEXT)?;
+        // Those at the end can wait: none of the others goes on behind them.
+        chosen.truncate(files.len());
+        if chosen.len() > 1 {
+            return merge_these(&texts, &chosen, &files);
+        }
+        let first = chosen.first().map(|item| item.info.id);
+        let full = items.iter_mut().find(|item| Some(item.info.id) == first);
+        full.ok_or(Error::NotKept)?.full = true;
+    }
+    Ok(false)
 }
 
-fn merge_these(texts: &Texts<'_>, chosen: &[Item]) -> Result<bool> {
+/// Opens the first of the files, as many as have `most` bytes of text together,
+/// and one in any case.
+fn open(texts: &Texts<'_>, chosen: &[Item], most: u64) -> Result<Vec<Index>> {
     let cache = cache(CACHE);
-    let mut files = Vec::new();
+    let mut files: Vec<Index> = Vec::new();
+    let mut text = 0;
     for item in chosen {
-        files.push(texts.open(item.info.id, &cache)?.1);
+        let file = texts.open(item.info.id, &cache)?.1;
+        text += file.text_bytes();
+        if text > most && !files.is_empty() {
+            break;
+        }
+        files.push(file);
     }
-    let content = rewrite(&files, |_| true)?;
-    drop(files);
-    let Some(content) = content else {
+    Ok(files)
+}
+
+fn merge_these(texts: &Texts<'_>, chosen: &[Item], files: &[Index]) -> Result<bool> {
+    let Some(content) = rewrite(files, |_| true)? else {
         // Files without a line: the covers go on in an empty one.
         return put(
             texts,
@@ -101,16 +135,39 @@ fn put(texts: &Texts<'_>, chosen: &[Item], content: &[u8]) -> Result<bool> {
     }
 }
 
-fn items(store: &Store, texts: &Texts<'_>) -> Result<Vec<Item>> {
-    let lens: BTreeMap<u64, u64> = store.listed(|file| match file.name {
+/// Files of about the same size.
+struct Kind {
+    sizes: Range<u64>,
+    many: usize,
+}
+
+fn kinds() -> impl Iterator<Item = Kind> {
+    let mut above = 0;
+    KINDS.into_iter().map(move |(below, many)| Kind {
+        sizes: std::mem::replace(&mut above, below)..below,
+        many,
+    })
+}
+
+impl Kind {
+    /// Whether there are so many that merging is worth it.
+    fn is_due(&self, lens: impl Iterator<Item = u64>) -> bool {
+        let alike = lens.filter(|len| self.sizes.contains(len));
+        let (count, bytes) = alike.fold((0, 0), |(count, bytes), len| (count + 1, bytes + len));
+        count >= self.many || (count > 1 && bytes >= MUCH)
+    }
+}
+
+/// The index files and their bytes.
+fn lens(store: &Store) -> BTreeMap<u64, u64> {
+    store.listed(|file| match file.name {
         FileName::Index { id } => Some((id, file.len)),
         FileName::Segment { .. } => None,
-    });
-    // The heads are read only when there can be something to do.
-    let small = lens.values().filter(|len| **len < LARGE).count();
-    if small < 2 {
-        return Ok(Vec::new());
-    }
+    })
+}
+
+fn items(store: &Store, texts: &Texts<'_>) -> Result<Vec<Item>> {
+    let lens = lens(store);
     let items = texts.list()?.into_iter();
     Ok(items
         .filter_map(|info| {
@@ -122,35 +179,36 @@ fn items(store: &Store, texts: &Texts<'_>) -> Result<Vec<Item>> {
 
 /// The files to merge next, in the order in which their text goes on.
 fn choose(items: &[Item]) -> Option<Vec<Item>> {
-    let mut above = 0;
-    for (below, many) in KINDS {
+    for kind in kinds() {
         let alike: Vec<&Item> = items
             .iter()
-            .filter(|item| (above..below).contains(&item.len))
+            .filter(|item| !item.full && kind.sizes.contains(&item.len))
             .collect();
-        above = below;
-        let bytes: u64 = alike.iter().map(|item| item.len).sum();
-        if alike.len() < 2 || (alike.len() < many && bytes < MUCH) {
-            continue;
-        }
-        let mut sum = 0;
-        let fits = alike.into_iter().take_while(|item| {
-            sum += item.len;
-            sum <= MOST
-        });
-        let mut chosen: Vec<Item> = fits.cloned().collect();
-        while chosen.len() > 1 {
-            if let Some(whole) = whole(&chosen, items) {
-                return Some(whole);
+        // The oldest may have no way past a file that is done.
+        for first in 0..alike.len() {
+            let alike = &alike[first..];
+            if !kind.is_due(alike.iter().map(|item| item.len)) {
+                break;
             }
-            chosen.pop();
+            let mut sum = 0;
+            let fits = alike.iter().take_while(|item| {
+                sum += item.len;
+                sum <= MOST
+            });
+            let mut chosen: Vec<Item> = fits.map(|item| (*item).clone()).collect();
+            while chosen.len() > 1 {
+                if let Some(whole) = whole(&chosen, items) {
+                    return Some(whole);
+                }
+                chosen.pop();
+            }
         }
     }
     None
 }
 
 /// `chosen` in their order, with the files between them. `None` if that is too
-/// much, or they have no order.
+/// much, one between them is full, or they have no order.
 fn whole(chosen: &[Item], items: &[Item]) -> Option<Vec<Item>> {
     let mut chosen = chosen.to_vec();
     let mut spans = Spans::new();
@@ -171,6 +229,7 @@ fn whole(chosen: &[Item], items: &[Item]) -> Option<Vec<Item>> {
             !is_chosen && item.spans.iter().any(meets)
         });
         match between {
+            Some(item) if item.full => return None,
             Some(item) => chosen.push(item.clone()),
             None => break,
         }

@@ -3,7 +3,7 @@
 //! grow at once.
 
 use super::{
-    Line, cells,
+    Line, cells, counted,
     row::{Row, frames},
 };
 use crate::model::{Moment, Place};
@@ -13,6 +13,8 @@ use std::{collections::VecDeque, sync::Arc};
 const IDLE_MS: u64 = 15_000;
 /// when it was begun this long ago,
 pub(super) const OPEN_MS: u64 = 60_000;
+/// (one of rows that count: this long ago, for its states leave sorted)
+const COUNTS_MS: u64 = 600_000;
 /// or when it holds this much text.
 pub(super) const FULL: usize = 64 << 10;
 /// Bytes of one line; a longer one is handed out in parts that join.
@@ -33,12 +35,16 @@ pub(super) struct Item {
     pub row: Arc<Row>,
     pub place: Place,
     pub until: Moment,
+    /// Its words were written before and came back.
+    pub news: bool,
     /// Its columns are not read one by one: a table on the normal screen.
     pub table: bool,
 }
 
 struct Chain {
     number: u64,
+    /// Its rows are states of a few that count.
+    counts: bool,
     opened: Moment,
     touched: Moment,
     bytes: usize,
@@ -67,11 +73,12 @@ impl Chains {
             .is_some_and(|chain| chain.items.len() == link.item as usize + 1)
     }
 
-    pub fn begin(&mut self, now: Moment) -> u64 {
+    pub fn begin(&mut self, counts: bool, now: Moment) -> u64 {
         let number = self.next;
         self.next += 1;
         self.open.push_back(Chain {
             number,
+            counts,
             opened: now,
             touched: now,
             bytes: 0,
@@ -85,7 +92,7 @@ impl Chains {
     /// below the row that ended the chain so far.
     pub fn push(&mut self, chain: u64, item: Item, joins: bool, now: Moment) -> Link {
         let Some(open) = self.chain(chain) else {
-            let chain = self.begin(now);
+            let chain = self.begin(false, now);
             return self.push(chain, item, false, now);
         };
         if let Some(last) = open.joins.last_mut() {
@@ -178,12 +185,14 @@ impl Chains {
 
 impl Chain {
     fn due(&self, now: Moment) -> bool {
-        now.since(self.touched) >= IDLE_MS
-            || now.since(self.opened) >= OPEN_MS
-            || self.bytes >= FULL
+        let most = if self.counts { COUNTS_MS } else { OPEN_MS };
+        now.since(self.touched) >= IDLE_MS || now.since(self.opened) >= most || self.bytes >= FULL
     }
 
-    fn leave(self, sink: &mut impl FnMut(Line)) {
+    fn leave(mut self, sink: &mut impl FnMut(Line)) {
+        if self.counts {
+            (self.items, self.joins) = counted::sort(self.items, &self.joins);
+        }
         let mut waiting: Option<(Line, bool)> = None;
         for (item, &joins) in self.items.iter().zip(&self.joins) {
             // A program can wrap between a half-width letter and its voiced

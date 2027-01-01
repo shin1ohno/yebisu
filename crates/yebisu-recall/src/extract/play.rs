@@ -15,6 +15,8 @@ pub struct Play {
     pub lines: Vec<Line>,
     pub now: u64,
     pub seq: u64,
+    /// What is shown is skimmed only.
+    pub skims: bool,
 }
 
 impl Play {
@@ -24,6 +26,7 @@ impl Play {
             lines: Vec::new(),
             now: START,
             seq: 0,
+            skims: false,
         };
         play.event(Event::Size { cols, rows }, 0);
         play
@@ -37,6 +40,10 @@ impl Play {
         };
         self.seq += 1;
         self.now += stood;
+        if self.skims {
+            self.extractor.skim(&entry);
+            return self;
+        }
         let lines = &mut self.lines;
         self.extractor.feed(&entry, &mut |line| lines.push(line));
         self

@@ -7,7 +7,7 @@
 
 use super::{
     closing,
-    command::{Command, Commits},
+    command::Command,
     fold::{self, Fold},
     runs::{self, Summary},
     scope::Detail,
@@ -98,27 +98,91 @@ pub(super) struct Writer<'a> {
     pub old: Option<Place>,
 }
 
-pub(super) fn read(lines: &[Line], writer: Writer<'_>) -> Vec<Mark> {
-    let mut reader = Reader {
-        writer,
-        marks: Vec::new(),
-        now: None,
-        prose: None,
-        package: false,
-        commits: Vec::new(),
-    };
-    let mut skip_to = 0;
-    for at in 0..lines.len() {
-        if at >= skip_to {
-            skip_to = reader.line(lines, at);
+/// Rows before one that its meaning can depend on, and rows behind it, itself
+/// included.
+const BEFORE: usize = 3;
+const BEHIND: usize = NOTE_ROWS + 1;
+/// Lines that are kept while they are read.
+const KEPT: usize = 4096;
+/// Lines come in the order in which they left the screen. Most do within this
+/// time; the states of a row that counts come together up to ten minutes late.
+const LATE_MS: u64 = 75_000;
+
+/// Finds the marks in the lines of one terminal, in the order of their places.
+pub(super) struct Marker<'a> {
+    reader: Reader<'a>,
+    lines: Vec<Line>,
+    /// The next line to read.
+    at: usize,
+}
+
+impl<'a> Marker<'a> {
+    pub fn new(writer: Writer<'a>) -> Self {
+        Self {
+            reader: Reader {
+                writer,
+                marks: Vec::new(),
+                grouped: 0,
+                commits: Vec::new(),
+                context: Context::default(),
+                apart: None,
+            },
+            lines: Vec::new(),
+            at: 0,
         }
     }
-    reader.marks
+
+    pub fn take(&mut self, line: Line) {
+        self.lines.push(line);
+        if self.lines.len() >= KEPT {
+            self.read(BEHIND);
+            let gone = self.at.saturating_sub(BEFORE).min(self.lines.len());
+            self.lines.drain(..gone);
+            self.at -= gone;
+        }
+    }
+
+    pub fn finish(mut self) -> Vec<Mark> {
+        self.read(1);
+        self.reader.group(usize::MAX);
+        let mut marks = self.reader.marks;
+        marks.sort_by_key(|mark| (mark.place.at, mark.place.seq));
+        marks
+    }
+
+    /// Reads every line that as many follow as `behind` says, itself included.
+    fn read(&mut self, behind: usize) {
+        while self.at + behind <= self.lines.len() {
+            self.at = self.reader.line(&self.lines, self.at);
+        }
+    }
+}
+
+#[cfg(test)]
+fn read(lines: &[Line], writer: Writer<'_>) -> Vec<Mark> {
+    let mut marker = Marker::new(writer);
+    lines.iter().cloned().for_each(|line| marker.take(line));
+    marker.finish()
 }
 
 struct Reader<'a> {
     writer: Writer<'a>,
+    /// Sorted only up to `grouped`, which says how many went through `group`.
     marks: Vec<Mark>,
+    grouped: usize,
+    /// Commands of the group that is still open which commit, and whose answer
+    /// nobody saw: where, what, and the command.
+    commits: Vec<(Place, String, Arc<Command>)>,
+    context: Context,
+    /// The context that goes on when the rows that came late are over.
+    apart: Option<Context>,
+}
+
+/// What the rows before say about the next one.
+#[derive(Default)]
+struct Context {
+    /// The newest row that said anything.
+    at: Moment,
     /// The command whose output the next rows are, as far as anyone can see.
     now: Option<Arc<Command>>,
     /// What the agent is saying, as far as it was read. Words are no results:
@@ -126,9 +190,6 @@ struct Reader<'a> {
     prose: Option<String>,
     /// go's last line is a bare FAIL after the lines of the packages.
     package: bool,
-    /// Commands of the group that is still open which commit, and whose answer
-    /// nobody saw.
-    commits: Vec<(Place, String, Commits)>,
 }
 
 impl Reader<'_> {
@@ -137,6 +198,9 @@ impl Reader<'_> {
         let line = &lines[at];
         let next = at + 1;
         let agent = self.writer.agent;
+        if at == 0 || !lines[at - 1].joins_next {
+            self.begin(&lines[at..]);
+        }
         let row = words::main_column(&line.text);
         let (bullet, text) = words::bullet(row);
         if text.is_empty() {
@@ -158,22 +222,14 @@ impl Reader<'_> {
         if let Some(shown) = command(row, agent) {
             let whole = command_text(shown, bullet, &lines[at..], self.writer.cols);
             let command = Arc::new(Command::read(&whole, self.writer.cwd));
-            self.now = Some(Arc::clone(&command));
-            self.prose = None;
+            self.says(line, Some(Arc::clone(&command)), None);
             if !self.is_old(line) {
-                if let Some(commits) = &command.commits
-                    && self.commits.len() < MAX_GROUP
-                {
-                    let quote = text.trim_start_matches("Bash(").to_owned();
-                    self.commits.push((line.place, quote, commits.clone()));
-                }
                 self.push(line, text, What::Command(command));
             }
             return next;
         }
         if agent && bullet == Some(Bullet::Prompt) {
-            self.now = None;
-            self.prose = None;
+            self.says(line, None, None);
             if is_instruction(text) {
                 self.push(line, text, What::Instruction(clipped(text)));
             }
@@ -184,35 +240,99 @@ impl Reader<'_> {
             return next;
         }
         if agent && let Some((fold, whole)) = fold::at(&lines[at..]) {
-            self.now = None;
-            self.prose = None;
-            self.folded(line, &whole, fold);
+            self.says(line, None, None);
+            self.push(line, &whole, What::Folded(fold));
             return next;
         }
         if agent {
             match bullet {
                 // Once the agent speaks again, the output has ended.
-                Some(Bullet::Message) => {
-                    self.now = None;
-                    self.prose = Some(String::new());
-                }
-                Some(_) => self.prose = None,
+                Some(Bullet::Message) => self.says(line, None, Some(String::new())),
+                Some(_) => self.context.prose = None,
                 None => {}
             }
         }
-        if self.prose.is_some() {
+        let now = self.context.now.as_ref();
+        if self.context.prose.is_some() {
             self.words(lines, at, text);
-        } else if !self.now.as_ref().is_some_and(|now| now.shows_only) {
+        } else if !now.is_some_and(|now| now.shows_only) {
             self.output(lines, at, text);
         }
         next
     }
 
+    /// Rows that stood below one another begin. When all of them are much older
+    /// than the last words, they are read by themselves, and then those go on.
+    fn begin(&mut self, lines: &[Line]) {
+        if let Some(context) = self.apart.take() {
+            self.context = context;
+        }
+        let lines = &lines[..lines.len().min(BEHIND)];
+        let run = 1 + lines.iter().take_while(|line| line.joins_next).count();
+        let run = lines.iter().take(run);
+        let newest = run.map(|line| line.place.at).max();
+        if newest.is_some_and(|newest| self.context.at.since(newest) > LATE_MS) {
+            self.apart = Some(std::mem::take(&mut self.context));
+        }
+    }
+
+    /// Whose words the next rows are.
+    fn says(&mut self, line: &Line, now: Option<Arc<Command>>, prose: Option<String>) {
+        let context = &mut self.context;
+        context.at = context.at.max(line.place.at);
+        (context.now, context.prose) = (now, prose);
+    }
+
+    /// Puts the marks in order and adds what the first `to` of them say together:
+    /// the end of a group of commands tells that they succeeded, but not always
+    /// what they made. A command often leaves the screen's text after that line.
+    fn group(&mut self, to: usize) {
+        self.marks[self.grouped..].sort_by_key(|mark| (mark.place.at, mark.place.seq));
+        let rest = self
+            .marks
+            .split_off(to.clamp(self.grouped, self.marks.len()));
+        for mark in self.marks.split_off(self.grouped) {
+            match &mark.what {
+                What::Command(command) if command.commits.is_some() => {
+                    let quote = mark.quote.trim_start_matches("Bash(").to_owned();
+                    let one = (mark.place, quote, Arc::clone(command));
+                    // A row can come twice, once beside each of its neighbours.
+                    let known = self.commits.iter();
+                    let is_new = !known
+                        .rev()
+                        .any(|(at, quote, _)| (at, quote) == (&one.0, &one.1));
+                    if is_new && self.commits.len() < MAX_GROUP {
+                        self.commits.push(one);
+                    }
+                }
+                // Git itself said what it made.
+                What::Commit { .. } => drop(self.commits.pop()),
+                What::Folded(fold) => self.folded(&mark, fold),
+                _ => {}
+            }
+            self.marks.push(mark);
+        }
+        self.grouped = self.marks.len();
+        self.marks.extend(rest);
+    }
+
     /// The end of a group of commands, whose output is gone from the screen.
-    fn folded(&mut self, line: &Line, whole: &str, fold: Fold) {
-        let pending = std::mem::take(&mut self.commits);
-        let (quiet, loud): (Vec<_>, Vec<_>) =
-            pending.into_iter().partition(|(.., commits)| commits.quiet);
+    fn folded(&mut self, mark: &Mark, fold: &Fold) {
+        let pending = std::mem::take(&mut self.commits).into_iter();
+        let pending = pending.filter_map(|(place, quote, command)| {
+            let commits = command.commits.clone()?;
+            Some((place, quote, commits))
+        });
+        let (quiet, loud): (Vec<_>, Vec<_>) = pending.partition(|(.., commits)| commits.quiet);
+        let mut push = |quote: &str, shown: Option<Place>, what: What| {
+            self.marks.push(Mark {
+                place: mark.place,
+                until: mark.until,
+                quote: words::quote(quote),
+                shown,
+                what,
+            });
+        };
         // A commit that failed is not named, and then nobody can tell which
         // message belongs to which id.
         let each = loud.len() == fold.commits.len();
@@ -223,14 +343,14 @@ impl Reader<'_> {
                 subject: made.map_or_else(String::new, |(.., made)| made.subject.clone()),
                 amends: *amends,
             };
-            self.push(line, whole, what);
+            push(&mark.quote, None, what);
         }
         for (number, merged) in &fold.requests {
             let what = What::PullRequest {
                 url: format!("#{number}"),
                 merged: *merged,
             };
-            self.push(line, whole, what);
+            push(&mark.quote, None, what);
         }
         // All of them succeeded, so what was to be committed is.
         let unnamed = if fold.commits.is_empty() {
@@ -245,18 +365,14 @@ impl Reader<'_> {
                     subject: commits.subject,
                     amends: commits.amends,
                 };
-                self.push(line, &quote, what);
-                if let Some(mark) = self.marks.last_mut() {
-                    mark.shown = Some(shown);
-                }
+                push(&quote, Some(shown), what);
             }
         }
-        self.push(line, whole, What::Folded(fold));
     }
 
     /// A row of what an agent says.
     fn words(&mut self, lines: &[Line], at: usize, text: &str) {
-        let Some(mut prose) = self.prose.take() else {
+        let Some(mut prose) = self.context.prose.take() else {
             return;
         };
         words::join(&mut prose, text);
@@ -279,13 +395,13 @@ impl Reader<'_> {
         if prose.len() > MAX_PROSE {
             prose.clear();
         }
-        self.prose = Some(prose);
+        self.context.prose = Some(prose);
     }
 
     /// A row that a program printed.
     fn output(&mut self, lines: &[Line], at: usize, text: &str) {
         let line = &lines[at];
-        let now = self.now.clone();
+        let now = self.context.now.clone();
         let detail = runs::detail(text);
         let (before, after) = match detail {
             Some(target @ Detail::Target(_)) => (None, Some(target)),
@@ -296,8 +412,8 @@ impl Reader<'_> {
         }
         if let Some(mut summary) = runs::summary(text) {
             if summary.tool == "go" {
-                summary.last = text == "FAIL" && self.package;
-                self.package = text != "FAIL" && !text.starts_with("--- ");
+                summary.last = text == "FAIL" && self.context.package;
+                self.context.package = text != "FAIL" && !text.starts_with("--- ");
             }
             self.push(line, text, What::Run(summary));
         } else if let Some((id, subject)) = commit(text) {
@@ -306,7 +422,6 @@ impl Reader<'_> {
                 .as_ref()
                 .is_none_or(|now| !now.known || now.commits.is_some())
             {
-                self.commits.pop();
                 let amends = match &now {
                     Some(now) => now.commits.as_ref().is_some_and(|one| one.amends),
                     // Without an agent the command stands in the rows above.
@@ -347,7 +462,10 @@ impl Reader<'_> {
 
     fn push(&mut self, line: &Line, quote: &str, what: What) {
         if self.marks.len() >= MAX_MARKS {
+            self.group(MAX_MARKS / 2);
+            let rest = self.marks.len() - self.grouped;
             thin(&mut self.marks);
+            self.grouped = self.marks.len().saturating_sub(rest);
         }
         self.marks.push(Mark {
             place: line.place,

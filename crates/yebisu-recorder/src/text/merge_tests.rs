@@ -1,4 +1,4 @@
-use super::{Item, MOST, choose, in_order, items, merge_these};
+use super::{Item, MOST, choose, in_order, items, merge_these, open};
 use crate::store::{
     Cover, Store, TextInfo,
     support::{ok, some, uid},
@@ -10,7 +10,8 @@ pub(crate) fn merge_all(store: &Store) {
     let texts = store.texts();
     let chosen = some(in_order(ok(items(store, &texts))));
     if chosen.len() > 1 {
-        assert!(ok(merge_these(&texts, &chosen)));
+        let files = ok(open(&texts, &chosen, u64::MAX));
+        assert!(ok(merge_these(&texts, &chosen, &files)));
     }
 }
 
@@ -54,12 +55,45 @@ fn small_files_soon_and_large_ones_rarely() {
     files.extend((16..40).map(|id| file(id, 30 * MB, &[(3, id as u32, id as u32)])));
     assert!(chosen(&files).is_empty());
     // Many bytes are worth it, too, and never more than fit into one file.
-    let files: Vec<Item> = (0..5)
-        .map(|id| file(id, 11 * MB, &[(4, id as u32, id as u32)]))
+    let mut files: Vec<Item> = (0..9)
+        .map(|id| file(id, 7 * MB, &[(4, id as u32, id as u32)]))
         .collect();
     let found = chosen(&files);
-    assert_eq!(found, [0, 1, 2, 3]);
-    assert!(found.len() as u64 * 11 * MB <= MOST);
+    assert_eq!(found, [0, 1, 2, 3, 4, 5]);
+    assert!(found.len() as u64 * 7 * MB <= MOST);
+    // One that is full of text is left alone, and nothing goes past it.
+    files[0].full = true;
+    assert_eq!(chosen(&files), [1, 2, 3, 4, 5, 6]);
+    files[2].full = true;
+    files[0].full = false;
+    assert_eq!(chosen(&files), [0, 1]);
+    files[1].full = true;
+    assert_eq!(chosen(&files), [3, 4, 5, 6, 7, 8]);
+}
+
+/// What sixteen files become is of the next kind, so no text is written over and
+/// over.
+#[test]
+fn a_merged_file_waits_for_its_like() {
+    let mut files: Vec<Item> = Vec::new();
+    let (mut written, mut next) = (0, 0);
+    for segment in 0..2_000 {
+        files.push(file(next, 25 * KB, &[(1, segment, segment)]));
+        next += 1;
+        while let Some(chosen) = choose(&files) {
+            let gone: Vec<u64> = chosen.iter().map(|item| item.info.id).collect();
+            files.retain(|item| !gone.contains(&item.info.id));
+            let len = chosen.iter().map(|item| item.len).sum();
+            let spans = || chosen.iter().filter_map(|item| item.spans.get(&uid(1)));
+            let (first, last) = (some(spans().min()), some(spans().max()));
+            files.push(file(next, len, &[(1, first.0 as u32, last.1 as u32)]));
+            next += 1;
+            written += len;
+        }
+    }
+    let all = 2_000 * 25 * KB;
+    assert!(written <= 2 * all, "{written} of {all}");
+    assert!(files.len() < 16 + 32 + 8, "{}", files.len());
 }
 
 /// A file with text between that of two others goes with them, whatever its size,

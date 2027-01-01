@@ -305,31 +305,41 @@ fn lines(grid: &Grid<Cell>, part: &Part) -> Vec<Part> {
     if width < 3 || part.rows.len() < shortest {
         return Vec::new();
     }
-    // Where the line in each column began, while it lasts.
-    let mut open: Vec<Option<usize>> = vec![None; width];
-    let mut lines: Vec<Part> = Vec::new();
-    let mut close = |at: usize, open: &mut Option<usize>, end: usize| {
-        if let Some(start) = open.take()
-            && end - start >= shortest
-        {
-            let col = part.cols.start + at;
-            lines.push(Part {
-                rows: start..end,
-                cols: col..col + 1,
-            });
-        }
-    };
-    for at in part.rows.clone() {
-        for (col, (cell, open)) in row(grid, at, &part.cols).iter().zip(&mut open).enumerate() {
-            if is_vertical(cell.c) {
-                open.get_or_insert(at);
-            } else if open.is_some() {
-                close(col, open, at);
-            }
-        }
+    // A line has a place in every `shortest`-th row. Most screens have none, and
+    // this is asked at every look.
+    let mut cols: Vec<usize> = Vec::new();
+    for at in part.rows.clone().skip(shortest - 1).step_by(shortest) {
+        let cells = row(grid, at, &part.cols).iter().zip(part.cols.clone());
+        cols.extend(
+            cells
+                .filter(|(cell, _)| is_vertical(cell.c))
+                .map(|(_, col)| col),
+        );
     }
-    for (col, open) in open.iter_mut().enumerate() {
-        close(col, open, part.rows.end);
+    cols.sort_unstable();
+    cols.dedup();
+    let mut lines: Vec<Part> = Vec::new();
+    for col in cols {
+        let cols = col..col + 1;
+        let is_line = |at: usize| {
+            row(grid, at, &cols)
+                .first()
+                .is_some_and(|cell| is_vertical(cell.c))
+        };
+        let mut start = part.rows.start;
+        for end in part.rows.start..=part.rows.end {
+            if end < part.rows.end && is_line(end) {
+                continue;
+            }
+            if end - start >= shortest {
+                let cols = cols.clone();
+                lines.push(Part {
+                    rows: start..end,
+                    cols,
+                });
+            }
+            start = end + 1;
+        }
     }
     lines.retain(|line| is_border(grid, part, line));
     lines.sort_unstable_by_key(|line| (line.cols.start, line.rows.start));

@@ -16,10 +16,12 @@
 //! - [`news`]: what is shown again, and not only drawn again;
 //! - [`credit`]: what may be written although nobody had time to read it;
 //! - [`chain`]: written rows on their way out, neighbours together;
+//! - [`counted`]: the many states of a row that counts;
 //! - [`cells`]: sentences inside the columns of a table.
 
 mod cells;
 mod chain;
+mod counted;
 mod credit;
 mod news;
 mod panes;
@@ -206,6 +208,43 @@ impl Extractor {
             _ => {}
         }
         self.leave(entry.at, false, sink);
+    }
+
+    /// Takes an entry from long before the first one whose lines are wanted. In a
+    /// full-screen program it is enough to know the screen, for what was there
+    /// that long ago is news when it comes back. Others may print their whole text
+    /// once more, so there it is read, and only not handed out.
+    pub fn skim(&mut self, entry: &Entry) {
+        let Event::Output(bytes) = &entry.event else {
+            return self.feed(entry, &mut |_| {});
+        };
+        if !self.tap.alternate() {
+            return self.feed(entry, &mut |_| {});
+        }
+        if self
+            .held
+            .is_some_and(|held| entry.at.since(held) >= SYNC_MS)
+        {
+            self.held = None;
+            self.tap.end_sync();
+        }
+        self.last = Place {
+            uid: self.uid,
+            at: entry.at,
+            seq: entry.seq,
+        };
+        self.next = entry.seq.saturating_add(1);
+        self.begin(self.last);
+        self.tap.feed(bytes);
+        // Rows that left are not wanted.
+        self.tap.observer_mut().reset();
+        self.held = match self.tap.sync_pending() {
+            true => self.held.or(Some(entry.at)),
+            false => None,
+        };
+        self.drawn = true;
+        self.dirty = true;
+        self.looked = entry.at;
     }
 
     /// Writes everything that is on the screen `now` and hands out all lines:
@@ -424,10 +463,15 @@ impl Extractor {
             let heir = pairs.heir(at).filter(|heir| !new[*heir].row.is_blank());
             let turned = |heir: &usize| new[*heir].row.words == row.row.words && !new[*heir].news;
             if let Some(heir) = heir.filter(turned) {
-                // Only a spinner or a frame turned: the words are the same.
+                // Only a spinner or a frame turned: the words are the same. Its
+                // place shows the sign that stood there first.
                 let new = &mut new[heir];
+                let mut turned = new.row.clone();
+                if turned.text != row.row.text {
+                    Arc::make_mut(&mut turned).text.clone_from(&row.row.text);
+                }
                 *new = Shown {
-                    row: new.row.clone(),
+                    row: turned,
                     spare: new.spare,
                     counted: new.counted,
                     ..row.clone()
@@ -685,7 +729,7 @@ impl Extractor {
             let link = self.chains.push_after(above, item, direct, now);
             (link, direct.then_some(above))
         } else {
-            let chain = self.chains.begin(now);
+            let chain = self.chains.begin(false, now);
             // Once more what stands above, so the words stay together.
             if goes_on(rows, at - 1) {
                 let above = self
@@ -726,14 +770,16 @@ impl Extractor {
     fn write_aside(&mut self, rows: &mut [Shown], run: Range<usize>, now: Moment) {
         let aside = match self.aside.filter(|aside| self.chains.is_open(*aside)) {
             Some(aside) => aside,
-            None => self.chains.begin(now),
+            None => self.chains.begin(true, now),
         };
         self.aside = Some(aside);
         let mut above: Option<(Link, Arc<Row>)> = None;
         let from = run.start - usize::from(goes_on(rows, run.start - 1));
         let to = run.end + usize::from(goes_on(rows, run.end - 1));
         for (at, shown) in (from..).zip(&rows[from..to]) {
-            let item = shown.item(self.looked);
+            let mut item = shown.item(self.looked);
+            // What it runs into was written when it came back itself.
+            item.news &= run.contains(&at);
             let link = self.chains.push(aside, item, above.is_some(), now);
             let words = above
                 .as_ref()

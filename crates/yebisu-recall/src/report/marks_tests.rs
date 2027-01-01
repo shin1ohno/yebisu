@@ -1,5 +1,8 @@
 use super::*;
-use crate::model::TerminalUid;
+use crate::{
+    extract::Extractor,
+    model::{Entry, Event, TerminalUid},
+};
 
 fn lines(rows: &[&str]) -> Vec<Line> {
     rows.iter()
@@ -458,4 +461,167 @@ fn a_log_that_is_shown_is_nobodys_work() {
         },
     ];
     assert_eq!(marks, wanted);
+}
+
+/// Only some lines are in memory at a time. Wherever that cuts, rows that belong
+/// together are read together.
+#[test]
+fn many_lines_are_read_as_few_are() {
+    let note: Vec<String> = (0..40).map(|row| format!("step {row} of it")).collect();
+    let mut block = vec![
+        "❯ look at the parser",
+        "<hc from=\"t3 lead\" reach=\"1\">Review x.rs",
+    ];
+    block.extend(note.iter().map(String::as_str));
+    block.extend([
+        "and y.rs</hc>",
+        "⎿  $ cargo test",
+        "test result: FAILED. 3 passed; 1 failed; 0 ignored",
+        "⏺ Committed 5179a47, ran 3 shell commands · 1 failed",
+    ]);
+    let wanted = agent(&block);
+    assert!(wanted.len() >= 4, "{wanted:?}");
+    for before in KEPT - 70..KEPT + 3 {
+        let mut rows = vec!["nothing to see"; before];
+        rows.extend(&block);
+        rows.extend(["nothing to see"; 5]);
+        assert_eq!(agent(&rows), wanted, "after {before}");
+    }
+}
+
+/// Lines as they leave a terminal: the states of a row that counts come together,
+/// up to ten minutes after they were shown.
+fn late(rows: &[(u64, &str)]) -> Vec<Mark> {
+    let mut lines = lines(&rows.iter().map(|(_, row)| *row).collect::<Vec<_>>());
+    for (line, (second, _)) in lines.iter_mut().zip(rows) {
+        line.place.at = Moment(second * 1_000);
+        line.place.seq = *second;
+        line.until = line.place.at.plus(500);
+    }
+    let writer = Writer {
+        agent: true,
+        cols: 80,
+        ..Writer::default()
+    };
+    read(&lines, writer)
+}
+
+#[test]
+fn marks_are_in_the_order_of_their_places() {
+    let marks = late(&[
+        (10, "⏺ Bash(cargo build)"),
+        (590, "⏺ Bash(cargo doc)"),
+        (20, "⏺ Running 2 shell commands… (1s)+"),
+        (20, "  ⎿  $ cargo test"),
+        (21, "  ⎿  $ cargo clippy"),
+        (591, "⏺ Bash(cargo fmt)"),
+    ]);
+    let at: Vec<u64> = marks.iter().map(|mark| mark.place.seq).collect();
+    assert_eq!(at, [10, 20, 21, 590, 591]);
+}
+
+#[test]
+fn what_comes_late_says_nothing_of_the_rows_behind_it() {
+    let result = "  test result: ok. 5 passed; 0 failed; 0 ignored";
+    let late_rows = [
+        "⏺ Running 3 shell commands… (5s)",
+        "❯ go on with the plan",
+        "  ⎿  $ cat old.log",
+    ];
+    for row in late_rows {
+        let marks = late(&[(600, "⏺ Bash(cargo test)"), (5, row), (601, result)]);
+        let is_run = |mark: &Mark| matches!(mark.what, What::Run(_));
+        assert!(marks.iter().any(is_run), "{row}");
+    }
+    // A command that is shown once more with its output is the current one again.
+    let marks = late(&[
+        (600, "⏺ The tests are running."),
+        (5, "⏺ Bash(cargo test)+"),
+        (604, result),
+        (605, result),
+    ]);
+    let runs = marks
+        .iter()
+        .filter(|mark| matches!(mark.what, What::Run(_)));
+    let at: Vec<u64> = runs.map(|mark| mark.place.seq).collect();
+    assert_eq!(at, [604, 605]);
+}
+
+#[test]
+fn a_commit_that_is_shown_late_is_not_made_again() {
+    let commit = "  ⎿  $ git commit -m 'Fix the parser'";
+    let marks = late(&[
+        (5, commit),
+        (9, "⏺ Ran 1 shell command"),
+        (600, "  ⎿  $ cargo test"),
+        (5, commit),
+        (610, "⏺ Ran 1 shell command"),
+    ]);
+    let is_commit = |mark: &&Mark| matches!(mark.what, What::Commit { .. });
+    assert_eq!(marks.iter().filter(is_commit).count(), 1, "{marks:?}");
+}
+
+/// The commands of a group take turns on one row, so that row counts, and its
+/// states leave long after the line that the group becomes.
+#[test]
+fn a_commit_is_made_by_the_group_it_was_in() {
+    let uid = TerminalUid([1; 16]);
+    let mut extractor = Extractor::new(uid);
+    let (mut lines, mut seq, mut now) = (Vec::new(), 0, 1_000_000);
+    let mut event = |event: Event, stood: u64| {
+        let at = Moment(now);
+        extractor.feed(&Entry { at, seq, event }, &mut |line| lines.push(line));
+        (seq, now) = (seq + 1, now + stood);
+        at
+    };
+    event(Event::Size { cols: 80, rows: 24 }, 0);
+    let mut folds = Vec::new();
+    for (group, commands) in [
+        [
+            "git add .",
+            "git commit -q -m 'Fix the parser'",
+            "git status",
+        ],
+        ["cargo fmt", "cargo clippy", "cargo test"],
+        ["ls", "pwd", "date"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let row = group * 4 + 1;
+        let clear = if group == 0 { "\x1b[?1049h" } else { "" };
+        let rows = format!("{clear}\x1b[{row}H⏺ Running 3 shell commands…");
+        event(Event::Output(rows.into()), 500);
+        for (at, command) in commands.iter().cycle().take(6).enumerate() {
+            // Each is shown for a while, and a clock goes on below.
+            let rows = format!("\x1b[{}H\x1b[K  ⎿  $ {command}", row + 1);
+            event(Event::Output(rows.into()), 100);
+            for second in 0..4 {
+                let clock = format!("\x1b[20H✻ Brewing… ({}s)", group * 100 + at * 4 + second);
+                event(Event::Output(clock.into()), 400);
+            }
+        }
+        let rows = format!(
+            "\x1b[{row}H\x1b[K⏺ Ran 3 shell commands\x1b[{}H\x1b[K",
+            row + 1
+        );
+        folds.push(event(Event::Output(rows.into()), 500));
+        for second in 0..80 {
+            let clock = format!("\x1b[20H✻ Brewing… ({}s)", group * 100 + 24 + second);
+            event(Event::Output(clock.into()), 1_000);
+        }
+    }
+    extractor.flush(Moment(now), &mut |line| lines.push(line));
+    let writer = Writer {
+        agent: true,
+        cols: 80,
+        ..Writer::default()
+    };
+    let marks = read(&lines, writer);
+    assert!(marks.is_sorted_by_key(|mark| mark.place));
+    let commits = marks.iter().filter_map(|mark| match &mark.what {
+        What::Commit { subject, .. } => Some((mark.place.at, subject.as_str())),
+        _ => None,
+    });
+    assert_eq!(commits.collect::<Vec<_>>(), [(folds[0], "Fix the parser")]);
 }

@@ -29,6 +29,9 @@ pub enum Kind {
     Wrap,
     /// Across any two rows, one under the other.
     Next,
+    /// It begins with the asterisk of a row that is found without it: a spinner
+    /// turns through that sign, and the row is not written again for it.
+    Bullet,
 }
 
 pub fn japanese(c: char) -> bool {
@@ -269,7 +272,7 @@ pub fn pick(screen: &Screen, kind: Kind, want_japanese: bool, dice: &mut Dice) -
     let rows = &screen.rows;
     let lines = match kind {
         Kind::Line | Kind::Across => lines(screen),
-        Kind::Wrap | Kind::Next => Vec::new(),
+        Kind::Wrap | Kind::Next | Kind::Bullet => Vec::new(),
     };
     for _ in 0..40 {
         let phrase = match kind {
@@ -286,7 +289,7 @@ pub fn pick(screen: &Screen, kind: Kind, want_japanese: bool, dice: &mut Dice) -
                 };
                 cut(&chars, from, to).filter(|phrase| kind == Kind::Line || across(phrase))
             }
-            Kind::Wrap | Kind::Next => {
+            Kind::Wrap | Kind::Next | Kind::Bullet => {
                 let at = dice.roll(rows.len().saturating_sub(1));
                 let (above, below) = (rows.get(at)?.text(), rows.get(at + 1)?.text());
                 let empty = |text: &str| text.chars().all(blank);

@@ -96,6 +96,7 @@ impl Shown {
             row: self.row.clone(),
             place: self.born,
             until: self.until.unwrap_or(until).max(self.born.at),
+            news: self.news,
             table: self.table,
         }
     }
