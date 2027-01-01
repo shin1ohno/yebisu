@@ -1,7 +1,7 @@
 //! The trips away from the app, one line each: the app was inactive only, or in
 //! the background, with the times, the connections and the log lines of it.
 use super::{Attempt, Files, Finding, Found, bad, open};
-use crate::event::{Event, LinkState, Phase, Stamped};
+use crate::event::{Event, KeyPhase, LinkState, Outcome, Phase, Stamped};
 use std::collections::BTreeMap;
 
 /// From the moment the app was no longer active to the one it was again.
@@ -65,31 +65,42 @@ fn trips<'a>(attempt: &Attempt<'a>, all: &'a [Stamped]) -> Vec<Trip<'a>> {
         .collect()
 }
 
+/// Every trip of the gestures about the items `of`, with its name.
+fn named_trips<'a>(files: &Files<'a>, of: &str) -> Result<Vec<(String, Trip<'a>)>, Finding> {
+    let mut found = Vec::new();
+    for attempt in &files.about(of)? {
+        let trips = trips(attempt, files.events);
+        let several = trips.len() > 1;
+        for (number, trip) in trips.into_iter().enumerate() {
+            let name = if several {
+                format!("{}, trip {}", attempt.name(), number + 1)
+            } else {
+                attempt.name()
+            };
+            found.push((name, trip));
+        }
+    }
+    if found.is_empty() {
+        return open("the app was never left");
+    }
+    Ok(found)
+}
+
 /// Has `line` say something of every trip of the gestures about the items `of`.
 pub(super) fn judge(files: &Files<'_>, of: &str, line: fn(&Trip<'_>) -> Found) -> Finding {
-    Finding::of(files.about(of).and_then(|attempts| {
-        let mut lines = Vec::new();
-        for attempt in &attempts {
-            let trips = trips(attempt, files.events);
-            let several = trips.len() > 1;
-            for (number, trip) in trips.iter().enumerate() {
-                let name = if several {
-                    format!("{}, trip {}", attempt.name(), number + 1)
-                } else {
-                    attempt.name()
-                };
-                let said = line(trip).map_err(|why| match why {
-                    Finding::Bad(why) => Finding::Bad(format!("{name}: {why}")),
-                    other => Finding::Open(format!("{name}: {}", other.text())),
-                })?;
-                lines.push(format!("{name}: {said}"));
-            }
-        }
-        if lines.is_empty() {
-            return open("the app was never left");
-        }
-        Ok(lines.join("; "))
-    }))
+    Finding::of(named_trips(files, of).and_then(|trips| lines(&trips, line)))
+}
+
+fn lines(trips: &[(String, Trip<'_>)], line: fn(&Trip<'_>) -> Found) -> Found {
+    let mut lines = Vec::new();
+    for (name, trip) in trips {
+        let said = line(trip).map_err(|why| match why {
+            Finding::Bad(why) => Finding::Bad(format!("{name}: {why}")),
+            other => Finding::Open(format!("{name}: {}", other.text())),
+        })?;
+        lines.push(format!("{name}: {said}"));
+    }
+    Ok(lines.join("; "))
 }
 
 /// Inactive only, or in the background.
@@ -140,16 +151,33 @@ fn clock(utc: u64) -> String {
     )
 }
 
-/// When the app was back, and when the first Return after it was sent.
-pub(super) fn times(trip: &Trip<'_>) -> Found {
+/// When the app was back from each trip, and when the first Return after it went to
+/// the terminal. What the trips are about is sent after the last of them.
+pub(super) fn times(files: &Files<'_>, of: &str) -> Finding {
+    Finding::of(named_trips(files, of).and_then(|trips| {
+        let said = lines(&trips, returned)?;
+        match trips.last() {
+            Some((name, last)) if sent(last).is_none() => {
+                open(format!("{name}: no Return was sent after it"))
+            }
+            _ => Ok(said),
+        }
+    }))
+}
+
+fn sent<'a>(trip: &Trip<'a>) -> Option<&'a Stamped> {
+    trip.after.iter().find(|event| {
+        matches!(&event.event, Event::Key { chord, phase: KeyPhase::Down, outcome: Outcome::Terminal, .. }
+            if chord == "enter")
+    })
+}
+
+fn returned(trip: &Trip<'_>) -> Found {
     let Some((.., Some(back))) = trip.during.iter().rev().find_map(phase) else {
         return bad("the return has no time");
     };
     let from = trip.during.last().map_or(0, |event| event.ms);
-    let sent = trip.after.iter().find(|event| {
-        matches!(&event.event, Event::Key { chord, phase: crate::event::KeyPhase::Down, .. } if chord == "enter")
-    });
-    Ok(match sent {
+    Ok(match sent(trip) {
         Some(sent) => format!(
             "back {}, sent {}",
             clock(back),

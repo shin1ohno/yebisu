@@ -714,9 +714,41 @@ fn a_trip_has_its_times_its_policy_and_its_connections() {
             ),
             (
                 "nothing sent",
-                Want::Good,
-                "nothing sent",
+                Want::Open,
+                "no Return was sent after it",
                 done(away(BACKGROUND)),
+            ),
+            (
+                "sent before the last trip only",
+                Want::Open,
+                "trip 2: no Return",
+                done(
+                    away(BACKGROUND)
+                        .after(1000, key("enter"))
+                        .with(&[phase("inactive", 1_798_849_000_000)])
+                        .with(&[phase("active", 1_798_849_001_000)]),
+                ),
+            ),
+            (
+                "sent after the last one",
+                Want::Good,
+                "nothing sent before the next; one, trip 2",
+                done(
+                    away(BACKGROUND)
+                        .with(&[phase("inactive", 1_798_849_000_000)])
+                        .with(&[phase("active", 1_798_849_001_000)])
+                        .after(1000, key("enter")),
+                ),
+            ),
+            (
+                "a Return in yebisu's own field",
+                Want::Open,
+                "no Return was sent",
+                done(away(BACKGROUND).after(
+                    1000,
+                    json!({"k": "key", "phase": "down", "chord": "enter",
+                        "origin": "hardware", "outcome": "field"}),
+                )),
             ),
             (
                 "no time",

@@ -124,7 +124,7 @@ const CHECKS: &[(&str, Judge, Reads)] = &[
     ("trip_log", |files, of| away::judge(files, of, away::log), items),
     ("trip_phases", |files, of| away::judge(files, of, away::phases), items),
     ("trip_policy", |files, of| away::judge(files, of, away::policy), items),
-    ("trip_times", |files, of| away::judge(files, of, away::times), items),
+    ("trip_times", away::times, items),
     ("whole_to", |files, of| rows::each(files, of, rows::whole_to), items),
     // keep-sorted end
 ];
