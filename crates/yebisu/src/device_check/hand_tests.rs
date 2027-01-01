@@ -218,6 +218,27 @@ fn the_whole_session_in_one_go(cx: &mut TestAppContext) {
         !taken.status.success() && said.contains("prove nothing about a device"),
         "{said}"
     );
+    // And takes the same ones from an iPad.
+    const TAKE: &str = r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import ingest, inventory
+results = json.load(open(sys.argv[2], encoding="utf-8"))
+results["build"].update(environment="device", model="iPad16,6", commit="a" * 40)
+kept = ingest.check(results, inventory.items(inventory.load()), lambda commit: True)
+print(ingest.file_name(kept), kept["date"], len(kept["items"]))
+"#;
+    let taken = Command::new("python3")
+        .args(["-B", "-c", TAKE])
+        .arg(std::path::Path::new(ingest).with_file_name(""))
+        .arg(results.dir.join("results.json"))
+        .output()
+        .unwrap_or_else(|error| panic!("python3: {error}"));
+    assert!(
+        taken.status.success(),
+        "{}",
+        String::from_utf8_lossy(&taken.stderr)
+    );
 }
 
 /// The card stays as long as it was planned, and nobody touches anything.

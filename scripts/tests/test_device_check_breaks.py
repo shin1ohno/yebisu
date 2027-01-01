@@ -45,8 +45,8 @@ class Anchors(unittest.TestCase):
 
 def results(**build):
     return {"build": {"environment": "device", "commit": "a" * 40, "model": "iPad16,6", "os": "27.2", **build},
-            "catalog": "1", "started": "s", "finished": "2026-12-25T10:00:00Z", "minutes": 58,
-            "items": [{"item": "x", "status": "pass"}], "events": ["not kept"]}
+            "session": "20261225T100000Z", "catalog": "1", "finished": True, "hands": False, "left": True,
+            "claims": [], "items": [{"item": "x", "status": "pass"}], "events": ["not kept"]}
 
 
 class Intake(unittest.TestCase):
@@ -55,6 +55,14 @@ class Intake(unittest.TestCase):
 
     def test_device_results_are_kept_without_the_record(self):
         self.assertNotIn("events", self.check(results()))
+
+    def test_a_session_is_kept_under_its_start_also_before_it_is_finished(self):
+        for finished in (True, False):
+            kept = self.check({**results(), "finished": finished})
+            self.assertEqual((kept["date"], kept["finished"]), ("2026-12-25T10:00:00Z", finished))
+            self.assertEqual(ingest.file_name(kept), "20261225T100000Z-aaaaaaa.json")
+        with self.assertRaises(ingest.IngestError):
+            self.check({**results(), "session": "../20261225T100000Z"})
 
     def test_what_proves_nothing_is_refused(self):
         for value, known, exists in ((results(environment="simulator"), ("x",), True), (results(environment="browser"), ("x",), True),

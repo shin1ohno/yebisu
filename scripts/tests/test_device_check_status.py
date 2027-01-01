@@ -105,6 +105,16 @@ class State(unittest.TestCase):
             self.assertEqual([one["build"]["environment"] for one in status.sessions(Path(folder))], ["device"])
 
 
+    def test_a_session_that_skips_an_item_takes_no_result_back(self):
+        def session(date, **items):
+            return {"build": {"environment": "device"}, "date": date,
+                    "items": [{"item": name, "status": now} for name, now in items.items()]}
+        found = status.latest([session("1", a="pass", b="fail", c="not_possible", d="pass"),
+                               session("2", a="not_possible", b="not_observed", c="not_observed", d="fail")])
+        shown = {name: (one["ipad"]["status"], one["ipad"]["date"]) for name, one in found.items()}
+        self.assertEqual(shown, {"a": ("pass", "1"), "b": ("fail", "1"), "c": ("not_observed", "2"), "d": ("fail", "2")})
+
+
 class Evidence(unittest.TestCase):
     BREAK = {"id": "k", "file": "f", "old": "o", "new": "n", "tests": ["t"], "items": ["a"]}
     RECORD = {"item": "a", "evidence": [{"name": "t", "shows": "s"}], "breaks": ["k"],
