@@ -1,7 +1,7 @@
 //! This installation's key: the line yebisu shows and copies, and the item in
 //! the Keychain behind it. What goes into the record is a comparison, a length or
 //! a digest that means nothing outside this session: no key, no comment (it
-//! holds the iPad's name) and no team.
+//! holds the iPad's name) or its length, and no team.
 use super::{Finding, Label, files, judged, later, native, refuse};
 use crate::{Error, Result, app::Smoke, settings::key_ops::Provider};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -16,7 +16,7 @@ const KIND: &str = "ecdsa-sha2-nistp256";
 /// The old app's public key, which the owner copies once.
 const OLD_KEY: &str = "old-key.pub";
 /// The key owner has read the key and the sheet shows it within this time.
-const READ: Duration = Duration::from_secs(10);
+pub(super) const READ: Duration = Duration::from_secs(10);
 
 /// The key item as the Keychain describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,10 +244,10 @@ fn comment(reading: &Reading) -> Finding {
     };
     match parsed.comment.strip_prefix("yebisu") {
         Some("") => Finding::Good("the comment is yebisu".into()),
-        Some(rest) if rest.strip_prefix('-').is_some_and(safe) => Finding::Good(format!(
-            "the comment is yebisu- and a name of {} letters",
-            rest.len() - 1
-        )),
+        // How long the name is says something of it.
+        Some(rest) if rest.strip_prefix('-').is_some_and(safe) => {
+            Finding::Good("the comment is yebisu- and a name in letters that SSH takes".into())
+        }
         _ => Finding::Bad("the comment is another one".into()),
     }
 }
@@ -377,11 +377,8 @@ fn round_trip(reading: &Reading, line: &str, back: Option<&str>) -> Finding {
         return Finding::Bad("the pasteboard has no text".into());
     };
     if back != line {
-        return Finding::Bad(format!(
-            "the pasteboard has {} letters, the line {}",
-            back.chars().count(),
-            line.chars().count()
-        ));
+        // It may be the owner's: nothing is said of it.
+        return Finding::Bad("the pasteboard has another text than the whole line".into());
     }
     let (own, item) = match own(reading) {
         Ok(own) => own,
@@ -390,8 +387,7 @@ fn round_trip(reading: &Reading, line: &str, back: Option<&str>) -> Finding {
     match parse(back) {
         Ok(parsed) if parsed == own && parsed.restricted && parsed.point == item.public => {
             Finding::Good(format!(
-                "{} letters, restrict {KIND}, the key in the Keychain",
-                back.chars().count()
+                "the whole line, restrict {KIND}, the key in the Keychain"
             ))
         }
         Ok(_) => Finding::Bad("the copied line is of another key".into()),

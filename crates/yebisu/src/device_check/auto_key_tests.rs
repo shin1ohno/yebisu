@@ -149,7 +149,9 @@ fn the_comment_names_yebisu() {
         }))
     };
     assert_eq!(of("yebisu"), Finding::Good("the comment is yebisu".into()));
-    assert!(of("yebisu-ab").text().contains("2 letters"));
+    // The name is the owner's, and so is its length.
+    assert_eq!(of("yebisu-ab"), of("yebisu-Work-iPad.2"));
+    assert!(of("yebisu-ab").is_good());
     for wrong in [
         "herdr-ipad",
         "yebisu-",
@@ -184,8 +186,17 @@ fn the_pasteboard_has_the_whole_line() {
     assert!(round_trip(&right(), &whole, Some(&whole)).is_good());
     bad(
         &round_trip(&right(), &whole, Some(&whole[..40])),
-        "40 letters, the line",
+        "another text",
     );
+    // What is there may be a text of the owner's.
+    let short = round_trip(&right(), &whole, Some("ab"));
+    assert_eq!(short, round_trip(&right(), &whole, Some("abcdef")));
+    let named = |name: &str| {
+        let reading = with(|r| r.line = Ok(format!("restrict {}", key_line(1, name))));
+        let line = reading.line.clone().unwrap_or_default();
+        round_trip(&reading, &line, Some(&line))
+    };
+    assert_eq!(named("yebisu-a"), named("yebisu-Work-iPad.2"));
     bad(&round_trip(&right(), &whole, None), "no text");
     let other = format!("restrict {}", key_line(2, "yebisu"));
     bad(&round_trip(&right(), &other, Some(&other)), "another key");

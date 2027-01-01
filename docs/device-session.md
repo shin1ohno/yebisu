@@ -569,7 +569,8 @@ the screen, 1.5 s for the log.
 | `settings_file` | the settings file holds exactly the settings in force |
 | `settings_round_trip` | settings that differ from every default come back from a file unchanged |
 
-No key, no comment, no team and no address is in a detail. `key_line` writes a
+No key, no comment, no team and no address is in a detail, nor how long a text of
+the owner's is. `key_line` writes a
 mark that is made of the key and the session's name, so two readings of one session
 can be compared and nothing else.
 
