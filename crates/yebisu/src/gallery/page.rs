@@ -341,7 +341,7 @@ impl Gallery {
         about.extend(setup::sections(facts, &self.host, place, look));
         about.push(section(
             parts::heading("READ FROM ITS FILES", look),
-            parts::facts(facts, look),
+            self.facts(facts, look, cx),
         ));
         about.push(
             div()

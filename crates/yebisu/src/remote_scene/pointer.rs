@@ -193,6 +193,7 @@ impl RemoteSurface {
     }
 
     fn press(&mut self, target: &Target, button: Button, at: Point, clicks: u8, tap: bool) {
+        self.notice.is_pick_answered = false;
         let Point { x, y } = at;
         target.send(ClientControl::Press {
             win: target.win,

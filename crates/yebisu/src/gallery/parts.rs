@@ -1,13 +1,15 @@
 //! Notes and rows that the parts of the gallery share.
-use super::{look::Look, words};
+use super::{Gallery, GalleryEvent, look::Look, words};
 use crate::{
-    remote_scene::notice::Address,
+    remote_scene::{letters::in_order, notice::Address},
     shell::{
         style::{metric, radius, text, weight},
         text_size::TextPoints as _,
     },
 };
-use gpui::{AnyElement, Div, ElementId, Role, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, ElementId, Role, SharedString, Stateful, div, prelude::*, px, rgb,
+};
 use yebisu_scene_wire::GalleryFacts;
 
 pub(super) use crate::remote_scene::sheet::parts::{Tone, button, header, plain_button};
@@ -70,13 +72,57 @@ pub(super) fn sentences(id: &'static str, sentences: &[String]) -> AnyElement {
         .into_any_element()
 }
 
-/// Everything that reading the files of an entry told: what the person decides
-/// from, so nothing of it is left out.
-pub(super) fn facts(facts: &GalleryFacts, look: &Look) -> AnyElement {
+impl Gallery {
+    /// Everything that reading the files of an entry told, and a button for where
+    /// they come from. The address is the host's, so the button only asks: the
+    /// window's card for links shows what is opened, and only that opens it.
+    pub(super) fn facts(
+        &self,
+        facts: &GalleryFacts,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let address = Address::new(&facts.source);
+        let rows = rows(facts, address.as_ref());
+        let row = |(name, value): (&'static str, String)| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x(px(metric::GAP))
+                .child(
+                    div()
+                        .w(px(130.0))
+                        .flex_none()
+                        .text_color(rgb(look.muted))
+                        .child(name),
+                )
+                .child(div().flex_1().min_w(px(150.0)).child(words::fitted(&value)))
+        };
+        let open = address.map(|address| {
+            let label = "Read Its Files in Safari…";
+            button("gallery-source", label, Tone::Usual, true, look).on_click(
+                cx.listener(move |_, _, _, cx| cx.emit(GalleryEvent::Link(address.clone()))),
+            )
+        });
+        div()
+            .id("gallery-facts")
+            .debug_selector(|| "gallery-facts".into())
+            .flex()
+            .flex_col()
+            .gap(px(metric::INLINE_GAP))
+            .children(rows.into_iter().map(row))
+            .children(open.map(|open| div().flex().child(open)))
+            .into_any_element()
+    }
+}
+
+/// What the person decides from, so nothing of it is left out.
+pub(super) fn rows(facts: &GalleryFacts, address: Option<&Address>) -> Vec<(&'static str, String)> {
     let list = |all: &[String], none: &str| {
         if all.is_empty() {
             none.to_owned()
         } else {
+            let all: Vec<String> = all.iter().map(|one| in_order(one)).collect();
             all.join(", ")
         }
     };
@@ -97,52 +143,22 @@ pub(super) fn facts(facts: &GalleryFacts, look: &Look) -> AnyElement {
         } else {
             &tool.name
         };
-        rows.push(("Asks for", format!("{name} ({state}): {}", tool.command)));
+        let command = in_order(&tool.command);
+        rows.push(("Asks for", format!("{name} ({state}): {command}")));
     }
     if !facts.others.is_empty() {
         rows.push(("Parts by others", list(&facts.others, "")));
     }
     rows.push(("Licence", known(&facts.licence)));
-    rows.push(("Files from", known(&facts.source)));
+    // What is shown is what would be opened.
+    let source = address.map_or_else(|| in_order(&facts.source), |one| one.whole().to_owned());
+    rows.push(("Files from", known(&source)));
     for note in &facts.notes {
         rows.push(("Note", note.clone()));
     }
     // The approval is for the files with this sum, so it can be compared.
     rows.push(("Sum of its files", known(&words::line(&facts.hash))));
-    let row = |(name, value): (&'static str, String)| {
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_x(px(metric::GAP))
-            .child(
-                div()
-                    .w(px(130.0))
-                    .flex_none()
-                    .text_color(rgb(look.muted))
-                    .child(name),
-            )
-            .child(div().flex_1().min_w(px(150.0)).child(value))
-    };
-    let source = Address::new(&facts.source);
-    let open = source.map(|source| {
-        button(
-            "gallery-source",
-            "Read Its Files in Safari",
-            Tone::Usual,
-            true,
-            look,
-        )
-        .on_click(move |_, _, cx| cx.open_url(source.whole()))
-    });
-    div()
-        .id("gallery-facts")
-        .debug_selector(|| "gallery-facts".into())
-        .flex()
-        .flex_col()
-        .gap(px(metric::INLINE_GAP))
-        .children(rows.into_iter().map(row))
-        .children(open.map(|open| div().flex().child(open)))
-        .into_any_element()
+    rows
 }
 
 fn known(words: &str) -> String {

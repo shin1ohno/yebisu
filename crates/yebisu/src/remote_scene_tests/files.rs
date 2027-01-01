@@ -4,9 +4,16 @@ use super::{
     stage::{Stage, app},
     support::{self, Outcome},
 };
-use crate::{question::CALM, remote_scene::files::Places};
+use crate::{
+    question::CALM,
+    remote_scene::{SurfaceEvent, files::Places},
+};
 use gpui::{Modifiers, Pixels, Point, TouchPhase};
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use yebisu_scene_wire::{ClientControl, FolderEntry, FolderPage, HostControl, Notes, Pick};
 
 fn only_files() -> Pick {
@@ -61,6 +68,14 @@ fn press(stage: &mut Stage, name: &'static str) -> Outcome {
     Ok(())
 }
 
+/// The person does something in the host's window, which hears it.
+fn press_window(stage: &mut Stage) -> Outcome {
+    stage.tap(10.0, 10.0);
+    let is_over = |said| matches!(said, ClientControl::Release { .. });
+    while !is_over(stage.said()?) {}
+    Ok(())
+}
+
 fn is_up(stage: &mut Stage) -> bool {
     stage.cx.debug_bounds("remote-files").is_some()
 }
@@ -105,6 +120,74 @@ fn a_file_is_chosen_with_a_mark_and_a_button() -> Outcome {
     assert!(!is_up(&mut stage));
     stage.silence()?;
     // The picture has its fingers again.
+    stage.tap(10.0, 10.0);
+    assert!(matches!(stage.said()?, ClientControl::Press { .. }));
+    Ok(())
+}
+
+/// The sheet covers the way out of the window, and a host can always have another
+/// question.
+#[test]
+fn a_sheet_comes_again_only_when_the_person_wants_it() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let close = place(&mut stage, "remote-close")?;
+    let closed = Rc::new(Cell::new(0));
+    let (kept, surface) = (closed.clone(), stage.surface.clone());
+    stage.cx.update(|_, cx| {
+        let heard = cx.subscribe(&surface, move |_, event: &SurfaceEvent, _| {
+            kept.set(kept.get() + usize::from(*event == SurfaceEvent::Close));
+        });
+        heard.detach();
+    });
+    for id in 1..=3 {
+        let pick = only_files();
+        stage.host.say(&HostControl::Pick { id, pick })?;
+    }
+    stage.until("the questions", |this| this.notice.waiting() == 3)?;
+    press(&mut stage, "remote-files-cancel")?;
+    assert!(!is_up(&mut stage));
+    assert!(stage.cx.debug_bounds("remote-question").is_some());
+    stage.cx.simulate_click(close, Modifiers::default());
+    assert_eq!(closed.get(), 1, "the way out is free");
+
+    // A card like every other, whose yes is not the answer yet.
+    press(&mut stage, "remote-answer-yes")?;
+    assert!(!is_up(&mut stage), "too early");
+    stage.wait(CALM);
+    press(&mut stage, "remote-answer-yes")?;
+    assert!(is_up(&mut stage));
+    press(&mut stage, "remote-files-cancel")?;
+    stage.wait(CALM);
+    stage.cx.simulate_keystrokes("escape");
+    stage.cx.run_until_parked();
+    assert_eq!(stage.read(|this| this.notice.waiting()), 0);
+    let mut refused = Vec::new();
+    while refused.len() < 3 {
+        match stage.said()? {
+            ClientControl::Picked { id, paths: None } => refused.push(id),
+            ClientControl::Browse { .. } | ClientControl::KeyUp { .. } => {}
+            other => return Err(format!("{other:?}").into()),
+        }
+    }
+    assert_eq!(refused, [1, 2, 3]);
+
+    // Who presses something in the window may have asked for it.
+    stage.tap(300.0, 300.0);
+    let pick = only_files();
+    stage.host.say(&HostControl::Pick { id: 4, pick })?;
+    stage.until("the sheet", |this| this.files_are_shown())?;
+    Ok(())
+}
+
+/// yebisu's own sheet for a folder has that number.
+#[test]
+fn a_question_with_the_number_0_is_answered_as_well() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    ask(&mut stage, 0, only_files(), &["a"])?;
+    press(&mut stage, "remote-files-cancel")?;
+    assert_eq!(stage.said()?, ClientControl::Picked { id: 0, paths: None });
     stage.tap(10.0, 10.0);
     assert!(matches!(stage.said()?, ClientControl::Press { .. }));
     Ok(())
@@ -241,6 +324,7 @@ fn the_sheet_outlives_a_link_that_breaks() -> Outcome {
     assert!(!is_up(&mut stage), "it was one question");
 
     // This time it does not ask again.
+    press_window(&mut stage)?;
     ask(&mut stage, 9, only_files(), &["a"])?;
     stage.host.stream.shutdown(std::net::Shutdown::Both)?;
     stage.until("the loss", |this| !this.screen.is_live())?;
@@ -263,6 +347,7 @@ fn a_folder_of_an_earlier_choice_is_one_press_away() -> Outcome {
     press(&mut stage, "remote-files-name-0")?;
     press(&mut stage, "remote-files-choose")?;
     assert_eq!(stage.said()?, picked(8, &["/home/a"]));
+    press_window(&mut stage)?;
     ask(&mut stage, 9, only_files(), &[])?;
     show_other(&mut stage)?;
     press(&mut stage, "remote-files-place-0")?;
@@ -303,6 +388,26 @@ fn a_host_that_does_not_answer_is_said_to() -> Outcome {
     assert_eq!(stage.said()?, browse(8, ""));
     show(&mut stage, 8, "/home", &["a"])?;
     assert!(!stage.act(|this, _, cx| this.files_are_slow(cx)));
+    Ok(())
+}
+
+/// Something of the system may have been over the sheet.
+#[test]
+fn a_sheet_is_read_anew_after_the_app_was_away() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let folders = Pick {
+        folders: true,
+        ..Pick::default()
+    };
+    ask(&mut stage, 8, folders, &["sub/"])?;
+    stage.wait(CALM * 2);
+    stage.act(|this, _, cx| this.return_to_screen(cx));
+    press(&mut stage, "remote-files-choose")?;
+    assert!(is_up(&mut stage));
+    stage.wait(CALM);
+    press(&mut stage, "remote-files-choose")?;
+    assert_eq!(stage.said()?, picked(8, &["/home"]));
     Ok(())
 }
 

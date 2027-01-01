@@ -76,6 +76,7 @@ fn an_entry_is_found_read_approved_installed_and_opened() -> Outcome {
     assert!(hall.bounds("gallery-statement").is_some());
     let steps = hall.bounds("gallery-card-steps");
     assert!(steps.is_some(), "the answer is for what it sets up too");
+    hall.read_card()?;
     hall.wait(CALM);
     hall.click("gallery-yes")?;
     let (id, ask) = hall.deed()?;
@@ -196,6 +197,7 @@ fn an_approval_is_read_before_anything_answers_it() -> Outcome {
     hall.click("gallery-yes")?;
     assert!(hall.read(|gallery| gallery.model.card.is_some())?);
     hall.settle()?;
+    hall.read_card()?;
     hall.wait(CALM);
     hall.click("gallery-yes")?;
     assert!(matches!(hall.deed()?.1, GalleryAsk::Approve { .. }));

@@ -25,7 +25,40 @@ fn a_proposed_name_is_one_name() {
     assert_eq!(as_name("folder/"), "");
     assert_eq!(as_name(&"x".repeat(900)).len(), 240);
     let long = as_name(&format!("{}.json", "日".repeat(300)));
-    assert!(long.len() <= 240 && long.ends_with("日.json"), "{long}");
+    assert!(long.len() <= 240 && long.ends_with("日….json"), "{long}");
+}
+
+/// Other apps go by the ending, so a copy has the one that the person saw.
+#[test]
+fn a_copy_has_the_name_that_was_shown() {
+    for path in [
+        "/home/holiday.mobile\u{200b}config",
+        "/home/notes.html\u{3164}",
+        "/home/report.pdf\u{fe0f}",
+        "/home/x\u{34f}y.png ",
+        "/home/plain.txt",
+    ] {
+        assert_eq!(file_name(path), shown(last(path)), "{path:?}");
+    }
+    // The cut is behind what looks like an ending.
+    for ending in [
+        ".mobileconfig-notes for reading",
+        ".html-notes.and more of them",
+    ] {
+        let (ends, _) = ending.split_once('-').unwrap_or_default();
+        let start = "a".repeat(237 - ends.len());
+        let name = file_name(&format!("/home/{start}{ending}"));
+        assert!(name.len() <= 240, "{name}");
+        assert!(name.contains(ends) && !name.ends_with(ends), "{name}");
+    }
+}
+
+/// The system would take its direction from the first letter.
+#[test]
+fn a_name_is_read_to_its_ending() {
+    assert_eq!(read("a.png"), "a.png");
+    assert_eq!(read("שלום.gpj.exe"), "\u{200e}שלום\u{200e}.gpj.exe");
+    assert!(short_path("/home/שלום.exe").ends_with("\u{200e}.exe"));
 }
 
 #[test]
@@ -71,6 +104,5 @@ fn a_place_of_the_host_becomes_a_folder_or_a_copy() {
         assert_eq!(folder_of(path, reveal), wanted, "{path} {reveal}");
     }
     assert_eq!(file_name("/a/b.pdf"), "b.pdf");
-    assert_eq!(file_name("/a/\u{202e}"), "file");
     assert_eq!(file_name("/a/.."), "file");
 }

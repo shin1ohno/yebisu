@@ -1,6 +1,7 @@
 //! A text of the host in lines that fit, for a list whose rows have one height.
-//! Letters that hide or turn others are shown as a mark, as in names.
-use crate::remote_scene::files::shown_letter;
+//! Letters that hide or turn others are shown as a mark, as in names. Few letters
+//! have no width, so a line that fits is short for the text system as well.
+use crate::remote_scene::letters::marked_line;
 use unicode_width::UnicodeWidthChar as _;
 
 /// More are not made; a text of a megabyte can have as many line breaks.
@@ -14,13 +15,13 @@ pub(super) fn wrapped(text: &str, columns: usize) -> (Vec<String>, bool) {
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let (mut row, mut width) = (String::new(), 0);
-        for letter in line.chars() {
+        for letter in marked_line(line).chars() {
             if lines.len() >= MAX_LINES {
                 return (lines, true);
             }
             let (letter, count) = match letter {
                 '\t' => (' ', TAB - width % TAB),
-                letter => (shown_letter(letter), 1),
+                letter => (letter, 1),
             };
             let wide = if count > 1 {
                 count

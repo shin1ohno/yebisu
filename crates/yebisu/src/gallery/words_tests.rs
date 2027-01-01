@@ -20,6 +20,61 @@ fn letters_that_hide_or_move_others_are_seen() {
     let family = "👨\u{200d}👩\u{200d}👧 日本語のメモ";
     assert_eq!(plain(family), family);
     assert_eq!(plain("pay\u{200d}pal"), "pay�pal");
+    // Spaces of every kind are one in a sentence, and no room to hide behind.
+    assert_eq!(plain("a\u{a0}b\u{2003}c"), "a b c");
+    let far = plain(&format!("a{}b{}c", "\n".repeat(900), " ".repeat(900)));
+    assert!(far.len() < 40, "{far:?}");
+}
+
+#[test]
+fn a_long_line_is_laid_out_in_pieces() {
+    let long = plain(&"ב".repeat(32_000));
+    let most = long.split('\n').map(|line| line.chars().count()).max();
+    assert_eq!(most, Some(1_000));
+    assert_eq!(long.replace('\n', "").chars().count(), 32_000);
+}
+
+/// Whatever the host says, and wherever it stands.
+#[test]
+fn no_text_has_a_line_that_stops_the_screen() {
+    let long = "ש".repeat(9_000);
+    let many = || vec![long.clone(); 2];
+    let facts = facts(GalleryFacts {
+        source: long.clone(),
+        licence: long.clone(),
+        runs: vec!["ש".repeat(100); 200],
+        notes: many(),
+        tools: vec![GalleryTool {
+            name: long.clone(),
+            command: long.clone(),
+            missing: true,
+        }],
+        ..GalleryFacts::default()
+    });
+    let item = item(GalleryItem {
+        name: long.clone(),
+        summary: long.clone(),
+        tried: format!("Fails: {long}"),
+        ..notes()
+    });
+    let rows = super::super::parts::rows(&facts, None);
+    let rows = rows.into_iter().map(|(_, value)| fitted(&value));
+    let rest = [item.name.clone(), item.summary.clone()];
+    let all = rows.chain(rest).chain(obstacles(&item, &facts, "studio"));
+    for text in all {
+        let most = text.split('\n').map(|line| line.chars().count()).max();
+        // With the words of yebisu around it.
+        assert!(most.is_some_and(|most| most < 1_200), "{most:?}");
+    }
+}
+
+#[test]
+fn a_line_is_laid_out_in_short_pieces() {
+    let line = "é".repeat(2 * MOST_IN_LINE + 1);
+    let all: Vec<&str> = pieces(&line).collect();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all.concat(), line);
+    assert_eq!(pieces("").collect::<Vec<_>>(), [""]);
 }
 
 #[test]

@@ -1,21 +1,12 @@
 //! An address of the host for Safari. The person decides from what the card
 //! shows, so the card shows the very text that is opened, all of it, and the
 //! name of the computer it leads to for itself.
+use super::letters::is_hidden;
 use std::ops::Range;
 use url::Url;
 
 /// Longer than addresses for signing in, and short enough to be looked through.
 const MAX_LENGTH: usize = 2048;
-
-/// Reorders the letters around it: an address could look like another one.
-pub(crate) fn reorders(c: char) -> bool {
-    matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
-/// Takes no place, so nobody sees that it is there.
-pub(crate) fn is_unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
-}
 
 /// An address that may be offered. Only ASCII is left of it: other letters are
 /// written as Safari would send them, so none can look like another.
@@ -29,7 +20,7 @@ impl Address {
     /// `None` for anything but https, for one with a user name, which could pass
     /// for the site, and for one that is too long to be looked through.
     pub(crate) fn new(text: &str) -> Option<Self> {
-        let odd = |c: char| c.is_control() || c.is_whitespace() || reorders(c) || is_unseen(c);
+        let odd = |c: char| c.is_whitespace() || is_hidden(c);
         if !text.starts_with("https://") || text.contains(odd) {
             return None;
         }

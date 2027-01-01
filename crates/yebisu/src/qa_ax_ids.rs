@@ -744,6 +744,9 @@ pub(crate) const GALLERY_REMOVE: &str = "qa.gallery.remove";
 pub(crate) const GALLERY_APPROVE: &str = "qa.gallery.approve";
 #[cfg(feature = "gallery-list")]
 pub(crate) const GALLERY_CANCEL: &str = "qa.gallery.cancel";
+/// Goes on in a card that is longer than the screen; its yes works at the end.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_MORE: &str = "qa.gallery.more";
 /// Stops everything of the gallery on the host, or starts it again.
 #[cfg(feature = "gallery-list")]
 pub(crate) const GALLERY_SWITCH: &str = "qa.gallery.switch";

@@ -58,6 +58,7 @@ impl RemoteSurface {
                     GalleryEvent::Hide => this.hide_gallery(window, cx),
                     GalleryEvent::Retry => this.retry(cx),
                     GalleryEvent::Notice(text) => this.note(text.clone(), cx),
+                    GalleryEvent::Link(address) => this.ask_to_open(address.clone(), window, cx),
                 });
             let answers = cx.observe(&gallery, |this, _, cx| this.release_note(cx));
             self.gallery.open = Some(Open {

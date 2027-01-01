@@ -34,6 +34,7 @@ mod gradient;
 mod ime;
 mod keys;
 mod kitchen;
+pub(crate) mod letters;
 mod make;
 #[cfg(target_os = "ios")]
 mod native;
@@ -488,10 +489,8 @@ impl RemoteSurface {
         self.hidden = false;
         self.tell_sight();
         // A card that was under something of the system has to be read anew, and
-        // no finger is left of those that were down.
-        self.gate.start_over();
-        self.gate.lose_press();
-        self.files_returned(cx);
+        // no finger is left of those that were down. This holds for the sheets too.
+        question::returned(cx);
         cx.notify();
     }
 

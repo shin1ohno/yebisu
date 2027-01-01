@@ -80,6 +80,7 @@ impl RemoteSurface {
         let Some(win) = self.screen.front().map(|shown| shown.window()) else {
             return;
         };
+        self.notice.is_pick_answered &= event.is_held;
         let mods = self.keys.mods();
         self.say([ClientControl::KeyDown {
             win,
@@ -144,6 +145,7 @@ impl RemoteSurface {
     // The key row.
 
     pub(super) fn row_key_down(&mut self, key: RowKey, cx: &mut Context<Self>) {
+        self.notice.is_pick_answered = false;
         let now = cx.background_executor().now();
         let down = self.keys.press(key, now);
         self.say(down);

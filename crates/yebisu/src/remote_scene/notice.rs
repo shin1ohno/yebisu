@@ -2,14 +2,17 @@
 //! picture, and questions of the host. Texts of the host are shown as plain
 //! text, cut short, and named as the host's. How a question is asked and when an
 //! answer counts is one rule for all of them (`question.rs`).
-pub(crate) use super::address::{Address, is_unseen, reorders};
+pub(crate) use super::address::Address;
 use super::{
-    RemoteSurface, SurfaceEvent, files, sent,
+    RemoteSurface, SurfaceEvent, files,
+    letters::{MARK, marked},
+    sent,
     viewer::{Part, is_place},
 };
 use crate::{
     question::Asks,
     shell::{
+        scroll_indicator::ScrollIndicator,
         style::{color, metric, radius, shadow, text, weight},
         text_size::TextPoints as _,
     },
@@ -35,7 +38,11 @@ const CLOSE: &str = "Close";
 /// The host asks, the person answers.
 #[derive(Clone, Debug)]
 pub(super) enum Question {
-    OpenUrl(Address),
+    OpenUrl {
+        address: Address,
+        /// The person pressed something for it, and the host chose where it leads.
+        is_wanted: bool,
+    },
     ReadClipboard {
         id: u32,
         from: Uplink,
@@ -45,7 +52,7 @@ pub(super) enum Question {
         path: String,
         reveal: bool,
     },
-    /// A sheet asks this one, not a card (`files.rs`).
+    /// A sheet asks this one (`files.rs`), after a card if it comes again.
     Pick {
         id: u32,
         pick: Pick,
@@ -62,6 +69,12 @@ pub(super) struct Notice {
     pub(super) said_over: Option<(u32, u32)>,
     /// The last words for the app's note that came while a question was there.
     held: Option<SurfaceEvent>,
+    /// The sheet for files was answered, and the person has pressed nothing in the
+    /// host's window since. The sheet covers the way out of the window, so it does
+    /// not come up again by itself: a host could always have another question.
+    pub(super) is_pick_answered: bool,
+    /// Of a long address.
+    address: ScrollIndicator,
 }
 
 impl Notice {
@@ -91,7 +104,7 @@ impl Notice {
         let waits = |question: &Question| match question {
             Question::ReadClipboard { from, .. } => from.is_open(),
             Question::Pick { from, .. } => from.is_open() || !is_live,
-            Question::OpenUrl(_) | Question::ShowPlace { .. } => true,
+            Question::OpenUrl { .. } | Question::ShowPlace { .. } => true,
         };
         let is_gone = self.questions.front().is_some_and(|first| !waits(first));
         self.questions.retain(waits);
@@ -118,14 +131,8 @@ impl Notice {
 
 /// A text of the host for one line or a short paragraph.
 pub(crate) fn shortened(text: &str) -> String {
-    let clean = |c: char| {
-        if c.is_control() || reorders(c) {
-            ' '
-        } else {
-            c
-        }
-    };
-    let mut short: String = text.chars().take(MAX_TEXT).map(clean).collect();
+    let start: String = text.chars().take(MAX_TEXT).collect();
+    let mut short = marked(&start).replace(MARK, " ");
     if text.chars().nth(MAX_TEXT).is_some() {
         short.push('…');
     }
@@ -277,7 +284,10 @@ impl RemoteSurface {
                     self.note(words, cx);
                     return;
                 };
-                self.notice.ask(Question::OpenUrl(address))
+                self.notice.ask(Question::OpenUrl {
+                    address,
+                    is_wanted: false,
+                })
             }
             HostControl::OpenFile { path, reveal } => {
                 if !is_place(&path) {
@@ -325,9 +335,9 @@ impl RemoteSurface {
         let can_ask = self.notice.asks() && !self.looks();
         if can_ask && !self.gate.is_open() && self.gate.open() {
             self.let_go(cx);
-            if let Some(Question::Pick { id, pick, from }) = self.notice.questions.front() {
-                let (id, pick, from) = (*id, pick.clone(), from.clone());
-                self.choose_files(id, pick, from, window, cx);
+            self.notice.address = ScrollIndicator::default();
+            if !self.notice.is_pick_answered {
+                self.show_pick(window, cx);
             }
         }
         self.cover_gallery(self.gate.is_open(), cx);
@@ -335,8 +345,40 @@ impl RemoteSurface {
         self.follow_keyboard(window);
     }
 
+    /// The sheet of the first question, if that asks for files.
+    fn show_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Question::Pick { id, pick, from }) = self.notice.questions.front() {
+            let (id, pick, from) = (*id, pick.clone(), from.clone());
+            self.choose_files(id, pick, from, window, cx);
+        }
+    }
+
+    /// The person wants to open an address that the host gave. It is a question
+    /// like every other link of the host.
+    #[cfg(feature = "gallery-list")]
+    pub(super) fn ask_to_open(
+        &mut self,
+        address: Address,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let question = Question::OpenUrl {
+            address,
+            is_wanted: true,
+        };
+        // Where so many wait, one of them is on the screen.
+        if self.notice.ask(question).is_ok() {
+            self.ask_next(window, cx);
+        }
+    }
+
     /// The person pressed a button of the question, or a key.
     fn answered(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if yes && matches!(self.notice.questions.front(), Some(Question::Pick { .. })) {
+            // The sheet answers it. Until then it is the question that is asked.
+            self.show_pick(window, cx);
+            return;
+        }
         self.gate.close();
         match self.notice.take_first() {
             Some(Question::ShowPlace { path, reveal }) if yes => {
@@ -350,7 +392,7 @@ impl RemoteSurface {
     }
 
     fn press_answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.gate.takes_press(cx.background_executor().now()) {
+        if self.gate.takes_press(cx) {
             self.answered(yes, window, cx);
         }
     }
@@ -436,7 +478,13 @@ impl RemoteSurface {
     fn question_card(&self, question: &Question, cx: &mut Context<Self>) -> Option<AnyElement> {
         let host = &self.host;
         let (words, detail, yes, no) = match question {
-            Question::Pick { .. } => return None,
+            Question::Pick { .. } if self.files_are_shown() => return None,
+            Question::Pick { .. } => (
+                format!("{host} asks for files again."),
+                None,
+                "Choose…",
+                "Cancel",
+            ),
             Question::ShowPlace { path, reveal } => {
                 let is_folder = *reveal || path.ends_with('/');
                 let what = if is_folder { "a folder" } else { "a file" };
@@ -447,9 +495,13 @@ impl RemoteSurface {
                     "Cancel",
                 )
             }
-            Question::OpenUrl(address) => (
-                format!("{host} wants to open a link."),
-                Some(address_lines(address)),
+            Question::OpenUrl { address, is_wanted } => (
+                if *is_wanted {
+                    format!("Open this address? It comes from {host}.")
+                } else {
+                    format!("{host} wants to open a link.")
+                },
+                Some(address_lines(address, &self.notice.address)),
                 "Open",
                 "Cancel",
             ),
@@ -460,7 +512,7 @@ impl RemoteSurface {
                 "Don't Allow",
             ),
         };
-        let is_on = self.gate.is_calm(cx.background_executor().now());
+        let is_on = self.gate.is_calm(cx);
         let button = |id, label, yes| {
             crate::settings_sheet::button(id, label, is_on).on_click(
                 cx.listener(move |this, _, window, cx| this.press_answer(yes, window, cx)),
@@ -505,8 +557,8 @@ impl RemoteSurface {
 
 fn answer(question: &Question, yes: bool, cx: &mut Context<RemoteSurface>) {
     match question {
-        Question::OpenUrl(address) if yes => cx.open_url(address.whole()),
-        Question::OpenUrl(_) | Question::ShowPlace { .. } => {}
+        Question::OpenUrl { address, .. } if yes => cx.open_url(address.whole()),
+        Question::OpenUrl { .. } | Question::ShowPlace { .. } => {}
         Question::Pick { id, from, .. } => {
             // Only its sheet says yes.
             sent(from.send(ClientControl::Picked {
@@ -525,7 +577,7 @@ fn answer(question: &Question, yes: bool, cx: &mut Context<RemoteSurface>) {
 
 /// The site for itself, its registered end bright, and below it all that is
 /// opened.
-fn address_lines(address: &Address) -> AnyElement {
+fn address_lines(address: &Address, scroll: &ScrollIndicator) -> AnyElement {
     let bright = HighlightStyle {
         color: Some(rgb(color::TEXT).into()),
         font_weight: Some(weight::SEMIBOLD),
@@ -550,8 +602,11 @@ fn address_lines(address: &Address) -> AnyElement {
                 .debug_selector(|| "remote-question-address".into())
                 .max_h(px(ADDRESS))
                 .overflow_y_scroll()
+                .track_scroll(scroll.handle())
                 .text_points(text::SECONDARY)
-                .child(address.whole().to_owned()),
+                .child(address.whole().to_owned())
+                // It is there from the start, so nobody takes a part for the whole.
+                .child(scroll.thumb_kept(true)),
         )
         .into_any_element()
 }
@@ -567,7 +622,7 @@ fn place_lines(path: &str) -> AnyElement {
                 .id("remote-question-name")
                 .debug_selector(|| "remote-question-name".into())
                 .line_clamp(3)
-                .child(files::shown(files::last(path))),
+                .child(files::read(files::last(path))),
         )
         .child(
             div()

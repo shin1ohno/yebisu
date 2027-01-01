@@ -11,7 +11,10 @@
 //! means; the rest draws it.
 use crate::{
     question::{self, Asks, Gate},
-    remote_scene::{Around, notice::said_by},
+    remote_scene::{
+        Around,
+        notice::{Address, said_by},
+    },
     shell::{
         scroll_indicator::ScrollIndicator,
         style::{metric, text, weight},
@@ -20,7 +23,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, RenderImage, Role, ScrollStrategy, SharedString, Subscription,
+    KeyDownEvent, RenderImage, Role, ScrollStrategy, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, div, prelude::*, px, rgb,
 };
 use std::sync::Arc;
@@ -28,6 +31,7 @@ use yebisu_scene_client::{Error, Uplink};
 use yebisu_scene_wire::{ClientControl, GalleryAnswer, HostControl};
 
 mod card;
+mod fold;
 mod list;
 mod model;
 mod page;
@@ -42,6 +46,7 @@ use crate::remote_scene::sheet::{
     look::Look,
     search::{Kind, SearchField, Searched},
 };
+use fold::Fold;
 use model::{Effect, Model};
 use parts::Tone;
 use picture::Part;
@@ -80,6 +85,9 @@ pub(crate) enum GalleryEvent {
     /// Dial again.
     Retry,
     Notice(String),
+    /// The person wants to see this address. The host gave it, so the window asks
+    /// before it is opened.
+    Link(Address),
 }
 
 pub(crate) struct Gallery {
@@ -97,13 +105,15 @@ pub(crate) struct Gallery {
     rows: UniformListScrollHandle,
     rows_thumb: ScrollIndicator,
     page_thumb: ScrollIndicator,
-    card_thumb: ScrollIndicator,
+    /// Of the card.
+    fold: Fold,
     /// For the card.
     gate: Gate,
     /// A question of the host's window lies over the gallery.
     is_covered: bool,
     /// The picture of the entry on the screen, and the file it was made from.
     picture: Option<(String, Arc<RenderImage>)>,
+    unpacking: Option<Task<()>>,
 }
 
 impl EventEmitter<GalleryEvent> for Gallery {}
@@ -144,10 +154,11 @@ impl Gallery {
             rows,
             rows_thumb,
             page_thumb: ScrollIndicator::default(),
-            card_thumb: ScrollIndicator::default(),
+            fold: Fold::default(),
             gate: Gate::default(),
             is_covered: false,
             picture: None,
+            unpacking: None,
         }
     }
 
@@ -187,6 +198,7 @@ impl Gallery {
     /// The card of the model comes up once no finger is down.
     fn show_card(&mut self, cx: &mut Context<Self>) {
         if self.model.card.is_some() && !self.gate.is_open() && self.gate.open() {
+            self.fold = Fold::default();
             cx.notify();
         }
     }
@@ -260,7 +272,6 @@ impl Gallery {
                     // Another card than the one before.
                     self.gate.close();
                     self.show_card(cx);
-                    self.card_thumb = ScrollIndicator::default();
                     if !self.is_shown {
                         let words = "The gallery waits for your approval.";
                         cx.emit(GalleryEvent::Notice(words.to_owned()));
@@ -272,12 +283,13 @@ impl Gallery {
         self.ask(cx);
     }
 
-    /// Unpacks a picture away from the UI thread.
-    fn unpack(&self, path: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
+    /// Unpacks a picture away from the UI thread. One that waited for its turn
+    /// while the person went on is not unpacked any more.
+    fn unpack(&mut self, path: String, bytes: Vec<u8>, cx: &mut Context<Self>) {
         let work = cx
             .background_executor()
             .spawn(async move { picture::unpack(&bytes) });
-        cx.spawn(async move |weak, cx| {
+        self.unpacking = Some(cx.spawn(async move |weak, cx| {
             let pixels = work.await;
             let _closed = weak.update(cx, |this, cx| {
                 match pixels {
@@ -286,8 +298,7 @@ impl Gallery {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Sends what has to be asked. Never blocks; a message that a connection did
@@ -418,6 +429,7 @@ impl Gallery {
             "picture": self.picture.is_some(),
             "works": self.model.work.is_some(),
             "card": self.model.card.is_some(),
+            "card_read": self.fold.is_read(),
         })
     }
 

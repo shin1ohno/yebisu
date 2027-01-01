@@ -30,11 +30,12 @@ use yebisu_scene_wire::{
     GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryStep, GalleryTool, Notes,
 };
 
+mod cards;
 mod flow;
 mod sizes;
 
 /// Everything a finger can press, wherever it is.
-const CONTROLS: [&str; 24] = [
+const CONTROLS: [&str; 25] = [
     "gallery-again",
     "gallery-back",
     "gallery-close",
@@ -45,6 +46,7 @@ const CONTROLS: [&str; 24] = [
     "gallery-kind-Installed",
     "gallery-kind-Layouts",
     "gallery-kind-Mods",
+    "gallery-more",
     "gallery-no",
     "gallery-open",
     "gallery-read-again",
@@ -239,9 +241,13 @@ impl<'a> Hall<'a> {
     /// What the gallery asks for next.
     fn asked(&mut self) -> Outcome<(u32, GalleryAsk)> {
         self.stage.cx.run_until_parked();
-        match self.stage.said()? {
-            ClientControl::Gallery { id, ask } => Ok((id, ask)),
-            other => Err(format!("no question: {other:?}").into()),
+        loop {
+            match self.stage.said()? {
+                ClientControl::Gallery { id, ask } => return Ok((id, ask)),
+                // Of a test that changes the window.
+                ClientControl::Resize { .. } => {}
+                other => return Err(format!("no question: {other:?}").into()),
+            }
         }
     }
 
@@ -347,6 +353,18 @@ impl<'a> Hall<'a> {
 
     fn wait(&mut self, time: Duration) {
         self.stage.wait(time);
+    }
+
+    /// Goes through the card until its end is on the screen.
+    fn read_card(&mut self) -> Outcome {
+        for _ in 0..200 {
+            self.stage.cx.run_until_parked();
+            if self.read(|gallery| gallery.fold.is_read())? {
+                return Ok(());
+            }
+            self.click("gallery-more")?;
+        }
+        Err("the card has no end".into())
     }
 
     /// What the app would show as a notice.

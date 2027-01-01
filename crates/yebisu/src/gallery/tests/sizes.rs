@@ -51,7 +51,7 @@ fn check(hall: &mut Hall, width: f32, height: f32, what: &str) -> Outcome {
     // Nothing that a finger presses lies on something else that it presses.
     for (at, (name, bounds)) in controls.iter().enumerate() {
         for (other, theirs) in controls.iter().skip(at + 1) {
-            let card = ["gallery-no", "gallery-yes"];
+            let card = ["gallery-more", "gallery-no", "gallery-yes"];
             if card.contains(name) != card.contains(other) {
                 continue;
             }

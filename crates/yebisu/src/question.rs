@@ -14,15 +14,35 @@
 //!   neither does a key that is held.
 //! - Only a press on its button says yes. Return and Escape say no: who types a
 //!   line does not look at what has come up meanwhile.
+//! - After the app was away every question is read anew, wherever it is asked
+//!   ([`returned`]): something of the system may have been above it.
 use gpui::{
-    Context, DispatchPhase, Entity, IntoElement, KeyDownEvent, LongPressEvent, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource, Styled as _, Task, TouchDragEvent,
-    TouchPhase, Window, canvas,
+    App, Context, DispatchPhase, Entity, Global, IntoElement, KeyDownEvent, LongPressEvent,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource, Styled as _, Task,
+    TouchDragEvent, TouchPhase, Window, canvas,
 };
 use std::time::{Duration, Instant};
 
 /// How long a question is read before anything answers it.
 pub(crate) const CALM: Duration = Duration::from_millis(600);
+
+/// How often the app came back to the screen.
+#[derive(Default)]
+struct Returns(u64);
+
+impl Global for Returns {}
+
+/// The app is on the screen again. All gates of the app hear of it by themselves,
+/// so no view that asks can be forgotten.
+pub(crate) fn returned(cx: &mut App) {
+    cx.default_global::<Returns>().0 += 1;
+    // A view that is not drawn again would show buttons that do not work.
+    cx.refresh_windows();
+}
+
+fn returns(cx: &App) -> u64 {
+    cx.try_global::<Returns>().map_or(0, |returns| returns.0)
+}
 
 /// A view that asks. It has one question at a time.
 pub(crate) trait Asks: Sized + 'static {
@@ -47,6 +67,8 @@ pub(crate) struct Gate {
     wake: Option<Task<()>>,
     /// Nobody will hear the end of the last press.
     is_lost: bool,
+    /// The [`Returns`] that it knows of, once it was painted.
+    returns: Option<u64>,
 }
 
 impl Gate {
@@ -78,14 +100,22 @@ impl Gate {
     }
 
     /// Whether the buttons of the question work now.
-    pub(crate) fn is_calm(&self, now: Instant) -> bool {
+    pub(crate) fn is_calm(&self, cx: &App) -> bool {
+        self.returns == Some(returns(cx)) && self.is_calm_at(cx.background_executor().now())
+    }
+
+    fn is_calm_at(&self, now: Instant) -> bool {
         self.calm_since().is_some_and(|since| now >= since)
     }
 
     /// Whether the press that ends now may answer.
-    pub(crate) fn takes_press(&self, now: Instant) -> bool {
+    pub(crate) fn takes_press(&self, cx: &App) -> bool {
+        self.is_calm(cx) && self.takes_press_at(cx.background_executor().now())
+    }
+
+    fn takes_press_at(&self, now: Instant) -> bool {
         let began = self.calm_since().zip(self.pressed);
-        self.is_open && self.is_calm(now) && began.is_some_and(|(since, at)| at >= since)
+        self.is_open && self.is_calm_at(now) && began.is_some_and(|(since, at)| at >= since)
     }
 
     /// Whether this key says no. None says yes.
@@ -94,6 +124,7 @@ impl Gate {
         event: &KeyDownEvent,
         cx: &mut Context<V>,
     ) -> bool {
+        self.follow_returns(cx);
         let now = cx.background_executor().now();
         if event.is_held || self.disturb(now) {
             cx.notify();
@@ -105,7 +136,7 @@ impl Gate {
     /// Somebody presses something. True if that was too early, and the time to read
     /// starts anew with the next picture.
     fn disturb(&mut self, now: Instant) -> bool {
-        let is_early = self.is_open && !self.is_calm(now);
+        let is_early = self.is_open && !self.is_calm_at(now);
         if is_early {
             self.start_over();
         }
@@ -114,6 +145,16 @@ impl Gate {
 
     fn calm_since(&self) -> Option<Instant> {
         self.readable.map(|since| since + CALM)
+    }
+
+    /// What was read before the app was away does not count.
+    fn follow_returns(&mut self, cx: &App) {
+        let returns = returns(cx);
+        if self.returns.is_some_and(|known| known != returns) {
+            self.start_over();
+            self.lose_press();
+        }
+        self.returns = Some(returns);
     }
 
     /// The view was away, so what was down has been let go of unheard.
@@ -136,6 +177,7 @@ impl Gate {
 
     /// The question was painted.
     fn painted<V: Asks>(&mut self, is_on_top: bool, cx: &Context<V>) {
+        self.follow_returns(cx);
         if !self.is_open || !is_on_top {
             self.start_over();
         } else if self.readable.is_none() {
@@ -204,6 +246,7 @@ fn listen<V: Asks>(view: &Entity<V>, window: &mut Window) {
                     match press(event, this.gate(), window) {
                         Some(Press::Begins) => {
                             let now = cx.background_executor().now();
+                            this.gate().follow_returns(cx);
                             if this.gate().down(now) {
                                 cx.notify();
                             }

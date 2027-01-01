@@ -21,6 +21,20 @@ fn nothing_hides_in_a_text() {
     );
 }
 
+/// The text system lays out a row on the UI thread, in the square of its length
+/// for some scripts.
+#[test]
+fn no_row_has_many_letters_though_they_have_no_width() {
+    for letter in ['\u{5b0}', '\u{301}', '\u{200b}', '\u{1160}'] {
+        let text = format!("א{}", String::from(letter).repeat(1 << 17));
+        let most = lines(&text, 100)
+            .iter()
+            .map(|row| row.chars().count())
+            .max();
+        assert!(most.is_some_and(|most| most <= 600), "{letter:?}: {most:?}");
+    }
+}
+
 #[test]
 fn a_text_of_breaks_ends() {
     let (lines, is_cut) = wrapped(&"\n".repeat(1 << 20), 80);

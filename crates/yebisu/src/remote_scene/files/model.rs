@@ -201,10 +201,9 @@ impl Files {
                 break;
             }
             if is_name(&entry.name) {
-                let shown = names::shown(&entry.name);
                 folder.rows.push(Row {
-                    folded: shown.to_lowercase(),
-                    shown,
+                    folded: names::shown(&entry.name).to_lowercase(),
+                    shown: names::read(&entry.name),
                     name: entry.name,
                     is_folder: entry.folder,
                     bytes: entry.bytes,

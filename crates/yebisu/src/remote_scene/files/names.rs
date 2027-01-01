@@ -1,34 +1,13 @@
-//! Names of the host's files as they may be shown. A name can hold letters that
-//! nobody sees, or that turn the ones around them: `gnp.exe` can look like
-//! `exe.png`. Each of them is shown as a mark in its place.
-use crate::remote_scene::notice::{is_unseen, reorders};
+//! Names of the host's files as they may be shown, with a mark for what hides
+//! (`letters`).
+use crate::remote_scene::letters::{MARK, in_order, marked};
 
-const MARK: char = '\u{fffd}';
 /// Characters of a path in one line.
 const MAX_LINE: usize = 90;
 
-fn is_hidden(c: char) -> bool {
-    let is_odd_space = c.is_whitespace() && c != ' ' && c != '\u{3000}';
-    // Variation selectors and tags are seen nowhere.
-    let is_selector = matches!(c, '\u{fe00}'..='\u{fe0e}' | '\u{e0000}'..='\u{e0fff}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{180b}'..='\u{180f}' | '\u{2065}'..='\u{206f}' | '\u{fff0}'..='\u{fffb}');
-    c.is_control() || reorders(c) || is_unseen(c) || is_odd_space || is_selector
-}
-
-/// A letter of a text, or the mark for one that hides or turns others.
-pub(in crate::remote_scene) fn shown_letter(letter: char) -> char {
-    if is_hidden(letter) { MARK } else { letter }
-}
-
 /// The name with a mark for everything that hides or turns letters.
 pub(in crate::remote_scene) fn shown(name: &str) -> String {
-    let mut before = ' ';
-    let marked = |c: char| {
-        // It asks for the colours of a sign, and means nothing after a letter.
-        let is_idle = c == '\u{fe0f}' && before.is_alphanumeric();
-        before = c;
-        if is_hidden(c) || is_idle { MARK } else { c }
-    };
-    let mut shown: String = name.chars().map(marked).collect();
+    let mut shown = marked(name);
     // Spaces at the end push nothing away that is there.
     if shown.ends_with(' ') {
         shown.pop();
@@ -37,21 +16,24 @@ pub(in crate::remote_scene) fn shown(name: &str) -> String {
     shown
 }
 
-/// What a host proposes as a name, without what cannot be in one.
+/// What a host proposes as a name, without what cannot be in one. The person sees
+/// and changes it before it is used.
 pub(super) fn as_name(words: &str) -> String {
     let last = words.rsplit('/').next().unwrap_or_default();
-    fitted(last.chars().filter(|c| !is_hidden(*c)).collect())
+    fitted(marked(last).replace(MARK, ""))
 }
 
-/// Shortened before its ending to what a file system takes.
+/// Shortened in its middle to what a file system takes. Other apps go by the
+/// ending, so it keeps its own and gets no other one where it is cut.
 fn fitted(name: String) -> String {
     const MOST: usize = 240;
+    const CUT: &str = "…";
     if name.len() <= MOST {
         return name;
     }
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     let ending = ending.filter(|ending| ending.len() <= 12);
-    let ending = ending.map_or_else(String::new, |ending| format!(".{ending}"));
+    let ending = ending.map_or_else(|| CUT.to_owned(), |ending| format!("{CUT}.{ending}"));
     let mut room = MOST - ending.len();
     let fits = |letter: &char| {
         let left = room.checked_sub(letter.len_utf8());
@@ -62,15 +44,21 @@ fn fitted(name: String) -> String {
     start + &ending
 }
 
+/// The name for the screen: also one that has words from right to left is read
+/// from its first letter to its ending.
+pub(in crate::remote_scene) fn read(name: &str) -> String {
+    in_order(&shown(name))
+}
+
 /// A path for one line: the end says where it is.
 pub(in crate::remote_scene) fn short_path(path: &str) -> String {
     let shown = shown(path);
     let count = shown.chars().count();
     if count <= MAX_LINE {
-        return shown;
+        return in_order(&shown);
     }
     let tail: String = shown.chars().skip(count - MAX_LINE + 1).collect();
-    format!("…{tail}")
+    in_order(&format!("…{tail}"))
 }
 
 /// The last name of a path.
@@ -79,9 +67,10 @@ pub(in crate::remote_scene) fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// A name for a copy of this file on the iPad.
+/// A name for a copy of this file on the iPad: the one that the person saw, its
+/// marks with it. Without them it could become a file of another type.
 pub(in crate::remote_scene) fn file_name(path: &str) -> String {
-    let name = as_name(last(path));
+    let name = fitted(shown(last(path)));
     let is_name = !name.is_empty() && name.chars().any(|c| c != '.');
     if is_name { name } else { "file".to_owned() }
 }

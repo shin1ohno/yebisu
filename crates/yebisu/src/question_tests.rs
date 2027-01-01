@@ -9,29 +9,29 @@ fn nothing_answers_what_could_not_be_read() {
     gate.down(start);
     gate.up();
     for now in all {
-        assert!(!gate.takes_press(now), "there is no question");
+        assert!(!gate.takes_press_at(now), "there is no question");
     }
     assert!(gate.open());
     for now in all {
         // It is open, but no picture has shown it.
-        assert!(!gate.is_calm(now) && !gate.takes_press(now));
+        assert!(!gate.is_calm_at(now) && !gate.takes_press_at(now));
     }
     gate.readable = Some(start);
     assert!(gate.down(start + soon), "too early");
     gate.up();
     assert!(
-        !gate.takes_press(start + CALM * 2),
+        !gate.takes_press_at(start + CALM * 2),
         "it has to be read anew"
     );
     gate.readable = Some(start + soon);
-    assert!(!gate.takes_press(start + CALM * 2), "and pressed anew");
+    assert!(!gate.takes_press_at(start + CALM * 2), "and pressed anew");
     gate.readable = Some(start);
     assert!(!gate.down(start + CALM));
     gate.up();
-    assert!(gate.takes_press(start + CALM * 2));
+    assert!(gate.takes_press_at(start + CALM * 2));
     gate.start_over();
     assert!(
-        !gate.takes_press(start + CALM * 2),
+        !gate.takes_press_at(start + CALM * 2),
         "something was above it"
     );
     gate.close();

@@ -96,7 +96,7 @@ impl Viewer {
         thumb.share(&rows.0.borrow().base_handle);
         let mut this = Self {
             host,
-            name: files::shown(files::last(&path)),
+            name: files::read(files::last(&path)),
             reading: Reading::new(path),
             id,
             shown: Shown::Nothing,

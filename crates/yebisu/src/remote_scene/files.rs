@@ -2,7 +2,7 @@
 //! one that shows a folder. The dialog is yebisu's own and the files are the
 //! host's. Nothing is answered without a press of the person on a button that has
 //! been there to be read, and Cancel is always there.
-use super::{RemoteSurface, notice::Question, sent, viewer::LOOK};
+use super::{RemoteSurface, notice::Question, sent};
 use gpui::{AnyElement, AppContext as _, Context, Entity, IntoElement as _, Subscription, Window};
 use view::{FilesEvent, FilesSheet};
 use yebisu_scene_client::Uplink;
@@ -14,11 +14,14 @@ mod view;
 
 pub(crate) use model::Places;
 pub(super) use model::{Files, Purpose, is_path};
-pub(super) use names::{file_name, folder_of, last, short_path, shown, shown_letter, size};
+pub(super) use names::{file_name, folder_of, last, read, short_path, size};
 
 pub(super) struct Open {
     /// Of the `pick`.
     id: u32,
+    /// It shows a folder and answers nothing. The number does not tell: a host may
+    /// give its question any.
+    is_look: bool,
     sheet: Entity<FilesSheet>,
     _events: Subscription,
 }
@@ -31,7 +34,7 @@ impl RemoteSurface {
 
     /// The sheet shows a folder and asks nothing.
     pub(super) fn files_are_looked_at(&self) -> bool {
-        self.files.as_ref().is_some_and(|open| open.id == LOOK)
+        self.files.as_ref().is_some_and(|open| open.is_look)
     }
 
     /// The host asks for files, and its question is the first one.
@@ -56,6 +59,7 @@ impl RemoteSurface {
         cx: &mut Context<Self>,
     ) {
         let (host, places) = (self.host.clone(), self.places.clone());
+        let is_look = matches!(files.purpose, Purpose::Look { .. });
         let sheet = cx.new(|cx| FilesSheet::new(host, files, places, uplink, window, cx));
         let events = cx.subscribe_in(&sheet, window, |this, sheet, event, window, cx| {
             let places = sheet.read(cx).places().clone();
@@ -72,6 +76,7 @@ impl RemoteSurface {
         });
         self.files = Some(Open {
             id,
+            is_look,
             sheet,
             _events: events,
         });
@@ -84,6 +89,7 @@ impl RemoteSurface {
                 sent(from.send(ClientControl::Picked { id, paths }));
             }
             self.gate.close();
+            self.notice.is_pick_answered = true;
         }
         self.close_files(window, cx);
         self.ask_next(window, cx);
@@ -124,13 +130,6 @@ impl RemoteSurface {
         open.sheet
             .update(cx, |sheet, cx| sheet.take_keys(window, cx));
         true
-    }
-
-    /// The app is on the screen again.
-    pub(super) fn files_returned(&self, cx: &mut Context<Self>) {
-        if let Some(open) = &self.files {
-            open.sheet.update(cx, FilesSheet::returned);
-        }
     }
 
     pub(super) fn render_files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

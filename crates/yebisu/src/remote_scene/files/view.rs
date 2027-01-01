@@ -196,13 +196,6 @@ impl FilesSheet {
         cx.notify();
     }
 
-    /// The app was away.
-    pub(in crate::remote_scene) fn returned(&mut self, cx: &mut Context<Self>) {
-        self.gate.start_over();
-        self.gate.lose_press();
-        cx.notify();
-    }
-
     fn pressed(&mut self, pressed: Pressed, window: &mut Window, cx: &mut Context<Self>) {
         // The keyboard goes with the field's focus.
         self.focus.focus(window, cx);
@@ -232,7 +225,7 @@ impl FilesSheet {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
-        let is_read = self.gate.takes_press(cx.background_executor().now());
+        let is_read = self.gate.takes_press(cx);
         if !is_read || !self.uplink.is_open() {
             return;
         }
@@ -296,7 +289,7 @@ impl FilesSheet {
         } else {
             "Choose".to_owned()
         };
-        let is_calm = self.gate.is_calm(cx.background_executor().now());
+        let is_calm = self.gate.is_calm(cx);
         Some((word, choice.is_some() && is_calm && self.uplink.is_open()))
     }
 
@@ -389,10 +382,10 @@ impl FilesSheet {
         let chips: Vec<AnyElement> = places
             .enumerate()
             .map(|(at, place)| {
-                let (path, name) = (place.to_owned(), names::shown(names::last(place)));
+                let (path, name) = (place.to_owned(), names::read(names::last(place)));
                 let name = if name.is_empty() { "/".into() } else { name };
                 parts::button(("remote-files-place", at), name, Tone::Usual, true, look)
-                    .aria_label(names::shown(place))
+                    .aria_label(names::read(place))
                     .max_w(px(200.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -579,11 +572,11 @@ impl FilesSheet {
                     ink = look.yellow;
                     "The file that is there is replaced.".to_owned()
                 }
-                None => names::shown(&joined(&folder.path, self.files.name())),
+                None => names::read(&joined(&folder.path, self.files.name())),
             }
         } else if let Some(first) = marked.first() {
             match marked.len() {
-                1 => names::shown(first),
+                1 => names::read(first),
                 count => format!("{count} are chosen."),
             }
         } else if folder.is_cut() {

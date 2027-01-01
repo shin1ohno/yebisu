@@ -3,11 +3,14 @@
 //! for the steps too, so the card shows all of a command and of a change to a file,
 //! with nothing in it that hides.
 use super::{look::Look, parts, words};
-use crate::shell::{
-    style::{metric, radius, text, weight},
-    text_size::TextPoints as _,
+use crate::{
+    remote_scene::letters::in_order,
+    shell::{
+        style::{metric, radius, text, weight},
+        text_size::TextPoints as _,
+    },
 };
-use gpui::{AnyElement, Role, div, prelude::*, px, rgb};
+use gpui::{AnyElement, HighlightStyle, Role, StyledText, div, prelude::*, px, rgb};
 use yebisu_scene_wire::{GalleryFacts, GalleryStep, GalleryStepState};
 
 const FONT: &str = "SauceCodePro Nerd Font Mono";
@@ -15,7 +18,7 @@ const FONT: &str = "SauceCodePro Nerd Font Mono";
 /// Where the steps are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
-    /// On the card: nothing of them is done before the answer.
+    /// On the card: nothing that it asks for is done before the answer.
     Card,
     /// On the page, with what came of them.
     Page,
@@ -32,6 +35,56 @@ pub(super) fn state(state: GalleryStepState) -> Option<&'static str> {
     }
 }
 
+/// A heading and the places of the steps below it.
+type Group = (String, Vec<usize>);
+
+/// The steps in the order in which the person needs them. On the card what it asks
+/// for comes first, and what is done already last: the host runs that no more.
+fn groups(steps: &[GalleryStep], host: &str, place: Place) -> Vec<Group> {
+    let of = |is_in: fn(GalleryStepState) -> bool| -> Vec<usize> {
+        let steps = steps.iter().enumerate();
+        let steps = steps.filter(|(_, step)| is_in(step.state));
+        steps.map(|(at, _)| at).collect()
+    };
+    let groups = if place == Place::Page {
+        vec![(format!("WHAT {host} DOES ONCE TO SET IT UP"), of(|_| true))]
+    } else {
+        let asked = of(|state| state == GalleryStepState::Asks);
+        let done = of(|state| state == GalleryStepState::Done);
+        let rest = of(|state| !matches!(state, GalleryStepState::Asks | GalleryStepState::Done));
+        let is_first = rest.len() == steps.len();
+        let still = if is_first {
+            format!("BEFORE IT FIRST OPENS, {host} DOES THIS ONCE")
+        } else {
+            format!("{host} STILL DOES THIS ONCE")
+        };
+        vec![
+            ("IT ASKS FOR THIS NOW".to_owned(), asked),
+            (still, rest),
+            (format!("{host} HAS DONE THIS ALREADY"), done),
+        ]
+    };
+    groups
+        .into_iter()
+        .filter(|(_, at)| !at.is_empty())
+        .collect()
+}
+
+/// The steps that wait for an approval of their own, while the rest may be done.
+pub(super) fn asked(steps: &[GalleryStep]) -> Vec<&str> {
+    let asked = steps.iter();
+    let asked = asked.filter(|step| step.state == GalleryStepState::Asks);
+    asked.map(title).collect()
+}
+
+fn title(step: &GalleryStep) -> &str {
+    if step.title.is_empty() {
+        "A step without a name"
+    } else {
+        &step.title
+    }
+}
+
 /// Everything about setting up, or nothing for an entry without any of it.
 pub(super) fn sections(
     facts: &GalleryFacts,
@@ -40,19 +93,22 @@ pub(super) fn sections(
     look: &Look,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
-    if !facts.steps.is_empty() {
-        let (id, heading) = match place {
-            Place::Card => (
-                "gallery-card-steps",
-                format!("BEFORE IT FIRST OPENS, {host} DOES THIS ONCE"),
-            ),
-            Place::Page => (
-                "gallery-steps",
-                format!("WHAT {host} DOES ONCE TO SET IT UP"),
-            ),
-        };
-        let steps = facts.steps.iter().enumerate();
-        let steps = steps.map(|(at, one)| step(at, one, place, look));
+    let id = match place {
+        Place::Card => "gallery-card-steps",
+        Place::Page => "gallery-steps",
+    };
+    let groups = groups(&facts.steps, host, place);
+    if !groups.is_empty() {
+        let groups = groups.into_iter().map(|(heading, steps)| {
+            let steps = steps.into_iter();
+            let steps = steps.filter_map(|at| Some(step(at, facts.steps.get(at)?, place, look)));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(metric::GAP))
+                .child(parts::heading(heading, look))
+                .children(steps)
+        });
         out.push(
             div()
                 .id(id)
@@ -60,9 +116,8 @@ pub(super) fn sections(
                 .role(Role::List)
                 .flex()
                 .flex_col()
-                .gap(px(metric::GAP))
-                .child(parts::heading(heading, look))
-                .children(steps)
+                .gap(px(metric::SIDE))
+                .children(groups)
                 .into_any_element(),
         );
     }
@@ -97,12 +152,9 @@ fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement 
             .text_color(rgb(look.muted))
             .child(words)
     };
-    let title = if step.title.is_empty() {
-        "A step without a name"
-    } else {
-        &step.title
-    };
-    let state = state(step.state).filter(|_| place == Place::Page);
+    // Before the first answer nothing is done, which the heading says.
+    let is_told = place == Place::Page || step.state != GalleryStepState::Waiting;
+    let state = state(step.state).filter(|_| is_told);
     let ink = match step.state {
         GalleryStepState::Done => look.green,
         GalleryStepState::Failed | GalleryStepState::Asks => look.yellow,
@@ -116,29 +168,35 @@ fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement 
                 .flex_1()
                 .min_w_0()
                 .font_weight(weight::SEMIBOLD)
-                .child(format!("{}. {title}", at + 1)),
+                .child(format!("{}. {}", at + 1, title(step))),
         )
         .children(state.map(|state| div().flex_none().text_color(rgb(ink)).child(state)));
     let has = |text: &str| !text.is_empty();
     let runs = has(&step.command).then(|| {
         let place = if has(&step.folder) {
-            format!("A shell runs this in {}:", step.folder)
+            format!("A shell runs this in {}:", in_order(&step.folder))
         } else {
             "A shell runs this:".to_owned()
         };
         [muted(place).into_any_element(), code(&step.command, look)]
     });
     let changes = has(&step.file).then(|| {
+        let file = in_order(&step.file);
         let what = if has(&step.difference) {
-            format!("It changes your file {}:", step.file)
+            format!("It changes your file {file}:")
         } else {
-            format!("It makes the file {}.", step.file)
+            format!("It makes the file {file}.")
         };
         let lines = has(&step.difference).then(|| difference(&step.difference, look));
         [Some(muted(what).into_any_element()), lines]
     });
+    let id = match place {
+        Place::Card => "gallery-card-step",
+        Place::Page => "gallery-step",
+    };
     div()
-        .id(("gallery-step", at))
+        .id((id, at))
+        .debug_selector(move || format!("{id}-{at}"))
         .role(Role::ListItem)
         .flex()
         .flex_col()
@@ -154,26 +212,36 @@ fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement 
 /// A text of lines as it is run or said. It wraps, so nothing of it is beside the
 /// screen.
 fn code(text: &str, look: &Look) -> AnyElement {
-    let lines = text.split('\n');
-    frame(look).children(lines.map(row)).into_any_element()
+    let lines: Vec<String> = text.split('\n').map(row).collect();
+    frame(look).child(lines.join("\n")).into_any_element()
 }
 
-/// A line; an empty one has its height as well.
-fn row(line: &str) -> gpui::Div {
-    let line = if line.is_empty() { " " } else { line };
-    div().w_full().child(line.to_owned())
+/// A line for the screen, read from its first letter to its last.
+fn row(line: &str) -> String {
+    let pieces: Vec<String> = words::pieces(line).map(in_order).collect();
+    pieces.join("\n")
 }
 
 fn difference(text: &str, look: &Look) -> AnyElement {
-    let lines = text.split('\n').map(|line| {
+    let (mut all, mut inks) = (String::with_capacity(text.len()), Vec::new());
+    for line in text.split('\n') {
         let ink = match line.as_bytes().first() {
             Some(b'-') => look.red,
             Some(b'+') => look.green,
             _ => look.muted,
         };
-        row(line).text_color(rgb(ink))
-    });
-    frame(look).children(lines).into_any_element()
+        let start = all.len();
+        all.push_str(&row(line));
+        let style = HighlightStyle {
+            color: Some(rgb(ink).into()),
+            ..HighlightStyle::default()
+        };
+        inks.push((start..all.len(), style));
+        all.push('\n');
+    }
+    all.pop();
+    let text = StyledText::new(all).with_highlights(inks);
+    frame(look).child(text).into_any_element()
 }
 
 fn frame(look: &Look) -> gpui::Div {
