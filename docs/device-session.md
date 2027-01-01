@@ -82,13 +82,14 @@ Parts of `drawn`: `composition`, `clause`, `caret`, `highlight`, `underline`,
 `link_card` with `.address .label .open .copy .cancel`, `palette` with `.field
 .row:ID .footer .close`, `search.field`, `find`, `setting:KEY`, `settings.last`,
 `dialog:NAME`, `forward_sheet`, `key_row` with `:KEY`, `window_controls`. Text
-that could name a saved host is `withheld`, which decides nothing.
+that could name a saved host is `withheld`, which decides nothing: a check that
+would have to know it is undecided, and two withheld texts are not the same.
 
 Groups of `screen` facts: `layout.*` (from the frame that is painted: `spaces`,
 `space`, `tabs`, `tab`, `panes` with id and rectangle, `pane`, `zoomed`,
 `single`, `popup`, `input`), `palette.*`, `find.*`, `search.*`, `rename.*` and
 `form.FIELD.*` (each `open`, `query`, `marked`, `selection`, `rows`, `selected`,
-`reason`, `closed_by`), `mode.*` (`options.KEY`, `select_mode`, `input_paused`,
+`reason`, `closed_by`; Find also `match` and `matches`), `sidebar.filter`, `mode.*` (`options.KEY`, `select_mode`, `input_paused`,
 `report_keys`, `settings.section`, `settings.scroll`, `native_menus`,
 `attached`, `heard.HOST`).
 
@@ -123,8 +124,9 @@ result names the condition.
 
 A condition reads the hand, iPadOS or the practice host, never yebisu: one that
 yebisu can spoil would turn its fault into "not observed". The validator refuses
-such a condition, and such a `given` or `from`, unless another claim of the
-gesture fails without it. Marked text is a condition only with
+such a condition, and such a `given`, `first`, `across`, `from`, `after` or
+`gone_after`, unless a claim of the gesture that does not wait for it fails
+without it. Marked text is a condition only with
 `"refused_too": true`, and a touch on a part that yebisu paints only when a claim
 says that the part was painted.
 
@@ -150,10 +152,10 @@ open for good.
 
 | Check | Use |
 |---|---|
-| `during` | `checks` hold on the part from `from` to `until`; with `each`, on every such part. What is missing when a part ends is a failure. Input outside every part is stray |
+| `during` | `checks` hold on the part from `from` to `until`; with `each`, on every such part. What is missing when a part ends is a failure, so end it with a key going up or a picture, not with a press whose own effect comes after it. Input outside every part is stray |
 | `noted` | writes a value into the result, "none" included. Only for items of the kind `record`; the report says "recorded: ..." and never a bare pass |
 | `selects` | a drag over a printed text: what is highlighted, selected and copied |
-| `scrolls` | the history `follows` the finger, `coasts` after it, or is `caught` |
+| `scrolls` | the history `follows` the finger, `coasts` after it, or is `caught`. A pan that runs into an end of the history says nothing |
 | `placed` | where a part was painted: inside, above or clear of something, at the end or `always` |
 | `painted_as_marked` | the painted composition is the marked one, and gone with it |
 
