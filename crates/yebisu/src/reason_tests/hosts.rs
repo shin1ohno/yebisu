@@ -124,9 +124,12 @@ fn what_herdr2_refuses_is_said_by_itself(cx: &mut TestAppContext) {
         let pane = tab.unwrap_or_else(|| panic!("no tab")).panes[1].clone();
         this.core_command(CoreCommand::ClosePane(pane));
     });
-    wait(&view, cx, "the host did not answer", |this| {
-        this.terminal.reason().is_some()
-    });
+    wait(
+        &view,
+        cx,
+        "dc-r5r6/r5-3.4 Herdr 2: no reason came",
+        |this| this.terminal.reason().is_some(),
+    );
     let said = view.read_with(cx, |this, _| this.terminal_status());
     assert!(
         said.contains("Could not close Herdr 2 pane"),
@@ -214,7 +217,10 @@ fn a_version_that_does_not_fit_is_said_once_its_host_is_shown(cx: &mut TestAppCo
         if round == "tapped" {
             tap(cx, "sidebar-host-b");
         } else {
-            view.update(cx, |this, _| this.select_host("b"));
+            view.update(cx, |this, cx| {
+                this.select_host("b");
+                cx.notify();
+            });
         }
         wait(&view, cx, "host b is not shown", |this| {
             this.terminal.reconnect.target == "b"
@@ -225,6 +231,10 @@ fn a_version_that_does_not_fit_is_said_once_its_host_is_shown(cx: &mut TestAppCo
         finger(cx, point(line.x, px(300.)));
         assert!(cx.debug_bounds(PANEL).is_none(), "{ITEM}: {round}, a tap");
         assert!(cx.debug_bounds(MARK).is_some(), "{ITEM}: {round}, no mark");
+        // Nothing is dialed, and the reason says why once more.
+        tap(cx, "shell-status-reconnect");
+        let again = drawn(&view, cx, &exact);
+        assert_eq!(again, Ok(()), "{ITEM}: {round}, Reconnect");
         tap(cx, "sidebar-space-a-w1");
         wait(&view, cx, "host a is not shown", |this| {
             this.terminal.reconnect.target == "a" && ready(this)

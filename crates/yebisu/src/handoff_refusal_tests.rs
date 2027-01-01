@@ -33,8 +33,7 @@ impl Report {
     }
 
     /// Pastes what was copied and types a word while the picture is looked at.
-    /// The reason is read before the terminal is polled again: the next output
-    /// of the host puts its own status in its place.
+    /// The reason is read on the screen, also after the host's next update.
     fn refused(&mut self, rig: &mut Rig, item: &str, by: &'static str, reason: &'static str) {
         let gate = rig.hold_preparation();
         rig.menu(by);
@@ -48,8 +47,12 @@ impl Report {
         });
         self.check(item, &rig.row, !busy, "still preparing");
         self.check(item, &rig.row, !kept, "the word is kept");
-        if let Err(said) = rig.said(reason) {
-            self.check(item, &rig.row, false, &format!("not refused: {said}"));
+        for when in ["at once", "after the host's update"] {
+            if let Err(said) = rig.said(reason) {
+                let wrong = format!("not refused, {when}: {said}");
+                self.check(item, &rig.row, false, &wrong);
+            }
+            rig.host_speaks();
         }
     }
 

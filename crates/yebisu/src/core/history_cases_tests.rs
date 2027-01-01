@@ -23,6 +23,29 @@ fn holds(view: &mut View, id: &str, first: u64, printed: u64) -> Result<(), Stri
     ))
 }
 
+/// The history has `KEPT` rows, and the screens at twenty places between its
+/// top and the live end show the rows that belong there. Reading every row of
+/// ten panes takes minutes.
+fn keeps_all(view: &mut View, id: &str, first: u64) -> Result<(), String> {
+    let history = view.history();
+    if history as u64 != KEPT {
+        return Err(format!("pane {id} keeps {history} rows"));
+    }
+    view.scroll(ClientMouseKind::ScrollUp, u16::MAX);
+    loop {
+        let (offset, held) = (view.offset(), view.visible());
+        let top = first + (history - offset) as u64;
+        if held != markers(id, top..top + u64::from(ROWS)) {
+            return Err(format!("pane {id} shows {:?} at row {top}", held.first()));
+        }
+        if offset == 0 {
+            return Ok(());
+        }
+        let step = u16::try_from(offset.min(history / 20)).unwrap_or(u16::MAX);
+        view.scroll(ClientMouseKind::ScrollDown, step);
+    }
+}
+
 /// All panes of a tab are attached at once and filled past their limit; then
 /// the tab is left and comes back on a new connection.
 fn case(panes: usize, cols: u16) -> crate::Result<Result<(), String>> {
@@ -49,7 +72,7 @@ fn case(panes: usize, cols: u16) -> crate::Result<Result<(), String>> {
     }
     for (pane, id) in ids.iter().enumerate() {
         let first = printed(pane) - KEPT - u64::from(ROWS);
-        if let Err(wrong) = holds(&mut views[pane], id, first, printed(pane)) {
+        if let Err(wrong) = keeps_all(&mut views[pane], id, first) {
             return Ok(Err(format!("filled: {wrong}")));
         }
     }
