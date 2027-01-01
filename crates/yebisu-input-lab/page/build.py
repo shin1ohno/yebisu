@@ -280,6 +280,8 @@ def fix(record):
     done = layer == 'none' or len(caught) == len(parts)
     if layer == 'none':
         now = NONE
+    elif done and any(part.get('by') == 'source' for part in parts):
+        now = '戻すと、外した仕組みがまたあることをソースの検査が見つける'
     elif done:
         now = '戻すと検査が気づく'
     elif caught:
@@ -419,6 +421,7 @@ def page(new, old, mac=None):
         'put_back': sum(part['status'] != 'pinned' for part in parts),
         'caught': sum(part['status'].startswith('caught') for part in parts),
         'pinned': sum(part['status'] == 'pinned' for part in parts),
+        'by_source': sum(part.get('by') == 'source' for part in parts),
     }
     status = json.loads((HERE / 'status.json').read_text())
     if 'new_stall' in facts and 'old_stall' in facts:
