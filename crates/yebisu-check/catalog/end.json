@@ -905,13 +905,16 @@
     {
      "do": "auto",
      "name": "key_apart"
+    },
+    {
+     "do": "auto",
+     "name": "date:dc-p9p10/p10-"
     }
    ],
    "claims": [
     {
      "items": [
-      "dc-p2/6.3",
-      "dc-p9p10/p10-5.1"
+      "dc-p2/6.3"
      ],
      "say": "再起動の前と後の鍵",
      "source": "auto",
@@ -919,6 +922,23 @@
       {
        "check": "auto",
        "name": "key_same"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p9p10/p10-5.1"
+     ],
+     "say": "P10 の手順の前と後の鍵",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_same"
+      },
+      {
+       "check": "auto",
+       "name": "date:dc-p9p10/p10-"
       }
      ]
     },
