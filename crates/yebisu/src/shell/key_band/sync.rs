@@ -37,11 +37,22 @@ pub(crate) struct BarSync {
 impl Smoke {
     /// The keys' surface for a window of `size` with keyboard insets `ime`.
     pub(in crate::shell) fn key_surface(&self, size: Size, ime: &Edges<Pixels>) -> Surface {
+        self.surface_beside(self.native_field_open(), size, ime)
+    }
+
+    /// The same for the layout. The palette takes the keys, but it lies over
+    /// the terminal and must not change its size: the keyboard below it is
+    /// the same one.
+    pub(in crate::shell) fn laid_out_surface(&self, size: Size, ime: &Edges<Pixels>) -> Surface {
+        self.surface_beside(self.search_open() || self.rename_open(), size, ime)
+    }
+
+    fn surface_beside(&self, field: bool, size: Size, ime: &Edges<Pixels>) -> Surface {
         bar::surface(
             self.shell.fit.keyboard_placement,
             crate::shell::fit::software_keyboard_docked(size, ime, self.text_scale.in_force),
             self.hardware_keyboard_attached(),
-            self.native_field_open(),
+            field,
         )
     }
 
