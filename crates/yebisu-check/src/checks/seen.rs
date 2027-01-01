@@ -90,6 +90,10 @@ impl<'a> Seen<'a> {
             ..*self
         }
     }
+    /// Whether it begins later than the gesture.
+    pub(super) fn is_part(&self) -> bool {
+        self.before.len() > self.gesture
+    }
     pub(super) fn question(&self, id: &str) -> Option<&'a Question> {
         self.questions.iter().find(|question| question.id == id)
     }

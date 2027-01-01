@@ -87,15 +87,6 @@ pub(super) fn judge(
     times: Option<Times>,
     checks: &[Check],
 ) -> Verdict {
-    if let Some(Times::Exactly(wanted)) = times
-        && parts.len() > wanted
-    {
-        // `from` is the hand's: too many of them are no fault of yebisu.
-        return Verdict::undecided(
-            format!("it was done {} times, wanted {wanted}", parts.len()),
-            parts.iter().map(|part| seen.seq(part.from)),
-        );
-    }
     let least = match times {
         Some(Times::Exactly(least) | Times::AtLeast(least)) => least.max(1),
         None => 1,
@@ -127,6 +118,16 @@ pub(super) fn judge(
     if parts.len() < least {
         verdicts.push(Verdict::Pending);
     }
+    if let Some(Times::Exactly(wanted)) = times
+        && parts.len() > wanted
+    {
+        // `from` is the hand's: too many of them are no fault of yebisu, but
+        // what went wrong in one of them is.
+        verdicts.push(Verdict::undecided(
+            format!("it was done {} times, wanted {wanted}", parts.len()),
+            parts.iter().map(|part| seen.seq(part.from)),
+        ));
+    }
     Verdict::all(verdicts)
 }
 
@@ -141,11 +142,6 @@ pub(super) fn lack(
 ) -> Lack {
     if parts.is_empty() {
         return Lack::of(from);
-    }
-    if let Some(Times::Exactly(least) | Times::AtLeast(least)) = times
-        && parts.len() < least
-    {
-        return Lack::Hand;
     }
     let mut found = Lack::Unknown;
     for part in parts {
@@ -167,5 +163,13 @@ pub(super) fn lack(
             }
         }
     }
-    found
+    match times {
+        // A part that gave nothing has failed, however many are still to come.
+        Some(Times::Exactly(least) | Times::AtLeast(least))
+            if parts.len() < least && found == Lack::Unknown =>
+        {
+            Lack::Hand
+        }
+        _ => found,
+    }
 }

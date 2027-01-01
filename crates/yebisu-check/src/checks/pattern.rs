@@ -26,7 +26,7 @@ pub enum Orientation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Pattern {
-    /// The gesture began.
+    /// The gesture began, or the part of it that a `during` looks at.
     Start,
     /// Marked text (not empty) was set and accepted.
     Marked {
@@ -325,6 +325,11 @@ fn hits_after(seen: &Seen<'_>, pattern: &Pattern, from: Option<usize>) -> Vec<us
             .first()
             .map(|first| hits_after(seen, then, Some(*first)))
             .unwrap_or_default(),
+        // A part has no event of its own for that.
+        Pattern::Start if seen.is_part() => (from.is_none() && !seen.events.is_empty())
+            .then_some(0)
+            .into_iter()
+            .collect(),
         _ => {
             let mut found = match pattern {
                 Pattern::Touched { .. } => touched::hits(seen, pattern),

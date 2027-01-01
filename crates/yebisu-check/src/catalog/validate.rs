@@ -142,6 +142,15 @@ impl Gesture {
             let Some(needs) = check.needs() else {
                 return Err(format!("has the condition {}, which is none", words(check)));
             };
+            // Another claim that asks for the very same is open or wrong with it.
+            let asked = self.claims.iter().any(|other| {
+                !std::ptr::eq(other, claim)
+                    && other.checks.contains(check)
+                    && !other.only_if.contains(check)
+            });
+            if asked {
+                continue;
+            }
             if let Some(need) = self.unnoticed(needs, Some(claim)) {
                 return Err(format!(
                     "rests on {need}: when yebisu fails to bring that, no claim says so"

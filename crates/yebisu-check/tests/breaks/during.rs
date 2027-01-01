@@ -67,6 +67,11 @@ pub fn tables() -> Vec<Table> {
                     chord(chord(chord(chord(start())))),
                 ),
                 (
+                    "four, and one of them did nothing",
+                    Fail,
+                    chord(chord(press(chord(start())).up("cmd-t"))),
+                ),
+                (
                     "a request noted a moment before its chord",
                     Pass,
                     [(); 3].iter().fold(start(), |tape, ()| {
@@ -142,6 +147,19 @@ pub fn tables() -> Vec<Table> {
                 ),
             ],
         ),
+        // For a part its own beginning is the start.
+        table(
+            json!({"check":"during",
+                "from":{"is":"host","did":"popup"}, "until":{"is":"host","did":"popup off"},
+                "checks":[{"check":"is","fact":"focus","value":["terminal",true],"given":{"is":"start"}},
+                    {"check":"never","what":{"is":"any_input"},"given":{"is":"start"}}]}),
+            vec![
+                ("the focus stayed where it was", Pass, popup(true, false)),
+                ("it was not there", Fail, popup(false, false)),
+                ("something was typed", Fail, popup(true, true)),
+                ("no popup", Pending, start().types("a")),
+            ],
+        ),
         table(
             last_state,
             vec![
@@ -209,6 +227,18 @@ pub fn tables() -> Vec<Table> {
             ],
         ),
     ]
+}
+
+fn popup(takes_text: bool, typed: bool) -> Tape {
+    let focus = Event::Focus {
+        field: yebisu_check::event::Field::Terminal,
+        takes_text,
+        responder: None,
+        client: None,
+    };
+    let tape = tape().add(focus).begin().wait(300).types("a").host("popup");
+    let tape = if typed { tape.types("b") } else { tape };
+    tape.wait(500).host("popup off")
 }
 
 /// Parts of a whole are numbered in the reason, so the owner sees which one.

@@ -116,6 +116,11 @@ fn another_claim_about_the_same_thing_makes_it_a_condition() {
         json!({"is":"drawn","part":"link_card.open","gone":true})
     )]);
     assert!(parse(button, input(), Some(gone)).is_err());
+    // What must not happen is noticed by a claim that says just that.
+    let never = json!({"check":"never","what":{"is":"drawn","part":"link_card"},
+        "given":{"is":"touched","pointer":"finger"}});
+    assert!(parse(json!([never]), input(), None).is_err());
+    assert!(parse(json!([never]), input(), Some(json!([never]))).is_ok());
     // A host answers what yebisu asked.
     let answered = json!([seen(json!({"is":"host","did":"answered pane.split"}))]);
     let asked = json!([seen(json!({"is":"request","method":"pane.split"}))]);

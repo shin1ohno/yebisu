@@ -278,6 +278,27 @@ fn a_hand_that_is_not_through_fails_nothing() {
     fails(&claim, &looking().discard(), "dropped");
 }
 
+/// The hand stops at the chord that did nothing; it need not do the others.
+#[test]
+fn a_dead_chord_fails_before_the_others_are_done() {
+    let claim = claim(
+        json!([]),
+        json!([{"check":"during","each":true,"times":{"exactly":9},
+            "from":key("cmd-t","down"),
+            "checks":[{"check":"seen","what":tab(),"times":{"exactly":1}}]}]),
+    );
+    let two = || {
+        let one = asks_for_a_tab(chord(start())).wait(500);
+        asks_for_a_tab(chord(one))
+    };
+    stays_open(&claim, &two().wait(60_000));
+    fails(
+        &claim,
+        &chord(two().wait(500)).wait(SETTLE + 1),
+        "tab.create",
+    );
+}
+
 /// A sequence lacks only its next step, and that one is the host's or the
 /// hand's.
 #[test]
