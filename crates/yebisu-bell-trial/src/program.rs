@@ -9,6 +9,7 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -320,7 +321,7 @@ impl Program {
                 let reply = client.call(Call::get("/v1/ping")).await;
                 reply.is_ok_and(|reply| reply.is_success())
             };
-            if is_ready {
+            if is_ready && self.is_running() {
                 return Ok(());
             }
             sleep(Duration::from_millis(10)).await;
@@ -381,14 +382,24 @@ pub async fn terminate(id: u32) -> Result<()> {
         })
 }
 
-/// A port outside the range from which the system serves outgoing connections,
-/// so that a schedule running beside this one cannot take it by accident. The
-/// program cannot say which port it chose by itself, so a short gap remains.
+/// The ports outside the range from which the system serves outgoing connections,
+/// so that a schedule running beside this one cannot take one by accident.
+const PORTS: std::ops::Range<u32> = 20_000..32_000;
+
+/// A port that nobody has now. The program cannot say which one it chose by
+/// itself, so a gap remains until it listens. Within one runner no port comes a
+/// second time before all have had their turn: two schedules once met by chance,
+/// and the one that came late found the other's program in place of its own. Other
+/// runners beside this one begin elsewhere.
 fn free_port() -> Result<SocketAddr> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let count = PORTS.end - PORTS.start;
+    let first = std::process::id().wrapping_mul(97);
     let mut last = std::io::ErrorKind::AddrInUse.into();
     for _ in 0..64 {
-        let [high, low] = random::<2>()?;
-        let port = 20_000 + u16::from_be_bytes([high, low]) % 12_000;
+        let turn = first.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
+        let port =
+            u16::try_from(PORTS.start + turn % count).map_err(|_| Error::Shape("a port number"))?;
         match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
             Ok(listener) => {
                 return listener.local_addr().map_err(|source| Error::Io {
