@@ -83,8 +83,9 @@ impl Shown {
         (self.epoch, self.frame.id) == (other.epoch, other.frame.id)
     }
 
-    /// Takes the place of `older`, a frame of the same window.
-    pub(crate) fn replaces(&self, older: &Self) {
+    /// Takes the place of `older`, a frame of the same window that will not be
+    /// painted any more. Call it before the older one is dropped.
+    pub fn replaces(&self, older: &Self) {
         let done = older.done.swap(true, Ordering::Relaxed);
         if self.same_picture(older) {
             // Only the notes are new, so a painted picture stays painted.

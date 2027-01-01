@@ -63,7 +63,14 @@ fn it_greets_shows_and_answers() -> Outcome {
     assert_eq!((shown.epoch(), shown.window()), (1, 1));
     shown.uplink().send(press(1, 3.5))?;
     assert_eq!(host.control()?, press(1, 3.5));
-    ui.until(|ui| ui.news.round_trip.is_some())
+    // It comes with the next news and wakes nobody by itself.
+    let end = Instant::now() + PATIENCE;
+    while ui.news.round_trip.is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+        ui.take();
+    }
+    assert!(ui.news.round_trip.is_some());
+    Ok(())
 }
 
 fn key(at: usize) -> ClientControl {

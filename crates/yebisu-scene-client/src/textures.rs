@@ -7,7 +7,7 @@
 
 use std::{collections::HashMap, hash::Hash};
 
-/// Textures or built paths by key. Put [`Shown::epoch`](crate::Shown::epoch)
+/// Textures or built outlines by key. Put [`Shown::epoch`](crate::Shown::epoch)
 /// into the key: ids start over with every epoch.
 #[derive(Debug)]
 pub struct Textures<K, V> {
@@ -52,28 +52,48 @@ impl<K: Eq + Hash + Clone, V> Textures<K, V> {
     /// this picture alone fills the budget: leave the operation out. `make` is
     /// then not called.
     pub fn get_or_make(&mut self, key: K, bytes: usize, make: impl FnOnce() -> V) -> Option<&V> {
-        if !self.contains(&key) {
-            if !self.has_room(bytes) && self.full != self.picture {
-                self.evict(bytes);
-            }
-            if !self.has_room(bytes) {
-                self.full = self.picture;
-                return None;
-            }
-            self.bytes += bytes;
-            let value = make();
-            self.entries.insert(
-                key.clone(),
-                Entry {
-                    value,
-                    bytes,
-                    used: 0,
-                },
-            );
+        if !self.contains(&key) && self.make_room(bytes) {
+            self.put(key.clone(), bytes, make());
         }
-        let entry = self.entries.get_mut(&key)?;
+        self.get(&key)
+    }
+
+    /// The entry for `key`, if it is there. This picture uses it.
+    pub fn get(&mut self, key: &K) -> Option<&V> {
+        let entry = self.entries.get_mut(key)?;
         entry.used = self.picture;
         Some(&entry.value)
+    }
+
+    /// Takes what was made elsewhere, as if the last picture had used it. False
+    /// when there is no room.
+    pub fn insert(&mut self, key: K, bytes: usize, value: V) -> bool {
+        self.remove(&key);
+        let fits = self.make_room(bytes);
+        if fits {
+            self.put(key, bytes, value);
+        } else {
+            self.evicted.push(value);
+        }
+        fits
+    }
+
+    fn put(&mut self, key: K, bytes: usize, value: V) {
+        self.bytes += bytes;
+        let used = self.picture;
+        self.entries.insert(key, Entry { value, bytes, used });
+    }
+
+    /// Whether `bytes` fit, without what this picture has not used if need be.
+    fn make_room(&mut self, bytes: usize) -> bool {
+        if !self.has_room(bytes) && self.full != self.picture {
+            self.evict(bytes);
+        }
+        let fits = self.has_room(bytes);
+        if !fits {
+            self.full = self.picture;
+        }
+        fits
     }
 
     /// Whether `key` can be had without making it.

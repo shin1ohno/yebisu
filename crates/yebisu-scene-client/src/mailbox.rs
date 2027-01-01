@@ -60,7 +60,8 @@ pub struct News {
     pub frames: Vec<Shown>,
     /// In the order the host sent them.
     pub events: Vec<Event>,
-    /// How long the host took to answer the last ping.
+    /// How long the host took to answer the last ping. The bell does not ring
+    /// for it.
     pub round_trip: Option<Duration>,
 }
 
@@ -160,7 +161,9 @@ impl Mailbox {
     }
 
     /// The host said something, and answered a ping if `answered` is given.
-    /// Only an answer ends a stall.
+    /// Only an answer ends a stall. How long it took is there at the next
+    /// [`take`](Self::take); it wakes nobody, or every answer would paint the
+    /// picture again.
     pub fn online(&self, connection: u64, answered: Option<Duration>) {
         let mut inbox = self.lock();
         let changes = match inbox.status {
@@ -176,7 +179,9 @@ impl Mailbox {
         }
         inbox.round_trip = answered.or(inbox.round_trip);
         drop(inbox);
-        self.bell.ring();
+        if changes {
+            self.bell.ring();
+        }
     }
 
     pub fn host(&self, connection: u64, host: Host) {

@@ -60,6 +60,8 @@ fn bytes_without_an_answer_keep_it_alive_but_stalled() {
     let start = Instant::now();
     let mut health = health(start);
     let mut pings = 0;
+    // A picture that takes two minutes. The host hangs up on a client that says
+    // nothing for 15 s, so the questions go on.
     for second in 0..120 {
         let now = start + SECOND * second;
         health.heard(now);
@@ -71,10 +73,11 @@ fn bytes_without_an_answer_keep_it_alive_but_stalled() {
         let overdue = second >= 3;
         assert_eq!(health.stalled(now), overdue.then_some(start), "{second}");
     }
-    // More unanswered questions than this tell nothing new.
-    assert_eq!(pings, MAX_WAITING);
+    assert_eq!(pings, 120 / 5);
+    assert!(health.waiting.len() <= MAX_WAITING);
     // One answer covers all of them.
-    assert!(health.pong(4, start + SECOND * 120).is_some());
+    let took = health.pong(pings, start + SECOND * 120);
+    assert_eq!(took, Some(SECOND * 5), "the last one is remembered");
     assert_eq!(health.stalled(start + SECOND * 120), None);
 }
 

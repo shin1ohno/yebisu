@@ -5,7 +5,8 @@ use std::{collections::VecDeque, time::Duration, time::Instant};
 
 use crate::Timing;
 
-/// More unanswered pings than this tell nothing new.
+/// Unanswered pings that are remembered. The oldest says since when the host is
+/// behind, the newest how long an answer takes.
 const MAX_WAITING: usize = 4;
 
 /// What to do now.
@@ -76,9 +77,11 @@ impl Health {
         if now < self.next_ping {
             return Beat::Rest;
         }
+        // Also while answers are overdue: the host listens for them, and hangs up
+        // on a client that is silent while a large picture is on its way.
         self.next_ping = now + self.timing.ping;
         if self.waiting.len() >= MAX_WAITING {
-            return Beat::Rest;
+            self.waiting.pop_back();
         }
         self.last = self.last.wrapping_add(1);
         self.waiting.push_back((self.last, now));
