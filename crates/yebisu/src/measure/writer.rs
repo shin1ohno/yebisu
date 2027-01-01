@@ -4,7 +4,7 @@
 use super::line::{Head, Line, Ms};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Write as _},
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc,
