@@ -113,6 +113,12 @@ impl SidebarState {
         }
     }
 
+    /// Closes the menu or the question of a row.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn close_menus(&mut self) {
+        (self.long_press, self.agent_menu, self.close_confirm) = (None, None, None);
+    }
+
     pub(super) fn notice_selected_host(&mut self, host: &str) {
         if self.selected_host != host {
             self.selected_host = host.to_owned();

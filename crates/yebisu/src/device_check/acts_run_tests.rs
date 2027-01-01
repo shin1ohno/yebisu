@@ -342,6 +342,40 @@ fn a_sheet_the_app_opened_is_closed_again(cx: &mut TestAppContext) {
     }
 }
 
+/// The same for what only the hand opens. The owner can give a gesture up with
+/// it on the screen, and the next one would type into it.
+#[gpui::test]
+fn what_the_hand_left_open_is_closed_too(cx: &mut TestAppContext) {
+    use crate::{shell::footer::keys::KeyOwner, shell::sidebar::long_press::PressedRow};
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    let open = r#"{"do":"open","host":"h1"}"#;
+    stage.act(&view, cx, open);
+    wait(&view, cx, "the terminal", has_destination);
+    let host = practice::address("h1");
+    for name in ["forward sheet", "new space", "row menu"] {
+        let opened = cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                match name {
+                    "forward sheet" => this.open_forward_sheet(host.clone(), window, cx),
+                    "new space" => this.open_new_space(cx),
+                    _ => {
+                        this.sidebar_long_press(PressedRow::Host(host.clone()), Default::default())
+                    }
+                }
+                this.key_owner() != KeyOwner::Terminal || this.shell.sidebar.long_press.is_some()
+            })
+        });
+        assert!(opened, "{name}");
+        stage.act(&view, cx, open);
+        wait(&view, cx, name, |this| {
+            this.key_owner() == KeyOwner::Terminal
+                && this.shell.sidebar.long_press.is_none()
+                && has_destination(this)
+        });
+    }
+}
+
 #[gpui::test]
 fn a_command_waits_its_time_and_dies_with_its_attempt(cx: &mut TestAppContext) {
     let stage = Stage::new();

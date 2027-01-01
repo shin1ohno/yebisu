@@ -181,6 +181,15 @@ pub(super) fn tidy(cx: &mut Context<Smoke>) {
         let _ = window.update(cx, |app, window, cx| {
             app.end_settings_modal(window, cx);
             app.shell.hosts_sheet.close();
+            if app.forward_sheet_open() {
+                app.close_forward_sheet(window, cx);
+            }
+            if app.new_space_open() {
+                app.close_new_space(window, cx);
+            }
+            app.shell.sidebar.close_menus();
+            app.dismiss_rail_menu();
+            app.url_card_key("escape", cx);
             if app.actions.palette.is_open() {
                 app.close_palette(window, cx);
             }
