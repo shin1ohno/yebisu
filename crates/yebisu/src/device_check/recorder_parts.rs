@@ -225,6 +225,17 @@ fn rounded(rect: Rect) -> Rect {
     }
 }
 
+/// What of `rect` is inside `window`: nothing has no size.
+fn cut(rect: &Rect, window: &Rect) -> Rect {
+    let (x, y) = (rect.x.max(window.x), rect.y.max(window.y));
+    Rect {
+        x,
+        y,
+        w: (rect.right().min(window.right()) - x).max(0.0),
+        h: (rect.bottom().min(window.bottom()) - y).max(0.0),
+    }
+}
+
 /// Whether `place` lies inside `clip`, half a point of rounding allowed.
 fn inside(clip: &Bounds<Pixels>, place: &Bounds<Pixels>) -> bool {
     let half = px(0.5);
@@ -420,14 +431,15 @@ impl State {
         self.parts.native = native;
     }
 
-    /// Where UIKit has its own views now, in window points.
+    /// Where UIKit has its own views now, in window points. The key row slides
+    /// out below the window before UIKit takes it away.
     pub(super) fn native_parts(&mut self, found: Vec<(String, Words, Option<bool>, Rect)>) {
         let window = self.window;
         let parts = found.into_iter().map(|(name, words, on, rect)| {
             let part = Part {
                 text: self.words(words),
                 on,
-                rect: rounded(rect),
+                rect: rounded(window.map_or(rect, |window| cut(&rect, &window))),
                 whole: window.is_none_or(|window| window.holds(&rect, 0.5)),
                 covered: false,
                 cells: Vec::new(),

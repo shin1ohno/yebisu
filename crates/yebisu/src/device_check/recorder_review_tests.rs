@@ -1,5 +1,6 @@
 //! What a second reader of the recorder found, each shown once.
 use super::{
+    native::{NativeKey, Sample, pretend},
     rig::{Rig, h1},
     tours::turn,
     *,
@@ -275,4 +276,56 @@ fn the_matches_of_running_output_are_not_recorded_in_every_frame(cx: &mut TestAp
         [0, 13, 26, 39, 44],
         "every 100 ms, and where they rest"
     );
+}
+
+/// UIKit slides the key row out below the window before it takes it away.
+#[gpui::test]
+fn a_native_view_beyond_the_window_is_not_to_be_seen(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.events();
+    let mut look = |y: f32| {
+        let row = Rect {
+            x: 0.0,
+            y,
+            w: 1200.0,
+            h: 48.0,
+        };
+        let key = NativeKey {
+            id: "ctrl".into(),
+            on: false,
+            place: Rect { w: 60.0, ..row },
+        };
+        pretend::uikit(Some(Sample {
+            key_row: Some((row, vec![key])),
+            ..Sample::default()
+        }));
+        let window = rig.cx.update(|window, _| window.window_handle());
+        native::look(window, true);
+        with(|state| state.settle_parts(tap::now()));
+        rig.events()
+    };
+    let half = look(976.0);
+    let seen = drawn(&half, "key_row").pop();
+    let Some(Event::Drawn {
+        rect: Some(rect),
+        whole: false,
+        ..
+    }) = seen
+    else {
+        panic!("{half:?}");
+    };
+    assert!((rect.y, rect.h) == (976.0, 24.0), "{rect:?}");
+    let out = look(1000.0);
+    for name in ["key_row", "key_row:ctrl"] {
+        let Some(Event::Drawn { rect, .. }) = drawn(&out, name).pop() else {
+            panic!("{name}: {out:?}");
+        };
+        assert!(rect.is_none_or(|rect| rect.is_empty()), "{name}: {rect:?}");
+    }
+    let parts = with(|state| state.parts.visible()).unwrap_or_default();
+    assert!(
+        !parts.iter().any(|name| name.starts_with("key_row")),
+        "{parts:?}"
+    );
+    pretend::uikit(None);
 }
