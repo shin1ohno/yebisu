@@ -54,10 +54,7 @@ fn a_choice_that_goes_on_below_is_read_whole() {
             ("3", "No, and tell Claude what to do differently (esc)")
         ]
     );
-    assert_eq!(
-        question.lines.last().map(String::as_str),
-        Some("Do you want to proceed?")
-    );
+    assert_eq!(question.words.last(), Some("Do you want to proceed?"));
 }
 
 #[test]

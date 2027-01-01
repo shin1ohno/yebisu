@@ -5,7 +5,8 @@
 //! bullet, the program's own title. So a dialog is known by what no text
 //! inside it can imitate: these programs keep the first columns for
 //! themselves, and what they ask about stands behind a margin or a bar. All
-//! that a dialog holds is kept as it is; only the margin and the bars go.
+//! that a dialog holds is kept as it is, its spaces and empty rows too; only
+//! the margin and the bars go.
 
 /// How a program sets its question apart from what stands above it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +34,11 @@ pub(super) struct Dialog {
 /// The words of a dialog and where they are set apart.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Lines {
+    /// Without the spaces around them.
     pub(super) words: Vec<String>,
-    /// The lines that stand right under an empty row.
+    /// The spaces before each, beyond the margin.
+    pub(super) indents: Vec<usize>,
+    /// For every empty row, the line under it.
     pub(super) gaps: Vec<usize>,
     /// The lines right under an edge around what the question is about.
     pub(super) parts: Vec<usize>,
@@ -80,21 +84,23 @@ fn behind_bar(row: &str) -> Option<&str> {
 impl Lines {
     fn of(rows: Vec<Line>) -> Self {
         let mut lines = Self::default();
-        let mut gap = false;
+        let mut gap = 0;
         for row in rows {
             match row {
-                Line::Empty => gap = true,
+                Line::Empty => gap += 1,
                 Line::Edge => {
-                    lines.closed |= lines.parts.is_empty() && !gap;
+                    lines.closed |= lines.parts.is_empty() && gap == 0;
                     lines.parts.push(lines.words.len());
-                    gap = false;
+                    gap = 0;
                 }
-                Line::Words(words) if blank(&words) => gap = true,
+                Line::Words(words) if blank(&words) => gap += 1,
                 Line::Words(words) => {
-                    if std::mem::take(&mut gap) {
-                        lines.gaps.push(lines.words.len());
-                    }
-                    lines.words.push(close(words.trim()));
+                    let below = std::iter::repeat_n(lines.words.len(), std::mem::take(&mut gap));
+                    lines.gaps.extend(below);
+                    let text = words.trim();
+                    let indent = words.chars().take_while(|c| c.is_whitespace()).count();
+                    lines.indents.push(indent);
+                    lines.words.push(text.to_owned());
                 }
             }
         }
@@ -102,25 +108,12 @@ impl Lines {
     }
 }
 
-/// `words` without the long gaps that push the end of a line out of sight.
-pub(super) fn close(words: &str) -> String {
-    let mut closed = String::with_capacity(words.len());
-    let mut gap = 0;
-    for c in words.chars() {
-        gap = if c.is_whitespace() { gap + 1 } else { 0 };
-        if gap <= 2 {
-            closed.push(c);
-        }
-    }
-    closed
-}
-
 /// Under the last solid line at the left edge: whatever comes after it has a
 /// margin, but for the dashed lines, and none is wider than that line.
 fn ruled(rows: &[String]) -> Option<Dialog> {
     let at_edge = |row: &String| !blank(row) && !row.starts_with(' ') && !is_line(row, dashed);
     let rule = rows.iter().rposition(at_edge)?;
-    let wide = |row: &str| super::parse::columns(row.trim_end());
+    let wide = |row: &str| super::rows::columns(row.trim_end());
     let below = &rows[rule + 1..];
     if !is_line(&rows[rule], solid) || below.iter().any(|row| wide(row) > wide(&rows[rule])) {
         return None;

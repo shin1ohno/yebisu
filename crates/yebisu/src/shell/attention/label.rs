@@ -81,7 +81,11 @@ pub(super) fn width(text: &str, size: f32) -> f32 {
 }
 
 /// Button text as it breaks into rows.
-struct Label {
+struct Label(Vec<Line>);
+
+/// A line of it. Most have one: a line ends where nobody can tell what stood
+/// there in the terminal (`core/ask/rows.rs`).
+struct Line {
     /// The widths of its words, and of the space between two.
     words: Vec<f32>,
     space: f32,
@@ -90,6 +94,18 @@ struct Label {
 }
 
 impl Label {
+    fn new(text: &str, size: f32) -> Self {
+        Self(text.split('\n').map(|line| Line::new(line, size)).collect())
+    }
+
+    /// The rows it needs in `room` points.
+    fn rows(&self, room: f32) -> usize {
+        let rows = self.0.iter().map(|line| line.rows(room));
+        rows.fold(0, usize::saturating_add)
+    }
+}
+
+impl Line {
     fn new(text: &str, size: f32) -> Self {
         let whole = (!text.is_ascii()).then(|| width(text, size));
         let words = text.split(' ').filter(|_| whole.is_none());

@@ -67,11 +67,22 @@ pub(crate) fn without_hint(label: &str) -> &str {
 
 /// What stands for the `*` of `pattern` in `label`.
 fn fits<'a>(label: &'a str, pattern: &str) -> Option<&'a str> {
-    match pattern.split_once('*') {
-        None => (label == pattern).then_some(""),
-        Some((start, end)) => {
-            let rest = label.strip_prefix(start)?.strip_suffix(end)?.trim();
-            (!rest.is_empty()).then_some(rest)
+    let (start, end) = pattern.split_once('*').unwrap_or((pattern, ""));
+    let mut rest = label.chars();
+    let known = start.chars().all(|c| comes(c, || rest.next()))
+        && end.chars().rev().all(|c| comes(c, || rest.next_back()));
+    let rest = rest.as_str().trim();
+    (known && rest.is_empty() != pattern.contains('*')).then_some(rest)
+}
+
+/// Whether `wanted` is what `next` gives. A line end in a label is where its
+/// terminal broke it: a space stood there or nothing.
+fn comes(wanted: char, mut next: impl FnMut() -> Option<char>) -> bool {
+    loop {
+        match next() {
+            Some('\n') if wanted == ' ' => return true,
+            Some('\n') => {}
+            c => return c == Some(wanted),
         }
     }
 }

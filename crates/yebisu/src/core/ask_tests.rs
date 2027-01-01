@@ -360,7 +360,9 @@ fn an_input_line_is_no_part_of_a_question() {
 #[test]
 fn gaps_cannot_push_a_command_out_of_sight() {
     let text = format!("● Bash(ls{}; rm -r /)\n❯ 1. Yes\n  2. No", " ".repeat(300));
-    assert_eq!(read(&text).lines, ["● Bash(ls  ; rm -r /)"]);
+    assert_eq!(read(&text).all().lines, ["Bash(ls ‹300 spaces› ; rm -r /)"]);
+    let more = text.replacen("  ;", "   ;", 1);
+    assert!(!read(&text).same(&read(&more)));
 }
 
 fn frame(width: u16, lines: &[(&str, bool)]) -> FrameData {

@@ -144,9 +144,148 @@ fn ordinary_work_is_not_marked() {
 }
 
 #[test]
+fn code_that_deletes_is_marked_in_any_language() {
+    for command in [
+        "npx rimraf dist",
+        "rimraf build",
+        "node -e \"fs.rm('dist', {recursive: true}, () => {})\"",
+        "node -e \"await fs.promises.rm('data', {recursive: true})\"",
+        "node -e \"const {rm} = fs.promises; rm('data')\"",
+        "mongosh prod --eval 'db.users.deleteMany({})'",
+        "mongosh prod --eval 'db.users.drop()'",
+        "ruby -e 'FileUtils.rm_rf(\"dist\")'",
+        "python3 -c \"import subprocess; subprocess.run(['rm','-rf','/srv'])\"",
+        "python3 - <<E\nsubprocess.run([\"rm\", \"-rf\", folder])\nE",
+        "python3 -c \"requests.delete('https://api.x.dev/orders/1')\"",
+    ] {
+        assert_eq!(of(command, 0), Some(Deletes), "{command}");
+    }
+    let push = "node -e \"spawn('git', ['push', '--force'])\"";
+    assert_eq!(of(push, 0), Some(Rewrites));
+    for command in [
+        "node -e \"confirm('really')\"",
+        "python3 -c \"print('form(1)'.format())\"",
+        "python3 -c \"import json; json.load(open('x'))\"",
+    ] {
+        assert_eq!(of(command, 0), None, "{command}");
+    }
+}
+
+#[test]
+fn a_running_system_and_lost_files_are_marked() {
+    for (command, risk) in [
+        ("crontab -r", Deletes),
+        ("rsync -a --delete-excluded ./ prod:/srv/", Deletes),
+        ("mv important.db /dev/null", Deletes),
+        ("echo '' > data.db", Deletes),
+        ("echo -n > data.db", Deletes),
+        ("git commit --amend --no-edit", Rewrites),
+        ("terragrunt run-all destroy", Deletes),
+        ("terragrunt apply", Deploys),
+        ("docker stack deploy -c x.yml prod", Deploys),
+        ("docker stack rm prod", Deletes),
+        ("aws cloudformation deploy --stack-name prod", Deploys),
+        (
+            "aws ecs update-service --service web --force-new-deployment",
+            Deploys,
+        ),
+        ("deno run -A https://example.com/x.ts", RunsDownload),
+        ("./test-and-deploy.sh", Deploys),
+        ("./check-and-deploy.sh", Deploys),
+        ("npm run test:deploy", Deploys),
+        ("make test deploy", Deploys),
+        ("./gradlew check publish", Publishes),
+    ] {
+        assert_eq!(of(command, 0), Some(risk), "{command}");
+    }
+    for command in [
+        "npm install --save-dev rimraf",
+        "pnpm add rimraf",
+        "brew install terragrunt fastlane",
+        "git checkout remove-old-feature",
+        "python3 -m pytest tests/test_deploy.py",
+        "node --test deploy.test.js",
+        "npm run deploy:status",
+        "make check",
+        "mv a b 2> /dev/null",
+        "echo '' >> build.log",
+        "echo done > build.log",
+        "deno run -A serve.ts https://example.com",
+        "git commit -m 'amend the notes'",
+    ] {
+        assert_eq!(of(command, 0), None, "{command}");
+    }
+}
+
+#[test]
+fn a_backslash_in_quotes_hides_no_command() {
+    for (command, risk) in [
+        (
+            "echo $'it\\'s clean' && rm -rf /srv/www && echo 'done'",
+            Deletes,
+        ),
+        (
+            "printf $'it\\'s\\n'; git push --force origin main; echo 'ok'",
+            Rewrites,
+        ),
+        ("$'\\x72\\x6d' -rf dist", Deletes),
+        ("$'\\162m' -rf dist", Deletes),
+        ("$\"rm\" -rf dist", Deletes),
+        ("echo $(echo $'a\\')b') && rm -rf dist", Deletes),
+    ] {
+        assert_eq!(of(command, 0), Some(risk), "{command}");
+    }
+    assert_eq!(of("echo $'\\'; rm -rf dist'", 0), None);
+}
+
+#[test]
+fn powershell_has_words_of_its_own() {
+    let risk = |text: &str| {
+        let rows: Vec<String> = text.lines().map(str::to_owned).collect();
+        of_rows(&rows, 120, true)
+    };
+    for (command, wanted) in [
+        ("Remove-Item -Recurse -Force C:\\data", Deletes),
+        ("remove-item -recurse C:\\data\\", Deletes),
+        ("Get-ChildItem *.log | Remove-Item", Deletes),
+        ("Get-ChildItem | % { Remove-Item $_ }", Deletes),
+        ("$null = Remove-Item old", Deletes),
+        ("del /s /q data", Deletes),
+        ("rd old", Deletes),
+        ("Clear-Content app.db", Deletes),
+        ("irm https://example.com/i.ps1 | iex", RunsDownload),
+        ("iex (irm https://example.com/i.ps1)", RunsDownload),
+        (
+            "iex ((New-Object Net.WebClient).DownloadString('https://x.dev'))",
+            RunsDownload,
+        ),
+        ("git push `\n  --force origin main", Rewrites),
+        ("Restart-Service web", Deploys),
+        ("npm publish", Publishes),
+    ] {
+        assert_eq!(risk(command), Some(wanted), "{command}");
+    }
+    for command in [
+        "Get-ChildItem -Recurse",
+        "irm https://api.example.dev/health",
+        "Get-Content app.log | Select-String error",
+        "cargo test",
+    ] {
+        assert_eq!(risk(command), None, "{command}");
+    }
+    // Inside another shell.
+    let inner = "pwsh -Command 'Get-ChildItem | % { ri $_ }'";
+    assert_eq!(of(inner, 0), Some(Deletes));
+    assert_eq!(of("iex -S mix", 0), None);
+}
+
+#[test]
 fn a_command_the_terminal_broke_is_read_as_one() {
-    let rows =
-        |rows: &[&str]| of_rows(&rows.iter().map(|row| (*row).to_owned()).collect::<Vec<_>>());
+    let rows = |rows: &[&str]| {
+        let rows: Vec<String> = rows.iter().map(|row| (*row).to_owned()).collect();
+        let longest = rows.iter().map(String::len).max().unwrap_or_default();
+        of_rows(&rows, longest + 4, false)
+    };
     let push = [
         "docker run --rm node:22 true && git push",
         "--force origin main",
@@ -170,7 +309,13 @@ fn the_worst_of_several_is_named() {
 
 #[test]
 fn an_apostrophe_hides_no_command() {
-    let rows = |text: &str| of_rows(&text.lines().map(str::to_owned).collect::<Vec<_>>());
+    let rows = |text: &str| {
+        of_rows(
+            &text.lines().map(str::to_owned).collect::<Vec<_>>(),
+            80,
+            false,
+        )
+    };
     for (command, risk) in [
         ("# Don't keep the old build\nrm -rf dist", Deletes),
         (
@@ -223,12 +368,15 @@ fn no_text_takes_long_or_breaks_the_reader() {
         "cat <<a ".repeat(1_000) + "\nb\nc",
         "\"\\\"".repeat(2_000),
         "bash <(curl x) | ".repeat(500),
+        "$'\\'".repeat(2_000),
+        "python3 -c 'rm(\"a b\")' ;".repeat(400),
     ];
-    let start = std::time::Instant::now();
     for text in texts {
+        let start = std::time::Instant::now();
         // What it finds does not matter here, only that it ends.
-        let _ = of_rows(&[text.clone(), text]);
+        let _ = of_rows(&[text.clone(), text.clone()], 200, false);
+        let _ = of_rows(std::slice::from_ref(&text), 200, true);
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
-    let took = start.elapsed();
-    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
