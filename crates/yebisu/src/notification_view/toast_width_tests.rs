@@ -48,3 +48,66 @@ fn toast_width_shrinks_to_window_minus_32(cx: &mut TestAppContext) {
         "band {width} overflows a 300 window"
     );
 }
+
+/// The … menu's rows that come and go stand at its end, where the band is:
+/// it stands beside the open menu, or waits for it where there is no room.
+#[gpui::test]
+fn start_5_the_band_covers_no_row_of_the_open_menu(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = crate::shell::search::tests::terminal(cx);
+    for (width, beside) in [(1200., true), (700., true), (340., false)] {
+        cx.simulate_resize(size(px(width), px(600.)));
+        view.update(cx, |this, cx| {
+            this.notifications.toast = Some(Toast {
+                tag: "toast-width".into(),
+                title: TITLE,
+                expires: Instant::now() + Duration::from_secs(60),
+            });
+            this.shell.frame.overflow_open = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let menu = cx
+            .debug_bounds("shell-overflow-menu")
+            .unwrap_or_else(|| panic!("no menu at {width}"));
+        let band = cx.debug_bounds("notification-panel");
+        assert_eq!(band.is_some(), beside, "{width}");
+        if let Some(band) = band {
+            assert!(band.right() <= menu.left(), "{band:?} {menu:?}");
+            assert!(band.left() >= px(0.), "{band:?}");
+        }
+        view.update(cx, |this, cx| {
+            this.shell.frame.overflow_open = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let band = cx.debug_bounds("notification-panel");
+        let band = band.unwrap_or_else(|| panic!("the band is gone at {width}"));
+        assert_eq!(band.right(), px(width));
+    }
+}
+
+/// What came while the menu was open is there to read when it closes.
+#[gpui::test]
+fn start_5_a_message_does_not_end_behind_the_menu(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = crate::shell::search::tests::terminal(cx);
+    cx.simulate_resize(size(px(340.), px(600.)));
+    for (open, left) in [(true, true), (false, false)] {
+        view.update(cx, |this, cx| {
+            this.shell.frame.overflow_open = open;
+            this.refuse_paste("no room", cx);
+            this.notifications.toast = Some(Toast {
+                tag: "late".into(),
+                title: TITLE,
+                expires: Instant::now(),
+            });
+            this.collect_notifications(cx);
+            let later = Instant::now() + Duration::from_secs(20);
+            this.poll_paste_notice(later, cx);
+            assert_eq!(this.notifications.toast.is_some(), left, "open {open}");
+            assert_eq!(this.paste_notice_text().is_some(), left, "open {open}");
+        });
+        cx.run_until_parked();
+        let notice = cx.debug_bounds("paste-notice");
+        assert!(notice.is_none(), "it covers the menu, or is over");
+    }
+}

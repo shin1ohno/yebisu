@@ -208,9 +208,10 @@ fn issue_1110_the_menu_quotes_with_the_bar_and_without_it(cx: &mut TestAppContex
         cx.debug_bounds(name)
             .unwrap_or_else(|| panic!("{name} is not drawn"))
     };
-    let copy = bounds(cx, "shell-overflow-item-Copy");
+    // It comes and goes, so it stands after the rows that stay.
+    let last = bounds(cx, "shell-overflow-item-Swipe for arrow keys");
     let quote = bounds(cx, "shell-overflow-item-Quote");
-    assert_eq!(quote.top(), copy.bottom(), "the row after Copy");
+    assert_eq!(quote.top(), last.bottom(), "the first row after them");
     tap(cx, "shell-overflow-item-Quote");
     assert_draft(&view, cx, "> done\n\n");
     assert!(!view.read_with(cx, |this, _| this.shell.frame.overflow_open));

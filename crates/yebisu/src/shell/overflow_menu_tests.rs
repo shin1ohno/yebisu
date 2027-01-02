@@ -25,9 +25,9 @@ fn overflow_menu_items_for_herdr1() {
     assert_eq!(
         items(&selecting),
         [
-            Compose,
             Paste,
             PasteImage,
+            Compose,
             SelectText,
             Copy,
             Find,
@@ -41,9 +41,9 @@ fn overflow_menu_items_for_herdr1() {
     assert_eq!(
         items(&idle),
         [
-            Compose,
             Paste,
             PasteImage,
+            Compose,
             SelectText,
             Find,
             CommandPalette,
@@ -81,9 +81,9 @@ fn overflow_menu_items_for_herdr2() {
         [
             NewTab,
             Split,
-            Compose,
             Paste,
             PasteImage,
+            Compose,
             Reconnect,
             CommandPalette,
             Detach,
@@ -212,6 +212,97 @@ fn compact_adds_new_tab_for_herdr1_and_preserves_the_normal_menu() {
         // Compact draws no × on a tab: the menu closes it (F25).
         normal.push(entry(CloseTab, online, NOT_CONNECTED));
         assert_eq!(menu_entries_for_frame(&herdr2, true), normal);
+    }
+}
+
+/// The rows of 2c5fd08, written down from its `overflow_menu_items`.
+fn before(state: &ChromeState, compact: bool) -> Vec<OverflowItem> {
+    let mut old = match state.kind {
+        HerdrKind::Herdr1 => vec![
+            Paste,
+            PasteImage,
+            SelectText,
+            Copy,
+            Find,
+            CommandPalette,
+            Reconnect,
+            CloseTab,
+        ],
+        HerdrKind::Herdr2 => vec![
+            NewTab,
+            Split,
+            Paste,
+            PasteImage,
+            Reconnect,
+            CommandPalette,
+            Detach,
+            SelectText,
+            Copy,
+            Find,
+            Pane1,
+            Pane2,
+            SplitDirection,
+            NextPane,
+            ZoomPane,
+            ClosePane,
+            ResizePanes,
+        ],
+    };
+    match state.kind {
+        HerdrKind::Herdr1 if !state.selecting => old.retain(|row| *row != Copy),
+        HerdrKind::Herdr2 if !state.find_available => old.retain(|row| *row != Find),
+        _ => {}
+    }
+    if compact && state.kind == HerdrKind::Herdr1 {
+        old.insert(0, NewTab);
+    }
+    old
+}
+
+/// Every row of 2c5fd08 keeps its order, the ones a finger knows first keep
+/// their place, and a row that comes and goes moves none.
+#[test]
+fn start_5_the_rows_keep_their_old_place_and_order() {
+    for kind in [HerdrKind::Herdr1, HerdrKind::Herdr2] {
+        for bits in 0..16_u8 {
+            let on = |bit: u8| bits & (1 << bit) != 0;
+            let compact = on(3);
+            let plain = state(kind, on(0), on(1), on(2));
+            let old = before(&plain, compact);
+            let rows = |state: &ChromeState, passing| items(&frame_rows(state, compact, passing));
+            let steady = rows(&plain, Passing::default());
+
+            let kept: Vec<_> = steady
+                .iter()
+                .filter(|row| old.contains(row))
+                .copied()
+                .collect();
+            let compact_close = (compact && kind == HerdrKind::Herdr2).then_some(CloseTab);
+            assert_eq!(kept, old, "{plain:?} {compact}");
+            let first = old.iter().position(|row| *row == PasteImage).unwrap_or(99) + 1;
+            assert_eq!(steady[..first], old[..first], "{plain:?} {compact}");
+            let mut new: Vec<_> = steady[first..]
+                .iter()
+                .filter(|row| !old.contains(row))
+                .copied()
+                .collect();
+            assert_eq!(new.remove(0), Compose);
+            assert_eq!(steady[first], Compose, "after the group it belongs to");
+            assert!(compact_close.is_none_or(|close| new.contains(&close)));
+
+            let quoting = ChromeState {
+                quotes: true,
+                ..plain
+            };
+            let all = Passing {
+                close_pane: true,
+                fit: true,
+                resume: true,
+            };
+            let passing = rows(&quoting, all);
+            assert!(passing.len() > steady.len() + 2);
+            assert_eq!(passing[..steady.len()], steady, "{plain:?} {compact}");
+        }
     }
 }
 

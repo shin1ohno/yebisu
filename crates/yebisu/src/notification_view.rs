@@ -19,6 +19,9 @@ use std::{
 /// How long the on-screen status line stays, like the toast's five seconds.
 pub(crate) const STATUS_TTL: Duration = Duration::from_secs(5);
 
+/// What a message has left at least when the … menu closes.
+pub(crate) const HELD: Duration = Duration::from_secs(3);
+
 struct Posted {
     tag: String,
     target: TargetContext,
@@ -351,6 +354,18 @@ impl State {
         }
         tag
     }
+    /// The open … menu may have the place of what is shown (`toast_aside`):
+    /// it does not end unseen.
+    fn hold(&mut self, now: Instant) {
+        let until = now + HELD;
+        if let Some(toast) = &mut self.toast {
+            toast.expires = toast.expires.max(until);
+        }
+        if let Some(status) = &mut self.status_until {
+            *status = (*status).max(until);
+        }
+    }
+
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Ok(result) = self.permissions.try_recv() {
@@ -529,6 +544,9 @@ impl Smoke {
             }
         }
         self.notifications.waiting = kept;
+        if self.shell.frame.overflow_open {
+            self.notifications.hold(Instant::now());
+        }
         changed |= self.notifications.poll();
         if changed {
             cx.notify();
@@ -651,6 +669,10 @@ impl Smoke {
         ) {
             return div().absolute().size_0().into_any_element();
         }
+        let aside = self.toast_aside(window);
+        if aside.is_none() && controls.is_empty() {
+            return div().absolute().size_0().into_any_element();
+        }
         let plain =
             self.notifications.toast.is_some() || !status.is_empty() || !controls.is_empty();
         let mut panel = div()
@@ -659,7 +681,7 @@ impl Smoke {
             .block_mouse_except_scroll()
             .absolute()
             .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
-            .right_0()
+            .right(aside.unwrap_or_default())
             // L9: overlay O's toast width, 340 shrunk to the window width − 32.
             .max_w(self.toast_max_width(window))
             .p_2()
