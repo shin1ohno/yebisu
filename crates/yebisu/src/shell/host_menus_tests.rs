@@ -1,4 +1,6 @@
 //! L6 Host / Space menu tests, one topic per file (plan v2 7.11). Owner: L6.
+#[path = "host_menus_tests/desktop.rs"]
+mod desktop;
 #[path = "host_menus_tests/edit.rs"]
 mod edit;
 #[path = "host_menus_tests/forward.rs"]

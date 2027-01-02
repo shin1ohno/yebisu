@@ -1,5 +1,6 @@
 //! Local selection and a bounded asynchronous paste barrier.
 use crate::{
+    picture_file::{BESIDE, KINDS, PictureFile, ROWS},
     terminal_input::{Destination, GeneratedInput},
     terminal_painter::{Highlight, Tint},
 };
@@ -16,6 +17,9 @@ pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const IMAGE_LIMIT: usize = 128 * 1024 * 1024;
 pub(crate) const PIXEL_LIMIT: u64 = 64 * 1024 * 1024;
+/// The largest picture, with two bytes for each of four colours. Only to make eight
+/// bits of such a one takes more, half as much again.
+const IMAGE_ROOM: u64 = PIXEL_LIMIT * 8 + BESIDE + ROWS;
 pub(crate) const EVENT_LIMIT: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,20 +324,19 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
             if bytes.len() > IMAGE_LIMIT {
                 return Err(fail("image exceeds 128 MiB"));
             }
-            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-                .with_guessed_format()
-                .map_err(|_| fail("image format"))?;
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(256 * 1024 * 1024);
-            reader.limits(limits);
-            let decoder = reader.into_decoder().map_err(|_| fail("invalid image"))?;
-            use image::ImageDecoder;
-            let (w, h) = decoder.dimensions();
+            let file = PictureFile::open(&bytes, KINDS, u32::MAX, IMAGE_ROOM)
+                .map_err(|_| fail("invalid image"))?;
+            let (w, h) = file.size();
             if u64::from(w) * u64::from(h) > PIXEL_LIMIT {
                 return Err(fail("image exceeds 64 Mi pixels"));
             }
-            let mut image =
-                image::DynamicImage::from_decoder(decoder).map_err(|_| fail("image decode"))?;
+            let mut image = file.picture().map_err(|_| fail("image decode"))?;
+            drop(bytes);
+            // Eight bits for a colour are enough there, and take half the room to pack.
+            let colour = image.color();
+            if colour.bytes_per_pixel() > colour.channel_count() {
+                image = image.into_rgba8().into();
+            }
             loop {
                 let mut out = std::io::Cursor::new(Vec::new());
                 image
@@ -348,7 +351,8 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
                 if w == 1 && h == 1 {
                     return Err(fail("image cannot fit wire limit"));
                 }
-                image = image.resize(w, h, image::imageops::FilterType::Triangle);
+                // `resize` would keep sixteen bytes for each dot of half the picture.
+                image = image.thumbnail(w, h);
             }
         }
     }

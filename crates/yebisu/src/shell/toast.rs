@@ -41,11 +41,14 @@ impl Smoke {
     /// Extra distance above `notification_view::overlay_bottom`.
     pub(crate) fn toast_lift(&self, window: &Window) -> Pixels {
         let layout = self.frame_layout(window);
+        // A remote window has keys there instead of the status bar.
+        let foot = self.remote_window_foot(window);
+        let foot = foot.map(|foot| (foot + TOAST_GAP, 0.0));
         px(toast_lift_points(
             f32::from(window.viewport_size().height),
             layout.status_bar.y,
             f32::from(overlay_bottom(&window.insets())),
-            overlay::toast_slot(),
+            foot.or_else(overlay::toast_slot),
         ))
     }
 }

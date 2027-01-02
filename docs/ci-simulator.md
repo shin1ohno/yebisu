@@ -696,6 +696,38 @@ and `Documents/p4-peer.jsonl`, copied once the app was terminated.
 - CI matches these files in the `edit-menu` path filter but does not run the check (owner
   decision Q2); `just ios-search` runs it locally.
 
+### Remote window (`just ios-remote-scene`)
+
+`scripts/ios/remote-scene-check.py` (docs/remote-scene.md) makes a recording of three real frames from
+the fixture of `yebisu-scene-wire`, builds the Simulator app and runs `SmokeQA/testRemoteScene` in
+landscape. `YEBISU_REMOTE_SCENE_QA` names the recording; the app plays it from a stand-in host in its
+own process, over the wire-peer terminal of `YEBISU_TERMINAL_QA`. Controls are pressed by QA identifier
+and confirmed through `qa.state`'s `remote`.
+
+- Cases: R1 the first picture is live and nothing of it was left out; R2 a tap shows the next picture and
+  the press is where the finger was; R3 a held arrow goes down, repeats and goes up; R4 Control armed for
+  one tap; R5 the software keyboard by hand and one letter as a key; R6 live again after Home; R7 Close
+  shows the terminal; R8 the terminal heard nothing meanwhile; R9 the colours of the first two
+  screenshots at the points where the recording says what they must be (text, icons and pictures are not
+  compared there; the host tests compare whole frames).
+- The recorded window takes text, so the software keyboard comes by itself, and again with every tap on a
+  terminal of the picture; the test puts it away each time, and waits until no note of yebisu lies over the
+  picture. A letter arrives as text then, not as a key.
+- First run on iPadOS: 2027-01-01, run 53155571159, iPad Pro 13-inch (M5), iOS 27.2. R2, R3 and R4 passed.
+  The test did not expect the keyboard, which ended it there. All 1,740 points of three pictures whose
+  colour is known had it in the screenshots, though the pictures were shrunk to the room above the keyboard.
+  The second run (53164107314) passed R1 too and ended at the keyboard that the tap had brought.
+  The third (53170008671, commit e6f768d8) passed all nine cases: 528 of 528 and 612 of 612 points in their
+  own size, each painted in 1.6 to 5.9 ms of the UI thread. It took nine minutes once it had a runner.
+- The verdicts come from the test's `REMOTE_OBS` lines, two screenshots, `Documents/p0-smoke.jsonl`
+  (`remote-input`) and `Documents/p4-peer.jsonl`.
+- Not shown here: SSH, a real host, a link with delay, real IME, a hardware keyboard, the speed of an iPad.
+- CI: the workflow `remote-scene.yml` runs it through `scripts/ios/ci-remote-scene.py` on a disposable
+  Simulator, on demand and on a push to main that touches the surface. It runs for no pull request, as
+  decided on 2026-11-26. The branch that brought the surface ran it on its pushes until the check had passed
+  once (the runs above), because nobody had run it on a Mac. It restores the Cargo cache of
+  `simulator-smoke` and saves none. Evidence: the artifact `remote-scene-evidence`.
+
 ### AGENTS row menu (`scripts/ios/agent-menu-check.py`)
 
 `scripts/ios/agent-menu-check.py` (SH1-347) builds the Simulator app with `test-support` (S1

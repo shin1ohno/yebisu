@@ -428,6 +428,9 @@ impl Render for Smoke {
 }
 impl Smoke {
     fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(remote) = self.render_remote_window(window, cx) {
+            return remote;
+        }
         if self.terminal.open {
             return self.render_terminal(window, cx);
         }
@@ -759,6 +762,8 @@ fn open_main_window(cx: &mut App) {
         }
         let focus = entity.read(cx).focus.clone();
         focus.focus(window, cx);
+        #[cfg(target_abi = "sim")]
+        entity.update(cx, |this, cx| this.play_remote_recording(window, cx));
         entity
     }) {
         Ok(_) => {

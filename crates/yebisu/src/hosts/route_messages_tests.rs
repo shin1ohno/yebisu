@@ -95,7 +95,7 @@ fn every_jump_failure_row_names_the_saved_hops() {
             jump(&hops(), HOST, *leg, *failure),
             Message {
                 text: (*text).to_owned(),
-                code: *code
+                code
             },
             "{leg} {failure:?}"
         );

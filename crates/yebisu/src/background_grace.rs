@@ -174,6 +174,7 @@ impl Smoke {
             }
         });
         self.forwards_after_grace();
+        self.remote_window_after_grace(cx);
         // Given back only now that every link is given up.
         drop(task);
         cx.notify();

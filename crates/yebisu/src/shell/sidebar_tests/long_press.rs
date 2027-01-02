@@ -38,12 +38,14 @@ fn long_press_opens_the_rows_items_bound_to_the_row(cx: &mut TestAppContext) {
             this.sidebar_long_press(PressedRow::Host("beta".into()), at);
             let menu = this.shell.sidebar.long_press.clone();
             // Forward port… runs on the row's own host (issue 140, owner
-            // decision 7); the others are disabled with why.
+            // decision 7), as the desktop window does; the others are disabled
+            // with why.
             let forward = MenuItemId::Host(HostMenuItem::ForwardPort);
+            let desktop = MenuItemId::Host(HostMenuItem::DesktopWindow);
             assert!(menu.as_ref().is_some_and(|m| {
                 m.entries
                     .iter()
-                    .filter(|e| e.item != forward)
+                    .filter(|e| e.item != forward && e.item != desktop)
                     .all(|e| !e.enabled && e.reason.is_some())
             }));
             assert!(menu.is_some_and(|m| m.entries.iter().any(|e| e.item == forward && e.enabled)));

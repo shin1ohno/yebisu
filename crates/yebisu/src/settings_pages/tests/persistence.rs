@@ -62,6 +62,19 @@ fn return_policy_survives_restart() {
 }
 
 #[test]
+fn desktop_windows_off_survives_restart() {
+    let root = directory("desktop-windows");
+    let mut host = open(&root);
+    assert!(host.draft.desktop_windows, "On is the default");
+    let mut values = host.draft.clone();
+    Choice::DesktopWindows.set(&mut values, false);
+    host.edit(values);
+    wait(&mut host, SettingsHost::ready);
+    drop(host);
+    assert!(!open(&root).draft.desktop_windows);
+}
+
+#[test]
 fn old_store_without_input_options_loads_defaults() {
     // The five stored fields of the file written before L1.
     let root = directory("old-store");
@@ -76,7 +89,8 @@ fn old_store_without_input_options_loads_defaults() {
     assert!(host.draft.compact && host.draft.terminal_priority);
     assert!(!host.draft.drag_select && host.draft.copy_on_select);
     let defaults = Values::default();
-    for choice in NEW_INPUT.into_iter().chain([Choice::Return]) {
+    let others = [Choice::Return, Choice::DesktopWindows];
+    for choice in NEW_INPUT.into_iter().chain(others) {
         assert_eq!(
             choice.get(&host.draft),
             choice.get(&defaults),

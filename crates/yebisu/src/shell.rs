@@ -29,6 +29,7 @@ pub(crate) mod pane_controls;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
+pub(crate) mod remote_window;
 pub(crate) mod rename;
 pub(crate) mod scroll_indicator;
 pub(crate) mod search;
@@ -82,6 +83,8 @@ pub(crate) struct ChromeState {
     /// A host is selected: the menu bar's and the popover's Forward port…
     /// have a host to forward from.
     pub(crate) host_selected: bool,
+    /// Settings allow no windows of a host's desktop app.
+    pub(crate) desktop_windows_off: bool,
 }
 
 impl ChromeState {
@@ -159,6 +162,7 @@ pub(crate) struct ShellState {
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
+    pub(crate) remote_window: remote_window::RemoteWindowState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// Issue #137 PR 5: the scroll thumb of each list.

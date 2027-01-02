@@ -26,6 +26,20 @@ struct Painted {
     bounds: Bounds<Pixels>,
 }
 
+/// The colours a field is drawn in, `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Ink {
+    pub(crate) text: u32,
+    pub(crate) muted: u32,
+    pub(crate) accent: u32,
+}
+
+const SHEET: Ink = Ink {
+    text: color::TEXT,
+    muted: color::MUTED,
+    accent: color::ACCENT,
+};
+
 /// What a field last drew.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FieldPaint(Option<Painted>);
@@ -41,10 +55,23 @@ impl FieldPaint {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
+        Self::paint_in(SHEET, input, placeholder, active, bounds, window, cx)
+    }
+
+    /// The same in other colours, for a sheet with a look of its own.
+    pub(crate) fn paint_in(
+        colors: Ink,
+        input: &Input,
+        placeholder: &'static str,
+        active: bool,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let (label, ink) = if input.text.is_empty() {
-            (placeholder.to_owned(), color::MUTED)
+            (placeholder.to_owned(), colors.muted)
         } else {
-            (input.text.clone(), color::TEXT)
+            (input.text.clone(), colors.text)
         };
         let run = TextRun {
             len: label.len(),
@@ -79,7 +106,7 @@ impl FieldPaint {
                     bounds.size.height - px(2. * CARET_INSET),
                 ),
             );
-            window.paint_quad(fill(caret, rgb(color::ACCENT)));
+            window.paint_quad(fill(caret, rgb(colors.accent)));
         }
         let _ = line.paint(
             text_bounds.origin,

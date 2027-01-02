@@ -146,6 +146,7 @@ impl Smoke {
             sidebar_hidden: self.actions.board_hidden || self.shell.frame.sidebar_collapsed,
             sidebar_forced: self.sidebar_forced_rail(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
+            desktop_windows_off: self.shell.remote_window.is_off,
         }
     }
 

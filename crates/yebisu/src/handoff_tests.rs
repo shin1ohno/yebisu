@@ -1,4 +1,7 @@
 use super::*;
+fn unpacked(bytes: &[u8]) -> crate::Result<image::DynamicImage> {
+    crate::picture_file::tests::unpacked(bytes).map_err(|e| crate::Error::Ssh(e.to_string()))
+}
 #[test]
 fn rejected_image_is_not_published() {
     assert!(prepare(Payload::Image(b"not an image".to_vec())).is_err());
@@ -20,8 +23,7 @@ fn large_image_is_bounded() -> crate::Result<()> {
     }
     oversized.extend_from_slice(&jpeg[2..]);
     assert!(oversized.len() > IMAGE_LIMIT);
-    let decoded =
-        image::load_from_memory(&oversized).map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let decoded = unpacked(&oversized)?;
     assert_eq!((decoded.width(), decoded.height()), (1, 1));
     eprintln!(
         "valid oversized JPEG: bytes={} cap={IMAGE_LIMIT} decoded=1x1",
@@ -73,12 +75,7 @@ fn valid_image_round_trip_and_text_limit() -> crate::Result<()> {
     let Prepared::Image(bytes) = prepare(Payload::Image(out.into_inner()))? else {
         panic!("expected image");
     };
-    assert_eq!(
-        image::load_from_memory(&bytes)
-            .map_err(|e| crate::Error::Ssh(e.to_string()))?
-            .width(),
-        32
-    );
+    assert_eq!(unpacked(&bytes)?.width(), 32);
     assert!(prepare(Payload::Text("a".repeat(TEXT_LIMIT + 1))).is_err());
     Ok(())
 }
@@ -107,14 +104,13 @@ fn large_supported_image_is_resized_under_wire_limit() -> crate::Result<()> {
         panic!("image expected");
     };
     assert!(core_bytes.len() <= CORE_IMAGE_LIMIT);
-    let core_image =
-        image::load_from_memory(&core_bytes).map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let core_image = unpacked(&core_bytes)?;
     assert!(core_image.width() < 2200 && core_image.height() < 2200);
     let Prepared::Image(bytes) = prepare(Payload::Image(encoded.into_inner()))? else {
         panic!("image expected");
     };
     assert!(bytes.len() <= sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD);
-    let decoded = image::load_from_memory(&bytes).map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let decoded = unpacked(&bytes)?;
     assert_eq!((decoded.width(), decoded.height()), (1100, 1100));
     Ok(())
 }

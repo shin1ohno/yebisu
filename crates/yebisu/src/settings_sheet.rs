@@ -1,7 +1,7 @@
 mod view;
 pub(crate) use view::button;
 // Modal adapter shared by production sheet and nested confirmation.
-use crate::app::Smoke;
+use crate::{app::Smoke, shell::footer::keys::KeyOwner};
 use gpui::{Context, Window};
 
 impl Smoke {
@@ -19,6 +19,10 @@ impl Smoke {
                 return;
             }
             let _ = view.update(app, |this, cx| {
+                // Every key belongs to an open remote window.
+                if this.key_owner() == KeyOwner::RemoteWindow {
+                    return;
+                }
                 // If the terminal owns the key path, its handler opens Settings once.
                 let terminal_receives_key = this.terminal.open
                     && this.shell.fit.too_small.is_none()
@@ -135,20 +139,11 @@ impl Smoke {
         self.retire_host_entry(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
-        // Recompute from current live state. No opening-time destination is retained.
-        self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
-            self.terminal_focus.focus(window, cx);
-            // GPUI focus alone did not give the native text responder back:
-            // after Settings closed, keys typed without touching the terminal
-            // were lost until a tap (owner device check of 153c583, R7/R8).
-            // Ask for it as a tap does (handoff_view.rs).
-            self.request_terminal_keyboard(window, "settings-close");
-            // The sheet's fence waits for a fresh key press, which a software
-            // keyboard never sends; native retirement releases it without a
-            // tap (TerminalInput::fence, native_retirement.rs).
-            self.request_text_retirement();
-        } else {
+        if self.return_keys_to_remote(window, cx) {
+            cx.notify();
+            return;
+        }
+        if !self.terminal_takes_keys(window, cx, "settings-close") {
             self.focus.focus(window, cx);
         }
         window.notify_text_input_changed(self.active_focus());

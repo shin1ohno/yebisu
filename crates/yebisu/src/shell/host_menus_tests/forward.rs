@@ -86,15 +86,16 @@ fn other_host_row_keeps_forward() {
         space: None,
     };
     let entries = host_long_press_for(&state, "mini", &current);
+    let desktop = MenuItemId::Host(HostMenuItem::DesktopWindow);
     for entry in &entries {
-        if entry.item == FORWARD {
-            assert!(entry.enabled, "Forward port… runs on the row's host");
+        if [FORWARD, desktop].contains(&entry.item) {
+            assert!(entry.enabled, "{entry:?} runs on the row's host");
         } else {
             assert!(!entry.enabled);
             assert_eq!(entry.reason, Some("Select this host first"), "{entry:?}");
         }
     }
-    assert_eq!(entries.len(), 4);
+    assert_eq!(entries.len(), 5);
     // An open sheet still wins on another host's row.
     let open = ChromeState {
         sheet_open: true,

@@ -12,6 +12,7 @@ pub(crate) enum Choice {
     StartSelection,
     Copy,
     Return,
+    DesktopWindows,
 }
 
 /// The Input page's rows, in canvas order.
@@ -28,7 +29,7 @@ pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
 pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
 /// The Connection page's rows.
-pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
+pub(crate) const CONNECTION: [Choice; 2] = [Choice::Return, Choice::DesktopWindows];
 
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
@@ -40,6 +41,7 @@ impl Choice {
             Self::StartSelection => "start-selection",
             Self::Copy => "copy",
             Self::Return => "return",
+            Self::DesktopWindows => "desktop-windows",
         }
     }
 
@@ -52,6 +54,7 @@ impl Choice {
             Self::StartSelection => "Start a selection",
             Self::Copy => "Copy",
             Self::Return => "Return",
+            Self::DesktopWindows => "Desktop windows",
         }
     }
 
@@ -66,6 +69,9 @@ impl Choice {
             Self::StartSelection => "Default: drag on the terminal, as in other iPad apps.",
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
+            Self::DesktopWindows => {
+                "Show windows of a host's desktop app here, with the mods it runs. Off closes an open one."
+            }
         }
     }
 
@@ -80,6 +86,7 @@ impl Choice {
             Self::StartSelection => ["Double tap", "Drag"],
             Self::Copy => ["Manual", "On selection"],
             Self::Return => ["Tap", "Automatic"],
+            Self::DesktopWindows => ["Off", "On"],
         }
     }
 
@@ -100,6 +107,7 @@ impl Choice {
             Self::StartSelection => values.drag_select,
             Self::Copy => values.copy_on_select,
             Self::Return => values.reconnect_automatic,
+            Self::DesktopWindows => values.desktop_windows,
         }
     }
 
@@ -114,6 +122,7 @@ impl Choice {
             Self::StartSelection => values.drag_select = value,
             Self::Copy => values.copy_on_select = value,
             Self::Return => values.reconnect_automatic = value,
+            Self::DesktopWindows => values.desktop_windows = value,
         }
     }
 }

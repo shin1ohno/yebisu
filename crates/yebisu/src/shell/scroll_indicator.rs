@@ -79,6 +79,12 @@ impl ScrollIndicator {
 
     /// A child for the list that paints the thumb over its content.
     pub(crate) fn thumb(&self) -> impl IntoElement + use<> {
+        self.thumb_kept(false)
+    }
+
+    /// The same; while `is_kept` it is there without a scroll too, for a text
+    /// whose reader has to know that there is more.
+    pub(crate) fn thumb_kept(&self, is_kept: bool) -> impl IntoElement + use<> {
         let this = self.clone();
         canvas(
             |_, _, _| (),
@@ -98,7 +104,7 @@ impl ScrollIndicator {
                     f32::from(this.handle.max_offset().y),
                     -f32::from(offset.y),
                 )
-                .filter(|_| visible(moved, now));
+                .filter(|_| is_kept || visible(moved, now));
                 let Some((top, length)) = geometry else {
                     this.painted.set(None);
                     return;
@@ -117,7 +123,9 @@ impl ScrollIndicator {
                 ));
                 this.painted.set(Some(bounds));
                 // Paint again to hide it once the list has rested for VISIBLE.
-                window.request_animation_frame();
+                if !is_kept {
+                    window.request_animation_frame();
+                }
             },
         )
         .absolute()

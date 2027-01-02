@@ -9,6 +9,9 @@ rust-version.workspace = true
 default = []
 test-support = ["herdr-uikit/test-support", "dep:dispatch2", "dep:libc"]
 p13-native-probe = ["herdr-uikit/test-support"]
+# The host's gallery on the screen (src/gallery.rs). Never in a build for the App
+# Store: scripts/ios/gallery_absent.py refuses one that has it.
+gallery-list = []
 
 [lints]
 workspace = true
@@ -37,6 +40,12 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+# Remote windows (remote_scene.rs, docs/remote-scene.md): the link and the wire.
+yebisu-scene-client = { path = "../yebisu-scene-client" }
+yebisu-scene-wire = { path = "../yebisu-scene-wire" }
+# Reads the addresses that a host wants opened as a browser does
+# (remote_scene/address.rs). GPUI already builds this version.
+url = "2.5.8"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true
@@ -46,15 +55,22 @@ herdr-uikit.workspace = true
 # Polls herdr-uikit's NativeSearchEvents (a futures::Stream) in shell/search.rs;
 # the same version and features herdr-uikit already builds.
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
+# remote_scene/share.rs hands a block that is none to UIKit; the version that
+# herdr-uikit builds.
+block2 = "0.6.2"
+# The UIKit view of a GPUI window: remote_scene/native.rs, and the QA layer
+# (qa_ax_layer.rs, `native_view`); GPUI already builds this version.
+raw-window-handle = "0.6.2"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
+# The category of the audio session (notifications/sound.rs) and the badge
+# (notification_view/remote.rs): the versions that cpal and herdr-uikit build.
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["AVAudioSession", "AVAudioSessionTypes", "std"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["UNUserNotificationCenter", "block2", "std"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
-# The QA layer finds the UIWindow of the publishing GPUI window from its
-# UIKit view (qa_ax_layer.rs, `native_view`); GPUI already builds this version.
-raw-window-handle = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", "std"], optional = true }
 libc = { version = "0.2", optional = true }
 
@@ -62,6 +78,10 @@ libc = { version = "0.2", optional = true }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+# Reads the recorded frames of yebisu-scene-wire's fixture, as that crate does.
+miniz_oxide = "0.9.1"
+# How a line looks by the rules of Unicode, for the tests of `letters`.
+unicode-bidi = "0.3"
 # The fork emulator, already built through sheprd-core-client: the pin test
 # in core/screen_tests/wrap.rs feeds it the Herdr 2 fixture (#141).
 sheprd-terminal.workspace = true

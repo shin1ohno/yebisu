@@ -1,9 +1,8 @@
 //! Connected-only notification policy. No remote text, file paths or replay queue.
 //! Modeled on herdr-gpui 398c132a config/notifications.rs and state.rs:755-777.
 use crate::{live::Live, shell::HerdrKind};
-use sheprd_client::protocol::{
-    SemanticNotification, SemanticNotificationKind as Kind, SemanticNotificationSound as Sound,
-};
+pub(crate) use sheprd_client::protocol::SemanticNotificationSound as Sound;
+use sheprd_client::protocol::{SemanticNotification, SemanticNotificationKind as Kind};
 use std::{
     collections::VecDeque,
     sync::{
@@ -12,9 +11,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
 mod preferences;
 pub(crate) use preferences::Edits;
 pub(crate) mod sound;
+mod wave;
 
 pub(crate) const LIMIT: usize = 32;
 pub(crate) const MAX_AGE: Duration = Duration::from_secs(5);

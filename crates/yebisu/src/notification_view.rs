@@ -3,6 +3,7 @@ use crate::{
     app::Smoke,
     notifications::{
         self, Context as TargetContext, Event, Failure, Policy, Route, Validity, Verdict,
+        sound::Source,
     },
     terminal_view::TerminalView,
 };
@@ -16,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The most a note takes of a remote window.
+const NOTE_HEIGHT: f32 = 132.0;
 /// How long the on-screen status line stays, like the toast's five seconds.
 pub(crate) const STATUS_TTL: Duration = Duration::from_secs(5);
 
@@ -29,7 +32,15 @@ pub(crate) struct Toast {
     title: &'static str,
     expires: Instant,
 }
+/// What the words on the note are about.
+enum NoteAbout {
+    /// A notification of a remote window's host, by its tag.
+    Host(String),
+}
 pub(crate) struct State {
+    /// None for yebisu's own words.
+    about: Option<NoteAbout>,
+    remote: remote::Remote,
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     qa_step: u8,
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -97,6 +108,8 @@ impl Default for State {
             .unwrap_or_default()
             .to_string();
         Self {
+            about: None,
+            remote: remote::Remote::default(),
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             qa_step: 0,
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -145,6 +158,7 @@ impl State {
                     let _ = sender.try_send(Err(Failure::Native));
                     return;
                 }
+                remote::native::allow_badge();
                 let sender = sender.clone();
                 herdr_uikit::notification_authorization(move |state| {
                     let _ = sender.try_send(Ok(state.into()));
@@ -191,6 +205,7 @@ impl State {
     /// `STATUS_TTL`, like the toast, so it never lingers over the terminal.
     pub(crate) fn set_status(&mut self, text: impl Into<String>) {
         self.status = text.into();
+        self.about = None;
         self.status_until = Some(Instant::now() + STATUS_TTL);
     }
     pub fn visible_status_at(&self, now: Instant) -> &str {
@@ -203,8 +218,20 @@ impl State {
     pub fn visible_status(&self) -> &str {
         self.visible_status_at(Instant::now())
     }
+    /// Whether the note lies on the screen.
+    pub(crate) fn is_noted(&self) -> bool {
+        self.toast.is_some() || !self.visible_status().is_empty()
+    }
     fn fail(&mut self, error: Failure) {
         self.set_status(format!("Notifications: {error:?}"));
+    }
+    /// The worker that plays sounds, started for the first one.
+    fn sounds(&mut self) -> Result<&notifications::sound::Service, Failure> {
+        let service = match self.sound.take().filter(|service| !service.is_over()) {
+            Some(service) => service,
+            None => notifications::sound::Service::start()?,
+        };
+        Ok(self.sound.insert(service))
     }
     fn submit(
         &mut self,
@@ -235,15 +262,12 @@ impl State {
             && self.policy.sound
             && let Some(sound) = event.sound
         {
-            if self.sound.is_none() {
-                match notifications::sound::Service::start() {
-                    Ok(service) => self.sound = Some(service),
-                    Err(error) => self.fail(error),
-                }
-            }
-            if let Some(service) = &self.sound
-                && let Err(error) = service.submit(sound, self.policy.volume, current.clone())
-            {
+            let (source, volume) = (Source::BuiltIn(sound), self.policy.volume);
+            let current = current.clone();
+            let submitted = self
+                .sounds()
+                .and_then(|service| service.submit(source, volume, current));
+            if let Err(error) = submitted {
                 self.fail(error);
             }
             self.sound_context = Some(target.clone());
@@ -482,14 +506,9 @@ impl Smoke {
         }
     }
     pub(crate) fn open_notification(&mut self, tag: &str, action: bool, cx: &mut Context<Self>) {
-        let local = chrono::Local::now();
-        self.open_notification_at(
-            tag,
-            action,
-            Instant::now(),
-            (local.hour() * 60 + local.minute()) as u16,
-            cx,
-        );
+        if !self.open_host_notification(tag, cx) {
+            self.open_notification_at(tag, action, Instant::now(), minute_now(), cx);
+        }
     }
     fn open_notification_at(
         &mut self,
@@ -594,8 +613,14 @@ impl Smoke {
         ) {
             return div().absolute().size_0().into_any_element();
         }
+        let over_remote = self.remote_window_open();
         let mut panel = div()
             .debug_selector(|| "notification-panel".into())
+            // It may carry words of a host there: no longer than a few lines, and
+            // no finger on it reaches what is under it.
+            .when(over_remote, |panel| {
+                panel.occlude().max_h(px(NOTE_HEIGHT)).overflow_hidden()
+            })
             .absolute()
             .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
             .right_0()
@@ -620,7 +645,13 @@ impl Smoke {
             );
         }
         if !status.is_empty() {
-            panel = panel.child(status.to_owned());
+            let is_of_host = self.notifications.about.is_some();
+            let words = div().id("notification-words").child(status.to_owned());
+            panel = panel.child(words.when(is_of_host, |words| {
+                words
+                    .min_h(px(44.))
+                    .on_click(cx.listener(|this, _, window, cx| this.press_note(window, cx)))
+            }));
         }
         if !controls.is_empty() {
             // QA builds only: a fixed width keeps the P14 control from moving when the
@@ -630,6 +661,14 @@ impl Smoke {
         panel.children(controls).into_any_element()
     }
 }
+
+/// Minutes since midnight, as quiet hours are told.
+fn minute_now() -> u16 {
+    let local = chrono::Local::now();
+    (local.hour() * 60 + local.minute()) as u16
+}
+
+mod remote;
 
 #[cfg(test)]
 mod tests;

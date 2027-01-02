@@ -23,6 +23,9 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    /// A window of a host in place of the terminal (`shell/remote_window.rs`).
+    /// A sheet over it owns the keys before it does.
+    RemoteWindow,
 }
 
 impl Smoke {
@@ -35,24 +38,27 @@ impl Smoke {
             KeyOwner::ForwardSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
+        } else if self.remote_window_open() {
+            KeyOwner::RemoteWindow
         } else {
             KeyOwner::Terminal
         }
     }
 
-    /// Whether a sheet owns input over the terminal.
+    /// Whether a sheet or a remote window owns input over the terminal.
     pub(crate) fn input_modal(&self) -> bool {
         self.key_owner() != KeyOwner::Terminal
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, New space nor a
+    /// remote window covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.new_space_open()
+            && !self.remote_window_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -82,6 +88,38 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
     }
 
+    /// A remote window opened in place of the terminal: it holds the window
+    /// focus and hears every key.
+    pub(crate) fn hand_keys_to_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.key_owner() != KeyOwner::RemoteWindow || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        self.focus_remote_window(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// Gives the remote window the focus, and the keyboard if it wants it.
+    fn focus_remote_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(surface) = self.remote_surface().cloned() {
+            surface.update(cx, |surface, cx| surface.take_keys(window, cx));
+        }
+    }
+
+    /// A sheet over a remote window closed: the window has the keys again.
+    /// False when none is open, or another sheet still has them.
+    pub(crate) fn return_keys_to_remote(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let owns = self.key_owner() == KeyOwner::RemoteWindow;
+        if owns {
+            self.focus_remote_window(window, cx);
+        }
+        owns
+    }
+
     /// What every sheet over a terminal does before it takes the keys.
     fn take_terminal_input(&mut self) {
         if let Some(core) = &self.terminal.core {
@@ -97,24 +135,55 @@ impl Smoke {
         self.terminal.needs_focus = false;
     }
 
+    /// Gives a terminal that can take input the focus and the keyboard when
+    /// the sheet over it has closed, and says whether it did. Present state
+    /// decides; what was so when the sheet opened does not.
+    ///
+    /// The sheet took the input state away, so a busy mailbox leaves nothing
+    /// to decide from. The terminal then gets the keys with the next render
+    /// that can read it (`restore_pending_terminal_keys`). Without that the
+    /// keys went nowhere until a tap when a frame came in at that moment
+    /// (hosted CI, 6802173a).
+    pub(crate) fn terminal_takes_keys(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+    ) -> bool {
+        let read = self.read_terminal_input();
+        if !self.terminal.open || !self.terminal.input.ready {
+            self.terminal.restore_keys |= self.terminal.open && !read;
+            return false;
+        }
+        self.terminal_focus.focus(window, cx);
+        // GPUI focus alone did not give the native text responder back:
+        // after Settings closed, keys typed without touching the terminal
+        // were lost until a tap (owner device check of 153c583, R7/R8).
+        // Ask for it as a tap does (handoff_view.rs).
+        self.request_terminal_keyboard(window, reason);
+        // The sheet's fence waits for a fresh key press, which a software
+        // keyboard never sends; native retirement releases it without a
+        // tap (TerminalInput::fence, native_retirement.rs).
+        self.request_text_retirement();
+        true
+    }
+
     /// The Hosts sheet over a terminal closed: the terminal gets the focus
     /// and the keyboard back, as after `end_settings_modal` (A6 item 3).
     pub(crate) fn return_keys_to_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.key_owner() != KeyOwner::Terminal {
+        if self.return_keys_to_remote(window, cx) || self.key_owner() != KeyOwner::Terminal {
             return;
         }
-        self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
-            self.terminal_focus.focus(window, cx);
-            self.request_terminal_keyboard(window, "hosts-close");
-            self.request_text_retirement();
-        } else if let Some(bar) = &self.find {
-            // The find bar was open under the sheet: its field takes the keys
-            // again, as when the bar opened (find_view.rs; review 87cd S1).
-            bar.focus_handle().focus(window, cx);
-            window.request_virtual_keyboard();
-        } else {
-            self.focus.focus(window, cx);
+        if !self.terminal_takes_keys(window, cx, "hosts-close") {
+            if let Some(bar) = &self.find {
+                // The find bar was open under the sheet: its field takes the
+                // keys again, as when the bar opened (find_view.rs; review
+                // 87cd S1).
+                bar.focus_handle().focus(window, cx);
+                window.request_virtual_keyboard();
+            } else {
+                self.focus.focus(window, cx);
+            }
         }
         window.notify_text_input_changed(self.active_focus());
         cx.notify();

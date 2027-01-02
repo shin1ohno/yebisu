@@ -431,6 +431,18 @@ class DeviceScriptTests(unittest.TestCase):
             install = self.calls("device", "install", "app")[-1]
             self.assertEqual(install[-1], str(self.app))
 
+    def test_features_reach_the_build_and_there_are_none_by_default(self):
+        script = self.scripted_tree()
+        for extra in ((), ("--features", "gallery-list")):
+            self.script_log.unlink(missing_ok=True)
+            result = self.run_device("--team", "TEAMID1234", "--bundle-id", BUNDLE, "--no-launch",
+                                     "--out", str(self.out), *extra, script=script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = self.script_calls("bundle.sh")[0]
+            self.assertIn("--no-default-features", bundle)
+            asked = bundle[bundle.index("--features"):][:2] if "--features" in bundle else []
+            self.assertEqual(asked, list(extra))
+
     def test_build_path_checks_the_ipad_before_provisioning(self):
         script = self.scripted_tree()
         self.devices.write_text(json.dumps(listing(device(

@@ -50,6 +50,7 @@ class CopySince(unittest.TestCase):
         missing = self.root / "absent"
         self.assertEqual(crash_reports.copy_since(0, self.destination, missing), [])
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file, whatever its mode")
     def test_an_unreadable_report_is_named_and_the_rest_are_copied(self):
         locked = self.report("SpringBoard-a.ips", age=1)
         self.report("SpringBoard-b.ips", age=1)
