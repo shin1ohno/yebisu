@@ -285,8 +285,14 @@ fn the_card_keeps_off_the_parts_that_the_gesture_is_about(cx: &mut TestAppContex
     assert_eq!(bounds(cx, "device-check-card").left(), middle.left());
 }
 
-/// A list of failures as long as a bad hour makes it stays on its page, and the
-/// button behind it can be reached.
+#[test]
+fn many_reasons_of_one_gesture_are_counted_and_not_listed() {
+    let shown = [0, 1, 5, 6, 33].map(pages::listed);
+    assert_eq!(shown, [0, 1, 5, 4, 4]);
+}
+
+/// A list of failures as long as a bad hour makes it stays on its page. Its last row
+/// can be reached, and the way out is in sight without that.
 #[gpui::test]
 fn a_long_list_of_failures_scrolls_on_its_page(cx: &mut TestAppContext) {
     let bench = Bench::new("view-list");
@@ -304,17 +310,24 @@ fn a_long_list_of_failures_scrolls_on_its_page(cx: &mut TestAppContext) {
     let page = bounds(cx, "device-check-sheet");
     assert!(page.bottom() <= window.height && page.right() <= window.width);
     let close = bounds(cx, "device-check-close");
-    assert!(close.top() > page.bottom(), "the list is longer: {close:?}");
-    cx.simulate_event(ScrollEvent {
-        position: page.center(),
-        delta: ScrollDelta::Pixels(point(px(0.), page.bottom() - close.bottom() - px(20.))),
-        modifiers: Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
-        source: ScrollSource::Pointer,
-    });
-    draw(&view, cx);
-    let close = bounds(cx, "device-check-close");
     assert!(inside(close, page), "{close:?} in {page:?}");
+    let last = bounds(cx, "device-check-redo-39");
+    assert!(last.top() > page.bottom(), "the list is longer: {last:?}");
+    let way = page.bottom() - last.bottom() - px(20.);
+    for by in [way, -way] {
+        cx.simulate_event(ScrollEvent {
+            position: page.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), by)),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+        draw(&view, cx);
+        if by == way {
+            let last = bounds(cx, "device-check-redo-39");
+            assert!(inside(last, page), "{last:?} in {page:?}");
+        }
+    }
     on_page(&view, cx, "device-check-close");
     assert!(cx.debug_bounds("device-check-sheet").is_none());
 }

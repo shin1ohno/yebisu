@@ -67,6 +67,9 @@ extension SmokeQA {
                     continue
                 } else {
                     seen = try play(gesture, hand, japanese: japanese)
+                    // A composition that the software keyboard's Return confirmed stays in the input method, which
+                    // gives it to the next gesture (run 53225959771). Another input source and back empties it.
+                    if card.stage == "ime", japanese { japanese = hand.switchToJapanese() }
                 }
             } catch {
                 hand.note("\(gesture)-error", ["error": "\(error)"])

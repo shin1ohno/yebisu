@@ -316,6 +316,8 @@ class ReadingTests(unittest.TestCase):
     def test_the_catalog_has_the_gestures_whose_keys_are_judged(self):
         shipped = oracle.catalog(ROOT)
         self.assertEqual(shipped[0], "start.build")
+        self.assertIn("alone.launch", shipped)
+        self.assertNotIn("alone.agent", shipped, "only the Mac's session asks for it")
         self.assertEqual([gesture for gesture in shipped if gesture in oracle.TYPED], list(oracle.TYPED))
         self.assertEqual(set(oracle.LOOKS_AT), set(oracle.TYPED))
 

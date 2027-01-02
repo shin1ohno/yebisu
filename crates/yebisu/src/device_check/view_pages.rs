@@ -200,13 +200,14 @@ pub(super) fn summary_page(summary: &Summary, cx: &mut Context<Smoke>) -> AnyEle
                     color::MUTED,
                 )),
         )
-        .child(redo_lists(&summary.failures, summary.ready, cx))
         .child("結果はこのiPadに保存しました。Macで just ipad-session-results を実行すると取り込めます。")
+        // Above the lists, which can be longer than the window.
         .child(
             button("device-check-close", CLOSE, Weight::Primary)
                 .on_click(pressed(&None, Press::Close, cx))
                 .children(qa_ax::mark(ids::CHECK_CLOSE, CLOSE)),
         )
+        .child(redo_lists(&summary.failures, summary.ready, cx))
         .into_any_element()
 }
 
@@ -256,7 +257,16 @@ fn redo(one: &Failure, index: usize, ready: bool, cx: &mut Context<Smoke>) -> An
         .into_any_element()
 }
 
+/// How many of a gesture's reasons are listed. The results hold all of them, and one
+/// that is left out alone would take the place of its own line.
+pub(super) fn listed(reasons: usize) -> usize {
+    const MOST: usize = 4;
+    if reasons > MOST + 1 { MOST } else { reasons }
+}
+
 fn redo_row(one: &Failure, redo: Option<AnyElement>) -> gpui::Div {
+    let shown = listed(one.lines.len());
+    let more = one.lines.len() - shown;
     let title = div().font_weight(weight::SEMIBOLD).child(one.title.clone());
     let text = div().flex_1().min_w_0().child(title);
     div()
@@ -264,7 +274,8 @@ fn redo_row(one: &Failure, redo: Option<AnyElement>) -> gpui::Div {
         .items_start()
         .gap(px(metric::INLINE_GAP))
         .child(
-            text.children(one.lines.iter().cloned().map(muted))
+            text.children(one.lines.iter().take(shown).cloned().map(muted))
+                .children((more > 0).then(|| muted(format!("ほか{more}件"))))
                 .children(one.waits_for.as_ref().map(|first| {
                     muted(format!("先に「{first}」をやり直すと、これもやり直せます。"))
                 })),

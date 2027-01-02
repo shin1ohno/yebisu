@@ -776,6 +776,11 @@ checks changes its state because of it.** It says whether the session itself wor
   test now replaces such a process once (`fresh-N` steps), and the job has 52 minutes. One key was lost: the
   first one while the software keyboard was up only took it down, as UIKit does; the hand now strikes Shift
   first, as it did at each stage.
+- **First whole run** (53225959771, ae8e8722): all gestures of the iPad's session and its last page, 15 of 16
+  questions answered with yes; the last one counted two gestures that only the Mac's session has. In the
+  stage `ime` a composition confirmed by `typeText`'s Return arrived twice, the second time without its first
+  clause, and went on in the next gesture. Whether a Return of a real keyboard does that is for the iPad to
+  show: `ime.sentence` and `ime.rotate` fail if it does.
 - **Reading a failure.** `NOT SHOWN` means that the run did not come that far: read the first `FAIL`,
   then the step before it in `steps/`. `seq` of that step leads to its place in `events.jsonl`.
 - **Unlike the iPad.** A launch with a `YEBISU_` variable restores no host and holds no link in the
