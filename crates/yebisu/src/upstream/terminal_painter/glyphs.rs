@@ -6,9 +6,12 @@
 //! color, so truecolor output would exhaust the bounded cache and reshape
 //! every frame. ASCII, most of any grid, is found by index without hashing.
 
+use super::fit::Ink;
 use crate::terminal::{BOLD, ITALIC};
 use gpui::{Font, FontStyle, ShapedLine};
+use sheprd_client::protocol::CellData;
 use std::collections::HashMap;
+use unicode_width::UnicodeWidthStr;
 
 pub(super) const CACHE_LIMIT: usize = 4096;
 // A cell holds one grapheme, not a line. 128 UTF-8 bytes allows 32
@@ -25,7 +28,7 @@ pub(crate) fn valid_symbol(symbol: &str) -> bool {
 // Charge both text copies, shaped allocations and conservative entry overhead.
 // Fixed ASCII slots/table headers are bounded separately by CACHE_LIMIT.
 fn entry_bytes(symbol: &str, line: &ShapedLine) -> usize {
-    size_of::<ShapedLine>()
+    size_of::<Glyph>()
         + size_of::<gpui::LineLayout>()
         + 2 * symbol.len()
         + 64
@@ -37,9 +40,12 @@ fn entry_bytes(symbol: &str, line: &ShapedLine) -> usize {
             .sum::<usize>()
 }
 
+/// One shaped symbol and what it takes to fit it into its cells.
+pub(super) type Glyph = (ShapedLine, Ink);
+
 pub(super) struct GlyphCache {
     /// A shaped line is kilobytes, so the tables below hold indexes into this.
-    lines: Vec<ShapedLine>,
+    lines: Vec<Glyph>,
     pub(super) bytes: usize,
     /// `ascii[style * 128 + byte]`.
     ascii: Vec<Option<u32>>,
@@ -60,6 +66,19 @@ impl Default for GlyphCache {
 /// The modifier bits that change shaping, as an index.
 pub(super) fn style(modifier: u16) -> usize {
     usize::from(modifier & BOLD != 0) | usize::from(modifier & ITALIC != 0) << 1
+}
+
+/// The style a cell's symbol shapes in. Bold CJK keeps the configured weight:
+/// the terminal face has no CJK glyphs, and the system face that stands in for
+/// its bold is so heavy that the strokes run together.
+pub(super) fn cell_style(cell: &CellData) -> usize {
+    let bold = cell.modifier & BOLD != 0 && !falls_back(&cell.symbol);
+    style(cell.modifier & !BOLD) | usize::from(bold)
+}
+
+/// Two-column symbols, and the halfwidth kana and Hangul of the same scripts.
+fn falls_back(symbol: &str) -> bool {
+    symbol.width() > 1 || symbol.starts_with(|c| matches!(c, '\u{ff61}'..='\u{ffdc}'))
 }
 
 pub(super) fn style_modifier(style: usize) -> u16 {
@@ -88,7 +107,7 @@ fn ascii_index(style: usize, symbol: &str) -> Option<usize> {
 }
 
 impl GlyphCache {
-    pub(super) fn get(&self, style: usize, symbol: &str) -> Option<&ShapedLine> {
+    pub(super) fn get(&self, style: usize, symbol: &str) -> Option<&Glyph> {
         let id = match ascii_index(style, symbol) {
             Some(index) => self.ascii[index]?,
             None => *self.other[style].get(symbol)?,
@@ -97,11 +116,11 @@ impl GlyphCache {
     }
 
     /// Past either budget, paint the shaped line once without retaining it.
-    pub(super) fn insert(&mut self, style: usize, symbol: &str, line: ShapedLine) -> bool {
+    pub(super) fn insert(&mut self, style: usize, symbol: &str, glyph: Glyph) -> bool {
         if !valid_symbol(symbol) || self.get(style, symbol).is_some() {
             return false;
         }
-        let bytes = entry_bytes(symbol, &line);
+        let bytes = entry_bytes(symbol, &glyph.0);
         if self.lines.len() >= CACHE_LIMIT || bytes > CACHE_BYTES.saturating_sub(self.bytes) {
             return false;
         }
@@ -114,7 +133,7 @@ impl GlyphCache {
                 self.other[style].insert(symbol.to_owned(), id);
             }
         }
-        self.lines.push(line);
+        self.lines.push(glyph);
         true
     }
 
@@ -136,7 +155,7 @@ impl GlyphCache {
             Some((
                 index / 128,
                 symbol,
-                self.lines.get(usize::try_from((*id)?).ok()?)?,
+                &self.lines.get(usize::try_from((*id)?).ok()?)?.0,
             ))
         });
         let other = self.other.iter().enumerate().flat_map(move |(style, ids)| {
@@ -144,7 +163,7 @@ impl GlyphCache {
                 Some((
                     style,
                     symbol.clone(),
-                    self.lines.get(usize::try_from(*id).ok()?)?,
+                    &self.lines.get(usize::try_from(*id).ok()?)?.0,
                 ))
             })
         });

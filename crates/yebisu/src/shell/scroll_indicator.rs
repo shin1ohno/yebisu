@@ -7,8 +7,8 @@
 
 use crate::shell::style::color;
 use gpui::{
-    BorderStyle, Bounds, Pixels, Point, ScrollHandle, canvas, point, prelude::*, px, quad, rgba,
-    size,
+    App, BorderStyle, Bounds, Pixels, Point, ScrollEvent, ScrollHandle, Window, canvas, point,
+    prelude::*, px, quad, rgba, size,
 };
 use std::{
     cell::Cell,
@@ -47,6 +47,18 @@ pub(crate) fn visible(moved: Instant, now: Instant) -> bool {
     now.saturating_duration_since(moved) < VISIBLE
 }
 
+/// `ScrollIndicator::contain`, for a list that shows no thumb.
+pub(crate) fn contained(
+    handle: &ScrollHandle,
+) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + use<> {
+    let handle = handle.clone();
+    move |_, _, cx| {
+        if handle.max_offset().y > px(0.) {
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// A list's scroll offset and when it changed to it.
 type Seen = (Point<Pixels>, Instant);
 
@@ -70,6 +82,14 @@ impl ScrollIndicator {
     /// another feature scrolls too (the sidebar, issue #143's rename).
     pub(crate) fn share(&mut self, handle: &ScrollHandle) {
         self.handle = handle.clone();
+    }
+
+    /// The `on_scroll` of a list inside another scrolling view. GPUI passes a
+    /// scroll on to every view around the list, so one swipe would move both.
+    /// A list with more than it shows keeps the swipe, at its ends too; a
+    /// list that shows everything leaves it to the view around it.
+    pub(crate) fn contain(&self) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + use<> {
+        contained(&self.handle)
     }
 
     /// The thumb painted last, if one was showing.
@@ -143,6 +163,7 @@ pub(crate) struct Indicators {
     pub(crate) new_space: ScrollIndicator,
     pub(crate) compact_sidebar: ScrollIndicator,
     pub(crate) compact_tabs: ScrollIndicator,
+    pub(crate) inbox_drawer: ScrollIndicator,
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Local selection and a bounded asynchronous paste barrier.
 use crate::{
+    handoff_view::{copy_mode::CopyMode, long_selection::Long, select_all::Reading},
     terminal_input::{Destination, GeneratedInput},
     terminal_painter::{Highlight, Tint},
 };
@@ -7,10 +8,19 @@ use sheprd_client::{
     clipboard::ClipboardImageCancellation,
     protocol::{ClientPaneInputEvent, FrameData, PaneSurfaceFrame},
 };
-use std::{collections::VecDeque, ops::Range, sync::Arc};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
+#[path = "handoff_image.rs"]
+pub(crate) mod pictures;
 
 pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
@@ -39,15 +49,33 @@ pub(crate) struct Handoff {
     /// A finger held on a terminal cell that may still drag out a range
     /// (handoff_view/hold_selection.rs). Cleared by every `cancel`.
     pub hold: Option<Hold>,
+    /// A press on a program that reads the mouse, until its release
+    /// (terminal_tap.rs). Cleared by every `cancel`.
+    pub click: Option<crate::terminal_tap::Click>,
+    /// A scroll thumb being dragged (terminal_wheel/scrollbar.rs). Cleared by
+    /// every `cancel`.
+    pub thumb: Option<crate::terminal_wheel::scrollbar::ThumbDrag>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
+    /// What `selection` is the part on screen of, when it is longer
+    /// (handoff_view/long_selection.rs).
+    pub long: Option<Long>,
+    /// A cursor that keys move to select text (handoff_view/copy_mode.rs).
+    pub copy_mode: Option<CopyMode>,
+    /// The text Copy waits for after Select All.
+    pub reading: Option<Arc<Reading>>,
     pub select_mode: bool,
     pub passive_highlight: bool,
     pub keep_highlight_on_key: bool,
+    pub second_press: crate::terminal_view::second_press::SecondPress,
     /// The last terminal press may be a plain tap (no Select, one click).
     pub tap_to_type: bool,
+    /// The cell of a press that hides the keyboard if released there
+    /// (handoff_view/tap_keyboard.rs).
+    pub keyboard_press: Option<(u16, u16)>,
     pub drag_select: bool,
     pub copy_on_select: bool,
+    pub clear_after_copy: bool,
     pub serial: u64,
     pub preparing: bool,
     // Count workers even after cancellation, so repeated switching stays bounded.
@@ -58,8 +86,14 @@ pub(crate) struct Handoff {
     pub core_test: Option<Arc<crate::handoff_ticket::TestHooks>>,
     pub core_ticket: Option<crate::handoff_ticket::PasteTicket>,
     pub cancellation: Option<ClipboardImageCancellation>,
+    /// Set when a paste of files to a Herdr 1 host ends early: its worker
+    /// reads and uploads no more of them.
+    pub stop: Option<Arc<AtomicBool>>,
     pub held: VecDeque<GeneratedInput>,
     pub refused_tail: bool,
+    /// `preparing` is for a message of the compose sheet, which ends by its
+    /// own rules (shell/compose_sheet/send.rs).
+    pub message: bool,
 }
 impl Handoff {
     pub fn sync(&mut self, stamp: Option<Stamp>) {
@@ -72,12 +106,16 @@ impl Handoff {
         }
     }
     pub fn blocks_input(&self) -> bool {
-        self.select_mode || (self.selection.is_some() && !self.passive_highlight)
+        self.select_mode
+            || self.copy_mode.is_some()
+            || (self.selection.is_some() && !self.passive_highlight)
     }
     /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
     pub fn resume_typing(&mut self) {
+        self.second_press.forget();
         self.touch_owner = None;
         self.hold = None;
+        self.copy_mode = None;
         self.select_mode = false;
         self.passive_highlight = self.keep_highlight_on_key;
         if self.keep_highlight_on_key {
@@ -91,27 +129,79 @@ impl Handoff {
     pub fn cancel(&mut self) {
         self.touch_owner = None;
         self.hold = None;
+        self.copy_mode = None;
+        self.click = None;
+        self.thumb = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }
         if let Some(c) = self.cancellation.take() {
             c.cancel();
         }
+        if let Some(stop) = self.stop.take() {
+            stop.store(true, Ordering::Release);
+        }
         self.serial = self.serial.wrapping_add(1);
         self.preparing = false;
+        self.message = false;
         self.refused_tail = false;
         self.held.clear();
+    }
+    /// A tap or a selection takes the terminal: it ends a paste, but not a
+    /// message of the compose sheet and the keys typed behind it.
+    pub fn yield_to_touch(&mut self) {
+        if self.message {
+            self.touch_owner = None;
+            self.hold = None;
+            self.copy_mode = None;
+        } else {
+            self.cancel();
+        }
     }
     pub fn hold(&mut self, event: GeneratedInput) -> bool {
         if self.refused_tail {
             return false;
         }
-        if self.held.len() >= EVENT_LIMIT {
+        let bytes = |input: &GeneratedInput| match &input.event {
+            ClientPaneInputEvent::TextCommit(text) => text.len(),
+            _ => 0,
+        };
+        let held: usize = self.held.iter().map(bytes).sum();
+        if held > 0 && held + bytes(&event) > TEXT_LIMIT {
             self.cancel();
+            return false;
+        }
+        if self.held.len() >= EVENT_LIMIT {
+            self.join_held();
+        }
+        if self.held.len() >= EVENT_LIMIT {
+            if self.message {
+                // The message and what was typed first still go. Nothing after
+                // a refused key does.
+                self.refused_tail = true;
+            } else {
+                self.cancel();
+            }
             return false;
         }
         self.held.push_back(event);
         true
+    }
+
+    /// Makes one event of each run of typed letters for one place. A full
+    /// queue behind a slow paste is nearly always such a run.
+    fn join_held(&mut self) {
+        let mut joined: VecDeque<GeneratedInput> = VecDeque::new();
+        for next in self.held.drain(..) {
+            let taken = joined.back_mut().is_some_and(|last| {
+                last.destination == next.destination
+                    && crate::link::join_typed(&mut last.event, &next.event)
+            });
+            if !taken {
+                joined.push_back(next);
+            }
+        }
+        self.held = joined;
     }
 }
 
@@ -133,6 +223,7 @@ pub(crate) enum Hold {
     Selecting,
 }
 
+#[derive(Clone)]
 pub(crate) struct Selection {
     pub frame: Arc<FrameData>,
     pub anchor: (u16, u16),
@@ -152,15 +243,20 @@ impl Selection {
         self.spans_in(0..self.frame.width)
     }
 
-    /// Whether `frame` still shows this selection: the same size, and the
-    /// same cells in every selected span. Output elsewhere (a status line, a
-    /// spinner, the cursor) does not move the text the selection covers.
-    pub fn shown_in(&self, frame: &FrameData) -> bool {
+    /// The spans inside the pane or popup of `surface` the selection is in.
+    pub fn surface_spans(&self, surface: &PaneSurfaceFrame) -> Vec<(u16, Range<u16>)> {
+        self.spans_in(self.surface_columns(surface))
+    }
+
+    /// Whether `frame` still shows this selection, whose cells are `spans`:
+    /// the same size, and the same cells in every span. Output elsewhere (a
+    /// status line, a spinner, the cursor) does not move the text covered.
+    pub fn shown_at(&self, frame: &FrameData, spans: Vec<(u16, Range<u16>)>) -> bool {
         if frame.width != self.frame.width || frame.height != self.frame.height {
             return false;
         }
         let width = usize::from(frame.width);
-        self.spans().into_iter().all(|(row, columns)| {
+        spans.into_iter().all(|(row, columns)| {
             let start = usize::from(row) * width;
             let cells = start + usize::from(columns.start)..start + usize::from(columns.end);
             match (frame.cells.get(cells.clone()), self.frame.cells.get(cells)) {
@@ -168,6 +264,11 @@ impl Selection {
                 _ => false,
             }
         })
+    }
+
+    #[cfg(test)]
+    pub fn shown_in(&self, frame: &FrameData) -> bool {
+        self.shown_at(frame, self.spans())
     }
 
     fn spans_in(&self, columns: Range<u16>) -> Vec<(u16, Range<u16>)> {
@@ -224,6 +325,15 @@ impl Selection {
             self.text()
         } else {
             self.text_in(self.spans_in(columns))
+        }
+    }
+
+    /// The text of a frame that is one pane and nothing else.
+    pub fn whole_text(&self, join_wrapped: bool) -> Option<String> {
+        if join_wrapped {
+            self.text_as_one_line(0..self.frame.width)
+        } else {
+            self.text()
         }
     }
 
@@ -316,41 +426,9 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
     match payload {
         Payload::Text(text) if text.len() <= TEXT_LIMIT => Ok(Prepared::Text(text)),
         Payload::Text(_) => Err(fail("text exceeds 2 MiB")),
-        Payload::Image(bytes) => {
-            if bytes.len() > IMAGE_LIMIT {
-                return Err(fail("image exceeds 128 MiB"));
-            }
-            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-                .with_guessed_format()
-                .map_err(|_| fail("image format"))?;
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(256 * 1024 * 1024);
-            reader.limits(limits);
-            let decoder = reader.into_decoder().map_err(|_| fail("invalid image"))?;
-            use image::ImageDecoder;
-            let (w, h) = decoder.dimensions();
-            if u64::from(w) * u64::from(h) > PIXEL_LIMIT {
-                return Err(fail("image exceeds 64 Mi pixels"));
-            }
-            let mut image =
-                image::DynamicImage::from_decoder(decoder).map_err(|_| fail("image decode"))?;
-            loop {
-                let mut out = std::io::Cursor::new(Vec::new());
-                image
-                    .write_to(&mut out, image::ImageFormat::Png)
-                    .map_err(|_| fail("image encode"))?;
-                let bytes = out.into_inner();
-                if bytes.len() <= limit {
-                    return Ok(Prepared::Image(bytes));
-                }
-                let w = (image.width() / 2).max(1);
-                let h = (image.height() / 2).max(1);
-                if w == 1 && h == 1 {
-                    return Err(fail("image cannot fit wire limit"));
-                }
-                image = image.resize(w, h, image::imageops::FilterType::Triangle);
-            }
-        }
+        Payload::Image(bytes) => pictures::png(bytes, limit)
+            .map(Prepared::Image)
+            .map_err(fail),
     }
 }
 impl Prepared {
@@ -364,6 +442,9 @@ impl Prepared {
         }
     }
 }
+#[cfg(test)]
+#[path = "handoff_orientation_tests.rs"]
+mod orientation_tests;
 #[cfg(test)]
 #[path = "handoff_tests.rs"]
 mod tests;

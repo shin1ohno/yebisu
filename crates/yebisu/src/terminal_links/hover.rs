@@ -4,9 +4,14 @@
 //! cell's text colour, on every row of the address, where an explicit
 //! hyperlink's dashes are drawn at rest, so it replaces them. A finger has no
 //! hover, so only a pointer shows it; links that open nothing show none.
-use super::{Link, Target, pane_link_at};
+use super::{Link, Target};
 use crate::{
-    app::Smoke, input_geometry::PanePlacement, terminal::in_rect, terminal_view::TerminalView,
+    app::Smoke,
+    input_geometry::PanePlacement,
+    mod_view::LinkAt,
+    shell::mod_links::{ModLink, ModSurface},
+    terminal::in_rect,
+    terminal_view::TerminalView,
 };
 use gpui::{Context, ModifiersChangedEvent, MouseMoveEvent, Pixels, Point, Window};
 use sheprd_client::protocol::PaneSurfaceFrame;
@@ -18,6 +23,11 @@ use std::ops::Range;
 pub(crate) struct Hover {
     position: Option<Point<Pixels>>,
     shown: Vec<(u16, Range<u16>)>,
+    /// The link in a mod's text under the pointer, and where it goes. A mod
+    /// underlines its links itself.
+    in_mod: Option<(ModLink, LinkAt)>,
+    /// The address the last draw showed whole beside a link (`preview.rs`).
+    pub(super) previewed: Option<String>,
     /// Whether the window was active at the last render.
     active: Option<bool>,
     /// Set when the scene became active again: a key released while
@@ -28,6 +38,22 @@ pub(crate) struct Hover {
 }
 
 impl Hover {
+    /// Where the pointer rests over the terminal.
+    pub(super) fn position(&self) -> Option<Point<Pixels>> {
+        self.position
+    }
+
+    /// The link in a mod's text under the pointer.
+    pub(super) fn in_mod(&self) -> Option<&(ModLink, LinkAt)> {
+        self.in_mod.as_ref()
+    }
+
+    /// The address shown beside the hovered link now.
+    #[cfg(test)]
+    pub(crate) fn previewed(&self) -> Option<&str> {
+        self.previewed.as_deref()
+    }
+
     /// The rows underlined now.
     #[cfg(test)]
     pub(crate) fn underlined(&self) -> &[(u16, Range<u16>)] {
@@ -61,27 +87,28 @@ impl TerminalView {
     /// The rows of the web address under the resting pointer while Command
     /// is held; none otherwise.
     pub(crate) fn hovered_web_rows(&self, command: bool) -> Vec<(u16, Range<u16>)> {
-        let Some(position) = self.link_hover.position.filter(|_| command) else {
-            return Vec::new();
-        };
-        let Some((_, surface)) = self.coherent_frame() else {
-            return Vec::new();
-        };
-        let Some((column, row)) = self.geometry.cell_at(&surface, position, None) else {
-            return Vec::new();
-        };
-        match pane_link_at(&surface, column, row, self.core_mode) {
+        self.hovered_web_link(command)
+            .map(|link| link.rows().collect())
+            .unwrap_or_default()
+    }
+
+    /// The link that opens under the resting pointer while Command is held.
+    pub(super) fn hovered_web_link(&self, command: bool) -> Option<Link> {
+        let position = self.link_hover.position.filter(|_| command)?;
+        let (_, surface) = self.coherent_frame()?;
+        let (column, row) = self.geometry.cell_at(&surface, position, None)?;
+        match self.read_link(&surface, column, row) {
             // Only an address that opens as read: a candidate Herdr must
             // still resolve, or one Herdr 2's marks cannot settle, shows no
             // line, as its extent is not known.
             Some(
                 link @ Link {
-                    target: Target::Web(_),
+                    target: Target::Web(_) | Target::Terminal(_),
                     unproven: false,
                     ..
                 },
-            ) => link.rows().collect(),
-            _ => Vec::new(),
+            ) => Some(link),
+            _ => None,
         }
     }
 
@@ -135,7 +162,41 @@ impl Smoke {
     ) {
         // The keyboard spoke: the window's modifiers are current again.
         self.terminal.link_hover.stale = false;
+        if self.terminal.link_hover.in_mod.is_some() {
+            // The preview comes and goes with Command.
+            cx.notify();
+        }
         self.refresh_link_hover(event.modifiers.platform, cx);
+    }
+
+    /// The pointer is over `link` in the text of the mod at `surface`.
+    pub(crate) fn link_hover_mod(
+        &mut self,
+        surface: &ModSurface,
+        link: LinkAt,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.terminal.link_hover.in_mod.take();
+        if before.is_none_or(|(_, before)| before.url != link.url) {
+            cx.notify();
+        }
+        let read = self.mod_link(surface, &link);
+        self.terminal.link_hover.in_mod = read.map(|read| (read, link));
+    }
+
+    /// The pointer is over no link of the mod at `surface`, unless it was
+    /// told of one at `at`.
+    pub(crate) fn link_hover_left_mod(
+        &mut self,
+        surface: &ModSurface,
+        at: Option<Point<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let left =
+            |(read, link): &mut (ModLink, LinkAt)| read.surface == *surface && Some(link.at) != at;
+        if self.terminal.link_hover.in_mod.take_if(left).is_some() {
+            cx.notify();
+        }
     }
 
     /// The pointer left the terminal.

@@ -2,7 +2,9 @@
 //! 2026-12-06: every space of every host stays connected). Only under `Return:
 //! Automatic`, with backoff: 1, 2, 5, 10, 30 and 60 s between attempts, and
 //! after 6 attempts without a connection that lasted 30 s the view waits for
-//! Reconnect. An incompatible server or a Herdr 1 version mismatch is never
+//! Reconnect, or for the network to come back or change (`network_path.rs`),
+//! which starts the attempts over. After a herdr-core that the host could not
+//! start it waits after 3 attempts in a row. An incompatible server or a Herdr 1 version mismatch is never
 //! redialed. A Herdr 1 link ended on its own when its event reader drained
 //! with no stop reason (`link.rs`); a failed dial drains it too. A view stopped on
 //! purpose (Detach, Background on an iPad, its space removed, another host
@@ -32,17 +34,25 @@ pub(crate) const GIVE_UP: u32 = SCHEDULE.len() as u32;
 pub(crate) const SETTLED: Duration = Duration::from_secs(30);
 /// The end code the redial never retries (`core::ended_code`).
 const INCOMPATIBLE: &str = "herdr2_incompatible";
+/// The end code of a herdr-core that the host could not start.
+const NOT_STARTED: &str = "herdr2_start_failed";
+/// Attempts in a row after such an end, 8 s in all: time for an update or a
+/// restart on the host. More would only repeat what the host refused.
+const NOT_STARTED_ATTEMPTS: u32 = 3;
 
 /// Whether the app redials at all. Off in host tests unless a test turns it
 /// on, and in Simulator QA launches, whose fixtures end links on purpose.
 pub(crate) struct Policy {
     pub(crate) enabled: bool,
+    /// This device's network, looked up while redials are on.
+    pub(crate) path: crate::network_path::PathWatch,
 }
 
 impl Default for Policy {
     fn default() -> Self {
         Self {
             enabled: !cfg!(test) && !crate::launch_restore::qa_launch(),
+            path: Default::default(),
         }
     }
 }
@@ -51,6 +61,8 @@ impl Default for Policy {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Redial {
     attempts: u32,
+    /// Of them, those in a row after a core that did not start.
+    not_started: u32,
     next_at: Option<Instant>,
     connected_since: Option<Instant>,
 }
@@ -62,7 +74,16 @@ impl Redial {
         let since = *self.connected_since.get_or_insert(now);
         if now.saturating_duration_since(since) >= SETTLED {
             self.attempts = 0;
+            self.not_started = 0;
         }
+    }
+
+    /// [`Self::due`] for a link whose core did not start.
+    fn due_not_started(&mut self, now: Instant) -> bool {
+        let tried = self.not_started;
+        let due = tried < NOT_STARTED_ATTEMPTS && self.due(now);
+        self.not_started = tried + u32::from(due);
+        due
     }
 
     /// The view's link has ended at `now`: whether an attempt is due now.
@@ -77,8 +98,14 @@ impl Redial {
             return false;
         }
         self.attempts += 1;
+        self.not_started = 0;
         self.next_at = None;
         true
+    }
+
+    /// The link ended and was dialed again since it last stayed connected.
+    pub(crate) fn retried(&self) -> bool {
+        self.attempts > 0
     }
 
     /// The view waits for Reconnect: every attempt was made.
@@ -107,6 +134,16 @@ enum Dial {
     /// The Herdr 2 space the ended worker held.
     Core(String),
     Herdr1,
+}
+
+impl TerminalView {
+    fn redial_due(&mut self, now: Instant) -> bool {
+        if self.core.as_ref().and_then(|core| core.ended()) == Some(NOT_STARTED) {
+            self.redial.due_not_started(now)
+        } else {
+            self.redial.due(now)
+        }
+    }
 }
 
 fn state(view: &TerminalView) -> State {
@@ -177,6 +214,10 @@ impl Smoke {
         if crate::history_device::active().is_some() {
             return;
         }
+        self.redial.path.start();
+        if self.redial.path.take_new_way_out() {
+            self.reset_redials();
+        }
         let mut hidden = Vec::new();
         for (host, view) in self
             .board
@@ -186,7 +227,7 @@ impl Smoke {
         {
             match state(view) {
                 State::Connected => view.redial.connected(now),
-                State::Ended(dial) if view.redial.due(now) => hidden.push((host.clone(), dial)),
+                State::Ended(dial) if view.redial_due(now) => hidden.push((host.clone(), dial)),
                 State::Ended(_) | State::Other => {}
             }
         }
@@ -195,7 +236,7 @@ impl Smoke {
                 self.terminal.redial.connected(now);
                 false
             }
-            State::Ended(_) => self.terminal.open && self.terminal.redial.due(now),
+            State::Ended(_) => self.terminal.open && self.terminal.redial_due(now),
             State::Other => false,
         };
         for (host, dial) in hidden {
@@ -223,8 +264,8 @@ impl Smoke {
         }
     }
 
-    /// Reconnect, a return from Background and, on a Mac, every Active start
-    /// every view's attempts over. A live link is not touched.
+    /// Reconnect, a return from Background, a network that came back or
+    /// changed and, on a Mac, every Active start every view's attempts over. A live link is not touched.
     pub(crate) fn reset_redials(&mut self) {
         self.terminal.redial.reset();
         for view in self

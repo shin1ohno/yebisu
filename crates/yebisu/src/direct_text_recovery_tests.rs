@@ -3,7 +3,7 @@
 use crate::{app::Smoke, discard_recovery_tests::*, mock_peer};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn printable(this: &mut Smoke, text: &str, window: &mut Window, cx: &mut Context<Smoke>) {
     this.terminal_key_down(
@@ -131,13 +131,18 @@ fn barrier(cx: &mut TestAppContext, marked_before: bool, marked_during: bool) {
             if marked_before {
                 this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
             }
-            this.navigate_board(
+            // The reader may be publishing at this moment: the person taps again.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Err(error) = this.navigate_board(
                 "sandbox",
                 crate::board::Target::Agent("w2:p2".into()),
                 "boot-v1",
                 this.terminal.link.generation,
-            )
-            .unwrap_or_else(|e| panic!("navigate: {e}"));
+            ) {
+                let busy = error.to_string().contains("tap again");
+                assert!(busy && Instant::now() < deadline, "navigate: {error}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
             if marked_during {
                 this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
             }
@@ -410,5 +415,128 @@ fn sh1_156_send_failure_drops_key_but_preserves_real_discard(cx: &mut TestAppCon
             "failed key must not replay"
         );
         view.update(cx, |this, _| this.terminal.link.pause());
+    }
+}
+
+/// A hardware key through GPUI's own dispatch: one that nobody takes types
+/// `types`, the character the keyboard layout gives it.
+fn hardware(cx: &mut gpui::VisualTestContext, name: &'static str, types: Option<&str>) {
+    let mut keystroke = Keystroke::parse(name).unwrap_or_else(|e| panic!("key: {e}"));
+    keystroke.key_char = types.map(str::to_owned);
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Presses `keys` in a Herdr 1 terminal with the settings yebisu starts
+/// with, or with Option: Alt; what the pane received.
+fn with_option(
+    cx: &mut TestAppContext,
+    alt: bool,
+    keys: &[(&'static str, Option<&str>)],
+) -> Vec<ClientPaneInputEvent> {
+    let (view, cx, wire) =
+        crate::handoff_view::touch_selection_fixture::connected(cx, "option-key");
+    let mut settings = crate::settings::Values::default();
+    if alt {
+        settings.option_alt = true;
+    }
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal.input.options.option_alt = settings.option_alt;
+            this.terminal_focus.focus(window, cx);
+            prepare(this, window, cx);
+        });
+    });
+    for (name, types) in keys {
+        hardware(cx, name, *types);
+    }
+    view.update(cx, |this, _| {
+        this.terminal.size = None;
+        this.refresh_terminal_input();
+        this.flush_terminal();
+    });
+    crate::handoff_view::touch_selection_fixture::received(&view, cx, &wire)
+}
+
+/// #1321: Claude Code's Option-P and Option-Return. With Option: Alt both
+/// are the key with Alt, and no `π` is typed; by default Option types.
+#[gpui::test]
+fn issue_1321_option_p_and_option_return_reach_the_program_as_alt(cx: &mut TestAppContext) {
+    let keys = [("alt-p", Some("π")), ("alt-enter", None)];
+    let key = |code| expected_key(code, 4, ClientKeyKind::Press, false);
+    assert_eq!(
+        with_option(cx, true, &keys),
+        [key(ClientKeyCode::Char('p')), key(ClientKeyCode::Enter)]
+    );
+    assert_eq!(
+        with_option(cx, false, &keys),
+        [
+            ClientPaneInputEvent::TextCommit("π".into()),
+            key(ClientKeyCode::Enter)
+        ],
+        "by default"
+    );
+}
+
+/// #829: a Spanish keyboard needs Option for `|`, `@`, `#` and the brackets;
+/// with the settings yebisu starts with they are typed, never Alt keys.
+#[gpui::test]
+fn issue_829_a_spanish_keyboard_types_its_option_characters(cx: &mut TestAppContext) {
+    let keys = [
+        ("alt-1", Some("|")),
+        ("alt-2", Some("@")),
+        ("alt-3", Some("#")),
+        ("alt-`", Some("[")),
+        ("alt-+", Some("]")),
+    ];
+    let typed = with_option(cx, false, &keys)
+        .into_iter()
+        .map(|event| match event {
+            ClientPaneInputEvent::TextCommit(text) => text,
+            other => panic!("not typed: {other:?}"),
+        })
+        .collect::<String>();
+    assert_eq!(typed, "|@#[]");
+}
+
+/// Review 13769222693, #1244, #97: a voice keyboard or an input method puts
+/// a whole phrase in at once, with no composition. All of it arrives, once
+/// and as UTF-8, on both hosts.
+#[gpui::test]
+fn review_13769222693_a_phrase_put_in_at_once_arrives_whole(cx: &mut TestAppContext) {
+    use crate::palette::tests::support::{Wire, connected};
+    const PHRASE: &str = "fix the login bug, 你好 體驗𠮷 日本語";
+    for core in [false, true] {
+        let (view, cx, wire) = connected(cx, core);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.replace_text_in_range(None, PHRASE, window, cx);
+                this.terminal.size = None;
+                this.refresh_terminal_input();
+                this.flush_terminal();
+            });
+        });
+        let mut received = String::new();
+        // Quiet for half a second ends it, so a shorter text is a finding.
+        let mut quiet = 0;
+        while quiet < 50 {
+            let before = received.len();
+            match &wire {
+                Wire::Core(bytes) => {
+                    let sent: Vec<u8> = bytes.try_iter().flat_map(|(_, bytes)| bytes).collect();
+                    received.push_str(&String::from_utf8_lossy(&sent));
+                }
+                legacy => legacy.drain_text(&mut received),
+            }
+            quiet = match (received.is_empty(), received.len() == before) {
+                (false, true) => quiet + 1,
+                _ => 0,
+            };
+            view.update(cx, |this, cx| this.poll_terminal(cx));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(received, PHRASE, "Herdr 2: {core}");
     }
 }

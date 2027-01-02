@@ -168,7 +168,9 @@ impl Smoke {
                 .border_color(rgb(color::RAISED))
                 .px(px(metric::INLINE_GAP))
                 .children(
-                    footer_items(self.chrome_state().kind)
+                    self.shell
+                        .nav_order
+                        .arrange(footer_items(self.chrome_state().kind))
                         .into_iter()
                         .map(|entry| footer_button(entry.item, cx)),
                 )
@@ -198,7 +200,7 @@ fn footer_button(item: FooterItem, cx: &mut Context<Smoke>) -> AnyElement {
             .items_center()
             .gap(px(metric::ROW_GAP))
             .px(px(metric::INLINE_GAP))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .h(px(FOOTER_ROW_HEIGHT))
             .child(Icon::Hosts.draw(color::MUTED))
             .child(HOSTS)

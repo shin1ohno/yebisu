@@ -12,15 +12,23 @@ pub(super) fn command(path: &ConfigPath) -> Result<String, Error> {
 /// The same command around another program text. Only the receiving fixtures'
 /// mutants pass anything but `READER` (receiving_tests.rs).
 pub(super) fn command_with(program: &str, path: &ConfigPath) -> Result<String, Error> {
-    // Only the compiled-in literal is shell escaped. The data alphabet is hex.
-    let literal = program.replace('\'', "'\\''");
-    let mut command = format!("exec /usr/bin/python3 -I -S -B -c '{literal}' '");
-    for byte in path.as_str().bytes() {
-        write!(command, "{byte:02x}").map_err(|_| Error::CommandTooLarge)?;
-    }
-    command.push('\'');
+    let script = script(program, path)?;
+    // The program has line breaks, which a csh account would run one by one.
+    let command = crate::remote_sh::command(&script);
     if command.len() > MAX_COMMAND_BYTES {
         return Err(Error::CommandTooLarge);
     }
     Ok(command)
+}
+
+/// What /bin/sh runs on the host.
+pub(super) fn script(program: &str, path: &ConfigPath) -> Result<String, Error> {
+    // Only the compiled-in literal is shell escaped. The data alphabet is hex.
+    let literal = program.replace('\'', "'\\''");
+    let mut script = format!("exec /usr/bin/python3 -I -S -B -c '{literal}' '");
+    for byte in path.as_str().bytes() {
+        write!(script, "{byte:02x}").map_err(|_| Error::CommandTooLarge)?;
+    }
+    script.push('\'');
+    Ok(script)
 }

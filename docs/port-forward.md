@@ -15,11 +15,19 @@ its own SSH connection and needs only `sshd`.
   the Shortcuts list's need a selected host (`Select a host first`).
 - The sheet asks for the **Remote port** (digits only, 1 to 65535). While it
   is open it reads the host's listening ports every 5 s and shows them as
-  chips (`:3000`); a chip puts its number in the field. Only port numbers are
-  shown; a host without `ss` and `lsof` shows no chips. **Forward** (or
+  chips (`:3000`), the 32 lowest at most, with a line that counts the rest; a
+  chip puts its number in the field. Only port numbers are shown; a host without `ss` and `lsof` shows no chips. **Forward** (or
   Return) starts the forward and closes the sheet; an input error keeps it
   open: `Port 3000 is already forwarded from this host.`, `At most 32 ports
   can be forwarded at once.`, `Enter a port number from 1 to 65535.`
+- A pressed `http://localhost:5173/…` address (also `127.0.0.1`, `[::1]`,
+  `0.0.0.0` and `*.localhost`, and other spellings that a browser takes for
+  them, such as `127.1`) opens through the forward of the host whose terminal,
+  or a mod in it, showed it, with its path, query and fragment. Without that
+  forward the sheet opens with the port filled in, and its button is **Forward
+  and open**. An `https` page may warn: its certificate names `localhost`. In a
+  terminal of another machine, which a Herdr 2 core added, it opens nothing:
+  `Not opened: port 5173 is on box · forward it from there`.
 - Each forward is a row under its host in the sidebar, also when the host is
   collapsed: `⇄ 3000 → 127.0.0.1:3000`, `⇄ 5173 · connecting…`,
   `⇄ 4000 · paused`, `⇄ 8080 · ended` with the reason below. A tap on a
@@ -32,6 +40,15 @@ its own SSH connection and needs only `sshd`.
   this iPad)` when the first-choice local port was taken, and
   `Port 3000 forward ended: {reason}`. The first Open of a process adds `Keep
   yebisu on screen beside Safari, or the forward pauses.`
+
+Open of remote port 3389 (a Windows desktop) goes to an RDP app instead, as
+`rdp://full%20address=s:127.0.0.1:<local>`, the form Microsoft documents for its
+iOS and macOS app. The status line then says `Opens in an RDP app such as
+Windows App.`, since iPadOS reports nothing when no app takes the address. yebisu
+draws no desktop itself; that would be the owner's decision.
+
+A page inside yebisu, beside the terminal, is designed but not built
+(`web-view.md`).
 
 The first-choice local port is the remote port, or the remote port + 10000
 below 1024 (80 → 10080). Another app on the iPad holding it moves the forward
@@ -77,7 +94,8 @@ depend on the app's timers running in the background.
 - The listener binds `127.0.0.1` only: other devices on the network cannot
   reach it; other apps on this iPad can (loopback).
 - The destination is always the host's `localhost` and the port the user
-  typed or picked; nothing in terminal content or daemon messages chooses it.
+  typed, picked or confirmed. A `localhost` address pressed in the terminal
+  only fills in the sheet's port; no forward starts before **Forward and open**.
 - Remote forwarding is never requested, and the fork's handler refuses every
   channel the server opens.
 - Reasons are built from typed errors only; nothing a host wrote reaches the

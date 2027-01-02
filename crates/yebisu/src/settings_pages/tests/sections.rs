@@ -14,6 +14,7 @@ fn settings_sections_follow_canvas_order() {
             Section::Sidebar,
             Section::Input,
             Section::Shortcuts,
+            Section::KeyBar,
             Section::Connection,
             Section::Notifications,
             Section::HostsAndKeys,
@@ -30,7 +31,8 @@ fn settings_sections_follow_canvas_order() {
             "Theme",
             "Sidebar",
             "Input",
-            "Shortcuts",
+            "Shortcuts and gestures",
+            "Key bar",
             "Connection",
             "Notifications",
             "Hosts and keys",
@@ -39,7 +41,7 @@ fn settings_sections_follow_canvas_order() {
     );
     assert_eq!(
         GROUPS.map(|(name, members)| (name, members.len())),
-        [("APPEARANCE", 3), ("BEHAVIOUR", 4), ("CONNECT", 2)]
+        [("APPEARANCE", 3), ("BEHAVIOUR", 5), ("CONNECT", 2)]
     );
 }
 

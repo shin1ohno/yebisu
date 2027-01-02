@@ -67,6 +67,7 @@ fn every_list_tracks_its_indicator_and_draws_its_thumb() {
         ("new_space", include_str!("herdr2_frame/new_space.rs")),
         ("compact_sidebar", include_str!("compact/panels.rs")),
         ("compact_tabs", include_str!("compact/panels.rs")),
+        ("inbox_drawer", include_str!("inbox/drawer.rs")),
     ];
     for (field, source) in sources {
         let flat: String = source.chars().filter(|c| !c.is_whitespace()).collect();

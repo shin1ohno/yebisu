@@ -55,6 +55,10 @@ class SmokeStepTests(unittest.TestCase):
         root = patch.object(ci_smoke, 'ROOT', Path(self.directory.name), create=True)
         root.start()
         self.addCleanup(root.stop)
+        self.kept = []
+        keep = patch.object(ci_smoke.crash_reports, 'keep', side_effect=lambda *a, **k: self.kept.append((a, k)))
+        keep.start()
+        self.addCleanup(keep.stop)
 
     def smoke(self, *, p9, actions, failing=None):
         calls = []
@@ -104,6 +108,9 @@ class SmokeStepTests(unittest.TestCase):
         self.assertFalse(self.handover.exists())
         self.assertEqual(len(calls), 3)
         self.assertTrue(is_delete(calls[-1][0]))
+        (name, device, _, kept), failed = self.kept[0]
+        self.assertEqual((name, device, kept.name), ('CI SMOKE', 'smoke-udid', 'crash-reports'))
+        self.assertEqual(failed, {'failed': True})
 
     def test_outside_actions_or_without_p9_the_simulator_is_deleted(self):
         for p9, actions in ((True, False), (False, True), (False, False)):
@@ -120,6 +127,9 @@ class P12StepTests(unittest.TestCase):
         self.handover = Path(self.directory.name) / 'ci-smoke-simulator.txt'
         self.smoke = load('ci_smoke_for_p12', 'ci-smoke.py')
         self.smoke.HANDOVER = self.handover
+        keep = patch.object(self.smoke.crash_reports, 'keep')
+        self.keep = keep.start()
+        self.addCleanup(keep.stop)
 
     def p12(self, devices, uninstall_exit=0):
         calls = []
@@ -156,6 +166,8 @@ class P12StepTests(unittest.TestCase):
         self.assertEqual(calls[0], ['xcrun', 'simctl', 'uninstall', 'smoke-udid', 'com.shin1ohno.yebisu'])
         self.assertEqual(calls[-1], ['xcrun', 'simctl', 'delete', 'smoke-udid'])
         self.assertIn('P12 CI reusing simulator=smoke-udid', log)
+        self.assertEqual(self.keep.call_args.args[:2], ('P12 CI', 'smoke-udid'))
+        self.assertEqual(self.keep.call_args.kwargs, {'failed': False})
 
     def test_p12_check_gets_the_handed_over_udid(self):
         self.handover.write_text('smoke-udid\n')

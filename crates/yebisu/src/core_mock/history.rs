@@ -48,6 +48,12 @@ struct State {
     /// Lines a terminal holds; `None` while the fixture is off.
     retain: Option<u64>,
     scripts: BTreeMap<String, Script>,
+    /// The pause of the link between two frames of a paint.
+    pace: std::time::Duration,
+    /// Paints as `paint_as_a_core` says.
+    real: bool,
+    /// Terminals whose attach is answered but never painted.
+    silent: Vec<String>,
 }
 
 impl State {
@@ -110,6 +116,23 @@ impl Store {
     /// The next first paint is followed at once by `count` printed lines.
     pub(crate) fn print_behind_next_paint(&self, count: u64) {
         self.lock().after_attach = count;
+    }
+
+    /// The frames of a paint arrive this far apart, as over a slow link.
+    pub(crate) fn pace(&self, pause: std::time::Duration) {
+        self.lock().pace = pause;
+    }
+
+    /// Attaches paint as herdr-core 0.1.13 does: the history, a screen of
+    /// line feeds that scrolls it out, one more than it takes, and only then
+    /// the screen.
+    pub(crate) fn paint_as_a_core(&self) {
+        self.lock().real = true;
+    }
+
+    /// `terminal` never paints from now on, as over a stalled link.
+    pub(crate) fn silence(&self, terminal: &str) {
+        self.lock().silent.push(terminal.to_owned());
     }
 
     /// Every attach `terminal` received, oldest first.
@@ -176,28 +199,53 @@ impl Connection {
             observe: params["observe"].as_bool().unwrap_or(false),
             rows: params["rows"].as_u64().unwrap_or(0),
         };
+        let real = state.real;
+        let silent = state.silent.iter().any(|silent| silent == terminal);
         let script = state.scripts.entry(terminal.to_owned()).or_default();
         script.attaches.push(record.clone());
+        if silent {
+            return Some(Vec::new());
+        }
         let held = script.end - script.start;
         let screen = held.min(record.rows);
         let history = (held - screen).min(record.history);
         // Homing the cursor keeps even an empty screen's paint non-empty, as
         // the real server's is: a silent first paint is a failure.
         let mut paint = b"\x1b[H".to_vec();
-        paint.extend(
-            (script.end - screen - history..script.end)
-                .map(|number| Store::marker(terminal, number))
-                .collect::<Vec<_>>()
-                .join("\r\n")
-                .into_bytes(),
-        );
+        let lines = |numbers: Range<u64>| {
+            let lines = numbers.map(|number| Store::marker(terminal, number));
+            lines.collect::<Vec<_>>().join("\r\n").into_bytes()
+        };
+        let first = script.end - screen;
+        if real {
+            paint.extend(b"\x1b[2J");
+            paint.extend(lines(first - history..first));
+            paint.extend(b"\x1b[0m\r\n");
+            paint.extend((0..record.rows).map(|_| b'\n'));
+            paint.extend(b"\x1b[H\x1b[2J\x1b[3g\x1b[H");
+            paint.extend(lines(first..script.end));
+        } else {
+            paint.extend(lines(first - history..script.end));
+        }
         // What was printed before this paint is in it already.
         if let Some(mailbox) = state.mailboxes.get_mut(&self.id) {
             mailbox.retain(|(name, _)| name != terminal);
         }
         let behind = std::mem::take(&mut state.after_attach);
         state.print(terminal, behind);
-        Some(paint.chunks(FRAGMENT).map(<[u8]>::to_vec).collect())
+        // Over a slow link the last rows are a frame of their own.
+        let end = if state.pace.is_zero() {
+            paint.len()
+        } else {
+            paint.len().saturating_sub(128)
+        };
+        let (most, last) = paint.split_at(end);
+        let pieces = most.chunks(FRAGMENT).chain(last.chunks(FRAGMENT));
+        Some(pieces.map(<[u8]>::to_vec).collect())
+    }
+
+    pub(super) fn pause(&self) -> std::time::Duration {
+        self.store.lock().pace
     }
 
     /// The live output printed since the last call, as (terminal, DATA).

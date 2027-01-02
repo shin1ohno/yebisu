@@ -27,6 +27,7 @@ fn overflow_menu_items_for_herdr1() {
         [
             Paste,
             PasteImage,
+            Compose,
             SelectText,
             Copy,
             Find,
@@ -42,6 +43,7 @@ fn overflow_menu_items_for_herdr1() {
         [
             Paste,
             PasteImage,
+            Compose,
             SelectText,
             Find,
             CommandPalette,
@@ -81,6 +83,7 @@ fn overflow_menu_items_for_herdr2() {
             Split,
             Paste,
             PasteImage,
+            Compose,
             Reconnect,
             CommandPalette,
             Detach,
@@ -106,7 +109,7 @@ fn overflow_menu_items_for_herdr2() {
     );
     let without_find = overflow_menu_items(&state(HerdrKind::Herdr2, true, false, false));
     assert!(find(&without_find, Find).is_none());
-    for item in [NewTab, Split, Paste, PasteImage, Detach] {
+    for item in [NewTab, Split, Compose, Paste, PasteImage, Detach] {
         assert!(find(&with_find, item).is_some_and(|entry| entry.enabled));
     }
     let offline = overflow_menu_items(&state(HerdrKind::Herdr2, false, false, false));
@@ -204,10 +207,102 @@ fn compact_adds_new_tab_for_herdr1_and_preserves_the_normal_menu() {
         assert_eq!(compact[1..], normal);
 
         let herdr2 = state(HerdrKind::Herdr2, online, false, false);
-        assert_eq!(
-            menu_entries_for_frame(&herdr2, true),
-            menu_entries_for_frame(&herdr2, false),
-        );
+        let mut normal = menu_entries_for_frame(&herdr2, false);
+        assert_eq!(normal, overflow_menu_items(&herdr2));
+        // Compact draws no × on a tab: the menu closes it (F25).
+        normal.push(entry(CloseTab, online, NOT_CONNECTED));
+        assert_eq!(menu_entries_for_frame(&herdr2, true), normal);
+    }
+}
+
+/// The rows of 2c5fd08, written down from its `overflow_menu_items`.
+fn before(state: &ChromeState, compact: bool) -> Vec<OverflowItem> {
+    let mut old = match state.kind {
+        HerdrKind::Herdr1 => vec![
+            Paste,
+            PasteImage,
+            SelectText,
+            Copy,
+            Find,
+            CommandPalette,
+            Reconnect,
+            CloseTab,
+        ],
+        HerdrKind::Herdr2 => vec![
+            NewTab,
+            Split,
+            Paste,
+            PasteImage,
+            Reconnect,
+            CommandPalette,
+            Detach,
+            SelectText,
+            Copy,
+            Find,
+            Pane1,
+            Pane2,
+            SplitDirection,
+            NextPane,
+            ZoomPane,
+            ClosePane,
+            ResizePanes,
+        ],
+    };
+    match state.kind {
+        HerdrKind::Herdr1 if !state.selecting => old.retain(|row| *row != Copy),
+        HerdrKind::Herdr2 if !state.find_available => old.retain(|row| *row != Find),
+        _ => {}
+    }
+    if compact && state.kind == HerdrKind::Herdr1 {
+        old.insert(0, NewTab);
+    }
+    old
+}
+
+/// Every row of 2c5fd08 keeps its order, the ones a finger knows first keep
+/// their place, and a row that comes and goes moves none.
+#[test]
+fn start_5_the_rows_keep_their_old_place_and_order() {
+    for kind in [HerdrKind::Herdr1, HerdrKind::Herdr2] {
+        for bits in 0..16_u8 {
+            let on = |bit: u8| bits & (1 << bit) != 0;
+            let compact = on(3);
+            let plain = state(kind, on(0), on(1), on(2));
+            let old = before(&plain, compact);
+            let rows = |state: &ChromeState, passing| items(&frame_rows(state, compact, passing));
+            let steady = rows(&plain, Passing::default());
+
+            let kept: Vec<_> = steady
+                .iter()
+                .filter(|row| old.contains(row))
+                .copied()
+                .collect();
+            let compact_close = (compact && kind == HerdrKind::Herdr2).then_some(CloseTab);
+            assert_eq!(kept, old, "{plain:?} {compact}");
+            let first = old.iter().position(|row| *row == PasteImage).unwrap_or(99) + 1;
+            assert_eq!(steady[..first], old[..first], "{plain:?} {compact}");
+            let mut new: Vec<_> = steady[first..]
+                .iter()
+                .filter(|row| !old.contains(row))
+                .copied()
+                .collect();
+            assert_eq!(new.remove(0), Compose);
+            assert_eq!(steady[first], Compose, "after the group it belongs to");
+            assert!(compact_close.is_none_or(|close| new.contains(&close)));
+
+            let quoting = ChromeState {
+                quotes: true,
+                ..plain
+            };
+            let all = Passing {
+                close_pane: true,
+                fit: true,
+                resume: true,
+            };
+            let passing = rows(&quoting, all);
+            assert!(passing.len() > steady.len() + 2);
+            assert_eq!(passing[..steady.len()], steady, "{plain:?} {compact}");
+        }
     }
 }
 
@@ -248,4 +343,26 @@ fn hint_overflow_uses_first_host_key_for_each_command() {
         overflow_shortcut(&terminal, &actions, Command::Tab, "⌘T"),
         None
     );
+}
+
+#[test]
+fn issue_1000_split_right_and_split_down_are_told_apart() {
+    use super::super::tab_row::icons::SPLIT_RIGHT_LINE;
+    let row = |wanted: Command| {
+        HERDR2_TAB_COMMANDS
+            .into_iter()
+            .find(|(_, command, _, _)| *command == wanted)
+            .map(|(item, command, label, keys)| (item, label, keys, split_id(Some(command))))
+            .unwrap_or_else(|| panic!("{wanted:?} has no row"))
+    };
+    let (right, down) = (row(Command::SplitRight), row(Command::SplitDown));
+    assert_eq!((right.0, right.1), (Split, "Split right"));
+    assert_eq!((down.0, down.1), (Split, "Split down"));
+    assert_ne!(right.2, down.2, "one shortcut for both");
+    assert_eq!(right.3, Some(crate::qa_ax::ids::MENU_SPLIT));
+    assert_eq!(down.3, Some(crate::qa_ax::ids::MENU_SPLIT_DOWN));
+    assert_ne!(right.3, down.3);
+    // The one split icon there is belongs to Split right: an upright line.
+    let [(x0, y0), (x1, y1)] = SPLIT_RIGHT_LINE;
+    assert!(x0 == x1 && y0 != y1);
 }

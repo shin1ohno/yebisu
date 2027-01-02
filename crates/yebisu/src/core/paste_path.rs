@@ -1,14 +1,12 @@
-//! Validate the host receipt before it can become shell input.
-pub(super) fn escape(path: &str) -> Result<String, String> {
-    if !path.starts_with('/') || path.len() > 4096 || path.chars().any(char::is_control) {
-        return Err("Paste refused: unsafe path from host".into());
-    }
-    let mut output = String::new();
-    for c in path.chars() {
-        if c.is_ascii() && !c.is_ascii_alphanumeric() && !"/._-+,:@%".contains(c) {
-            output.push('\\');
-        }
-        output.push(c);
-    }
-    Ok(output)
+//! Validate the host receipt before it can become shell input. The rule is
+//! shared with the compose sheet and the browser demo.
+pub(crate) fn escape(path: &str) -> Result<String, String> {
+    yebisu_parity::compose::escape_path(path)
+        .map_err(|_| "Paste refused: unsafe path from host".into())
+}
+
+/// The text of one paste: every path of the host, a space between two.
+pub(crate) fn join(paths: &[String]) -> Result<String, String> {
+    let escaped: Result<Vec<_>, _> = paths.iter().map(|path| escape(path)).collect();
+    escaped.map(|paths| paths.join(" "))
 }

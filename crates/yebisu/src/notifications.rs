@@ -173,7 +173,7 @@ impl Event {
             Kind::Custom => "New notification",
         }
     }
-    fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         self.boot == other.boot
             && self.pane == other.pane
             && self.tab == other.tab
@@ -316,6 +316,18 @@ impl Inbox {
         }
         self.recent.push_back(event.clone());
         self.pending.push_back(event);
+    }
+    /// Puts what `earlier`, taken from the same mailbox before, still holds in
+    /// front: the shown terminal's mailbox is taken more often than its
+    /// events are collected (`output_wake.rs`).
+    pub fn follow(&mut self, earlier: Self) {
+        let newer = std::mem::replace(&mut self.pending, earlier.pending);
+        self.pending.extend(newer);
+        self.failure = self.failure.take().or(earlier.failure);
+        while self.pending.len() > LIMIT {
+            self.pending.pop_front();
+            self.failure = Some(Failure::Overflow);
+        }
     }
     pub fn clear(&mut self) {
         self.pending.clear();

@@ -14,6 +14,7 @@ thread_local! {
 
 fn object(object: &RenameObject) -> Value {
     match object {
+        RenameObject::Group(id) => json!(["group", id]),
         RenameObject::Pane(id) => json!(["pane", id]),
         RenameObject::Space(id) => json!(["space", id]),
         RenameObject::Tab(id) => json!(["tab", id]),
@@ -44,6 +45,7 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
         }),
         "anchor": session.map(|s| match s.anchor {
             RenameAnchor::AgentRow => "AgentRow",
+            RenameAnchor::GroupRow => "GroupRow",
             RenameAnchor::PaneChip => "PaneChip",
             RenameAnchor::RailHeader => "RailHeader",
             RenameAnchor::SpaceRow => "SpaceRow",

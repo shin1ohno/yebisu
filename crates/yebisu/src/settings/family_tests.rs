@@ -65,6 +65,7 @@ fn disk_values() -> Values {
         font: TerminalFont {
             size: Some(18.),
             family: "Menlo".into(),
+            ..TerminalFont::default()
         },
         terminal_priority: true,
         copy_on_select: true,

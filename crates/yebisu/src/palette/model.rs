@@ -12,6 +12,34 @@ pub(super) enum BrowseRow {
 pub(crate) enum Selection {
     Command(Command),
     MissingTabs(u8),
+    /// The telnet tab the typed text names (`telnet.rs`).
+    Telnet,
+    /// The mod at this place of `Smoke::mod_entries`.
+    Panel(usize),
+    /// A link on the screen, by its place in the session's list.
+    Link(u16),
+    /// The folder of the focused terminal (`host_files.rs`).
+    Files,
+}
+
+/// A mod's panel in the palette: it opens or closes like a command.
+pub(crate) struct Panel {
+    pub(super) id: String,
+    pub(crate) label: String,
+}
+
+/// The panels that match `query`, or all without one.
+pub(super) fn panels(panels: &[Panel], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<_> = panels
+        .iter()
+        .enumerate()
+        .map(|(index, panel)| (index, score(&panel.label, &query)))
+        .filter(|(_, score)| *score > 0)
+        .collect();
+    // The best first; the sort keeps the order of the others.
+    found.sort_by(|(_, a), (_, b)| b.cmp(a));
+    found.into_iter().map(|(index, _)| index).collect()
 }
 
 fn browse_order(command: Command) -> Option<(u8, u8)> {
@@ -22,7 +50,12 @@ fn browse_order(command: Command) -> Option<(u8, u8)> {
         NextTab => (0, 2),
         PreviousTab => (0, 3),
         RenameTab => (0, 4),
-        TabNumber(n @ 1..=9) => (0, 4 + n),
+        MoveTabPrevious => (0, 5),
+        MoveTabNext => (0, 6),
+        ReopenClosedTab => (0, 7),
+        Back => (0, 8),
+        Forward => (0, 9),
+        TabNumber(n @ 1..=9) => (0, 9 + n),
         SplitRight => (1, 0),
         SplitDown => (1, 1),
         ClosePane => (1, 2),
@@ -40,12 +73,14 @@ fn browse_order(command: Command) -> Option<(u8, u8)> {
         ResizeUp => (1, 14),
         ResizeDown => (1, 15),
         Workspace => (2, 0),
-        RenameWorkspace => (2, 1),
-        Find => (2, 2),
-        ToggleSidebar => (2, 3),
-        IncreaseFontSize => (2, 4),
-        DecreaseFontSize => (2, 5),
-        ResetFontSize => (2, 6),
+        NewWorktree => (2, 1),
+        RenameWorkspace => (2, 2),
+        Find => (2, 3),
+        CopyMode => (2, 4),
+        ToggleSidebar => (2, 5),
+        IncreaseFontSize => (2, 6),
+        DecreaseFontSize => (2, 7),
+        ResetFontSize => (2, 8),
         _ => return None,
     })
 }
@@ -109,6 +144,11 @@ pub(super) fn counts(rows: &[Action]) -> (usize, usize) {
     let total = commands.clone().count();
     let available = commands.filter(|row| row.available).count();
     (available, total)
+}
+
+/// Whether `label` has every word of `query`, given in lower case.
+pub(super) fn matches_words(label: &str, query: &str) -> bool {
+    score(label, query) > 0
 }
 
 fn score(label: &str, query: &str) -> u8 {

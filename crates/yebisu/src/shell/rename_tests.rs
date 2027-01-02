@@ -6,7 +6,8 @@
 //! session is `Open` after `Opened`. A regression that never opens fails
 //! there, not at the guarded step. `scripts/ios/rename-mutations.py` removes
 //! each guarded line in turn and requires the named test to fail.
-use super::{FieldDismiss, FieldEvent, FieldRestored, Phase, RenameAnchor, RenameObject};
+pub(crate) use super::Phase;
+use super::{FieldDismiss, FieldEvent, FieldRestored, RenameAnchor, RenameObject};
 use crate::app::Smoke;
 pub(crate) use crate::shell::search::tests::{Receipts, sent, terminal, wait};
 use gpui::{
@@ -21,7 +22,7 @@ mod entry;
 #[path = "rename_tests/fake.rs"]
 pub(crate) mod fake;
 #[path = "rename_tests/herdr2.rs"]
-mod herdr2;
+pub(crate) mod herdr2;
 #[path = "rename_tests/isolation.rs"]
 mod isolation;
 #[path = "rename_tests/normalize.rs"]

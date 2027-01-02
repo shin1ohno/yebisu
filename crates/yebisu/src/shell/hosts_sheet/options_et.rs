@@ -113,7 +113,7 @@ impl EtEdit {
 }
 
 /// The container directory the settings live in.
-fn container(given: Option<PathBuf>) -> crate::Result<PathBuf> {
+pub(super) fn container(given: Option<PathBuf>) -> crate::Result<PathBuf> {
     match given {
         Some(root) => Ok(root),
         None => app_container(),

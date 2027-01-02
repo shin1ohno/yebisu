@@ -1,9 +1,8 @@
 import XCTest
 
 // #231: a sidebar space row's menu opens on a long press and on a pointer's secondary click, on
-// Herdr 1 and Herdr 2 rows, and lists Rename… and Close Space. Close asks first only when
-// something could be lost (Herdr 1: always while the space has a pane, its snapshot names no
-// program; Herdr 2: an agent's status or a program other than a shell). Every step is read from
+// Herdr 1 and Herdr 2 rows, and lists Rename… and Close Space. Close asks first while the space
+// has a terminal that has not ended (F25), a plain shell included. Every step is read from
 // qa.state: `row_menu` / `row_menu_space` (the open menu and its row), `space_close` (the open
 // confirmation) and the counters `row_menu_secondary`, `space_menu_close`, `space_menu_rename`,
 // `space_close_asked`, `space_close_sent`. scripts/ios/space-menu-check.py also counts what the
@@ -140,11 +139,14 @@ extension SmokeQA {
         try qa.press(QAIds.sidebarSpaceCloseCancel, what: "the confirmation is gone") {
             $0.isNull("space_close") && $0.count("space_close_sent") == 0
         }
-        // H2-b: a secondary click on beta (shells only): Close Space closes at once; Build and its
+        // H2-b: a secondary click on beta (shells only): Close Space asks too (F25); Build and its
         // two tabs stay.
         try openSpaceMenu(app, qa, at: rows.next, row: beta, secondary: true)
-        try qa.press(QAIds.sidebarSpaceClose, what: "beta leaves the document") {
-            $0.count("space_close_sent") == 1 && $0.count("space_close_asked") == 1
+        try qa.press(QAIds.sidebarSpaceClose, what: "beta's confirmation") {
+            !$0.isNull("space_close") && $0.count("space_close_asked") == 2 && $0.count("space_close_sent") == 0
+        }
+        try qa.press(QAIds.sidebarSpaceCloseConfirm, what: "beta leaves the document") {
+            $0.count("space_close_sent") == 1 && $0.isNull("space_close")
                 && $0.herdrDocSpaces == ["Build:2"] && $0.herdrDocWrites == 1 && $0.herdrDocLast == "saved"
         }
         save("space-menu-h2-closed")
@@ -160,7 +162,7 @@ extension SmokeQA {
         // H2-d: a long press on it, Close Space, Close Space in the confirmation: one more write.
         try openSpaceMenu(app, qa, at: rows.current, row: build, secondary: false)
         try qa.press(QAIds.sidebarSpaceClose, what: "the confirmation again") {
-            !$0.isNull("space_close") && $0.count("space_close_asked") == 2
+            !$0.isNull("space_close") && $0.count("space_close_asked") == 3
         }
         try qa.press(QAIds.sidebarSpaceCloseConfirm, what: "ship leaves the document") {
             $0.isNull("space_close") && $0.count("space_close_sent") == 2

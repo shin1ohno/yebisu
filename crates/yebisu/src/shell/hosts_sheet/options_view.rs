@@ -164,6 +164,16 @@ impl Smoke {
             .into_any_element()
     }
 
+    /// The other hosts the key on the card will be trusted for, with the
+    /// options that Trust saves.
+    pub(super) fn trust_note(&self) -> Option<String> {
+        let session = self.shell.hosts_sheet.add.as_ref()?;
+        let host = session.flow.typed_host.trim();
+        let saved = options_summary::saved_hosts(&self.setup);
+        let options = session.pending()?.options(&saved, host);
+        jump_rows::trust_note(&saved, host, &options)
+    }
+
     /// "I compared this fingerprint on {target} itself", for a key seen
     /// through jumps; Trust waits for it.
     pub(super) fn compared_toggle(

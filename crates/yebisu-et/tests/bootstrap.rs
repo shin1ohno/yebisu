@@ -139,3 +139,30 @@ fn output_before_the_line_is_bounded() {
     output.extend(line(ID, PASSKEY, "\n"));
     assert!(matches!(reader.push(&output), Ok(Some(_))));
 }
+
+/// Runs the real command with a stand-in etterminal that prints the umask it
+/// was given.
+#[cfg(unix)]
+#[test]
+fn issue_1104_the_hosts_programs_keep_the_users_umask() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("umask-{}", std::process::id()));
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    let etterminal = bin.join("etterminal");
+    std::fs::write(&etterminal, "#!/bin/sh\numask\n")?;
+    std::fs::set_permissions(&etterminal, std::fs::Permissions::from_mode(0o755))?;
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", "umask 022; exec /bin/sh -c \"$1\"", "sh", COMMAND])
+        .env("HOME", &home)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .output()?;
+    let logs = std::fs::metadata(home.join(".local/state/yebisu-et"))?;
+    std::fs::remove_dir_all(&home)?;
+    assert!(output.status.success(), "{output:?}");
+    let given = String::from_utf8(output.stdout)?;
+    assert_eq!(given.trim_start_matches('0').trim(), "22");
+    assert_eq!(logs.permissions().mode() & 0o777, 0o700);
+    Ok(())
+}

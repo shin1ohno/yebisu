@@ -11,7 +11,14 @@
 //! official app cannot read puts its layout out of use on the Mac (R1).
 //! Everything here is pure, apart from `new_id`'s random bytes.
 pub(crate) use super::pane_tree::Axis;
-use super::{herdr_doc_tree, pane_tree::Node};
+use super::{
+    herdr_doc_blocks::Blocks,
+    herdr_doc_move::{self, Moved, Side},
+    herdr_doc_prune,
+    herdr_doc_tabs::{self, Returning},
+    herdr_doc_tree, herdr_doc_twins as twins,
+    pane_tree::Node,
+};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, io::Read};
 
@@ -77,6 +84,8 @@ pub(crate) struct TabView {
     /// Terminal addresses in depth-first order: `children` order, then
     /// `floating`.
     pub(crate) terminals: Vec<String>,
+    /// Those of `terminals` in a node the official app hides.
+    pub(crate) hidden: Vec<String>,
     pub(crate) drawable: Drawable,
     /// The tree holds something other than terminal blocks and their
     /// rows and columns: a mod, an agent, a stack, a floating block.
@@ -88,6 +97,7 @@ pub(crate) struct TabView {
     /// whose root is a container (a root block would have to move the
     /// tab's id to be split).
     pub(crate) writable: bool,
+    pub(crate) blocks: Blocks,
 }
 
 /// How yebisu can show the tree.
@@ -156,6 +166,15 @@ pub(crate) enum Intent {
         space: Value,
         ended: Vec<String>,
     },
+    /// Tab `id` goes just before (or `after`) tab `to` of its space
+    /// (`herdr_doc_tabs`).
+    ReorderTab {
+        id: String,
+        to: String,
+        after: bool,
+    },
+    /// Reopen: a closed tab or pane is back, with new terminals.
+    PutBack(Box<Returning>),
     /// Close Space (#231): space `id` goes with all its tabs, as the
     /// official app's `space.close` removes it (`model.rs` `remove_space`).
     /// Its terminals are ended by the caller.
@@ -167,6 +186,15 @@ pub(crate) enum Intent {
     Migrate {
         space_id: String,
         tabs: Vec<MigratedTab>,
+    },
+    /// A whole tab, or one pane, goes beside the pane of terminal `beside`
+    /// in another place of the document; no terminal ends
+    /// (`herdr_doc_move`, herdr-app #1648).
+    Move {
+        what: Moved,
+        beside: String,
+        side: Side,
+        new_container: String,
     },
     /// Tests: write this value as it is, so each gate is tested alone.
     #[cfg(test)]
@@ -225,11 +253,12 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
                 walk_node(root, &format!("{at}.root"), &mut walk)?;
             }
             let root = present(tab.get("root"));
+            let shown = walk.shown();
             let tree = root
                 .filter(|_| !walk.other)
                 .and_then(herdr_doc_tree::project)
-                .filter(|tree| tree.valid() && tree.terminals() == walk.terminals);
-            let drawable = match (&tree, walk.terminals.len()) {
+                .filter(|tree| tree.valid() && tree.terminals() == shown);
+            let drawable = match (&tree, shown.len()) {
                 (None, _) => Drawable::Not,
                 (Some(_), 1) => Drawable::One,
                 (Some(_), 2) => root
@@ -244,10 +273,12 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
                 id: text(tab, "id", &at)?,
                 name: text(tab, "name", &at)?,
                 terminals: walk.terminals,
+                hidden: walk.hidden,
                 drawable,
                 other: walk.other,
                 tree,
                 writable,
+                blocks: walk.blocks,
             });
         }
         spaces.push(SpaceView {
@@ -264,8 +295,25 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
 #[derive(Default)]
 struct Walk {
     terminals: Vec<String>,
+    hidden: Vec<String>,
+    /// Hidden nodes around the one walked now.
+    under_hidden: usize,
     /// A stack, floating block, non-terminal or unknown block or type.
     other: bool,
+    blocks: Blocks,
+}
+
+impl Walk {
+    /// The terminals that are not hidden.
+    fn shown(&self) -> Vec<&str> {
+        let shown = self.terminals.iter().filter(|t| !self.hidden.contains(t));
+        shown.map(String::as_str).collect()
+    }
+
+    /// Something yebisu cannot draw, unless the tab hides it.
+    fn meet_other(&mut self) {
+        self.other |= self.under_hidden == 0;
+    }
 }
 
 fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
@@ -287,19 +335,32 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
             }
         }
     }
+    let hides = herdr_doc_tree::hidden(value);
+    walk.under_hidden += usize::from(hides);
     match kind {
         "block" => match present(object.get("content")).map(Value::as_object) {
-            Some(Some(content)) => match content.get("terminal").and_then(Value::as_str) {
-                Some(address) => walk.terminals.push(address.to_owned()),
-                // `mod`, `tab`, `agent` and contents newer than this build.
-                _ => walk.other = true,
-            },
+            Some(Some(content)) => {
+                let terminal = content.get("terminal").and_then(Value::as_str);
+                if terminal.is_some() || walk.under_hidden == 0 {
+                    walk.blocks.read(object, terminal);
+                }
+                match terminal {
+                    Some(address) => {
+                        walk.terminals.push(address.to_owned());
+                        if walk.under_hidden > 0 {
+                            walk.hidden.push(address.to_owned());
+                        }
+                    }
+                    // `mod`, `tab`, `agent` and contents newer than this build.
+                    None => walk.meet_other(),
+                }
+            }
             Some(None) => return Err(unreadable(&format!("{at}.content"))),
-            None => walk.other = true,
+            None => walk.meet_other(),
         },
         "row" | "column" => {}
         // A stack, or a type newer than this build: kept, not drawn (H-4).
-        _ => walk.other = true,
+        _ => walk.meet_other(),
     }
     for (k, child) in array(object.get("children"), &format!("{at}.children"))?
         .iter()
@@ -308,7 +369,7 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
         walk_node(child, &format!("{at}.children[{k}]"), walk)?;
     }
     if let Some(floating) = present(object.get("floating")) {
-        walk.other = true;
+        walk.meet_other();
         // Floating entries that are nodes add their terminals after the tree;
         // their exact shape is the official app's, so others are skipped.
         for (k, float) in floating.as_array().into_iter().flatten().enumerate() {
@@ -317,6 +378,7 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
             }
         }
     }
+    walk.under_hidden -= usize::from(hides);
     Ok(())
 }
 
@@ -327,20 +389,24 @@ fn pair(root: &Value) -> Option<&str> {
     if kind == "block" {
         return None;
     }
-    let both = children(root).find(|child| count(child) == 2);
+    let both = shown_children(root).find(|child| count(child) == 2);
     match both {
         Some(child) => pair(child).filter(|inner| *inner == kind),
         None => Some(kind),
     }
 }
 
-fn holds_terminal(node: &Value, terminal: &str) -> bool {
+pub(super) fn holds_terminal(node: &Value, terminal: &str) -> bool {
     block_terminal(node) == Some(terminal) || children(node).any(|c| holds_terminal(c, terminal))
 }
 
 fn count(node: &Value) -> usize {
     let own = usize::from(block_terminal(node).is_some());
-    own + children(node).map(count).sum::<usize>()
+    own + shown_children(node).map(count).sum::<usize>()
+}
+
+fn shown_children(node: &Value) -> impl Iterator<Item = &Value> {
+    children(node).filter(|child| herdr_doc_tree::shown(child))
 }
 
 fn children(node: &Value) -> impl Iterator<Item = &Value> {
@@ -350,7 +416,7 @@ fn children(node: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn block_terminal(node: &Value) -> Option<&str> {
+pub(super) fn block_terminal(node: &Value) -> Option<&str> {
     (node.get("type")? == "block")
         .then(|| node.get("content")?.get("terminal")?.as_str())
         .flatten()
@@ -403,17 +469,12 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
     };
     match intent {
         Intent::RenameSpace { id, name } => {
-            let Some(i) = view.spaces.iter().position(|space| space.id == *id) else {
-                return Ok(Applied::Unchanged);
-            };
-            Ok(rename(value, next, &["spaces".into(), i.into()], name))
+            let copies = twins::space_paths(&view, id);
+            Ok(twins::rename(value, next, &copies, name))
         }
         Intent::RenameTab { id, name } => {
-            let Some((i, j)) = tab_index(&view, |tab| tab.id == *id) else {
-                return Ok(Applied::Unchanged);
-            };
-            let at = ["spaces".into(), i.into(), "tabs".into(), j.into()];
-            Ok(rename(value, next, &at, name))
+            let copies = twins::tab_paths(&view, id);
+            Ok(twins::rename(value, next, &copies, name))
         }
         Intent::NewTab {
             space,
@@ -421,7 +482,9 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             pane_id,
             terminal,
         } => {
-            if holds(terminal) {
+            // The id can come from a label (`adopt`), so another app may have
+            // made this tab since.
+            if holds(terminal) || tab_index(&view, |tab| tab.id == *tab_id).is_some() {
                 return Ok(Applied::Unchanged);
             }
             let i = view
@@ -454,16 +517,13 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             Ok(Applied::Changed(next))
         }
         Intent::PruneSpace { id, space, ended } => {
-            let Some(i) = view.spaces.iter().position(|known| known.id == *id) else {
+            let Some(i) = twins::same(&view, value, id, space) else {
                 return Ok(Applied::Unchanged);
             };
             let Some(Value::Array(spaces)) = next.get_mut("spaces") else {
                 return Err(DocError::Missing("space"));
             };
-            if spaces.get(i) != Some(space) {
-                return Ok(Applied::Unchanged);
-            }
-            let pruned = pruned(space, ended);
+            let pruned = herdr_doc_prune::pruned(space, ended);
             if pruned.as_ref() == Some(space) {
                 return Ok(Applied::Unchanged);
             }
@@ -475,16 +535,25 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             }
             Ok(Applied::Changed(next))
         }
-        Intent::RemoveSpace { id } => {
-            let Some(i) = view.spaces.iter().position(|known| known.id == *id) else {
-                return Ok(Applied::Unchanged);
-            };
-            let Some(Value::Array(spaces)) = next.get_mut("spaces") else {
-                return Err(DocError::Missing("space"));
-            };
-            spaces.remove(i);
-            Ok(Applied::Changed(next))
+        Intent::ReorderTab { id, to, after } => {
+            herdr_doc_tabs::reorder(next, &view, (id, to, *after))
         }
+        Intent::PutBack(closed) => {
+            if closed.panes.iter().any(|(_, new)| holds(new)) {
+                return Ok(Applied::Unchanged);
+            }
+            herdr_doc_tabs::put_back(next, &view, closed)
+        }
+        Intent::RemoveSpace { id } => {
+            // Every copy: they share the terminals that end with it.
+            twins::remove(next, &twins::spaces(&view, id))
+        }
+        Intent::Move {
+            what,
+            beside,
+            side,
+            new_container,
+        } => herdr_doc_move::apply(next, &view, what, (beside, *side), new_container),
         Intent::Migrate { space_id, tabs } => {
             // A terminal the document already names stays where it is, so
             // a migration that landed once adds nothing the second time.
@@ -602,7 +671,7 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
 }
 
 /// The path of tab `j` of space `i`'s root.
-fn root_at(i: usize, j: usize) -> [Step; 5] {
+pub(super) fn root_at(i: usize, j: usize) -> [Step; 5] {
     [
         "spaces".into(),
         i.into(),
@@ -622,30 +691,15 @@ fn container_tab(view: &View, value: &Value, id: &str) -> Option<(usize, usize)>
     })
 }
 
-fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<(usize, usize)> {
+pub(super) fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<(usize, usize)> {
     view.spaces.iter().enumerate().find_map(|(i, space)| {
         let j = space.tabs.iter().position(&find)?;
         Some((i, j))
     })
 }
 
-/// Sets the `name` under `at` to `name` trimmed; `""` is the automatic name.
-fn rename(value: &Value, mut next: Value, at: &[Step], name: &str) -> Applied {
-    let name = name.trim();
-    let current = locate(value, at).and_then(|item| present(item.get("name")));
-    if current.and_then(Value::as_str).unwrap_or_default() == name
-        && (current.is_some() || name.is_empty())
-    {
-        return Applied::Unchanged;
-    }
-    if let Some(Value::Object(item)) = locate_mut(&mut next, at) {
-        item.insert("name".into(), json!(name));
-    }
-    Applied::Changed(next)
-}
-
 /// Appends `item` to the array under `key`, made when absent.
-fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
+pub(super) fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
     let object = object.as_object_mut().ok_or_else(|| unreadable(key))?;
     match object.get_mut(key) {
         Some(Value::Array(items)) => items.push(item),
@@ -659,7 +713,7 @@ fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
 /// The official app's split (Design C; issue D4 rule): beside the block in a
 /// parent of the same direction, halving a `weight`; otherwise the block is
 /// wrapped, with its size, in a new container of the split's direction.
-fn split(
+pub(super) fn split(
     root: &mut Value,
     terminal: &str,
     axis: Axis,
@@ -713,7 +767,7 @@ fn split(
 }
 
 #[derive(Debug, Clone)]
-enum Step {
+pub(super) enum Step {
     Key(&'static str),
     Index(usize),
 }
@@ -730,14 +784,14 @@ impl From<usize> for Step {
     }
 }
 
-fn locate<'a>(value: &'a Value, at: &[Step]) -> Option<&'a Value> {
+pub(super) fn locate<'a>(value: &'a Value, at: &[Step]) -> Option<&'a Value> {
     at.iter().try_fold(value, |value, step| match step {
         Step::Key(key) => value.get(*key),
         Step::Index(index) => value.get(*index),
     })
 }
 
-fn locate_mut<'a>(value: &'a mut Value, at: &[Step]) -> Option<&'a mut Value> {
+pub(super) fn locate_mut<'a>(value: &'a mut Value, at: &[Step]) -> Option<&'a mut Value> {
     at.iter().try_fold(value, |value, step| match step {
         Step::Key(key) => value.get_mut(*key),
         Step::Index(index) => value.get_mut(*index),
@@ -766,34 +820,30 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
     let Ok(view) = parse_view(original) else {
         return false;
     };
+    if let Intent::Move { what, beside, .. } = intent {
+        return herdr_doc_move::only_moved(original, candidate, what, beside);
+    }
     let mut undone = candidate.clone();
     let restored = match intent {
-        Intent::RenameSpace { id, .. } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| restore(original, &mut undone, &["spaces".into(), i.into()])),
+        Intent::Move { .. } => false,
+        Intent::RenameSpace { id, .. } => {
+            twins::unrename(original, &mut undone, &twins::space_paths(&view, id))
+        }
         Intent::RenameTab { id, .. } => {
-            tab_index(&view, |tab| tab.id == *id).is_some_and(|(i, j)| {
-                let at = ["spaces".into(), i.into(), "tabs".into(), j.into()];
-                restore(original, &mut undone, &at)
-            })
+            twins::unrename(original, &mut undone, &twins::tab_paths(&view, id))
         }
         Intent::NewTab { space, .. } => view
             .spaces
             .iter()
             .position(|known| known.id == *space)
             .is_some_and(|i| unpush(original, &mut undone, &["spaces".into(), i.into()], "tabs")),
-        Intent::PruneSpace { id, ended, .. } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| unprune(original, &mut undone, i, ended)),
-        Intent::RemoveSpace { id } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| unremove(original, &mut undone, i)),
+        Intent::PruneSpace { id, space, ended } => twins::same(&view, original, id, space)
+            .is_some_and(|i| herdr_doc_prune::unprune(original, &mut undone, i, ended)),
+        Intent::ReorderTab { id, .. } => herdr_doc_tabs::unreorder(&view, &mut undone, id),
+        Intent::PutBack(closed) => herdr_doc_tabs::unput(original, &view, &mut undone, closed),
+        Intent::RemoveSpace { id } => {
+            twins::unremove(original, &mut undone, &twins::spaces(&view, id))
+        }
         Intent::NewSpace { .. } | Intent::Migrate { .. } => {
             let undone_top = unpush(original, &mut undone, &[], "spaces");
             if original.is_null() && undone.as_object().is_some_and(Map::is_empty) {
@@ -836,89 +886,15 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
         #[cfg(test)]
         Intent::Replace(_) => return true,
         #[cfg(test)]
-        Intent::RenameSpaceAlsoTouch { id, .. } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| restore(original, &mut undone, &["spaces".into(), i.into()])),
+        Intent::RenameSpaceAlsoTouch { id, .. } => {
+            twins::unrename(original, &mut undone, &twins::space_paths(&view, id))
+        }
     };
     restored && serde_json::to_vec(&undone).ok() == serde_json::to_vec(original).ok()
 }
 
-/// Puts the original `name` back under `at` (or removes an added one).
-fn restore(original: &Value, undone: &mut Value, at: &[Step]) -> bool {
-    let old = locate(original, at)
-        .and_then(|item| item.get("name"))
-        .cloned();
-    let Some(Value::Object(item)) = locate_mut(undone, at) else {
-        return false;
-    };
-    match old {
-        Some(old) => {
-            item.insert("name".into(), old);
-        }
-        None => {
-            item.shift_remove("name");
-        }
-    }
-    true
-}
-
-/// The space without its ended panes, or `None` when no tab is left.
-fn pruned(space: &Value, ended: &[String]) -> Option<Value> {
-    let ended = ended.iter().cloned().collect();
-    let next = super::herdr_doc_prune::prune_space(space, &ended);
-    let left = next
-        .get("tabs")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    (left > 0).then_some(next)
-}
-
-/// Undoes a prune of the original's space `i`: the candidate must hold
-/// exactly that space pruned (or no space there when none was left), and
-/// it is put back as it was.
-fn unprune(original: &Value, undone: &mut Value, i: usize, ended: &[String]) -> bool {
-    let Some(space) = locate(original, &["spaces".into(), i.into()]).cloned() else {
-        return false;
-    };
-    let expected = pruned(&space, ended);
-    let Some(Value::Array(spaces)) = undone.get_mut("spaces") else {
-        return false;
-    };
-    match expected {
-        Some(expected) => match spaces.get_mut(i) {
-            Some(slot) if *slot == expected => {
-                *slot = space;
-                true
-            }
-            _ => false,
-        },
-        None if i <= spaces.len() => {
-            spaces.insert(i, space);
-            true
-        }
-        None => false,
-    }
-}
-
-/// Undoes a removal of the original's space `i`: it is put back where it
-/// was, so the candidate must hold every other space as it was.
-fn unremove(original: &Value, undone: &mut Value, i: usize) -> bool {
-    let Some(space) = locate(original, &["spaces".into(), i.into()]).cloned() else {
-        return false;
-    };
-    match undone.get_mut("spaces") {
-        Some(Value::Array(spaces)) if i <= spaces.len() => {
-            spaces.insert(i, space);
-            true
-        }
-        _ => false,
-    }
-}
-
 /// Removes the one item appended to the array `key` under `at`.
-fn unpush(original: &Value, undone: &mut Value, at: &[Step], key: &str) -> bool {
+pub(super) fn unpush(original: &Value, undone: &mut Value, at: &[Step], key: &str) -> bool {
     let old = locate(original, at).and_then(|item| item.get(key)).cloned();
     let Some(Value::Object(item)) = locate_mut(undone, at) else {
         return false;

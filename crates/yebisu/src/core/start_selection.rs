@@ -24,7 +24,8 @@ pub(super) fn apply(
     };
     let space = match selection {
         InitialDocSelection::Space(id) => {
-            if !spaces.iter().any(|space| space.id == id) {
+            let mut spaces = spaces.iter().chain(&catalog.unplaced);
+            if !spaces.any(|space| space.id == id) {
                 return Err(crate::Error::CoreDocSelectionGone);
             }
             Some(id)

@@ -12,6 +12,8 @@ mod empty;
 mod rows;
 #[path = "filter_tests/screen.rs"]
 mod screen;
+#[path = "filter_tests/terminals.rs"]
+mod terminals;
 
 pub(super) fn agent(host: &str, name: &str, pane: &str) -> AgentRow {
     AgentRow {

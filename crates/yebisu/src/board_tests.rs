@@ -1,6 +1,8 @@
 use super::*;
 #[path = "board_tests/hidden_core.rs"]
 mod hidden_core;
+#[path = "board_tests/hidden_output.rs"]
+mod hidden_output;
 
 use sheprd_client::ClientEvent;
 use std::{

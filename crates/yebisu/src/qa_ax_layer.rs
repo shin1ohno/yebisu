@@ -253,6 +253,11 @@ pub(crate) fn marker(id: &'static str, label: impl Into<SharedString>) -> AnyEle
     .into_any_element()
 }
 
+/// See `qa_ax::pressed`.
+pub(crate) fn pressed(id: &'static str) {
+    REGISTRY.with(|registry| *registry.borrow_mut().presses.entry(id).or_default() += 1);
+}
+
 /// The root publisher: a deferred canvas drawn after every other element
 /// (including other deferred ones), so it sees every mark of the frame.
 /// `fields` reads the root's own `qa.state` fields (it is given the window

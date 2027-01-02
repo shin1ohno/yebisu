@@ -85,6 +85,31 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(dark[y][x * 4 + 3], 255)
             self.assertEqual(dark[y][x * 4:x * 4 + 3], light[y][x * 3:x * 3 + 3], 'same colors as light')
 
+    def test_issue_770_dark_icon_edges_have_no_fringe_and_no_blur(self):
+        # On a dark Home Screen an edge pixel shows its own color, so a matte (the light
+        # background blended in) is a fringe and a wide run of partly transparent pixels is a blur.
+        _, _, channels, rows = pixels(ARTWORK / 'AppIcon-dark.png')
+        self.assertEqual(channels, 4)
+        palette = [(0xeb, 0xcb, 0x8b), (0xd8, 0xde, 0xe9), (0x88, 0xc0, 0xd0), (0xa3, 0xbe, 0x8c), (0xbf, 0x61, 0x6a)]
+        edges, fringed = 0, []
+        for y, row in enumerate(rows):
+            for x, alpha in enumerate(row[3::4]):
+                if 32 <= alpha <= 254:
+                    edges += 1
+                    color = row[x * 4:x * 4 + 3]
+                    if not any(all(abs(a - b) <= 12 for a, b in zip(color, known)) for known in palette):
+                        fringed.append((x, y, tuple(color)))
+        self.assertGreater(edges, 1000, 'the shapes are antialiased')
+        self.assertEqual(fringed[:5], [], f'{len(fringed)} of {edges} edge pixels are off the palette')
+        across = [rows[600][x * 4 + 3] for x in range(400, 521)]
+        self.assertIn(255, across, 'the row crosses the rod')
+        first = across.index(255)
+        last = len(across) - 1 - across[::-1].index(255)
+        self.assertEqual((across[0], across[-1]), (0, 0), 'the row starts and ends outside the rod')
+        for side in (across[:first], across[last + 1:]):
+            self.assertLessEqual(sum(0 < alpha < 255 for alpha in side), 2, 'a rod edge is blurred')
+        self.assertEqual(set(across[first:last + 1]), {255}, 'the rod is solid')
+
     def test_tinted_icon_is_grayscale_with_the_rod_brightest(self):
         _, _, channels, tinted = pixels(ARTWORK / 'AppIcon-tinted.png')
         self.assertEqual(channels, 2, 'gray + alpha')

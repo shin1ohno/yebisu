@@ -1,7 +1,8 @@
 //! SH1-347: an AGENTS row's menu opens on a long press, a secondary click
 //! (a trackpad's two-finger tap) and a Control-click, on Herdr 1 and Herdr 2
-//! rows. Herdr 1 lists Open, Pin, Rename…; Herdr 2 lists Open only, which
-//! focuses the agent through the row's own Herdr 2 route.
+//! rows. Herdr 1 lists Open, Pin, Rename… and Send Esc; Herdr 2 lists the same
+//! without Rename…, and its Open focuses the agent through the row's own
+//! Herdr 2 route.
 //!
 //! Every input is a real event at the painted row (GPUI's hit test), and
 //! what the receiving side got is read from the private peers.
@@ -18,30 +19,32 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 /// The Herdr 1 peer's agent row (fixture pane `w1:p1` on host `A`).
-pub(super) const H1_ROW: &str = "sidebar-agent-A-w1:p1";
+pub(crate) const H1_ROW: &str = "sidebar-agent-A-w1:p1";
 /// The Herdr 2 mock's agent row: `t2` of the session `yebisu`.
-pub(super) const H2_ROW: &str = r"sidebar-core-agent-pro-dev-yebisu\u{0}t2";
-pub(super) const OPEN: &str = "sidebar-agent-open";
-pub(super) const PIN: &str = "sidebar-agent-pin";
-pub(super) const RENAME: &str = "sidebar-agent-rename";
+pub(crate) const H2_ROW: &str = r"sidebar-core-agent-pro-dev-yebisu\u{0}t2";
+pub(crate) const OPEN: &str = "sidebar-agent-open";
+pub(crate) const PIN: &str = "sidebar-agent-pin";
+pub(crate) const RENAME: &str = "sidebar-agent-rename";
+pub(crate) const ESC: &str = "sidebar-agent-esc";
+pub(crate) const READ: &str = "sidebar-agent-read";
 
 /// The three inputs that open a row's menu.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Input {
+pub(crate) enum Input {
     LongPress,
     Secondary,
     ControlClick,
 }
 
-pub(super) const INPUTS: [Input; 3] = [Input::LongPress, Input::Secondary, Input::ControlClick];
+pub(crate) const INPUTS: [Input; 3] = [Input::LongPress, Input::Secondary, Input::ControlClick];
 
-pub(super) fn middle(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+pub(crate) fn middle(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not painted"))
         .center()
 }
 
-pub(super) fn click(
+pub(crate) fn click(
     cx: &mut VisualTestContext,
     at: Point<Pixels>,
     button: MouseButton,
@@ -63,7 +66,7 @@ pub(super) fn click(
     cx.run_until_parked();
 }
 
-pub(super) fn long_press(cx: &mut VisualTestContext, at: Point<Pixels>, phase: TouchPhase) {
+pub(crate) fn long_press(cx: &mut VisualTestContext, at: Point<Pixels>, phase: TouchPhase) {
     cx.simulate_event(LongPressEvent {
         start_position: at,
         position: at,
@@ -72,7 +75,7 @@ pub(super) fn long_press(cx: &mut VisualTestContext, at: Point<Pixels>, phase: T
     cx.run_until_parked();
 }
 
-pub(super) fn control() -> Modifiers {
+pub(crate) fn control() -> Modifiers {
     Modifiers {
         control: true,
         ..Modifiers::none()
@@ -80,7 +83,7 @@ pub(super) fn control() -> Modifiers {
 }
 
 /// Sends `input` to the middle of `row`.
-pub(super) fn send(cx: &mut VisualTestContext, row: &'static str, input: Input) {
+pub(crate) fn send(cx: &mut VisualTestContext, row: &'static str, input: Input) {
     let at = middle(cx, row);
     match input {
         Input::LongPress => long_press(cx, at, TouchPhase::Started),
@@ -90,13 +93,13 @@ pub(super) fn send(cx: &mut VisualTestContext, row: &'static str, input: Input) 
 }
 
 /// The open agent menu as `qa.state` publishes it, or null.
-pub(super) fn menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Value {
+pub(crate) fn menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Value {
     view.read_with(cx, |this, _| this.qa_agent_menu_field())
 }
 
 /// The painted agent-menu items, top to bottom.
-pub(super) fn drawn(cx: &mut VisualTestContext) -> Vec<&'static str> {
-    let mut items = [OPEN, PIN, RENAME]
+pub(crate) fn drawn(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    let mut items = [OPEN, PIN, RENAME, READ, ESC]
         .into_iter()
         .filter_map(|id| cx.debug_bounds(id).map(|b| (b.origin.y, id)))
         .collect::<Vec<_>>();
@@ -105,7 +108,7 @@ pub(super) fn drawn(cx: &mut VisualTestContext) -> Vec<&'static str> {
 }
 
 /// Closes an open agent menu and draws again.
-pub(super) fn close_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(crate) fn close_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, cx| {
         this.shell.sidebar.agent_menu = None;
         cx.notify();
@@ -114,7 +117,7 @@ pub(super) fn close_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 }
 
 /// Draws a few frames, so the sidebar rows are painted.
-pub(super) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(crate) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         view.update(cx, |this, cx| {
             this.poll_terminal(cx);
@@ -125,7 +128,7 @@ pub(super) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 }
 
 /// The Herdr 1 peer's endpoint requests and pane input since the last call.
-pub(super) fn h1_received(
+pub(crate) fn h1_received(
     view: &Entity<Smoke>,
     receipts: &Receipts,
     cx: &mut VisualTestContext,
@@ -153,14 +156,14 @@ pub(super) fn h1_received(
 }
 
 /// A Herdr 1 terminal on the private peer (host `A`), its rows painted.
-pub(super) fn herdr1(cx: &mut TestAppContext) -> (Entity<Smoke>, Receipts, &mut VisualTestContext) {
+pub(crate) fn herdr1(cx: &mut TestAppContext) -> (Entity<Smoke>, Receipts, &mut VisualTestContext) {
     let (view, receipts, cx) = crate::shell::search::tests::terminal(cx);
     settle(&view, cx);
     h1_received(&view, &receipts, cx);
     (view, receipts, cx)
 }
 
-pub(super) fn wait_for(
+pub(crate) fn wait_for(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -178,13 +181,13 @@ pub(super) fn wait_for(
     cx.run_until_parked();
 }
 
-pub(super) fn focused(this: &Smoke) -> Option<String> {
+pub(crate) fn focused(this: &Smoke) -> Option<String> {
     crate::board::snapshot(&this.terminal.live).and_then(|s| s.focused_pane_id.clone())
 }
 
 /// A Herdr 2 test's view, the mock's data-channel receipts, the fixture
 /// root and the window.
-pub(super) type Herdr2<'a> = (
+pub(crate) type Herdr2<'a> = (
     Entity<Smoke>,
     std::sync::mpsc::Receiver<(u32, Vec<u8>)>,
     std::path::PathBuf,
@@ -194,7 +197,7 @@ pub(super) type Herdr2<'a> = (
 /// A Herdr 2 session `yebisu` on host `pro-dev` over the recorded mock
 /// core, with `t2` reporting an agent status; `t1` is focused. Returns the
 /// mock's data-channel receipts (terminal input) and the fixture root.
-pub(super) fn herdr2<'a>(cx: &'a mut TestAppContext, test: &str) -> Herdr2<'a> {
+pub(crate) fn herdr2<'a>(cx: &'a mut TestAppContext, test: &str) -> Herdr2<'a> {
     herdr2_after(cx, test, &[])
 }
 
@@ -239,7 +242,7 @@ fn start_session(
 }
 
 /// `herdr2`, after the sessions `earlier` were opened (and saved) first.
-pub(super) fn herdr2_after<'a>(
+pub(crate) fn herdr2_after<'a>(
     cx: &'a mut TestAppContext,
     test: &str,
     earlier: &[&str],
@@ -286,7 +289,7 @@ pub(super) fn herdr2_after<'a>(
 }
 
 /// Ends a Herdr 2 test: the session stops and its fixtures go.
-pub(super) fn end_herdr2(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: &std::path::Path) {
+pub(crate) fn end_herdr2(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: &std::path::Path) {
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });
@@ -294,7 +297,7 @@ pub(super) fn end_herdr2(view: &Entity<Smoke>, cx: &mut VisualTestContext, root:
 }
 
 /// H1 (G1): each input on a Herdr 1 row opens that row's menu with Open,
-/// Pin Agent, Rename… in order, without moving focus, pinning, renaming or
+/// Pin Agent, Rename…, Send Esc in order, without moving focus, pinning, renaming or
 /// sending anything to the peer.
 #[gpui::test]
 fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
@@ -305,10 +308,10 @@ fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
         assert_eq!(
             menu(&view, cx),
             json!({"kind": "herdr1", "host": "A", "pane": "w1:p1",
-                   "items": ["open", "pin", "rename"]}),
+                   "items": ["open", "pin", "rename", "send-esc"]}),
             "{input:?}"
         );
-        assert_eq!(drawn(cx), [OPEN, PIN, RENAME], "{input:?}");
+        assert_eq!(drawn(cx), [OPEN, PIN, RENAME, ESC], "{input:?}");
         view.read_with(cx, |this, _| {
             assert!(this.terminal.navigating.is_none(), "{input:?}: no move");
             assert!(this.shell.rename.session.is_none(), "{input:?}: no rename");
@@ -331,20 +334,20 @@ fn herdr1_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
     });
 }
 
-/// H2 (G2): each input on a Herdr 2 row opens its menu with Open only; Open
+/// H2 (G2): each input on a Herdr 2 row opens its menu without Rename…; Open
 /// focuses `t2` through the Herdr 2 route.
 #[gpui::test]
-fn herdr2_row_opens_an_open_only_menu(cx: &mut TestAppContext) {
+fn herdr2_row_opens_its_menu_by_every_input(cx: &mut TestAppContext) {
     let (view, receipts, root, cx) = herdr2(cx, "inputs");
     for input in INPUTS {
         send(cx, H2_ROW, input);
         assert_eq!(
             menu(&view, cx),
             json!({"kind": "herdr2", "host": "pro-dev", "pane": "yebisu\u{0}t2",
-                   "items": ["open"]}),
+                   "items": ["open", "pin", "send-esc"]}),
             "{input:?}"
         );
-        assert_eq!(drawn(cx), [OPEN], "{input:?}");
+        assert_eq!(drawn(cx), [OPEN, PIN, ESC], "{input:?}");
         assert!(
             view.read_with(cx, |this, _| focused(this)).as_deref() == Some("t1"),
             "{input:?}: opening the menu moves nothing"

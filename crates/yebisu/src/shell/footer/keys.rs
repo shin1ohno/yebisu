@@ -13,7 +13,7 @@
 //! `input_modal` is the guard the integrator patch puts where input code
 //! checked only `settings_modal` (A6 item 1).
 use crate::app::Smoke;
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 /// Who receives a hardware key now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,14 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    /// A question about closing something (`close_ask.rs`).
+    CloseQuestion,
+    ComposeSheet,
+    PaneMap,
+    Changes,
+    Prompt,
+    /// Files of the host (`files_sheet.rs`).
+    FilesSheet,
 }
 
 impl Smoke {
@@ -33,8 +41,20 @@ impl Smoke {
             KeyOwner::HostsSheet
         } else if self.forward_sheet_open() {
             KeyOwner::ForwardSheet
+        } else if self.compose_open() {
+            KeyOwner::ComposeSheet
+        } else if self.changes_open() {
+            KeyOwner::Changes
+        } else if self.prompt_open() {
+            KeyOwner::Prompt
+        } else if self.files_sheet_open() {
+            KeyOwner::FilesSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
+        } else if self.close_question_open() {
+            KeyOwner::CloseQuestion
+        } else if self.pane_map_open() {
+            KeyOwner::PaneMap
         } else {
             KeyOwner::Terminal
         }
@@ -45,14 +65,36 @@ impl Smoke {
         self.key_owner() != KeyOwner::Terminal
     }
 
+    /// Whether something other than the terminal has the keyboard: a sheet,
+    /// Find, the search or rename field, or a mod. No pane is drawn as the
+    /// one typing goes to then (herdr-app #362). `focus` belongs to the
+    /// sheets; without one it has no keys, and the terminal is next. The
+    /// palette's commands act on the focused pane, so its border stays while
+    /// the palette is open (herdr-app #1351).
+    pub(crate) fn keys_elsewhere(&self, window: &Window, cx: &App) -> bool {
+        if self.input_modal() || self.find.is_some() || self.search_open() || self.rename_open() {
+            return true;
+        }
+        !self.actions.palette.is_open()
+            && window
+                .focused(cx)
+                .is_some_and(|focus| focus != self.terminal_focus && focus != self.focus)
+    }
+
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, Compose, Changes, a file
+    /// of the host nor New space covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
+            && !self.compose_open()
+            && !self.changes_open()
+            && !self.prompt_open()
+            && !self.files_sheet_open()
             && !self.new_space_open()
+            && !self.close_question_open()
+            && !self.pane_map_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -66,15 +108,88 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
     }
 
-    /// The forward sheet opened (issue 140): its port field takes the
-    /// window focus and the terminal's input goes away, as for Hosts.
+    /// The forward sheet (issue 140) or the files sheet opened: its port
+    /// field, or the sheet itself, takes the window focus and the terminal's
+    /// input goes away, as for Hosts.
     pub(crate) fn hand_keys_to_forward_sheet(
         &mut self,
         field: &gpui::FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.key_owner() != KeyOwner::ForwardSheet || self.terminal_owns_text_input() {
+        self.hand_keys_to_field(KeyOwner::ForwardSheet, field, window, cx);
+    }
+
+    /// The compose sheet opened: its message field takes the keys, the same.
+    pub(crate) fn hand_keys_to_compose(
+        &mut self,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hand_keys_to_field(KeyOwner::ComposeSheet, field, window, cx);
+    }
+
+    /// The files sheet opened: it takes the keys itself.
+    pub(crate) fn hand_keys_to_files_sheet(
+        &mut self,
+        sheet: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hand_keys_to_field(KeyOwner::FilesSheet, sheet, window, cx);
+    }
+
+    fn hand_keys_to_field(
+        &mut self,
+        sheet: KeyOwner,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != sheet || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        field.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// The pane map opened: it takes the keys as the Hosts sheet does, so
+    /// that nothing typed while looking reaches a terminal.
+    pub(crate) fn hand_keys_to_pane_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.key_owner() != KeyOwner::PaneMap || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        self.focus.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// The Changes view opened: it takes the window focus, and with it the
+    /// keys, as the forward sheet does; it has no text field.
+    pub(crate) fn hand_keys_to_changes(
+        &mut self,
+        view: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != KeyOwner::Changes || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        view.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// A prompt opened: its first field takes the keys.
+    pub(crate) fn hand_keys_to_prompt(
+        &mut self,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != KeyOwner::Prompt || self.terminal_owns_text_input() {
             return;
         }
         self.take_terminal_input();
@@ -83,7 +198,7 @@ impl Smoke {
     }
 
     /// What every sheet over a terminal does before it takes the keys.
-    fn take_terminal_input(&mut self) {
+    pub(crate) fn take_terminal_input(&mut self) {
         if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }
@@ -91,7 +206,7 @@ impl Smoke {
         self.actions.consumed.clear();
         self.terminal.input.detach();
         self.terminal.input.fence();
-        self.handoff.sync(None);
+        self.sync_stamp(None);
         self.handoff.cancel();
         self.handoff.select_mode = false;
         self.terminal.needs_focus = false;

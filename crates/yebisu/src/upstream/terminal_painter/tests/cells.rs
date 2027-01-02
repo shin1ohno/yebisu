@@ -223,7 +223,7 @@ fn spans_and_styles_use_custom_theme() {
         ..Theme::default()
     };
     theme.palette[200] = theme.background;
-    theme.palette[1] = 0x654321;
+    theme.palette[1] = 0xfedcba;
     let row = [
         cell("x"),
         CellData {

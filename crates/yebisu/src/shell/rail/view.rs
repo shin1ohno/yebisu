@@ -2,7 +2,7 @@
 //! `rail.rs` and `rail_badges.rs`; this file only draws them.
 use super::{
     DIVIDER_WIDTH, EDGE_PAD, FOOTER_BUTTON_HEIGHT, HOST_DIVIDER_MARGIN, ITEM_GAP,
-    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace,
+    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace, RailTarget,
     icons::{RailIcon, icon},
     menu::long_press_layer,
     rail_items, rail_metrics,
@@ -14,17 +14,21 @@ use crate::{
     layout::RAIL_WIDTH,
     shell::{
         HerdrKind,
+        inbox::view::dot,
         rail_badges::{
             BADGE_MIN_WIDTH, BUTTON_WIDTH, BadgeTexts, DOT_SIZE, RailBadges, badge_spans,
             badge_texts, rail_badges,
         },
-        sidebar::{agent_icon, icons::Icon as SidebarIcon},
+        sidebar::{agent_icon, icons::Icon as SidebarIcon, long_press::control_click},
         sidebar_status::from_agent_status,
         style::{color, metric, radius, weight},
     },
     terminal_view::TerminalView,
 };
-use gpui::{AnyElement, Context, Div, Role, Stateful, div, font, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Role, Stateful, div, font, prelude::*,
+    px, rgb,
+};
 
 // Rail.dc.html:30, :41.
 const ROW_CONTENT_GAP: f32 = 4.0;
@@ -104,6 +108,7 @@ impl Smoke {
                         host.spaces
                             .iter()
                             .enumerate()
+                            .filter(|(_, space)| !self.shell.hidden_spaces.hides(name, &space.id))
                             .map(|(index, space)| RailSpace {
                                 workspace_id: space.id.clone(),
                                 number: index + 1,
@@ -144,19 +149,34 @@ impl Smoke {
                 rows.push(row(name, Some(terminal)));
             }
         }
+        // One machine under two addresses is one host, as in the sidebar.
+        let folds = self.same_host_folds();
+        rows.retain(|row| folds.shows(&row.name, row.kind, row.connected, !row.spaces.is_empty()));
+        for row in &mut rows {
+            if !folds.lists(&row.name, row.kind) {
+                row.spaces.clear();
+            }
+        }
         rows
     }
 
     /// Fixed New space header, scrolling hosts and spaces, and fixed footer.
     pub(super) fn rail_column(&mut self, header: f32, cx: &mut Context<Self>) -> AnyElement {
         self.load_sidebar_agent_pins(cx);
-        let metrics = rail_metrics(1.0);
+        let drawn = rail_metrics(crate::shell::text_size::interface_scale());
+        // `text_points` scales these two sizes itself.
+        let metrics = RailMetrics {
+            label_pt: super::LABEL_PT,
+            badge_pt: crate::shell::rail_badges::BADGE_TEXT_PT,
+            ..drawn
+        };
         let mut items = rail_items(&self.rail_hosts(), &self.setup);
         let mut agents = self.rail_agent_items();
         self.rail_names(&mut items);
         self.rail_names(&mut agents);
-        let measure = badge_measure(cx, metrics.badge_pt);
+        let measure = badge_measure(cx, drawn.badge_pt);
         self.record_rail_badges(&items, &measure);
+        let unread_agents = self.unread_agents();
         let list = div()
             .id("rail-list")
             .flex()
@@ -182,7 +202,17 @@ impl Smoke {
             .when(!agents.is_empty(), |list| {
                 list.child(divider())
                     .children(agents.iter().enumerate().map(|(index, item)| {
-                        rail_item(items.len() + index + 1, item, &metrics, &measure, cx)
+                        let index = items.len() + index + 1;
+                        let row = rail_item(index, item, &metrics, &measure, cx);
+                        let new = matches!(&item.target, RailTarget::Agent { id, .. } if unread_agents.contains(id));
+                        div().relative().child(row).when(new, |row| {
+                            row.child(
+                                dot(metric::SMALL_DOT)
+                                    .debug_selector(move || format!("rail-item-{index}-unread"))
+                                    .top(px(BADGE_TOP))
+                                    .left(px(EDGE_PAD)),
+                            )
+                        })
                     }))
             })
             .child(self.shell.indicators.rail.thumb());
@@ -192,6 +222,45 @@ impl Smoke {
             // The window-controls regression observes the first interactive rail item.
             .debug_selector(|| "rail-item-0".to_owned())
             .on_click(cx.listener(|this, _, _, cx| this.open_new_space(cx)));
+        let unread = crate::shell::inbox::view::count(self.inbox_unread());
+        let inbox_control = rail_button("rail-inbox", "Inbox", RailIcon::Inbox, true)
+            .relative()
+            .aria_label(match &unread {
+                Some(count) => format!("Inbox, {count} unread"),
+                None => "Inbox".to_owned(),
+            })
+            .children(unread.map(|count| {
+                let width = measure(&count) + 2. * ROW_CONTENT_GAP;
+                let left = BUTTON_WIDTH - width.max(BADGE_MIN_WIDTH) - ROW_CONTENT_GAP;
+                let span = (left, BUTTON_WIDTH - ROW_CONTENT_GAP);
+                div()
+                    .debug_selector(|| "rail-inbox-count".to_owned())
+                    .child(badge(&count, span, color::UNREAD, &metrics))
+            }))
+            .children(crate::qa_ax::mark(crate::qa_ax::ids::RAIL_INBOX, "Inbox"))
+            .on_click(cx.listener(|this, _, _, cx| this.open_inbox_from_rail(cx)));
+        let hosts = rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true)
+            .on_click(cx.listener(|this, _, window, cx| {
+                // The footer's path (L2b): open L7's sheet and
+                // hand the keys to it, so a sheet over a live
+                // terminal takes the typing (review 9714 F1).
+                this.footer_tap(crate::shell::footer::FooterItem::Hosts, window, cx);
+            }))
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::RAIL_HOSTS,
+                crate::shell::footer::HOSTS,
+            ));
+        let settings = rail_button(
+            "rail-settings",
+            crate::shell::footer::SETTINGS,
+            RailIcon::Settings,
+            true,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.begin_settings_modal(window, cx)))
+        .children(crate::qa_ax::mark(
+            crate::qa_ax::ids::RAIL_SETTINGS,
+            crate::shell::footer::SETTINGS,
+        ));
         div()
             .id("rail")
             .role(Role::Group)
@@ -214,6 +283,7 @@ impl Smoke {
                     .items_center()
                     .gap(px(ITEM_GAP))
                     .child(header_control)
+                    .child(inbox_control)
                     .child(divider().debug_selector(|| "rail-header-rule".to_owned())),
             )
             .child(list)
@@ -227,40 +297,7 @@ impl Smoke {
                     .flex_col()
                     .items_center()
                     .gap(px(ITEM_GAP))
-                    .child(
-                        rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                // The footer's path (L2b): open L7's sheet and
-                                // hand the keys to it, so a sheet over a live
-                                // terminal takes the typing (review 9714 F1).
-                                this.footer_tap(
-                                    crate::shell::footer::FooterItem::Hosts,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::RAIL_HOSTS,
-                                crate::shell::footer::HOSTS,
-                            )),
-                    )
-                    .child(
-                        rail_button(
-                            "rail-settings",
-                            crate::shell::footer::SETTINGS,
-                            RailIcon::Settings,
-                            true,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.begin_settings_modal(window, cx)
-                            }),
-                        )
-                        .children(crate::qa_ax::mark(
-                            crate::qa_ax::ids::RAIL_SETTINGS,
-                            crate::shell::footer::SETTINGS,
-                        )),
-                    )
+                    .children(self.shell.nav_order.arrange(vec![hosts, settings]))
                     .child(
                         rail_button(
                             "rail-expand",
@@ -391,6 +428,7 @@ fn rail_item(
         None => div().border_2().border_color(rgb(color::MUTED)),
     };
     let target = item.target.clone();
+    let pressed = item.clone();
     div()
         .id(("rail-item", index))
         .debug_selector(move || format!("rail-item-{index}"))
@@ -405,7 +443,7 @@ fn rail_item(
         .items_center()
         .justify_center()
         .gap(px(ROW_CONTENT_GAP))
-        .rounded(px(radius::RAIL_ITEM))
+        .rounded(radius::of(radius::RAIL_ITEM))
         .when(item.current, |button| {
             button
                 .bg(rgb(color::RAISED))
@@ -473,7 +511,21 @@ fn rail_item(
                 ))
             },
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener({
+                let item = item.clone();
+                move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_rail_menu(&item, event.position, window, cx);
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_click(cx.listener(move |this, event, window, cx| {
+            if let Some(at) = control_click(event) {
+                this.open_rail_menu(&pressed, at, window, cx);
+                return;
+            }
             this.open_rail_target(&target, window, cx);
             cx.notify();
         }))

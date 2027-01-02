@@ -105,6 +105,12 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let mut all = String::new();
     loop {
         cx.run_until_parked();
+        // A paint may ask for another size: the rest waits for a later poll.
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+            this.poll_terminal(cx);
+        });
         match wire {
             Wire::Legacy(messages) => {
                 for message in messages.try_iter() {
@@ -527,6 +533,7 @@ fn below_100_text_shrinks_and_boxes_keep_their_height(cx: &mut TestAppContext) {
         choose(&view, cx, percent);
         screen.frame(&view, cx);
         screen.frame(&view, cx);
+        crate::terminal_view::settle::settled(cx);
         let grid = view.read_with(cx, |this, _| {
             assert_eq!(this.text_scale.in_force, 1.0);
             let size = this
@@ -641,3 +648,6 @@ fn screen_lengths_are_compared_in_points() {
         assert_eq!(clear.status_icons, 0.0, "{scale}");
     }
 }
+
+#[path = "text_scale_rows_tests.rs"]
+mod rows;

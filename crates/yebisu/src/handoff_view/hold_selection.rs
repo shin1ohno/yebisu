@@ -112,11 +112,12 @@ impl Smoke {
         self.edit_menu.gesture = None;
         self.dismiss_edit_menu(window);
         self.input_transition(|this| {
-            this.handoff.cancel();
+            this.handoff.yield_to_touch();
             this.handoff.passive_highlight = false;
             this.handoff.tap_to_type = false;
             this.terminal.input.detach();
             this.terminal_focus.focus(window, cx);
+            this.terminal.shape = Default::default();
             this.handoff.selection = Some(Selection {
                 frame: Arc::new(frame),
                 anchor: held,

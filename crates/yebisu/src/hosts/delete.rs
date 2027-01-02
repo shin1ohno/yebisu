@@ -35,6 +35,21 @@ impl Store {
         Ok(committed.hosts)
     }
 
+    /// `delete`, and every other file beside the hosts that names `target`:
+    /// for a deleted host and for an erase alike.
+    pub(crate) fn delete_everywhere(
+        &self,
+        target: &str,
+        layouts: Option<&Path>,
+    ) -> Result<SavedHosts> {
+        let hosts = self.delete(target, layouts)?;
+        crate::et::settings::forget(&self.root, target);
+        if let Err(error) = crate::core::running_only::set(&self.root, target, false) {
+            tracing::warn!(%error, "running-only choice of a deleted host not removed");
+        }
+        Ok(hosts)
+    }
+
     /// The single-host file of builds before the host list. The hosts file
     /// now exists and shadows it, so a failure here only leaves dead text.
     fn forget_legacy_target(&self, target: &str) {

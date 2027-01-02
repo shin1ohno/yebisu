@@ -244,3 +244,33 @@ fn another_sheet_or_unsaved_host_opens_nothing(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn issue_403_selected_text_stays_readable_in_the_port_field(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| PortField::new(cx));
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus_handle().focus(window, cx);
+            field.set_text("45001".into(), cx);
+        })
+    });
+    crate::shell::field_mark_tests::assert_selection_is_readable("port", &field, "45001", cx);
+}
+
+#[gpui::test]
+fn issue_1080_a_shortened_port_list_says_so(cx: &mut TestAppContext) {
+    let many = (1000..1040)
+        .map(|port| format!("L 127.0.0.1:{port}\n"))
+        .collect::<String>();
+    let few: &'static [u8] = b"L 127.0.0.1:3000\n";
+    for (output, said) in [
+        (many.into_bytes().leak() as &'static [u8], true),
+        (few, false),
+    ] {
+        let (view, cx) = sheet_window(cx, output);
+        wait_for_scan(&view, cx);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("forward-chips-hidden").is_some(), said);
+    }
+}

@@ -92,6 +92,9 @@ no claim of no-host-write follows just from the reader's own source.
 
 Command shape (specification, NOT implemented or executed):
 `exec /usr/bin/python3 -I -S -B -c '<fixed audited literal>' '<lowercase hex path bytes>'`
+As sent, `remote_sh::command` wraps exactly this text for /bin/sh, as it does every
+other script (issue 240): a csh login shell would run the literal's lines one by one.
+The eval in that wrapper sees only the fixed shape above, never config or path text.
 The program literal is fixed/escaped at build time and has a recorded digest. Path
 is validated before encoding (absolute, <=4096 UTF-8 bytes, no empty/dot/dotdot/control
 components; this consumer currently also restricts to ASCII). Hex alphabet [0-9a-f]

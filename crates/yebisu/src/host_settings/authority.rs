@@ -484,6 +484,12 @@ pub(crate) fn owner() -> &'static Owner {
     OWNER.get_or_init(Owner::default)
 }
 
+/// The command before `remote_sh` wraps it.
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) fn fixture_script(path: &str) -> Result<String, Error> {
+    super::command::script(super::command::READER, &ConfigPath::new(path)?)
+}
+
 #[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn fixture_command(path: &str) -> Result<String, Error> {
     super::command::command(&ConfigPath::new(path)?)

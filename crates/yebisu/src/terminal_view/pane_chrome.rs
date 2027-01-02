@@ -21,18 +21,30 @@ impl TerminalPainter {
         cell_width: f32,
         font: &Font,
         highlights: &[Highlight],
-        assets: &sheprd_client::SurfaceImages,
+        assets: (&sheprd_client::SurfaceImages, &[PlacedReady]),
         slide: Option<&crate::upstream::smooth_scroll::Slide>,
+        pulse: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> Bounds<Pixels> {
         let pane = placement.pane;
         let outline = placement.outline;
-        let edge = if pane.focused {
+        // The accent says where typing goes.
+        let focused = pane.focused && !self.keys_elsewhere;
+        let edge = if focused {
             style::color::ACCENT
         } else {
-            style::color::SLATE
+            // The pane in use needs no mark, also while a field has the keys.
+            let attention = self.frames.inks.get(&pane.pane_id);
+            let attention = attention.filter(|_| !pane.focused);
+            attention.copied().unwrap_or(style::color::SLATE)
         };
+        if self.frames.shadow {
+            let offset = px(style::metric::PANE_SHADOW);
+            let under = Bounds::new(outline.origin + point(offset, offset), outline.size);
+            window.paint_quad(fill(under, rgb(style::color::RAISED)));
+        }
+        let edge = crate::terminal_view::typing_pulse::blend(edge, style::color::TEXT, pulse);
         window.paint_quad(quad(
             outline,
             px(0.),
@@ -94,7 +106,8 @@ impl TerminalPainter {
                     None,
                     Some(PlacedImages {
                         placements: &surface.graphics.placements,
-                        images: assets,
+                        images: assets.0,
+                        ready: assets.1,
                         target: ImageTarget::Pane(&pane.pane_id),
                     }),
                     window,
@@ -103,7 +116,16 @@ impl TerminalPainter {
             },
         );
 
-        paint_name(label, outline, pane.focused, chip, window, cx)
+        let name = paint_name(label, outline, focused, chip, window, cx);
+        if self.frames.held.as_ref() == Some(&pane.pane_id) {
+            window.paint_quad(fill(outline, Rgba::from(style::tint::HELD_PANE)));
+        }
+        if let Some(half) = self.frames.landing
+            && half.intersects(&outline)
+        {
+            window.paint_quad(fill(half, Rgba::from(style::tint::SELECTED)));
+        }
+        name
     }
 
     /// A chip for the single pane while its rename is open (issue #143):

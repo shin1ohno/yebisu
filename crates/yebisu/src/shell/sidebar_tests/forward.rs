@@ -104,13 +104,19 @@ fn with_forwards_inserts_after_host() {
         HostEntry::new("me@mini", HerdrKind::Herdr1, HostLink::Connected),
         HostEntry::new("me@none", HerdrKind::Herdr1, HostLink::Connected),
     ];
-    let rows = with_forwards(merge(&hosts, &Setup::default()), &forwards);
+    let rows = with_forwards(
+        merge(&hosts, &Setup::default()),
+        &forwards,
+        &Default::default(),
+    );
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
             ListRow::Host(host) => format!("host {}", host.name.destination()),
             ListRow::Space(space) => format!("space {}", space.host),
             ListRow::Forward(forward) => format!("forward {} {}", forward.host, forward.remote),
+            ListRow::Machine(row) => format!("machine {}", row.name()),
+            ListRow::Group(group) => format!("group {}", group.name),
         })
         .collect();
     assert_eq!(
@@ -124,6 +130,47 @@ fn with_forwards_inserts_after_host() {
             "host me@none",
         ]
     );
+}
+
+/// herdr-app#1987: a forward of an address whose machine is shown under
+/// another one can still be seen and stopped.
+#[cfg(not(target_os = "ios"))]
+#[gpui::test]
+fn issue_1987_a_forward_of_the_other_address_stays_in_view(cx: &mut TestAppContext) {
+    use crate::hosts::pin_support::{K1, accounts};
+    use gpui::AppContext as _;
+    const OTHER: &str = "me@198.51.100.10:2222";
+    let view = cx.new(Smoke::new);
+    view.update(cx, |this, _| {
+        this.setup.accounts =
+            accounts(&[(HOST, K1), (OTHER, K1)]).unwrap_or_else(|error| panic!("pins: {error}"));
+        this.setup.hosts = vec![HOST.into(), OTHER.into()];
+        this.forwards = Forwards::with(Arc::new(Open), any_port);
+        for host in [OTHER, HOST] {
+            this.select_host(host);
+            let mut live = Live::default();
+            live.connected = true;
+            live.apply(ClientEvent::Snapshot(Arc::new(
+                serde_json::from_str(mock_peer::SNAPSHOT)
+                    .unwrap_or_else(|error| panic!("fixture {error}")),
+            )));
+            this.terminal.live = live;
+            this.forwards
+                .start(host, port(3000))
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        let rows = this.sidebar_rows("").rows;
+        let hosts = rows.iter().filter(|row| matches!(row, ListRow::Host(_)));
+        assert_eq!(hosts.count(), 1);
+        let forwards = rows
+            .iter()
+            .filter_map(|row| match row {
+                ListRow::Forward(forward) => Some(forward.host.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(forwards, [HOST, OTHER]);
+    });
 }
 
 /// A frame with a connected terminal on `HOST` and one listening forward.
@@ -212,4 +259,21 @@ fn rail_has_no_forward_rows(cx: &mut TestAppContext) {
         cx.debug_bounds(ROW).is_none(),
         "the rail draws no forward rows"
     );
+}
+
+#[gpui::test]
+fn issue_753_a_forwards_menu_lights_the_row_under_the_pointer(cx: &mut TestAppContext) {
+    use crate::shell::sidebar::long_press::PressedRow;
+    let (view, cx) = frame(cx);
+    view.update(cx, |this, cx| {
+        let host = HOST.into();
+        let row = PressedRow::Forward {
+            host,
+            remote: REMOTE,
+        };
+        this.sidebar_long_press(row, gpui::point(px(500.), px(300.)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    crate::shell::menu_hover::tests::follows(cx, "sidebar-forward-open", "sidebar-forward-stop");
 }

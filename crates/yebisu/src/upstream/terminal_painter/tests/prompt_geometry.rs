@@ -207,6 +207,7 @@ fn separator_caps_use_cell_geometry_without_shaping(cx: &mut TestAppContext) {
                             with_image.then_some(PlacedImages {
                                 placements: &placements,
                                 images: &images,
+                                ready: &[],
                                 target: ImageTarget::Main,
                             }),
                             window,
@@ -249,9 +250,11 @@ fn separator_caps_use_cell_geometry_without_shaping(cx: &mut TestAppContext) {
             assert_eq!(painted_images.len(), 1);
             let (z, bounds) = painted_images[0];
             assert_eq!(z, -1);
-            assert_eq!(bounds.origin, point(px(17.), px(23.)));
-            assert_eq!(bounds.size.width, px(22.75));
-            assert!((f32::from(bounds.size.height) - 51.2).abs() < 0.0001);
+            // On the same pixels as the cell's background and separator.
+            let mut corner =
+                |x, y| cx.update(|window, _| window.pixel_snap_point(point(px(x), px(y))));
+            let expected = Bounds::from_corners(corner(17., 23.), corner(39.75, 74.2));
+            assert_eq!(bounds, expected);
         } else {
             assert!(painted_images.is_empty());
         }

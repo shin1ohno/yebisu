@@ -55,7 +55,8 @@ fn header_and_footer_stay_fixed() {
     let reference = rail_sections(available, 0.0);
     assert_eq!(
         reference.header,
-        RAIL_HEADER_HEIGHT + 44.0 + 6.0 + 1.0 + 6.0
+        // New space, Inbox and the line, 6 pt apart.
+        RAIL_HEADER_HEIGHT + 44.0 + 6.0 + 44.0 + 6.0 + 1.0 + 6.0
     );
     assert_eq!(reference.footer, RAIL_FOOTER_HEIGHT);
     for content in [0.0, 56.0, 400.0, 5000.0] {

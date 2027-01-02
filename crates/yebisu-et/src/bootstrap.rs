@@ -19,11 +19,12 @@ use crate::{Error, Result};
 /// finds etterminal among the candidate paths and runs it with `-l`.
 /// etterminal waits only 1 s for the stdin line
 /// (ET:src/terminal/TerminalMain.cpp:120-138), so the caller writes
-/// [`STDIN_LINE`] as soon as the channel opens.
+/// [`STDIN_LINE`] as soon as the channel opens. The strict umask ends with
+/// the directory: etterminal, a herdr-core it starts and every program in its
+/// terminals keep the user's own.
 pub const COMMAND: &str = concat!(
-    "umask 077; ",
     "d=\"$HOME/.local/state/yebisu-et\"; ",
-    "mkdir -p \"$d\" && chmod 700 \"$d\" || exit 1; ",
+    "(umask 077; mkdir -p \"$d\") && chmod 700 \"$d\" || exit 1; ",
     "for e in \"$(command -v etterminal)\" /opt/homebrew/bin/etterminal ",
     "/usr/local/bin/etterminal /usr/bin/etterminal; do ",
     "if [ -n \"$e\" ] && [ -x \"$e\" ]; then exec \"$e\" -l \"$d\"; fi; ",

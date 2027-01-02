@@ -19,6 +19,7 @@ fn session() -> SessionInfo {
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         }],
         confirmed: true,
         core_id: None,
@@ -213,4 +214,198 @@ fn legacy_availability_follows_request_target_and_host_state() {
         Err(UnavailableReason::Version)
     );
     assert!(evaluate(&terminal, Command::ToggleSidebar, None).is_ok());
+}
+
+/// A connected Herdr 1 terminal whose host has no space open.
+fn without_spaces() -> TerminalView {
+    use sheprd_client::{ClientEvent, protocol::ClientShellSnapshot};
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    fixture.workspaces.clear();
+    fixture.tabs.clear();
+    fixture.panes.clear();
+    fixture.agents.clear();
+    fixture.focused_workspace_id = None;
+    fixture.focused_tab_id = None;
+    fixture.focused_pane_id = None;
+    let mut terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    terminal.live.connected = true;
+    terminal
+        .live
+        .apply(ClientEvent::Snapshot(std::sync::Arc::new(fixture)));
+    terminal.live.methods = vec!["workspace.create".into(), "tab.create".into()];
+    terminal
+}
+
+/// With no space open, New tab starts one instead of being refused.
+#[test]
+fn issue_1899_new_tab_with_no_space_open_starts_a_space_on_herdr1() {
+    use super::availability::{evaluate, request};
+    use crate::board::snapshot;
+    use sheprd_client::Method;
+    let mut terminal = without_spaces();
+    assert_eq!(evaluate(&terminal, Command::Tab, None), Ok(()));
+    let shown = snapshot(&terminal.live).unwrap_or_else(|| panic!("snapshot"));
+    assert_eq!(
+        request(Command::Tab, shown),
+        Some((Method::WorkspaceCreate, serde_json::json!({"focus": true})))
+    );
+    // A command that needs something open is still refused.
+    assert_eq!(
+        evaluate(&terminal, Command::SplitRight, None),
+        Err(UnavailableReason::MissingTarget)
+    );
+    // The host must offer what New tab now sends.
+    terminal.live.methods = vec!["tab.create".into()];
+    assert_eq!(
+        evaluate(&terminal, Command::Tab, None),
+        Err(UnavailableReason::MissingMethod)
+    );
+}
+
+/// The same on Herdr 2: a readable document without spaces gets a shared
+/// space; every other session keeps its plain new tab.
+#[test]
+fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
+    use crate::core::{Command as CoreCommand, DocCatalog, DocRows, DocSpace};
+    let doc = |state| {
+        Some(DocCatalog {
+            made: None,
+            state,
+            selected: None,
+            local: Vec::new(),
+
+            unplaced: None,
+            version: 1,
+        })
+    };
+    let mut current = session();
+    let tab = current.tabs.clone();
+    current.tabs.clear();
+    current.doc = doc(DocRows::Readable(Vec::new()));
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewDocSpace(0))
+    ));
+    current.doc = doc(DocRows::Unreadable);
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+    current.doc = None;
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+    // An iPad-only tab is open: the new one joins it.
+    current.tabs = tab;
+    current.doc = doc(DocRows::Readable(Vec::new()));
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+    // A space is there, though none of its tabs is drawn.
+    current.tabs.clear();
+    current.doc = doc(DocRows::Readable(vec![DocSpace {
+        id: "sp1".into(),
+        name: "Build".into(),
+        auto_name: false,
+        unconfirmed: false,
+        folder: String::new(),
+        tabs: Vec::new(),
+        busy: Vec::new(),
+    }]));
+    assert!(matches!(
+        core_action(Command::Tab, &current),
+        Ok(CoreCommand::NewTab)
+    ));
+}
+
+/// Move Tab Left and Right on both Herdrs: one place, round the end.
+#[test]
+fn issue_1003_the_tab_in_use_moves_one_place() {
+    use super::availability::evaluate;
+    use crate::core::Command as CoreCommand;
+    use sheprd_client::protocol::ClientShellSnapshot;
+    let (left, right) = (Command::MoveTabPrevious, Command::MoveTabNext);
+    for command in [left, right] {
+        assert!(super::supported(command) && super::core_recognizes(command));
+        assert_eq!(
+            core_action(command, &session()).err(),
+            Some(UnavailableReason::NeedTwoTabs)
+        );
+    }
+    let mut current = session();
+    current.tabs = ["a", "b", "c"]
+        .map(|id| TabInfo {
+            id: id.into(),
+            active: id == "b",
+            ..current.tabs[0].clone()
+        })
+        .into();
+    for (command, expected) in [(left, false), (right, true)] {
+        match core_action(command, &current) {
+            Ok(CoreCommand::MoveTab(id, forward)) => {
+                assert_eq!((id.as_str(), forward), ("b", expected));
+            }
+            _ => panic!("{command:?}"),
+        }
+    }
+
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    let mut terminal = without_spaces();
+    terminal.live.methods = vec!["tab.move".into()];
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture.clone()));
+    assert_eq!(
+        evaluate(&terminal, left, None),
+        Err(UnavailableReason::NeedTwoTabs)
+    );
+    let mut second = fixture.tabs[0].clone();
+    second.tab_id = "w1:t2".into();
+    fixture.tabs.push(second);
+    let request = super::availability::request(left, &fixture);
+    let (method, params) = request.unwrap_or_else(|| panic!("no request"));
+    assert_eq!(method.as_str(), "tab.move");
+    assert_eq!(
+        params,
+        serde_json::json!({"tab_id": "w1:t1", "insert_index": 2})
+    );
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture));
+    assert_eq!(evaluate(&terminal, left, None), Ok(()));
+}
+
+/// New Worktree is offered where one can be made, and says where it goes.
+#[test]
+fn issue_855_a_new_worktree_uses_the_hosts_directory() {
+    use super::availability::evaluate;
+    use sheprd_client::protocol::ClientShellSnapshot;
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    fixture.worktree_directory = "/srv/trees".into();
+    if let Some(tree) = &mut fixture.workspaces[0].worktree {
+        tree.label = "yebisu".into();
+    }
+    let mut terminal = without_spaces();
+    let worktree = Command::NewWorktree;
+    assert!(super::supported(worktree));
+    assert_eq!(
+        evaluate(&terminal, worktree, None),
+        Err(UnavailableReason::MissingTarget)
+    );
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture));
+    assert_eq!(
+        evaluate(&terminal, worktree, None),
+        Err(UnavailableReason::MissingMethod)
+    );
+    terminal.live.methods = vec!["worktree.create".into()];
+    assert_eq!(evaluate(&terminal, worktree, None), Ok(()));
+    let origin = crate::shell::worktree::origin(&terminal, None);
+    let origin = origin.unwrap_or_else(|why| panic!("{why}"));
+    let place = origin.place("fix/ime");
+    assert_eq!(place.as_deref(), Some("/srv/trees/yebisu/fix-ime"));
+    assert_eq!(origin.place(""), None);
 }

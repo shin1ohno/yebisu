@@ -7,11 +7,7 @@
 use super::settings_file_guard::{self, Token};
 use super::{Store, settings_file_guard::Guard};
 use crate::{Error, Result};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{Read as _, Write as _},
-};
+use std::{collections::BTreeMap, fs, io::Read as _};
 
 const FILE: &str = "yebisu-host-settings-files.json";
 /// The one reader profile an owner can approve.
@@ -118,8 +114,6 @@ impl Store {
     }
 
     fn write_settings_files(&self, files: &BTreeMap<String, SettingsFile>) -> Result<()> {
-        fs::create_dir_all(&self.root)?;
-        let pending = self.root.join("yebisu-host-settings-files.pending");
         let entries: serde_json::Map<String, serde_json::Value> = files
             .iter()
             .map(|(target, file)| {
@@ -136,18 +130,10 @@ impl Store {
         if bytes.len() > 65536 {
             return Err(invalid("settings files too large"));
         }
-        let result = (|| -> Result<()> {
-            let mut out = fs::File::create(&pending)?;
-            out.write_all(bytes.as_bytes())?;
-            out.sync_all()?;
-            fs::rename(&pending, self.root.join(FILE))?;
-            fs::File::open(&self.root)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&pending);
-        }
-        result
+        let (pending, bytes) = ("yebisu-host-settings-files.pending", bytes.as_bytes());
+        Ok(crate::persist::write_atomic(
+            &self.root, FILE, pending, bytes,
+        )?)
     }
 }
 

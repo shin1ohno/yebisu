@@ -35,6 +35,8 @@ struct Reply {
     op: u64,
     key: u64,
     value: Result<String, Failure>,
+    /// Saved hosts that need the line just read (`key_memory`).
+    waiting: Vec<String>,
 }
 struct Worker {
     handle: JoinHandle<()>,
@@ -60,6 +62,10 @@ pub(crate) struct Owner {
     unresolved: bool,
     /// The view that `read_after_earlier_view` left waiting for a read.
     waiting_read: Option<u64>,
+    /// Where the last key is remembered; none in host tests by default.
+    memory: Option<std::path::PathBuf>,
+    /// Saved hosts that have not accepted the key shown yet.
+    pub waiting_hosts: Vec<String>,
     #[cfg(test)]
     refuse: Option<Refusal>,
 }
@@ -96,6 +102,8 @@ impl Owner {
             worker: None,
             unresolved: false,
             waiting_read: None,
+            memory: super::key_memory::app_root(),
+            waiting_hosts: Vec::new(),
             #[cfg(test)]
             refuse: None,
         }
@@ -111,6 +119,21 @@ impl Owner {
     }
     pub fn line(&self) -> Option<&str> {
         self.display.copy_text(self.busy() || self.unresolved)
+    }
+    /// For the erase, which deletes the key itself (`settings/erase.rs`).
+    pub fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
+    /// The key shown is about to go: no copy, ticket or result of it stays.
+    pub fn forget(&mut self) {
+        self.view_open();
+        self.key = self.key.wrapping_add(1);
+        self.display = KeyView::failed();
+        self.failure = None;
+        self.waiting_read = None;
+        if self.state != State::Unsupported {
+            self.state = State::Unavailable;
+        }
     }
     pub fn view_open(&mut self) {
         self.view = self.view.wrapping_add(1);
@@ -172,6 +195,7 @@ impl Owner {
         let op = self.sequence;
         let key = self.key.wrapping_add(1);
         let provider = self.provider.clone();
+        let memory = self.memory.clone();
         // A failed spawn/send has not invoked the provider. Never retry implicitly.
         #[cfg(test)]
         let refused = self.refuse == Some(Refusal::Spawn);
@@ -191,7 +215,18 @@ impl Owner {
                         .and_then(|raw| {
                             crate::keys::authorized_line(&raw).map_err(|_| Failure::Format)
                         });
-                        let _ = done.send(Reply { op, key, value });
+                        let waiting = match (request, &memory, &value) {
+                            (Operation::Read, Some(root), Ok(line)) => {
+                                super::key_memory::waiting_hosts(root, line)
+                            }
+                            _ => Vec::new(),
+                        };
+                        let _ = done.send(Reply {
+                            op,
+                            key,
+                            value,
+                            waiting,
+                        });
                     }
                 })
         };
@@ -231,6 +266,7 @@ impl Owner {
         if submitted {
             self.key = key;
             self.display = KeyView::loading();
+            self.waiting_hosts.clear();
             self.failure = None;
             if kind == Operation::Replace {
                 self.unresolved = true;
@@ -289,9 +325,11 @@ impl Owner {
             }
             return true;
         }
-        match (joined, worker.kind, reply.map(|r| r.value)) {
+        let (reply, waiting) = reply.map_or((None, Vec::new()), |r| (Some(r.value), r.waiting));
+        match (joined, worker.kind, reply) {
             (true, Operation::Read, Some(Ok(line))) => {
                 self.display = KeyView::from_formatted_worker_line(line);
+                self.waiting_hosts = waiting;
                 self.unresolved = false;
                 self.state = State::Ready;
                 self.failure = None;

@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_backend::ClientPaneInputEvent;
 
 #[test]
 fn saved_workspace_rejects_another_host() -> crate::Result<()> {
@@ -147,6 +148,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                 this.replace_and_mark_text_in_range(None, "日本語", Some(1..2), window, cx);
                 assert_eq!(this.terminal.input.composition.selected, 1..2);
                 this.terminal.geometry = crate::input_geometry::InputGeometry {
+                    margin: Default::default(),
                     grid: gpui::Bounds::new(
                         gpui::point(gpui::px(0.), gpui::px(0.)),
                         gpui::size(gpui::px(640.), gpui::px(480.)),
@@ -275,7 +277,9 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
         } else {
             expected.extend_from_slice(b"core-clipboard");
         }
-        expected.extend_from_slice(b"core-clipboardEND");
+        // The native Paste, then Paste image, which takes the text when the
+        // clipboard has no image (#1285).
+        expected.extend_from_slice(b"core-clipboardcore-clipboardEND");
         assert_eq!(bytes, expected, "option bits={bits}");
         view.update(cx, |this, _| {
             this.terminal.core.take();
@@ -433,6 +437,8 @@ fn an_ended_herdr2_link_is_named_by_its_reason() {
     let other = crate::Error::Ssh("refused".into());
     assert_eq!(ended_code(false, &lost), "herdr2_dial_failed");
     assert_eq!(ended_code(false, &other), "herdr2_dial_failed");
+    let killed = crate::Error::CoreStart(StartFailure::Missing);
+    assert_eq!(ended_code(false, &killed), "herdr2_start_failed");
     assert_eq!(ended_code(true, &lost), "herdr2_ended_lost");
     assert_eq!(ended_code(true, &other), "herdr2_ended_error");
     // An incompatible server is named as such whether or not the dial

@@ -2,7 +2,7 @@
 //! the view draws it. Owner: L3.
 use super::{
     AgentIdentity, AgentRow, Observed, SidebarState, agent_icon::AgentIcon, agent_order,
-    agent_order_in, display_name,
+    agent_order_in, display_name, terminals::HostTerminal,
 };
 use crate::{
     board::snapshot,
@@ -10,6 +10,7 @@ use crate::{
     live::Live,
     shell::{
         HerdrKind,
+        herdr2_frame::machine_rows::MachineTerminal,
         sidebar_status::{SidebarStatus, from_agent_status},
     },
 };
@@ -27,6 +28,8 @@ pub(crate) const CAPTION_LIMIT: usize = 160;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OfflineReason {
     NotConnected,
+    /// The host did not answer: off, blocked, or not on this network.
+    NoAnswer,
     HostKeyMismatch,
     SignInFailed,
     HerdrNotRunning,
@@ -37,6 +40,7 @@ impl OfflineReason {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::NotConnected => "Not connected",
+            Self::NoAnswer => "No answer",
             Self::HostKeyMismatch => "Host key mismatch",
             Self::SignInFailed => "Sign-in failed",
             Self::HerdrNotRunning => "Herdr not running",
@@ -56,7 +60,11 @@ pub(crate) enum HostLink {
 /// Maps a stop text to a fixed reason. The text only selects a label.
 pub(crate) fn offline_reason(text: &str) -> OfflineReason {
     let text = text.to_ascii_lowercase();
-    if text.contains("version mismatch") {
+    if text.starts_with("herdr-core on the host ") || text.starts_with("no herdr-core ") {
+        // `core::StartFailure`: its end is the host's own words, which choose
+        // no label, so it comes first.
+        OfflineReason::HerdrNotRunning
+    } else if text.contains("version mismatch") {
         OfflineReason::VersionMismatch
     } else if text.contains("host key") || text.contains("untrusted") {
         OfflineReason::HostKeyMismatch
@@ -64,6 +72,8 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
         || text.contains("permission denied")
         || text.contains("sign-in")
         || text.contains("sign in")
+        // "the host refused this device's key", "J refused this iPad's key".
+        || text.contains("refused this ")
     {
         OfflineReason::SignInFailed
     } else if text.contains("not running")
@@ -71,6 +81,8 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
         || text.contains("no such file")
     {
         OfflineReason::HerdrNotRunning
+    } else if crate::hosts::reach::no_answer(&text) {
+        OfflineReason::NoAnswer
     } else {
         OfflineReason::NotConnected
     }
@@ -87,6 +99,7 @@ pub(crate) fn record_live(state: &SidebarState, host: &str, kind: HerdrKind, liv
         (HostLink::Connected, HerdrKind::Herdr1, Some(snap)) => {
             state.observe(host, kind, &snap.boot_id, &observed(snap));
             state.pins.borrow_mut().reconcile(host, snap);
+            state.groups.settle_herdr1(host, snap);
         }
         (HostLink::Connected, _, _) => {}
         _ => state.forget(host, kind),
@@ -213,9 +226,17 @@ pub(crate) struct AgentLine {
     /// The space row (`SpaceEntry::id`) whose status it counts in; `None`
     /// for an agent in no tab of this host.
     pub(crate) space_id: Option<String>,
+    /// The name of its tab, for a row that stands for the whole tab.
+    pub(crate) tab_name: Option<String>,
 }
 
 impl AgentLine {
+    /// Its own tab is in a space of this host. A helper without one still
+    /// counts in the space of the agent that started it.
+    pub(crate) fn in_tab(&self) -> bool {
+        self.row.tab > 0
+    }
+
     pub(crate) fn place(&self, host: &HostName) -> String {
         match &self.space {
             Some(space) => format!("{space} · {host}"),
@@ -235,6 +256,10 @@ pub(crate) struct HostEntry {
     pub(crate) generation: u64,
     pub(crate) spaces: Vec<SpaceEntry>,
     pub(crate) agents: Vec<AgentLine>,
+    /// Every terminal it listed, plain shells included (`terminals.rs`).
+    pub(crate) terminals: Vec<HostTerminal>,
+    /// Plain terminals of machines this host's core added.
+    pub(crate) machine_terminals: Vec<MachineTerminal>,
 }
 
 impl HostEntry {
@@ -250,6 +275,8 @@ impl HostEntry {
             generation: 0,
             spaces: Vec::new(),
             agents: Vec::new(),
+            terminals: Vec::new(),
+            machine_terminals: Vec::new(),
         }
     }
 
@@ -301,7 +328,7 @@ pub(crate) fn agents_list(hosts: &[HostEntry]) -> Vec<AgentLine> {
 impl SidebarState {
     /// The same AGENTS order for surfaces outside the sidebar.
     pub(crate) fn ordered_agents(&self, hosts: &[HostEntry]) -> Vec<AgentLine> {
-        agents_list_with_pins(hosts, &|id, boot| self.pins.borrow().index(id, boot))
+        agents_list_with_pins(hosts, &|id, boot| self.pin_index(id, boot))
     }
 }
 
@@ -393,7 +420,16 @@ pub(crate) fn observed(snapshot: &ClientShellSnapshot) -> Vec<Observed> {
         .collect()
 }
 
-fn space_name(number: usize, label: &str) -> String {
+/// What a blocked Herdr 1 agent says it waits for.
+pub(crate) fn blocked_reason(agent: &ClientShellAgent) -> Option<String> {
+    agent
+        .state_labels
+        .iter()
+        .filter(|(state, _)| state == "blocked")
+        .find_map(|(_, reason)| safe_caption(reason))
+}
+
+pub(super) fn space_name(number: usize, label: &str) -> String {
     safe_caption(label).unwrap_or_else(|| format!("Space {number}"))
 }
 
@@ -426,6 +462,11 @@ pub(crate) fn snapshot_content(
             icon: AgentIcon::of_agent(agent),
         }
     };
+    let tab_name = |number: u64, space: &str| {
+        let mut tabs = snapshot.tabs.iter().filter(|t| t.workspace_id == space);
+        tabs.find(|t| t.number as u64 == number)
+            .and_then(|tab| safe_caption(&tab.label))
+    };
     let mut spaces = Vec::new();
     let mut lines = Vec::new();
     for space in &snapshot.workspaces {
@@ -441,6 +482,7 @@ pub(crate) fn snapshot_content(
                 shown: display_name(row, &rows),
                 space: Some(name.clone()),
                 space_id: Some(space.workspace_id.clone()),
+                tab_name: tab_name(row.tab, &space.workspace_id),
                 row: row.clone(),
             });
         }
@@ -461,11 +503,8 @@ pub(crate) fn snapshot_content(
                 .iter()
                 .find(|agent| {
                     agent.pane_id == lead.identity.pane && agent.workspace_id == space.workspace_id
-                })?
-                .state_labels
-                .iter()
-                .filter(|(state, _)| state == "blocked")
-                .find_map(|(_, reason)| safe_caption(reason))
+                })
+                .and_then(blocked_reason)
         }));
     }
     // An agent whose workspace the snapshot omits still reaches AGENTS.
@@ -480,6 +519,7 @@ pub(crate) fn snapshot_content(
             shown: row.name.clone(),
             space: None,
             space_id: None,
+            tab_name: None,
             row,
         });
     }

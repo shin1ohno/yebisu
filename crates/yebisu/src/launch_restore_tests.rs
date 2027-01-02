@@ -1,6 +1,8 @@
 //! A cold launch with saved hosts and a record of what was open restores it
 //! (owner decision 2026-11-25). Every dial goes to an in-process peer; no
 //! test reaches a host.
+#[path = "launch_restore/guard_tests.rs"]
+mod guard;
 #[path = "launch_restore/no_record_tests.rs"]
 mod no_record;
 
@@ -378,4 +380,157 @@ fn every_qa_launch_environment_skips_the_restore() {
         "RUST_BACKTRACE",
         "RUST_LOG"
     ])));
+}
+
+/// App Store review 955415629: one launch that could not read the hosts
+/// erased what was open. Nothing is written until the hosts are known, and
+/// a later good read in the same launch restores it.
+#[gpui::test]
+fn review_955415629_unreadable_hosts_never_erase_what_was_open(cx: &mut TestAppContext) {
+    let (view, cx) = smoke(cx);
+    let record = Record {
+        selected: Some(herdr2(TWO, "space-a")),
+        others: Vec::new(),
+    };
+    let load = |this: &mut Smoke, reply| {
+        this.setup.busy = true;
+        this.setup.loading = true;
+        this.apply_setup_result(reply);
+    };
+    let (backend, _wire) = core_peer();
+    view.update(cx, |this, cx| {
+        launch(
+            this,
+            Some(record.clone()),
+            true,
+            listed(&["default", "space-a"]),
+        );
+        this.setup.hosts.clear();
+        this.setup.loaded = false;
+        let error = std::io::Error::other("unsupported saved hosts version");
+        load(this, Err(crate::Error::Storage(error)));
+        this.poll_terminal(cx);
+        this.poll_terminal(cx);
+        assert_eq!(this.launch.written(), None, "the record was overwritten");
+        assert!(!this.terminal.open);
+        let hosts = crate::hosts::SavedHosts {
+            targets: vec![ONE.into(), TWO.into()],
+            ..Default::default()
+        };
+        load(this, Ok(crate::setup::Reply::Hosts(hosts, String::new())));
+        this.poll_terminal(cx);
+        assert_eq!(this.terminal.reconnect.target, TWO, "nothing was restored");
+        this.terminal.core_test_backend = Some(backend);
+    });
+    cx.run_until_parked();
+    wait_until(&view, cx, "the restored space", |this| {
+        this.terminal.live.connected
+    });
+    view.update(cx, |this, cx| {
+        assert_eq!(core_name(&this.terminal).as_deref(), Some("space-a"));
+        this.poll_terminal(cx);
+        assert_eq!(this.launch.written(), Some(&record));
+        this.terminal.core.take();
+    });
+}
+
+#[gpui::test]
+fn review_6708509296_a_space_that_cannot_be_reached_is_no_black_terminal(cx: &mut TestAppContext) {
+    let (view, cx) = smoke(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1024.), gpui::px(768.)));
+    let record = Record {
+        selected: Some(herdr2(TWO, "space-a")),
+        others: Vec::new(),
+    };
+    view.update(cx, |this, cx| {
+        launch(this, Some(record), true, unreachable());
+        this.poll_terminal(cx);
+    });
+    cx.run_until_parked();
+    let bounds = |cx: &mut VisualTestContext, name: &'static str| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.debug_bounds(name)
+    };
+    let area = bounds(cx, "terminal-input").unwrap_or_else(|| panic!("no terminal area"));
+    let card = bounds(cx, "terminal-empty-state").unwrap_or_else(|| panic!("a black area"));
+    assert!(
+        area.contains(&card.origin) && area.contains(&card.bottom_right()),
+        "{card:?} outside {area:?}"
+    );
+    view.update(cx, |this, _| {
+        let empty = this
+            .terminal_empty_state()
+            .unwrap_or_else(|| panic!("no state"));
+        assert_eq!(empty.state, "Not connected");
+        let reason = empty.reason.unwrap_or_default();
+        assert!(reason.contains("space-a not restored"), "{reason}");
+        assert!(reason.contains(UNREACHABLE), "{reason}");
+        assert!(empty.reconnect);
+    });
+    let button = bounds(cx, "terminal-empty-reconnect").unwrap_or_else(|| panic!("no Reconnect"));
+    let (backend, _wire) = core_peer();
+    view.update(cx, |this, _| {
+        this.terminal.core_test_backend = Some(backend);
+    });
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    view.update(cx, |this, _| {
+        assert!(this.terminal.core_test_backend.is_none(), "not dialed");
+        assert_eq!(core_name(&this.terminal).as_deref(), Some("space-a"));
+        this.terminal.core_test_backend = Some(core_peer().0);
+    });
+    // A second tap at the same place while it dials starts nothing.
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    view.update(cx, |this, _| {
+        assert!(this.terminal.core_test_backend.is_some(), "a second dial");
+    });
+    wait_until(&view, cx, "the space's first frame", |this| {
+        this.terminal.live.connected
+    });
+    assert!(bounds(cx, "terminal-empty-state").is_none());
+}
+
+#[gpui::test]
+fn review_6708509296_the_empty_terminal_says_what_it_waits_for(cx: &mut TestAppContext) {
+    let (view, cx) = smoke(cx);
+    view.update(cx, |this, cx| {
+        assert!(this.terminal_empty_state().is_none(), "no host is chosen");
+        launch(
+            this,
+            Some(Record {
+                selected: Some(herdr2(TWO, "space-a")),
+                others: Vec::new(),
+            }),
+            false,
+            never_called(),
+        );
+        this.poll_terminal(cx);
+    });
+    let state = |cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| this.terminal_empty_state())
+            .unwrap_or_else(|| panic!("no state"))
+    };
+    let tap = state(cx);
+    assert_eq!(tap.reason.as_deref(), Some(TAP_RECONNECT));
+    assert!(tap.reconnect);
+    // A dial that has not answered yet offers no second one.
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    view.update(cx, |this, cx| {
+        this.connect_core_using(cx, move |_| {
+            let _ = wait.recv();
+            Err(crate::Error::Ssh("bad\u{1b}[31m\nwords".into()))
+        });
+    });
+    let dialing = state(cx);
+    assert_eq!((dialing.state, dialing.reason), ("Connecting…", None));
+    assert!(!dialing.reconnect);
+    drop(release);
+    wait_until(&view, cx, "the dial fails", |this| {
+        this.terminal.live.status.contains("bad")
+    });
+    let failed = state(cx);
+    let reason = failed.reason.unwrap_or_default();
+    assert!(reason.contains("bad"), "{reason}");
+    assert!(!reason.chars().any(char::is_control), "{reason:?}");
 }

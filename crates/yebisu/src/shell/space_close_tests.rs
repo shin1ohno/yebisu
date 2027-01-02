@@ -170,6 +170,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
         id: "sp1".into(),
         name: "Build".into(),
         auto_name: false,
+        unconfirmed: false,
         folder: "/src".into(),
         tabs: (0..tabs)
             .map(|i| TabInfo {
@@ -183,6 +184,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
                 tree: None,
                 zoomed: false,
                 protected: false,
+                blocks: Default::default(),
             })
             .collect(),
         busy: busy.iter().map(|t| (*t).to_owned()).collect(),
@@ -427,4 +429,98 @@ fn close_has_its_own_reason_on_rows_outside_the_document() {
     let own = entries(None);
     assert!(!find(&own, SpaceMenuItem::Rename).enabled);
     assert!(find(&own, SpaceMenuItem::Close).enabled);
+}
+
+/// F25: on Herdr 2 a space of plain shells asks before it closes; Return
+/// answers. Settings › Sidebar can skip the question, and a space whose
+/// terminals ended never asks.
+#[gpui::test]
+fn f25_a_space_of_shells_asks_on_herdr2(cx: &mut gpui::TestAppContext) {
+    use crate::shell::close_ask::tests::{bounds, closes, document, draw, hold, list, tap};
+    const BUILD: &str = "sidebar-core-space-pro-dev-default\0sp00000000000000000000000000000015";
+    const CLOSE: &str = "sidebar-long-press-space.close";
+    let (view, cx, wire, _host) = document(cx);
+    let shells = [("t1", "shell"), ("t2", "shell"), ("t30", "shell")];
+    list(&view, cx, &shells);
+    closes(&view, cx, &wire);
+    hold(&view, cx, BUILD);
+    tap(&view, cx, CLOSE);
+    let question = view.read_with(cx, |this, _| {
+        let confirm = this.shell.sidebar.close_confirm.as_ref();
+        confirm.map(|confirm| confirm.question)
+    });
+    assert_eq!(
+        question,
+        Some(Question {
+            tabs: 2,
+            running: Running::Shells
+        })
+    );
+    assert!(bounds(cx, "sidebar-space-close").is_some(), "on screen");
+    assert_eq!(closes(&view, cx, &wire), [""; 0], "asked only");
+    cx.simulate_keystrokes("escape");
+    draw(&view, cx);
+    assert!(bounds(cx, "sidebar-space-close").is_none());
+    hold(&view, cx, BUILD);
+    tap(&view, cx, CLOSE);
+    cx.simulate_keystrokes("enter");
+    let sent = closes(&view, cx, &wire);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for id in ["\"t1\"", "\"t2\""] {
+        assert!(sent.iter().any(|kill| kill.contains(id)), "{sent:?}");
+    }
+}
+
+#[gpui::test]
+fn f25_the_setting_and_ended_terminals_skip_a_spaces_question(cx: &mut gpui::TestAppContext) {
+    use crate::shell::close_ask::tests::{closes, document, hold, list, tap};
+    const BUILD: &str = "sidebar-core-space-pro-dev-default\0sp00000000000000000000000000000015";
+    for ended in [false, true] {
+        let (view, cx, wire, _host) = document(cx);
+        list(&view, cx, &[("t1", "shell"), ("t2", "shell")]);
+        if ended {
+            list(&view, cx, &[("t1", "ended")]);
+        } else {
+            view.update(cx, |this, _| this.shell.close.shells_at_once = true);
+        }
+        closes(&view, cx, &wire);
+        hold(&view, cx, BUILD);
+        tap(&view, cx, "sidebar-long-press-space.close");
+        view.read_with(cx, |this, _| {
+            assert!(!this.close_question_open(), "ended {ended}");
+        });
+        assert_eq!(closes(&view, cx, &wire).len(), 2, "ended {ended}");
+    }
+}
+
+/// herdr-app #1513, on Herdr 1: New tab on another space's row creates it
+/// there and asks for no focus; on the open space's row it is New tab.
+#[gpui::test]
+fn issue_1513_herdr1_new_tab_in_another_space_takes_no_focus(cx: &mut gpui::TestAppContext) {
+    let (view, receipts, cx) = terminal(cx);
+    let host = host(&view, cx);
+    let new_tab = MenuItemId::Space(SpaceMenuItem::NewTab);
+    requests(&view, &receipts, cx, "tab.create");
+    for (space, wanted) in [
+        (
+            "w1",
+            serde_json::json!({"workspace_id": "w1", "focus": true}),
+        ),
+        (
+            "w2",
+            serde_json::json!({"workspace_id": "w2", "focus": false}),
+        ),
+    ] {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.sidebar_long_press(space_row(&host, space), point(px(40.), px(200.)));
+                this.pick_long_press(new_tab, window, cx)
+                    .unwrap_or_else(|e| panic!("{space}: {e}"));
+            })
+        });
+        let sent = requests(&view, &receipts, cx, "tab.create");
+        assert_eq!(sent.len(), 1, "{space}");
+        assert_eq!(sent[0]["workspace_id"], wanted["workspace_id"]);
+        assert_eq!(sent[0]["focus"], wanted["focus"], "{space}: {}", sent[0]);
+    }
 }

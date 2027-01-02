@@ -9,7 +9,10 @@
 //! list across every host and both Herdrs (`model::agents_list`).
 use super::{
     HerdrKind,
+    herdr2_frame::machine_rows::MachineTerminal,
+    same_host::Folds,
     sidebar::{
+        AGENT_ROW_HEIGHT, HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState, forward_row,
         model::{HostEntry, HostLink, OfflineReason, SpaceEntry},
         view::SidebarTap,
     },
@@ -59,6 +62,13 @@ impl ListHost {
 
     pub(super) fn connection_detail(&self) -> String {
         let link = self.link();
+        if crate::shell::demo::is(self.name.destination()) {
+            return match link {
+                HostLink::Connected => "Demo · no network".into(),
+                HostLink::Connecting => "Demo · Connecting…".into(),
+                HostLink::Offline(reason) => format!("Demo · {}", reason.label()),
+            };
+        }
         let mut detail = String::from("SSH");
         let mut answered = 0;
         for connection in &self.connections {
@@ -106,6 +116,15 @@ pub(crate) struct ListSpace {
 }
 
 impl ListSpace {
+    /// The row's element ID.
+    pub(crate) fn row_id(&self) -> String {
+        let prefix = match self.kind {
+            HerdrKind::Herdr1 => "sidebar-space",
+            HerdrKind::Herdr2 => "sidebar-core-space",
+        };
+        format!("{prefix}-{}-{}", self.host, self.entry.id)
+    }
+
     /// The tap this row sends: its space on the connection it was drawn
     /// from, as the Herdr 1 space row sends today (`sidebar::view`).
     pub(crate) fn tap(&self) -> SidebarTap {
@@ -124,6 +143,28 @@ pub(crate) enum ListRow {
     Host(ListHost),
     Space(ListSpace),
     Forward(ListForward),
+    Machine(MachineTerminal),
+    /// A named group of the host's spaces (#1136), its members after it.
+    Group(super::space_groups::ListGroup),
+}
+
+impl ListRow {
+    /// How tall the sidebar draws the row (`list_window`).
+    pub(super) fn height(&self, state: &SidebarState) -> f32 {
+        match self {
+            Self::Host(_) => state.sidebar_row_height(HOST_ROW_HEIGHT),
+            Self::Space(_) => state.sidebar_row_height(SPACE_ROW_HEIGHT),
+            Self::Group(_) => state.sidebar_row_height(AGENT_ROW_HEIGHT),
+            // An ended one says why on a second line.
+            Self::Forward(forward) => match forward.state {
+                crate::forwards::State::Ended(_) => {
+                    2. * (forward_row::LINE_HEIGHT + forward_row::PADDING_VERTICAL)
+                }
+                _ => forward_row::MIN_HEIGHT,
+            },
+            Self::Machine(_) => forward_row::MIN_HEIGHT,
+        }
+    }
 }
 
 /// A port forward of a host (issue 140): drawn under its host row, before
@@ -139,26 +180,38 @@ pub(crate) struct ListForward {
 /// `rows` with each host's forwards right after its host row, in the
 /// order they were started. Forwards live beside the readers, outliving a
 /// connection and existing for an offline host, so they are not part of
-/// [`merge`]'s input.
+/// [`merge`]'s input. The forwards of a host without a row follow those of
+/// the host that stands for it.
 pub(crate) fn with_forwards(
     rows: Vec<ListRow>,
     forwards: &crate::forwards::Forwards,
+    folds: &Folds,
 ) -> Vec<ListRow> {
     let mut out = Vec::with_capacity(rows.len() + forwards.entries().len());
+    let drawn = rows
+        .iter()
+        .filter_map(|row| match row {
+            ListRow::Host(host) => Some(host.name.destination().to_owned()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
     for row in rows {
         let host = match &row {
             ListRow::Host(host) => Some(host.name.destination().to_owned()),
             _ => None,
         };
         out.push(row);
-        if let Some(host) = host {
-            out.extend(forwards.for_host(&host).map(|forward| {
-                ListRow::Forward(ListForward {
-                    host: host.clone(),
-                    remote: forward.remote.get(),
-                    state: forward.state,
-                })
-            }));
+        if let Some(lead) = host {
+            let behind = folds.behind(&lead, |host| drawn.contains(host));
+            for host in std::iter::once(lead.as_str()).chain(behind) {
+                out.extend(forwards.for_host(host).map(|forward| {
+                    ListRow::Forward(ListForward {
+                        host: host.to_owned(),
+                        remote: forward.remote.get(),
+                        state: forward.state,
+                    })
+                }));
+            }
         }
     }
     out

@@ -281,7 +281,7 @@ fn retired_field_rejects_callbacks_until_owner_acknowledges(cx: &mut TestAppCont
         assert_eq!(view.read(cx).terminal.input.composition.text, before);
         view.update(cx, |this, cx| {
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            super::support::refresh_to_ready(this);
             assert!(
                 this.terminal.input.ready,
                 "terminal input not ready for fence"

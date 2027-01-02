@@ -17,6 +17,7 @@ use crate::{
 use gpui::{AnyElement, Context};
 
 mod agents;
+mod drawer;
 mod icons;
 mod menu;
 mod model;
@@ -34,6 +35,8 @@ pub(crate) struct RailState {
     pub(super) widths_recorded: bool,
     /// The sidebar filter text (`filter.rs`).
     pub(super) filter: String,
+    /// The sidebar is open over the terminals (`drawer.rs`).
+    drawer: bool,
     menu: Option<menu::RailMenu>,
     menu_generation: u64,
 }
@@ -126,7 +129,8 @@ pub(crate) const FOOTER_BUTTON_HEIGHT: f32 = metric::TOUCH;
 pub(crate) const FOOTER_BUTTONS: usize = 3;
 const DIVIDER_WIDTH: f32 = 40.0;
 const HOST_DIVIDER_MARGIN: f32 = 4.0;
-const HEADER_CONTROLS_HEIGHT: f32 = FOOTER_BUTTON_HEIGHT + 2.0 * ITEM_GAP + metric::LINE;
+/// New space, Inbox and the line under them.
+const HEADER_CONTROLS_HEIGHT: f32 = 2.0 * FOOTER_BUTTON_HEIGHT + 3.0 * ITEM_GAP + metric::LINE;
 
 pub(crate) fn rail_metrics(text_scale: f32) -> RailMetrics {
     let scale = if text_scale.is_finite() {
@@ -205,6 +209,10 @@ impl Smoke {
             return;
         }
         self.dismiss_rail_menu();
+        if self.sidebar_look.opens_over {
+            self.shell.rail.drawer ^= true;
+            return;
+        }
         self.actions.board_hidden ^= true;
     }
 
@@ -215,13 +223,18 @@ impl Smoke {
             return false;
         }
         self.dismiss_rail_menu();
+        if self.sidebar_look.opens_over {
+            self.shell.rail.drawer = true;
+            return true;
+        }
         self.actions.board_hidden = false;
         true
     }
 
     /// The user's saved choice of mode; the window may still force the rail.
+    /// A sidebar that opens over the terminals leaves them the rail's room.
     pub(crate) fn sidebar_user_mode(&self) -> SidebarMode {
-        user_mode(self.actions.board_hidden)
+        user_mode(self.actions.board_hidden || self.sidebar_look.opens_over)
     }
 
     /// The rail column. The frame calls it only when the sidebar is collapsed

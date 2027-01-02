@@ -75,8 +75,8 @@ pub(super) fn report(terminal: &TerminalView, face: &gpui::Font, window: &gpui::
         } else {
             composition.selected.clone()
         };
-        let composition_bounds = terminal.painter.composition_bounds(
-            &composition.text,
+        let composition_bounds = terminal.painter.input_bounds(
+            composition,
             range,
             cursor,
             terminal.geometry.area(surface),

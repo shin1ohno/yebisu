@@ -32,6 +32,8 @@ fn returned(cx: &mut TestAppContext, frame: bool) -> crate::shell::ChromeState {
         assert_eq!(this.terminal.retains_frame(), frame);
         assert!(!this.chrome_state().connecting, "connecting while away");
         this.lifecycle(AppLifecyclePhase::Active, cx);
+        // The empty state's card never lies over a kept frame.
+        assert_eq!(this.terminal_empty_state().is_none(), frame);
         this.chrome_state()
     })
 }

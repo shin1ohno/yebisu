@@ -169,3 +169,18 @@ fn the_cap_is_the_reviewed_64_kib_contract_not_whatever_max_bytes_says() {
         assert!(reader.contains(text), "the reader lost {text:?}");
     }
 }
+
+/// herdr-app#445: the command ended, but a child it left in the background
+/// holds its output open, so no more bytes and no end ever come.
+#[test]
+fn issue_445_a_child_that_holds_the_output_cannot_outlast_the_limit() {
+    let mut channel = FakeChannel::exits(Some(0), b"");
+    channel.events = [Event::Data(b"child".to_vec()), Event::Idle].into();
+    channel.idle_forever = true;
+    let started = Instant::now();
+    assert_eq!(
+        run(&mut channel, Duration::from_millis(200)),
+        Err(Error::Timeout)
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

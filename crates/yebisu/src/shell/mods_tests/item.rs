@@ -55,3 +55,40 @@ fn mods_item_only_when_withdrawn() {
     assert!(!mismatched.contains(&Region::M2));
     assert_eq!(mods_item(mismatched.len()), None);
 }
+
+#[test]
+fn issue_1331_a_mods_row_says_its_state_or_why_it_failed() {
+    use crate::shell::{mod_panels::ModEntry, mods_list::state_line};
+    let entry = |off, open, reason: Option<&str>| ModEntry {
+        id: "a".into(),
+        label: "a".into(),
+        off,
+        open,
+        shown: open,
+        reason: reason.map(str::to_owned),
+        skipped: false,
+    };
+    let refused = Some("chart is not supported yet");
+    for (entry, fits, words) in [
+        (entry(false, true, None), true, "Open · right dock"),
+        (
+            entry(false, true, None),
+            false,
+            "No room beside the terminal · right dock",
+        ),
+        (entry(false, false, None), true, "Closed · right dock"),
+        (entry(true, false, None), true, "Off"),
+        (
+            entry(false, true, refused),
+            true,
+            "chart is not supported yet",
+        ),
+        (
+            entry(true, false, refused),
+            true,
+            "Off · chart is not supported yet",
+        ),
+    ] {
+        assert_eq!(state_line(&entry, fits), words);
+    }
+}

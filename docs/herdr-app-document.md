@@ -11,6 +11,17 @@ The document's shape comes from reading the official app 0.1.15 and herdr-core
 0.1.20. yebisu's developers cannot run either, so the promise below is held by
 fixtures and tests, and checked against a real document whenever one is added.
 
+## When it is read
+
+A read is the whole document, up to 1 MiB, so it follows the core's events
+(`core/herdr_doc_pace.rs`): once per connection, then on a `doc` event with a
+newer version and on `missed`. While the event stream is open and nothing is
+unsettled, an unchanged document is fetched again only every 60 s, in case an
+event was lost without a `missed`. Without a stream, after a failed read or
+list, and while an ended pane waits for its second read, it is read every 5 s.
+A terminal's own event (`finished`, `foreground`, ...) lists the terminals
+again, at most every 5 s, without the document.
+
 ## Compatibility promise
 
 yebisu keeps these, and its fixtures and checks test them:
@@ -19,7 +30,9 @@ yebisu keeps these, and its fixtures and checks test them:
 2. **H-2.** The shape is `{spaces: [{id, name, folder, tabs: [{id, name,
    root}]}]}`. Every field may be omitted, and an omitted field reads as empty.
    A `null` document is empty.
-3. **H-3.** An empty name is the automatic name. Names are trimmed.
+3. **H-3.** An empty name is the automatic name. Names are trimmed. A tab
+   that a client stored as `tab 5` is drawn as an automatic one too: its
+   program's title is shown instead, and nothing is written.
 4. **H-4.** A tree node's `type` is `block`, `row`, `column` or `stack`. A
    block's `content` is `{terminal}`, `{mod, props}`, `{tab}` or `{agent}`. A
    `size` is `{px}` or `{weight}`. An unknown `type` or `content` is kept and not
@@ -30,7 +43,12 @@ yebisu keeps these, and its fixtures and checks test them:
    "data": {"name", "version"}, "seq"}`.
 7. **H-7.** The last document herdr-core accepted wins.
 8. **H-8.** A live terminal labelled `herdr.space` (and `herdr.tab`) is taken in by
-   the official app.
+   the official app. yebisu does the same for this machine's terminals (issue
+   1814, `core/adopt.rs`), at the second read that finds one in no tab, so an app
+   that writes the tab itself is first. A tab that is not there is made; a
+   terminal for a tab that is there goes beside its last pane. yebisu needs both
+   labels. It never takes a terminal in again that had a tab on this
+   connection, so a tab closed elsewhere stays closed.
 
 yebisu never builds the document again from what it draws. Each change is an
 intent applied to the latest value, which leaves every other key (including

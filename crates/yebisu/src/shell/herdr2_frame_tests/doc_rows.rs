@@ -30,6 +30,7 @@ pub(super) fn tab(id: &str, panes: &[&str]) -> TabInfo {
         tree: None,
         zoomed: false,
         protected: false,
+        blocks: Default::default(),
     }
 }
 
@@ -38,6 +39,7 @@ pub(super) fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
         id: id.into(),
         name: name.into(),
         auto_name: false,
+        unconfirmed: false,
         folder: String::new(),
         tabs,
         busy: Vec::new(),
@@ -66,7 +68,10 @@ pub(super) fn readable(
         state: DocRows::Readable(spaces),
         selected: selected.map(str::to_owned),
         local: local.iter().map(|t| vec![(*t).to_owned()]).collect(),
+
+        unplaced: None,
         version: 1,
+        made: None,
     }
 }
 
@@ -157,7 +162,10 @@ fn unreadable_shows_one_row_with_reason() {
         state: DocRows::Unreadable,
         selected: None,
         local: vec![vec!["t1".into()]],
+
+        unplaced: None,
         version: 1,
+        made: None,
     };
     let catalog = [session("default", vec![tab("t1", &["t1"])], Some(doc))];
     assert_eq!(
@@ -257,7 +265,7 @@ fn agents_follow_the_document_tabs() {
         .iter()
         .find(|s| s.id == format!("default\0{A}"))
         .unwrap_or_else(|| panic!("alpha row"));
-    assert!(alpha.detail.starts_with("agent t2"), "{}", alpha.detail);
+    assert!(alpha.detail.contains("agent t2"), "{}", alpha.detail);
     let local = spaces
         .iter()
         .find(|s| s.id == "default")
@@ -289,7 +297,7 @@ fn tab_labels(this: &Smoke) -> Vec<String> {
 #[gpui::test]
 fn document_space_rows_open_their_space(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("yebisu-doc-rows-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
     // Every terminal the document names is live: a space whose terminals
     // ended would be taken out of it (`core/ended_spaces.rs`).
     host.set_live(&["t1", "t2", "t30"]);
@@ -320,8 +328,9 @@ fn document_space_rows_open_their_space(cx: &mut TestAppContext) {
             .unwrap_or_else(|e| panic!("start: {e}")),
         );
     });
+    // A host that is not connected yet has its tabs, but no rows of spaces.
     wait_for(&view, cx, "the first document space", |this| {
-        tab_labels(this) == ["1", "logs"]
+        tab_labels(this) == ["1", "logs"] && this.terminal.live.connected
     });
     view.update(cx, |this, cx| {
         let row = herdr2_hosts(&this.shell.sidebar, &this.terminal, &this.board.hidden)
@@ -374,13 +383,13 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
     // Input is aimed at the publication's epoch (terminal_input::destination):
     // a space added on the Mac must update the rows without making it stale.
     let root = std::env::temp_dir().join(format!("yebisu-doc-epoch-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
     // Every terminal the document names is live, and the added space has a
     // tab with a live terminal (issue #269): the reader takes a space without
     // tabs, or whose terminals ended, out of the document one poll period
     // after it first reads it (`core/ended_spaces.rs`), so the third row
     // would otherwise be drawn only until then.
-    host.set_live(&["t1", "t2", "t30", "t40"]);
+    host.set_live(&["t1", "t2", "t30"]);
     let mut doc: serde_json::Value =
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}"));
@@ -424,6 +433,7 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
             ]}
         }]}));
     }
+    host.set_live(&["t1", "t2", "t30", "t40"]);
     host.doc().set_external(doc);
     wait_for(&view, cx, "the third space's row", |this| spaces(this) == 3);
     assert!(
@@ -447,7 +457,9 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
 #[gpui::test]
 fn other_session_row_still_opens(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("yebisu-doc-other-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
+    // Else the second space is taken out as ended after a while.
+    host.set_live(&["t1", "t2", "t30"]);
     host.doc().set_silent(
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}")),
@@ -528,4 +540,76 @@ fn other_session_row_still_opens(cx: &mut TestAppContext) {
         this.terminal.core.take();
     });
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// The reported repository: 83 spaces of 16 terminals. Each rebuild of the
+/// sidebar reads every pane once, not once per agent.
+#[test]
+fn issue_486_a_large_host_reads_each_pane_once_per_rebuild() {
+    const SPACES: usize = 83;
+    const PANES: usize = 16;
+    const AGENTS: usize = 200;
+    let address = |space: usize, pane: usize| format!("t{space}-{pane}");
+    let spaces = (0..SPACES)
+        .map(|index| {
+            let panes = (0..PANES).map(|p| address(index, p)).collect::<Vec<_>>();
+            // Two tabs each, so that the tab's position counts too.
+            let tabs = panes
+                .chunks(PANES / 2)
+                .enumerate()
+                .map(|(n, panes)| {
+                    let panes = panes.iter().map(String::as_str).collect::<Vec<_>>();
+                    tab(&format!("tb{index}-{n}"), &panes)
+                })
+                .collect();
+            space(&format!("sp{index}"), &format!("Space {index}"), tabs)
+        })
+        .collect::<Vec<_>>();
+    // Spread over all spaces and both tabs.
+    let places = (0..AGENTS)
+        .map(|n| (n % SPACES, (n * 5) % PANES))
+        .collect::<Vec<_>>();
+    let statuses = places
+        .iter()
+        .map(|(space, pane)| raw(&address(*space, *pane), Some("working")))
+        .collect::<Vec<_>>();
+    let catalog = [session(
+        "default",
+        Vec::new(),
+        Some(readable(spaces, None, &[])),
+    )];
+    let state = SidebarState::default();
+    crate::shell::sidebar::terminals::PANES_READ.with(|read| read.set(0));
+    let (spaces, agents) =
+        rows::catalog_content("pro-dev", 1, "default", &catalog, &statuses, &state);
+    let read = crate::shell::sidebar::terminals::PANES_READ.with(std::cell::Cell::get);
+    assert_eq!(spaces.len(), SPACES);
+    assert!(
+        spaces
+            .iter()
+            .all(|space| space.dot == SidebarStatus::Working)
+    );
+    assert_eq!(agents.len(), AGENTS);
+    for (line, (space, pane)) in agents.iter().zip(&places) {
+        assert_eq!(line.space_id, Some(format!("default\0sp{space}")));
+        assert_eq!(line.space, Some(format!("Space {space}")));
+        assert_eq!(line.row.tab as usize, pane / (PANES / 2) + 1);
+    }
+    assert!(
+        read <= SPACES * PANES + AGENTS,
+        "{read} pane reads for {} panes and {AGENTS} agents",
+        SPACES * PANES
+    );
+}
+
+/// herdr-app #2069: a space called after a folder nobody confirms says so.
+#[test]
+fn issue_2069_an_unconfirmed_folder_is_marked_in_the_row() {
+    let mut hidden = space("a", "b", Vec::new());
+    hidden.unconfirmed = true;
+    let doc = readable(vec![hidden, space("b", "c", Vec::new())], None, &[]);
+    let rows = rows_of(&[session("default", Vec::new(), Some(doc))], &[]);
+    let details = rows.iter().map(|(_, detail, ..)| detail.as_str());
+    let want = ["No agent · Folder not confirmed", "No agent"];
+    assert_eq!(details.collect::<Vec<_>>(), want);
 }

@@ -20,7 +20,7 @@ mod width;
 
 #[cfg(test)]
 pub use controls::STATUS_ICONS_REACH;
-pub use controls::{ControlsClearance, ControlsReach, TopBand, top_band};
+pub use controls::{ControlsClearance, ControlsReach, RightSidebar, TopBand, top_band};
 
 /// Expanded sidebar width.
 pub const SIDEBAR_WIDTH: f32 = 300.0;
@@ -217,6 +217,14 @@ impl Regions {
     }
 }
 
+/// The window edge the sidebar or its rail stands at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SidebarSide {
+    #[default]
+    Left,
+    Right,
+}
+
 /// Everything the layout depends on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Input {
@@ -236,6 +244,7 @@ pub struct Input {
     /// The user collapsed the sidebar to the rail (Command-B, L4): the rail
     /// takes 72 pt at any width, and M2 stays when it fits beside it.
     pub sidebar_rail: bool,
+    pub sidebar_side: SidebarSide,
 }
 
 /// A mod region that can be withdrawn.
@@ -327,6 +336,8 @@ pub struct Layout {
     pub sidebar_collapsed: bool,
     /// What the sidebar keeps clear of iPadOS 26's window controls.
     pub controls: ControlsClearance,
+    /// The clearance only a sidebar on the right needs; zero on the left.
+    pub right_sidebar: RightSidebar,
     pub tab_row: Rect,
     /// Top of the terminal column under the tab row; height 0 when closed.
     pub find_bar: Rect,
@@ -425,8 +436,11 @@ pub(crate) fn compute_with_key_band(input: &Input, band_height: f32) -> Layout {
         input.sidebar_rail,
         &mut withdrawn,
     );
-    let column_x = left + columns.sidebar + RULE;
     let chrome_width = columns.column + columns.dock;
+    let (sidebar_x, column_x) = match input.sidebar_side {
+        SidebarSide::Left => (left, left + columns.sidebar + RULE),
+        SidebarSide::Right => (left + chrome_width + RULE, left),
+    };
 
     let tab_row = Rect::new(column_x, top, chrome_width, TAB_ROW_HEIGHT);
     let status_height = STATUS_BAR_HEIGHT.min(usable.height);
@@ -442,7 +456,11 @@ pub(crate) fn compute_with_key_band(input: &Input, band_height: f32) -> Layout {
     let column = Rect::new(column_x, content_top, columns.column, content_height);
     let bands = height::allocate(column, input, &mut withdrawn);
 
-    let sidebar = Rect::new(left, top, columns.sidebar, usable.height);
+    let sidebar = Rect::new(sidebar_x, top, columns.sidebar, usable.height);
+    let (controls, right_sidebar) = match input.sidebar_side {
+        SidebarSide::Left => (controls::clearance(&input.insets), RightSidebar::default()),
+        SidebarSide::Right => controls::right_clearance(&input.insets),
+    };
     let m1 = sidebar_bottom(sidebar, columns.collapsed, input, &mut withdrawn);
     let m2 = (columns.dock > 0.0).then(|| {
         Rect::new(
@@ -468,7 +486,8 @@ pub(crate) fn compute_with_key_band(input: &Input, band_height: f32) -> Layout {
     Layout {
         sidebar,
         sidebar_collapsed: columns.collapsed,
-        controls: controls::clearance(&input.insets),
+        controls,
+        right_sidebar,
         tab_row,
         find_bar: bands.find_bar,
         status_bar,

@@ -1,6 +1,8 @@
 //! Verify the opt-in boundary using the real adapters and private peer.
 use super::{
-    SessionLists, SessionTarget, connect_history_stream, history_transport, vacate::Removal,
+    SessionLists, SessionTarget,
+    history_transport::{self, connect_history_stream},
+    vacate::Removal,
 };
 use crate::{core_mock::Host, history_device::Manifest};
 use std::{
@@ -162,8 +164,14 @@ fn normal_worker_creates_no_history_fixture_terminals() -> crate::Result<()> {
             target,
             7,
             (&live, &sessions, &removal),
-            (&worker_stop, &epoch, &column, &worker_ready),
-            (receiver, None),
+            (
+                &worker_stop,
+                &epoch,
+                &column,
+                &worker_ready,
+                &AtomicBool::new(true),
+            ),
+            (receiver, None, None),
             None,
         )
     });

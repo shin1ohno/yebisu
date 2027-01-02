@@ -851,7 +851,7 @@ value), and `herdr2_frame_tests/status.rs` (`CoreStatus::from`).
   overwrite it, even when the pick equals the displayed default (Dense):
   the page calls a `SettingsHost::edit_sidebar_density(values)` that marks
   the `SIDEBAR_DENSITY` entry of `edited_before_load.choices` as edited
-  regardless of a value change, as `edit_density` and `edit_font_family`
+  regardless of a value change, as `edit_density` and `edit_font`
   already do (`EditIntent`). `settings.rs` is a Wave 0a file, so E sends
   that change as a patch in its PR. Gating the control on
   `settings.is_some()` alone (as `settings_sheet/view.rs` gates the other

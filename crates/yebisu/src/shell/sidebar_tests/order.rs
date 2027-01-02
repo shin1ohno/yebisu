@@ -133,6 +133,7 @@ fn agents_follow_saved_host_order() {
             shown: agent.into(),
             space: None,
             space_id: None,
+            tab_name: None,
         }];
         entry
     };

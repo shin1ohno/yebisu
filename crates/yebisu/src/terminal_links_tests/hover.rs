@@ -98,3 +98,109 @@ fn releasing_the_last_modifier_submits_the_pending_retirement(cx: &mut TestAppCo
         "the Control release did not submit the retirement"
     );
 }
+
+/// #314: a link drawn as one address that opens another says where it goes
+/// while Command is held, before the click.
+#[gpui::test]
+fn issue_314_a_labelled_link_shows_where_it_goes(cx: &mut TestAppContext) {
+    const OTHER: &str = "https://other.example/x?y=1";
+    let (view, cx, wire) = connected(cx);
+    let at = target(&view, cx, "osc8");
+    // The cells of the fixture's link, drawn as another site's address.
+    view.update(cx, |this, _| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        let mut label = "https://good.exa".chars();
+        let link = surface.frame.hyperlinks.iter().position(|l| l == qa::OSC8);
+        for cell in &mut surface.frame.cells {
+            if cell.hyperlink.map(|index| index as usize) == link {
+                cell.symbol = label.next().unwrap_or(' ').to_string();
+            }
+        }
+        for link in &mut surface.frame.hyperlinks {
+            if link == qa::OSC8 {
+                *link = OTHER.into();
+            }
+        }
+        this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+    });
+    let preview = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        let drawn = cx.debug_bounds("link-preview").is_some();
+        let text = view.update(cx, |this, _| {
+            this.terminal.link_hover.previewed().map(str::to_owned)
+        });
+        assert_eq!(drawn, text.is_some());
+        text
+    };
+    hover(cx, at, Modifiers::default());
+    assert_eq!(preview(&view, cx), None, "without Command");
+    cx.simulate_modifiers_change(command());
+    cx.run_until_parked();
+    assert_eq!(preview(&view, cx).as_deref(), Some(OTHER));
+    cx.simulate_modifiers_change(Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(preview(&view, cx), None, "Command released");
+    // An address that shows itself needs no preview.
+    let plain = target(&view, cx, "plain");
+    hover(cx, plain, command());
+    assert_eq!(preview(&view, cx), None, "a plain address");
+    assert_eq!(cx.opened_url(), None);
+    assert_eq!(super::tap::received(&view, cx, &wire), []);
+}
+
+/// The preview of one labelled link says nothing of another: a finger's
+/// Command tap on that one still asks first. And a Command that the keyboard
+/// has not reported since the app is back in front shows no preview.
+#[gpui::test]
+fn issue_314_a_preview_counts_for_its_own_link_only(cx: &mut TestAppContext) {
+    const OTHER: &str = "https://other.example/";
+    let (view, cx, _wire) = super::touch::connected(cx);
+    let at = target(&view, cx, "osc8");
+    let beside = view.update(cx, |this, cx| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        let cell = this.terminal.geometry.cell_at(&surface, at, None);
+        let (column, row) = cell.unwrap_or_else(|| panic!("cell"));
+        let index = u32::try_from(surface.frame.hyperlinks.len()).unwrap_or(0);
+        surface.frame.hyperlinks.push(OTHER.into());
+        let start = usize::from(row) * usize::from(surface.frame.width) + usize::from(column);
+        for cell in &mut surface.frame.cells[start + 1..start + 4] {
+            cell.symbol = "x".into();
+            cell.hyperlink = Some(index);
+        }
+        let beside = this
+            .terminal
+            .geometry
+            .cell_bounds(&surface, (column + 2, row));
+        this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+        cx.notify();
+        beside.unwrap_or_else(|| panic!("bounds")).center()
+    });
+    let previewed = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            this.terminal.link_hover.previewed().map(str::to_owned)
+        })
+    };
+    hover(cx, at, Modifiers::default());
+    cx.simulate_modifiers_change(command());
+    cx.run_until_parked();
+    assert_eq!(previewed(&view, cx).as_deref(), Some(qa::OSC8), "fixture");
+    super::tap::finger(cx, beside);
+    assert_eq!(cx.opened_url(), None, "opened a target never shown");
+    let shown = super::touch::card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.shown_target(), Some(OTHER));
+    super::touch::tap_button(cx, "url-card-cancel");
+    hover(cx, at, command());
+    assert!(previewed(&view, cx).is_some(), "fixture");
+    view.update(cx, |this, cx| {
+        this.terminal.link_hover.observe_active(false);
+        this.terminal.link_hover.observe_active(true);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(previewed(&view, cx), None, "a Command nobody holds");
+}

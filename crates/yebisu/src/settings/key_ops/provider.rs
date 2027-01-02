@@ -28,6 +28,10 @@ pub(crate) trait Provider: Send + Sync {
     fn supported(&self) -> bool;
     fn read_or_initialize(&self) -> Result<String, Failure>;
     fn replace(&self) -> Result<String, Failure>;
+    /// Deletes the key; the next read makes a new one.
+    fn erase(&self) -> Result<(), Failure> {
+        Err(Failure::Unsupported)
+    }
 }
 struct Platform;
 pub(super) fn platform() -> Arc<dyn Provider> {
@@ -67,6 +71,21 @@ impl Provider for Platform {
         {
             Err(Failure::Unsupported)
         }
+    }
+    #[cfg(all(target_os = "ios", not(test)))]
+    fn erase(&self) -> Result<(), Failure> {
+        use sheprd_credentials::{Error, device_key};
+        // The label the SDK's client keeps the key under (`KEY_LABEL`).
+        const LABEL: &str = "herdr-ssh";
+        // As for a replacement: no key copy may outlive the key.
+        let owner = crate::host_settings::authority::owner();
+        owner.bump_credential();
+        let erased = device_key::DeviceKey::delete(LABEL);
+        owner.bump_credential();
+        erased.map_err(|error| match error {
+            Error::DeviceKey(device_key::Error::Locked) => Failure::Locked,
+            _ => Failure::Provider,
+        })
     }
 }
 // Classify by the SDK's typed device-key variants, never by display text. A renamed or

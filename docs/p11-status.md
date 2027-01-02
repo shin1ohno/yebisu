@@ -56,11 +56,17 @@ literals and could not fail on an SDK wording change. It was removed.
 
 ## Hidden control
 
-The terminal family picker is hidden (`FAMILY_PICKER = false` in `settings_sheet/view.rs`):
+The terminal family picker is hidden (`SHOWN = false` in `settings_sheet/view/family.rs`):
 the design shows a family list only once a supported installed-font picker is proven, and a
-proportional face breaks the cell grid. Font size and density stay adjustable. A stored
-family is still preserved and applied; the persistence path is tested by calling the
-listener's entry point directly (`settings/family_tests.rs`).
+proportional face breaks the cell grid. Font size, density, weights, letter spacing and
+character shapes stay adjustable. A stored family is still preserved and applied; the
+persistence path is tested by calling the listener's entry point directly
+(`settings/family_tests.rs`).
+
+The picker itself is built: a row that opens a list over the page, with only the families
+whose sample characters have one width. Host tests cover its layout, keys and taps
+(`settings_sheet/tests/family.rs`), but the host has no Core Text, so they say nothing about
+installed fonts. "Terminal font" in `docs/device-check.md` names the check that turns it on.
 
 ## Owner gates that stay open
 

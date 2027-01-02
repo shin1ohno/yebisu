@@ -5,7 +5,7 @@ use crate::{
     app::Smoke,
     board::snapshot,
     shell::{
-        ChromeState, HerdrKind,
+        ChromeState, HerdrKind, compose_sheet,
         edit_bar::COPY_ONE_LINE_LABEL,
         host_menus::{self, MenuItemId, MenuScope},
         sidebar::AgentIdentity,
@@ -16,6 +16,7 @@ use gpui::{Context, Menu, MenuItem, Window};
 use sheprd_commands::Command;
 
 const COPY_ONE_LINE: &str = "copy-as-one-line";
+const COMPOSE: &str = "compose";
 const PIN_AGENT: &str = "pin-agent";
 const UNPIN_AGENT: &str = "unpin-agent";
 
@@ -125,7 +126,7 @@ pub(crate) fn catalog_rows_in_context(
     focused: bool,
     sidebar_forced: bool,
 ) -> Vec<actions::Action> {
-    actions::presentation::command_rows(
+    let mut rows = actions::presentation::command_rows(
         terminal,
         actions,
         actions::presentation::UiContext {
@@ -135,7 +136,11 @@ pub(crate) fn catalog_rows_in_context(
     )
     .into_iter()
     .filter(in_os_menu)
-    .collect()
+    .collect::<Vec<_>>();
+    // iPadOS opens this menu at its top, and it is longer than the screen:
+    // among the others the later commands pushed Toggle Sidebar out of sight.
+    rows.sort_by_key(|row| actions::came_later(row.info.command));
+    rows
 }
 
 fn menu_label(
@@ -189,6 +194,11 @@ impl AgentPin {
     }
 }
 
+fn compose_row(enabled: bool) -> MenuRow {
+    let label = with_shortcut(compose_sheet::LABEL, compose_sheet::SHORTCUT);
+    (COMPOSE.into(), label, enabled)
+}
+
 fn copy_as_one_line_row(enabled: bool, herdr_prefix: bool) -> MenuRow {
     (
         COPY_ONE_LINE.into(),
@@ -210,6 +220,7 @@ pub(crate) struct NativeMenus {
     scope: Option<Scope>,
     rows: Vec<MenuRow>,
     copy_as_one_line: bool,
+    compose: bool,
     herdr_prefix: bool,
     agent_pin: Option<AgentPin>,
     /// The Host and Space menus (L6, Q8): title and (name, label, enabled).
@@ -333,6 +344,7 @@ impl NativeMenus {
         if !catalog_rows_in_context(terminal, actions, focused, sidebar_forced)
             .iter()
             .any(|row| row.info.command == command && row.available)
+            && !actions::moves::follows_pane_change(terminal, actions, command)
         {
             return Err(crate::Error::NativeMenu("command unavailable"));
         }
@@ -394,12 +406,15 @@ impl Smoke {
             .native_menus
             .refresh_host_menus(scope, &space_name, &state, focused);
         let copy_as_one_line = self.native_copy_as_one_line_available(focused);
+        let compose = self.native_compose_available(focused);
         let agent_pin = self.native_agent_pin(focused);
         let herdr_prefix = self.actions.herdr_prefix;
         let extras_changed = self.native_menus.copy_as_one_line != copy_as_one_line
+            || self.native_menus.compose != compose
             || self.native_menus.herdr_prefix != herdr_prefix
             || self.native_menus.agent_pin != agent_pin;
         self.native_menus.copy_as_one_line = copy_as_one_line;
+        self.native_menus.compose = compose;
         self.native_menus.herdr_prefix = herdr_prefix;
         self.native_menus.agent_pin = agent_pin;
         if !terminal_menu && !host_menus && !extras_changed {
@@ -413,7 +428,13 @@ impl Smoke {
             .agent_pin
             .as_ref()
             .map(|pin| menu_item(&pin.row()));
-        let items = self.native_menus.rows.iter().map(menu_item).chain(pin);
+        let items = self
+            .native_menus
+            .rows
+            .iter()
+            .map(menu_item)
+            .chain([menu_item(&compose_row(compose))])
+            .chain(pin);
         // The first GPUI menu joins the application menu. UIKit matches
         // the following "Edit" title to UIMenuEdit in the pinned SDK.
         let mut menus = vec![
@@ -448,6 +469,13 @@ impl Smoke {
         #[cfg(not(target_os = "ios"))]
         let _ = subtitles;
         cx.set_menus(menus);
+    }
+
+    fn native_compose_available(&self, focused: bool) -> bool {
+        focused
+            && !self.input_modal()
+            && self.terminal.live.connected
+            && !self.terminal.reconnect.suspended
     }
 
     fn native_copy_as_one_line_available(&self, focused: bool) -> bool {
@@ -540,6 +568,13 @@ impl Smoke {
         let receipt = self.p12_menu_begin(&action.name, "native_action", window);
         let result = if action.name == COPY_ONE_LINE {
             self.run_native_edit(focused, cx)
+        } else if action.name == COMPOSE {
+            if self.native_compose_available(focused) {
+                self.open_compose(window, cx);
+                Ok(())
+            } else {
+                Err(crate::Error::NativeMenu("Compose unavailable"))
+            }
         } else if matches!(action.name.as_str(), PIN_AGENT | UNPIN_AGENT) {
             self.run_native_pin(&action.name, focused, cx)
         } else if let Some(item) = MenuItemId::from_name(&action.name) {
@@ -586,7 +621,12 @@ fn host_menu_rows(
     state: &ChromeState,
     focused: bool,
 ) -> HostMenuRows {
-    host_menus::menu_bar(state, scope.space.is_some())
+    let menus = if crate::shell::demo::is(&scope.host) {
+        host_menus::demo_menu_bar
+    } else {
+        host_menus::menu_bar
+    };
+    menus(state, scope.space.is_some())
         .into_iter()
         .map(|(title, entries)| {
             let target = if title == host_menus::HOST_MENU {

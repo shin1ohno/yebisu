@@ -125,6 +125,20 @@ pub(crate) fn pin_note(saved: &SavedHosts, host: &str, options: &SshOptions) -> 
         })
 }
 
+/// The saved hosts at other addresses that a key trusted for `host` with
+/// `options` counts for too, because they keep theirs under the same name.
+pub(crate) fn trust_note(saved: &SavedHosts, host: &str, options: &SshOptions) -> Option<String> {
+    let host = host.trim();
+    let after = routes::pending_after(saved, host, options);
+    let name = routes::pin_name(&after, host).ok()?;
+    let others: Vec<&str> = pin_owners::owners(&after, &name)
+        .into_iter()
+        .filter(|owner| !routes::same_address(owner, host))
+        .collect();
+    (!others.is_empty())
+        .then(|| format!("This key will also be trusted for {}.", others.join(", ")))
+}
+
 /// "Also changes how {targets} are reached", before a save that changes
 /// other saved hosts' routes.
 pub(crate) fn also_note(also: &[String]) -> Option<String> {

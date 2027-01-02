@@ -273,8 +273,13 @@ fn press(cx: &mut VisualTestContext, id: &str) {
 }
 
 fn scroll_input_to_selection(cx: &mut VisualTestContext) {
+    scroll_input_at("settings-japanese-candidates-0", cx);
+}
+
+/// Scrolls the Input page with the pointer on the row `anchor`.
+fn scroll_input_at(anchor: &'static str, cx: &mut VisualTestContext) {
     let anchor = cx
-        .debug_bounds("settings-japanese-candidates-0")
+        .debug_bounds(anchor)
         .unwrap_or_else(|| panic!("missing Input scroll anchor"));
     cx.simulate_event(ScrollEvent {
         position: anchor.center(),
@@ -282,6 +287,28 @@ fn scroll_input_to_selection(cx: &mut VisualTestContext) {
         ..ScrollEvent::default()
     });
     cx.run_until_parked();
+}
+
+/// Scrolls the page until the row `id`, which is below its end, is well in
+/// the panel.
+fn scroll_up_to(id: &'static str, cx: &mut VisualTestContext) {
+    let bounds = |cx: &mut VisualTestContext, id| {
+        cx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is not drawn"))
+    };
+    for _ in 0..20 {
+        let panel = bounds(cx, "settings-panel");
+        if bounds(cx, id).bottom() < panel.bottom() - px(200.) {
+            return;
+        }
+        cx.simulate_event(ScrollEvent {
+            position: panel.center() + point(panel.size.width / 4., px(0.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+    }
+    panic!("{id} is never reached");
 }
 
 #[gpui::test]
@@ -323,11 +350,20 @@ fn p11_sheet_smaller_keyboard_toggles_and_retry_press_their_own_fields(cx: &mut 
     for (page, rows) in [
         ("settings-page-input", &choices::INPUT[..]),
         ("settings-page-connection", &choices::CONNECTION[..]),
+        ("settings-page-keyboard", &choices::SHORTCUTS[..]),
     ] {
         press(cx, page);
         for &choice in rows {
             if choice == choices::Choice::StartSelection {
                 scroll_input_to_selection(cx);
+            }
+            // The list of keys comes before them.
+            if choice == choices::Choice::KeyHints {
+                scroll_up_to("settings-key-hints-0", cx);
+            }
+            // The page's last rows stand below the first scroll's end.
+            if choice == choices::Choice::ClipboardReads {
+                scroll_input_at("settings-copy-0", cx);
             }
             let before = view.read_with(cx, |this, _| this.settings_values());
             let target = !choice.get(&before);
@@ -422,4 +458,41 @@ fn p11_escape_cancels_a_pending_key_ticket_then_closes_the_sheet(cx: &mut TestAp
     assert_eq!(fake.replaces.load(Ordering::SeqCst), 0);
     // No edit was made, so the settings directory may never have been created.
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// herdr-app #990: copy on selection is a row of Settings: off at first, on
+/// and off by its two buttons, and kept in the file.
+#[gpui::test]
+fn issue_990_copy_on_selection_is_turned_on_and_off_in_settings(cx: &mut TestAppContext) {
+    use crate::settings::Values;
+    let root = directory("copy-row");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1100.), px(900.)));
+    view.update(cx, |this, _| {
+        this.settings = Some(SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}")));
+    });
+    until_ready(&view, cx);
+    press(cx, "open-settings");
+    press(cx, "settings-page-input");
+    scroll_input_to_selection(cx);
+    let first = view.read_with(cx, |this, _| this.settings_values());
+    assert!(!first.copy_on_select);
+    for on in [true, false] {
+        press(cx, &format!("settings-copy-{}", u8::from(on)));
+        view.read_with(cx, |this, _| {
+            let expected = Values {
+                copy_on_select: on,
+                ..first.clone()
+            };
+            assert_eq!(this.settings_values(), expected);
+            assert_eq!(this.handoff.copy_on_select, on, "the terminal follows");
+        });
+        until_ready(&view, cx);
+        let saved = std::fs::read(root.join("yebisu-settings.json"));
+        let saved = saved.unwrap_or_else(|e| panic!("{e}"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&saved).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(saved["copy_on_select"], on);
+    }
+    std::fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
 }

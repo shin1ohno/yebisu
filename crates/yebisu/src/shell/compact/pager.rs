@@ -10,6 +10,8 @@ use gpui::{
     TouchPhase, WeakEntity, Window, canvas, div, prelude::*, px, rgb,
 };
 use sheprd_client::protocol::ClientShellSnapshot;
+use std::sync::TryLockError;
+use yebisu_parity::gesture::PageTurn;
 
 // PanePager.dc.html:122 and Compact.dc.html:35.
 const PAGER_LABEL_GAP: f32 = 4.0;
@@ -76,12 +78,19 @@ impl Panes {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Pager {
+pub(in crate::shell) struct Pager {
     host: String,
     generation: u64,
     boot: String,
     core: bool,
     panes: Panes,
+}
+
+/// A pane change that met the reader thread's lock on the mailbox.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    shown: Pager,
+    index: usize,
 }
 
 impl Smoke {
@@ -109,8 +118,11 @@ impl Smoke {
             .is_some_and(|panes| panes.ids.len() >= 2)
     }
 
-    pub(super) fn pager(&self) -> Option<Pager> {
-        if !self.terminal.live.connected || self.input_modal() {
+    pub(in crate::shell) fn pager(&self) -> Option<Pager> {
+        // The pane map only looks: the pager's row stays under it, or the
+        // terminal would grow and be resized.
+        let modal = self.input_modal() && !self.pane_map_open();
+        if !self.terminal.live.connected || modal {
             return None;
         }
         let (snapshot, surface) = self.terminal.coherent_frame()?;
@@ -146,6 +158,11 @@ impl Smoke {
 }
 
 impl Pager {
+    /// How many panes the tab has.
+    pub(in crate::shell) fn count(&self) -> usize {
+        self.panes.ids.len()
+    }
+
     pub(super) fn render(self, cx: &mut Context<Smoke>) -> AnyElement {
         let pager = self;
         let focused = pager.panes.focused;
@@ -236,11 +253,47 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.pager_available_at(window) || self.pager().as_ref() != Some(shown) {
-            return;
+        if self.pager_available_at(window) {
+            self.focus_page(shown, page, cx);
+        }
+    }
+
+    /// Goes one pane on or back in the tab that `shown` was read from, in
+    /// every layout: the header swipe's end.
+    pub(in crate::shell) fn turn_header_page(
+        &mut self,
+        shown: &Pager,
+        turn: PageTurn,
+        cx: &mut Context<Self>,
+    ) {
+        let page = match turn {
+            PageTurn::Next => Page::Next,
+            PageTurn::Previous => Page::Previous,
+        };
+        self.focus_page(shown, page, cx);
+    }
+
+    /// Goes to the pane `id` of the drawn tab, as its dot does: a tap on it in
+    /// a split. False when that pane is not there, has the focus already, or
+    /// cannot take it now (a sheet, a popup, another pane on its way).
+    pub(crate) fn focus_drawn_pane(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(shown) = self.pager().filter(|_| self.terminal.navigating.is_none()) else {
+            return false;
+        };
+        let Some(index) = shown.panes.ids.iter().position(|pane| pane == id) else {
+            return false;
+        };
+        self.focus_page(&shown, Page::At(index), cx)
+    }
+
+    fn focus_page(&mut self, shown: &Pager, page: Page, cx: &mut Context<Self>) -> bool {
+        // Only the latest request counts.
+        self.shell.single_pane.compact.waiting = None;
+        if self.pager().as_ref() != Some(shown) {
+            return false;
         }
         let Some(index) = page.index(shown.panes.focused, shown.panes.ids.len()) else {
-            return;
+            return false;
         };
         let pane = &shown.panes.ids[index];
         // An overlapping click while the peer acknowledges this focus is a no-op.
@@ -250,23 +303,57 @@ impl Smoke {
                     && matches!(&navigation.target, Target::Agent(id) if id == pane)
             })
         {
-            return;
+            return false;
         }
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {
-            self.input_transition(|this| this.focus_herdr1_page(shown, pane))
+            self.input_transition(|this| this.focus_herdr1_page(shown, index))
         };
+        let sent = result.is_ok();
         if let Err(error) = result {
             self.terminal.live.status = error.to_string();
         }
         cx.notify();
+        sent
     }
 
-    fn focus_herdr1_page(&mut self, shown: &Pager, id: &str) -> crate::Result<()> {
+    /// Asks again, once the current effects settle, for the pane change that
+    /// met a busy mailbox. Called from every draw, as Find's own retry is
+    /// (issue #160). A tab that changed meanwhile refuses it (`focus_page`),
+    /// and it never drops text that is being composed.
+    pub(crate) fn schedule_page_retry(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.shell.single_pane.compact.waiting.is_none() {
+            return;
+        }
+        cx.defer_in(window, |this, _, cx| {
+            let Some(Waiting { shown, index }) = this.shell.single_pane.compact.waiting.take()
+            else {
+                return;
+            };
+            if this.terminal.input.composition.marked.is_none() {
+                this.focus_page(&shown, Page::At(index), cx);
+            }
+        });
+    }
+
+    fn focus_herdr1_page(&mut self, shown: &Pager, index: usize) -> crate::Result<()> {
         let unavailable = || crate::Error::Ssh("Pane unavailable; try again".into());
+        let id = shown.panes.ids.get(index).ok_or_else(unavailable)?;
         let terminal = &mut self.terminal;
-        let mut live = terminal.link.inbox.try_lock().map_err(|_| unavailable())?;
+        let mut live = match terminal.link.inbox.try_lock() {
+            Ok(live) => live,
+            // The reader applies a publication. The UI thread never waits for
+            // it, and a tap or a swipe is not lost to it.
+            Err(TryLockError::WouldBlock) => {
+                self.shell.single_pane.compact.waiting = Some(Waiting {
+                    shown: shown.clone(),
+                    index,
+                });
+                return Ok(());
+            }
+            Err(TryLockError::Poisoned(_)) => return Err(unavailable()),
+        };
         let current = snapshot(&live).ok_or_else(unavailable)?;
         if !live.connected
             || live.version_mismatch.get().is_some()
@@ -287,7 +374,7 @@ impl Smoke {
         terminal.navigating = Some(Navigation {
             boot: shown.boot.clone(),
             revision: current.revision,
-            target: Target::Agent(id.to_owned()),
+            target: Target::Agent(id.clone()),
             request,
         });
         terminal.input.detach();

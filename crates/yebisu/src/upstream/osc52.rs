@@ -33,6 +33,12 @@ pub(crate) fn decode(data: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// Whether `data` is a write [`decode`] drops only for its size, which the
+/// person is told: the program believes it copied.
+pub(crate) fn oversized(data: &str) -> bool {
+    data.trim_end_matches('=').len() / 4 * 3 >= MAX_TEXT_BYTES && decode(data).is_none()
+}
+
 fn decode_base64(data: &str) -> Option<Vec<u8>> {
     // Reject an oversized payload before allocating for it. Four encoded
     // symbols carry at most three bytes.

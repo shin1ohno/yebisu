@@ -191,6 +191,7 @@ fn agents_list_puts_pinned_after_needs_you_and_error() {
         shown: name.into(),
         space: Some("space".into()),
         space_id: Some("s".into()),
+        tab_name: None,
     })
     .collect();
     let lines = model::agents_list_with_pins(&[host], &|id, boot| {

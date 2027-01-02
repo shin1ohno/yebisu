@@ -4,6 +4,7 @@
 //! host; a long press offers Open and Stop (Dismiss once ended). The rows
 //! stay when their host is collapsed, so a running forward never hides.
 use super::long_press::{AGENT_MENU_WIDTH, PressedRow, long_press_layer};
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::{TextPoints as _, drawn};
 use crate::{
     app::Smoke,
@@ -72,7 +73,7 @@ impl Smoke {
             .pr(px(PADDING_RIGHT))
             .pl(px(PADDING_LEFT))
             .text_points(text::BASE)
-            .line_height(px(LINE_HEIGHT))
+            .line_height(crate::shell::text_size::line(LINE_HEIGHT))
             .child(
                 div()
                     .flex()
@@ -137,7 +138,9 @@ impl Smoke {
             .id("sidebar-forward-menu")
             .w(px(AGENT_MENU_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(crate::shell::style::radius::POPOVER))
+            .rounded(crate::shell::style::radius::of(
+                crate::shell::style::radius::POPOVER,
+            ))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![crate::shell::style::shadow::POPOVER.box_shadow()])
@@ -149,12 +152,14 @@ impl Smoke {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .role(Role::Button)
                 .aria_label(label)
                 .flex()
                 .items_center()
                 .h(px(metric::MENU_ITEM))
                 .px(px(metric::SIDE))
+                .menu_hover(true)
                 .child(label)
         };
         if matches!(state, State::Listening { .. }) {
@@ -244,7 +249,9 @@ impl Smoke {
                 .px(px(metric::INSET))
                 .flex()
                 .items_center()
-                .rounded(px(crate::shell::style::radius::CONTROL))
+                .rounded(crate::shell::style::radius::of(
+                    crate::shell::style::radius::CONTROL,
+                ))
                 .bg(rgb(MENU_BUTTON_FILL))
                 .text_points(text::BASE)
                 .child(label)

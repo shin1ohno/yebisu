@@ -195,8 +195,8 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   first `IDPASSKEY:` counts, the line must start within 64 KiB of output, and
   the placeholder passkey printed back is refused.
 - The InitialPayload is a pipe session: `no_pty = true`, the command
-  `sheprd_client::core_connect_command(session)`
-  (F:sheprd-client/src/ssh/core.rs:6-18, also used at Y:core.rs:915),
+  `remote_core::connect_command(session)` (`crates/yebisu/src/core/remote_core.rs`:
+  the client's `core_connect_command` with mise installs added to its places),
   `supports_exit_status = true`, and `disconnect_timeout_seconds` from D5
   (ET:proto/ETerminal.proto:82-99). The command runs under a non-login
   `/bin/sh -c` (ET:src/terminal/PipeUserTerminalUnix.hpp:82-87), so `hc` is

@@ -63,6 +63,37 @@ fn herdr_that_does_not_answer_is_said_so() {
     assert!(lines.iter().any(|l| l.contains("SSH connected")));
 }
 
+/// The person learns where yebisu looked and what to do next.
+#[test]
+fn review_14888743974_no_herdr_says_where_it_looked_and_what_to_do() {
+    let notice = |probe| {
+        let mut state = signing_state();
+        state.observe(&Ok(signed_in(probe)));
+        assert!(state.pending_open.is_none());
+        let notice = state.add.and_then(|s| s.notice);
+        assert!(notice.as_ref().is_some_and(Notice::offers_retry));
+        notice.map(|n| n.lines().join("\n")).unwrap_or_default()
+    };
+    let missing = notice(probe(false, false, false));
+    for told in [
+        "PATH",
+        "~/.local/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "`command -v herdr`",
+    ] {
+        assert!(missing.contains(told), "{told}: {missing}");
+    }
+    // A Herdr that is there but does not answer is not "not found".
+    let silent = notice(Probe {
+        silent: true,
+        ..Probe::default()
+    });
+    assert!(silent.contains("is installed"), "{silent}");
+    assert!(silent.contains("`herdr status client --json`"), "{silent}");
+    assert!(!silent.contains("found"), "{silent}");
+}
+
 #[test]
 fn failed_sign_in_shows_reason_and_retry() {
     let mut state = signing_state();

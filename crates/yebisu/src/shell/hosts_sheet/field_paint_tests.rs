@@ -213,3 +213,24 @@ fn changed_text_has_no_ime_bounds_until_it_is_drawn(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn issue_403_selected_text_stays_readable_in_the_host_name_field(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    for selector in [HOST, NAME] {
+        tap(cx, selector);
+        cx.simulate_input("pro-dev");
+        cx.run_until_parked();
+        if selector == HOST {
+            crate::shell::field_mark_tests::assert_selection_is_readable(
+                selector, &view, "pro-dev", cx,
+            );
+        } else {
+            let name = view.read_with(cx, |this, _| this.shell.hosts_sheet.name.clone());
+            let name = name.unwrap_or_else(|| panic!("the Name field"));
+            crate::shell::field_mark_tests::assert_selection_is_readable(
+                selector, &name, "pro-dev", cx,
+            );
+        }
+    }
+}

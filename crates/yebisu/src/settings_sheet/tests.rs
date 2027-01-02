@@ -491,3 +491,34 @@ fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
         }
     }
 }
+
+/// Listing the installed families opens every font file: never at launch,
+/// and not on the UI thread when Settings opens.
+#[gpui::test]
+fn issue_1304_installed_fonts_are_listed_only_for_settings_and_off_the_ui_thread(
+    cx: &mut TestAppContext,
+) {
+    let lists = || super::FAMILY_LISTS.with(std::cell::Cell::get);
+    let before = lists();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.settings_fonts.is_empty());
+        assert!(!this.settings_fonts_loading);
+    });
+    assert_eq!(lists(), before, "the first screen listed the fonts");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.begin_settings_modal(window, cx);
+            assert!(this.settings_fonts_loading);
+            assert!(this.settings_fonts.is_empty());
+            // The test executor runs background work on this thread, but not
+            // before the UI thread is done with this call.
+            assert_eq!(lists(), before, "the UI thread listed the fonts");
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(lists(), before + 1);
+    view.read_with(cx, |this, _| assert!(!this.settings_fonts_loading));
+}

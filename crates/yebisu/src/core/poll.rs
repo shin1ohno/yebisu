@@ -10,6 +10,7 @@ use sheprd_core_client::wire::Terminal;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
     time::Instant,
 };
 
@@ -24,6 +25,9 @@ struct Snapshot {
     /// The names-only listing (no python3 on the host): it cannot say whether
     /// a listed space's server answers.
     names_only: bool,
+    /// The whole list was read. Else a space that is not in it is unknown:
+    /// its row was cut off, or no line of it could be read.
+    complete: bool,
 }
 
 pub(super) fn record_discovery(
@@ -51,9 +55,20 @@ pub(super) fn record_discovery_at(
     };
     let Snapshot {
         mut observed,
-        unknown,
+        mut unknown,
         names_only,
+        complete,
     } = snapshot;
+    // What the list did not get to say anything of keeps its row and file.
+    let mut unread = BTreeMap::new();
+    if !complete {
+        unread = unread_rows(lists, |name| {
+            observed.contains_key(name) || unknown.contains(name)
+        });
+        unknown.extend(unread.keys().cloned());
+        let saved = store::sessions(root, host)?.into_iter();
+        unknown.extend(saved.filter(|name| !observed.contains_key(name)));
+    }
     // Spaces holding a terminal whose state is not finished: never vacant,
     // whatever the saved tabs say (a state this client does not know counts).
     let busy = observed
@@ -81,6 +96,21 @@ pub(super) fn record_discovery_at(
             ))
         })
         .collect::<Vec<_>>();
+    let facts = observed
+        .iter()
+        .filter_map(|(name, row)| {
+            let row = row.as_ref()?;
+            let facts = super::kin::facts(&row.terminals, (&row.core_id, ""));
+            Some((name.clone(), Arc::new(facts)))
+        })
+        .collect::<super::kin::SessionFacts>();
+    let pinned = observed
+        .iter()
+        .filter_map(|(name, row)| {
+            let pinned = super::agent_labels::pinned(&row.as_ref()?.terminals);
+            Some((name.clone(), pinned))
+        })
+        .collect::<BTreeMap<_, _>>();
     let listed = observed
         .keys()
         .cloned()
@@ -99,6 +129,11 @@ pub(super) fn record_discovery_at(
     discovery.failed = false;
     super::named_close::observe_listed(&mut discovery.listed, now, answering);
     let mut rows = rows;
+    for row in &mut rows {
+        if let Some(last) = unread.remove(&row.name) {
+            *row = last;
+        }
+    }
     // A space stopped here stays off the rows while its server does not
     // answer, or answers as the one that was stopped (a poll that began before
     // the stop). It comes back when another client starts it again and it
@@ -111,7 +146,7 @@ pub(super) fn record_discovery_at(
                 .is_some_and(|now| now.is_some_and(|n| n != *pid)),
             None => busy.contains(name),
         };
-        listed.contains(name) && !(answering && restarted)
+        (listed.contains(name) || !complete) && !(answering && restarted)
     });
     rows.retain(|row| !discovery.removed.contains_key(&row.name));
     // A saved layout whose server this successful poll does not find is a
@@ -165,9 +200,12 @@ pub(super) fn record_discovery_at(
         })
         .collect();
     discovery.vacancies.observe(now, vacant);
-    let changed = discovery.rows.as_ref() != Some(&rows);
+    let repinned = discovery.pinned != pinned;
+    discovery.pinned = pinned;
+    let changed = discovery.rows.as_ref() != Some(&rows) || discovery.facts != facts;
     if changed {
         discovery.rows = Some(rows);
+        discovery.facts = facts;
     }
     drop(guard);
     if !gone.is_empty() {
@@ -180,7 +218,26 @@ pub(super) fn record_discovery_at(
             }
         }
     }
-    Ok(changed || !gone.is_empty())
+    Ok(changed || repinned || !gone.is_empty())
+}
+
+/// The last rows of the spaces `read` does not know, unconfirmed: a list cut
+/// short says nothing of them.
+fn unread_rows(
+    lists: &SessionList,
+    read: impl Fn(&str) -> bool,
+) -> BTreeMap<String, super::SessionInfo> {
+    let lists = lists
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rows = lists.discovery.rows.iter().flatten();
+    rows.filter(|row| !read(&row.name))
+        .map(|row| {
+            let mut row = row.clone();
+            row.mark_unconfirmed();
+            (row.name.clone(), row)
+        })
+        .collect()
 }
 
 /// A failed poll (transport error or timeout) deletes nothing and forgets
@@ -197,6 +254,7 @@ fn record_failure(lists: &SessionList) -> bool {
     }
     // Nothing is known of any space now: none closes from the menu.
     discovery.listed.clear();
+    discovery.pinned.clear();
     let Some(rows) = &mut discovery.rows else {
         return false;
     };
@@ -286,6 +344,21 @@ pub(super) fn retire_vacant(
 }
 
 #[cfg(any(target_os = "ios", test))]
+/// [`listed_spaces`] for a caller that takes a space missing from it as gone:
+/// an error when the list was cut short and does not name `wanted`, or, with
+/// none wanted, names nothing.
+pub(super) fn find_spaces(output: &[u8], wanted: Option<&str>) -> crate::Result<BTreeSet<String>> {
+    let names = listed_spaces(output);
+    let found = wanted.map_or(!names.is_empty(), |wanted| names.contains(wanted));
+    if found || parse_discovery(output).complete {
+        return Ok(names);
+    }
+    Err(crate::Error::Ssh(
+        "the host's list of Herdr 2 spaces was cut short".into(),
+    ))
+}
+
+#[cfg(any(target_os = "ios", test))]
 /// Every space a discovery output names, whatever its server's state: a
 /// space is gone only when its host no longer lists it.
 pub(super) fn listed_spaces(output: &[u8]) -> BTreeSet<String> {
@@ -314,7 +387,9 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
             && !name.chars().any(char::is_control)
             && sheprd_client::core_connect_command(name).is_ok()
     };
-    if let Some(names) = output.strip_prefix(b"\0") {
+    // A login shell's greeting may come before either list; no row has a NUL.
+    if let Some(start) = output.iter().position(|byte| *byte == 0) {
+        let names = &output[start + 1..];
         return Snapshot {
             observed: names
                 .split(|byte| *byte == 0)
@@ -324,15 +399,35 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
                 .collect(),
             unknown: BTreeSet::new(),
             names_only: true,
+            // The list ends with an empty name.
+            complete: names == b"\0" || names.ends_with(b"\0\0"),
         };
     }
     let mut observed = Observations::new();
     let mut unknown = BTreeSet::new();
+    // `discover.py` starts its list with the line `"begin"` and ends a whole one
+    // with `"end"`, one it had to cut with `"cut"`. Any line between them that
+    // is no row may stand for one.
+    let mut unreadable = false;
+    let mut ended = false;
     for line in output.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        if line == b"\"begin\"" {
+            // What a startup file printed before the list is no part of it.
+            unreadable = false;
+            observed.clear();
+            unknown.clear();
+            continue;
+        }
+        ended = line == b"\"end\"";
         let Ok(serde_json::Value::Array(row)) = serde_json::from_slice(line) else {
+            unreadable |= !ended;
             continue;
         };
         let Some(name) = row.first().and_then(serde_json::Value::as_str) else {
+            unreadable = true;
             continue;
         };
         if !valid(name) {
@@ -361,6 +456,18 @@ fn parse_discovery(output: &[u8]) -> Snapshot {
         observed,
         unknown,
         names_only: false,
+        complete: ended && !unreadable,
+    }
+}
+
+impl super::Session {
+    /// The last poll listed the host's sessions: one it lacks has ended.
+    pub(crate) fn discovered(&self) -> bool {
+        let lists = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        lists.discovery.rows.is_some() && !lists.discovery.failed
     }
 }
 

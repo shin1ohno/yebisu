@@ -1,6 +1,7 @@
 // SH1-157 L1 topic files (plan v2 7.4), in settings_pages/tests/.
 mod host_switch;
 mod persistence;
+mod restart;
 mod save_status;
 mod sections;
 mod sheet_layout;
@@ -23,7 +24,8 @@ fn pages_are_the_supported_allowlist() {
             "general",
             "notifications",
             "input",
-            "connection"
+            "connection",
+            "key-rows"
         ]
     );
 }

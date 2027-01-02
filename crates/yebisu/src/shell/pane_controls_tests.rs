@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "pane_controls_issue_tests.rs"]
+mod issues;
+
 type Wire = mpsc::Receiver<(u32, Vec<u8>)>;
 
 fn pump(
@@ -54,6 +57,12 @@ fn three<'a>(
 ) -> (Entity<Smoke>, &'a mut VisualTestContext, Wire) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(2400.), px(1200.)));
+    let wire = grow(&view, cx, host);
+    (view, cx, wire)
+}
+
+/// Connects `host`, a core of its own, and splits its tab into three panes.
+fn grow(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &str) -> Wire {
     let (backend, wire) =
         crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("mock core: {e}"));
     view.update(cx, |this, cx| {
@@ -63,11 +72,11 @@ fn three<'a>(
         this.select_host(host);
         this.connect_core_using(cx, move |_| Ok(backend));
     });
-    pump(&view, cx, "connected", |this| {
+    pump(view, cx, "connected", |this| {
         this.terminal.live.connected && this.terminal.input.ready
     });
     for count in [2, 3] {
-        pump(&view, cx, "split available", |this| {
+        pump(view, cx, "split available", |this| {
             crate::actions::catalog(&this.terminal)
                 .iter()
                 .any(|a| a.info.command == Command::SplitRight && a.available)
@@ -76,9 +85,9 @@ fn three<'a>(
             this.run_action(Command::SplitRight)
                 .unwrap_or_else(|e| panic!("split {count}: {e}"));
         });
-        pump(&view, cx, "split", |this| drawn_panes(this) == count);
+        pump(view, cx, "split", |this| drawn_panes(this) == count);
     }
-    (view, cx, wire)
+    wire
 }
 
 /// The window point of divider `index`'s middle, and the line's column.

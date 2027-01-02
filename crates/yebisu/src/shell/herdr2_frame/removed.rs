@@ -49,6 +49,7 @@ impl Smoke {
         // Its server is gone: nothing may remember this session as connected
         // (`remember_connected_core` would select the removed space again),
         // and the sidebar does not list it while no session is connected.
+        self.note_close();
         self.terminal.live.connected = false;
         self.terminal.listed.forget(&removal.name);
         let moved = removal.next.as_ref().is_some_and(|next| {

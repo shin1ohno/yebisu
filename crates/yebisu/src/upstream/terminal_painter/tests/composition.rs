@@ -69,7 +69,9 @@ fn composition_bounds_follow_the_converted_clause(cx: &mut TestAppContext) {
                 );
                 let end = bounds_of(3..3, edge);
                 assert_eq!(end.right(), bounds.right(), "the caret stays inside");
-                assert_eq!(end.size, cursor.size);
+                // After a text that ends there, not a cell inside it.
+                assert_eq!(end.left(), bounds_of(2..3, edge).right() - px(2.));
+                assert_eq!(end.size.height, cursor.size.height);
                 assert!(bounds_of(0..1, edge).origin.x < edge.origin.x);
                 // Wider than the grid, the start scrolls off the left while
                 // every clause still anchors inside the grid.

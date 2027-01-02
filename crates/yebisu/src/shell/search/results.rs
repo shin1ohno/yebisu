@@ -1,9 +1,13 @@
 //! The search panel's results: the rows the sidebar list shows for the
-//! query (`Smoke::sidebar_rows`), as SPACES and AGENTS, each with the target
-//! it opens. A row's target is the one it was drawn with (host, boot ID and
+//! query (`Smoke::sidebar_rows`), as SPACES and AGENTS, then every other
+//! terminal of the connected hosts (`terminals.rs`), each with the target it
+//! opens. A row's target is the one it was drawn with (host, boot ID and
 //! link generation), so a tap on a row drawn before a reconnect is refused
 //! as stale, as in the sidebar.
-use super::{HINT, SearchEmpty, SearchItem, SearchResults, SearchSection};
+use super::{
+    HINT, SearchEmpty, SearchItem, SearchResults, SearchSection,
+    terminals::{TERMINALS, find},
+};
 use crate::{
     app::Smoke,
     shell::{
@@ -166,21 +170,37 @@ pub(crate) fn build(
             accessibility_label: format!("Open {}", accessibility_name(&line.row, &host)),
         });
     }
+    let mut terminals = Vec::new();
+    for found in find(app, &shown.hosts, query) {
+        let id = table.next_id();
+        targets.push((id, found.target));
+        terminals.push(SearchItem {
+            id,
+            title: found.title,
+            detail: found.detail,
+            dot: Some(found.status.dot_color()),
+            accessibility_label: found.spoken,
+        });
+    }
     let blank = query.trim().is_empty();
     let status = if blank {
         HINT.to_owned()
     } else {
-        format!(
-            "{} · {}",
+        let mut counts = vec![
             plural(spaces.len(), "space", "spaces"),
-            plural(agents.len(), "agent", "agents")
-        )
+            plural(agents.len(), "agent", "agents"),
+        ];
+        if !terminals.is_empty() {
+            counts.push(plural(terminals.len(), "terminal", "terminals"));
+        }
+        counts.join(" · ")
     };
-    let empty = (!blank && spaces.is_empty() && agents.is_empty()).then(|| SearchEmpty {
+    let nothing = spaces.is_empty() && agents.is_empty() && terminals.is_empty();
+    let empty = (!blank && nothing).then(|| SearchEmpty {
         message: format!("No matches for “{}”", query.trim()),
         clear_label: filter::CLEAR_LABEL.to_owned(),
     });
-    let sections = [(SPACES, spaces), (AGENTS, agents)]
+    let sections = [(SPACES, spaces), (AGENTS, agents), (TERMINALS, terminals)]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
         .map(|(title, items)| SearchSection {

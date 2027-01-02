@@ -10,9 +10,14 @@ use crate::{
     hosts::mutants::{self, Mutant},
     live::{self, Live},
     mock_peer,
+    terminal::cell_colors,
+    theme::Theme,
+    theme_picker::{Palette, custom::CustomTheme},
 };
-use gpui::{AppContext, AppLifecyclePhase, Entity, TestAppContext};
-use sheprd_client::ClientEvent;
+use gpui::{
+    AppContext, AppLifecyclePhase, Bounds, Entity, TestAppContext, point, px, rgb, rgba, size,
+};
+use sheprd_client::{ClientEvent, protocol::CellData};
 use std::sync::Arc;
 
 type Row = Result<(), String>;
@@ -177,4 +182,98 @@ fn a2_background_without_a_frame_keeps_none(cx: &mut TestAppContext) {
         this.lifecycle(AppLifecyclePhase::Background, cx);
         assert!(!this.terminal.retains_frame());
     });
+}
+
+/// Draws a kept frame, its cell (5, 3) a reversed `x` in the default colours,
+/// in a window with `theme`: the topmost fill of that cell under the veil, and
+/// the veil.
+fn kept_fills(
+    cx: &mut TestAppContext,
+    theme: Palette,
+) -> (Option<gpui::Background>, gpui::Background) {
+    let mut live = shown().unwrap_or_else(|e| panic!("{e}"));
+    let surface = live.surface.as_mut().unwrap_or_else(|| panic!("surface"));
+    let frame = &mut Arc::make_mut(surface).frame;
+    let index = 3 * usize::from(frame.width) + 5;
+    frame.cells[index] = reversed();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    view.update(cx, |this, cx| {
+        this.local_theme = theme;
+        this.look.imported = Some(paper());
+        this.select_host(HOST);
+        this.terminal.open = true;
+        this.terminal.live = live;
+        this.lifecycle(AppLifecyclePhase::Background, cx);
+        assert!(this.terminal.retains_frame(), "no frame was kept");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (canvas, cell) = view.read_with(cx, |this, _| {
+        let geometry = this.terminal.geometry;
+        let (width, height) = (px(geometry.cell_width), px(geometry.cell_height));
+        let canvas = this.terminal.canvas_bounds;
+        (
+            canvas.unwrap_or_else(|| panic!("no canvas")),
+            geometry.grid.origin + point(width * 5.5, height * 3.5),
+        )
+    });
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let snap =
+            |at: gpui::Point<gpui::Pixels>| at.map(|value| window.pixel_snap(value).scale(scale));
+        let canvas = Bounds::from_corners(snap(canvas.origin), snap(canvas.bottom_right()));
+        let quads = window.painted_quads();
+        let veil = quads.iter().rposition(|quad| quad.bounds == canvas);
+        let veil = veil.unwrap_or_else(|| panic!("no veil over {canvas:?}"));
+        let cell = cell.scale(scale);
+        (
+            quads[..veil]
+                .iter()
+                .rev()
+                .find(|quad| quad.bounds.contains(&cell) && !quad.background.is_transparent())
+                .map(|quad| quad.background),
+            quads[veil].background,
+        )
+    })
+}
+
+/// An imported theme, there whichever theme is chosen.
+fn paper() -> Arc<CustomTheme> {
+    let theme = CustomTheme::parse(br##"{"background": "#fafafa", "foreground": "#101010"}"##);
+    Arc::new(theme.unwrap_or_else(|e| panic!("{e}")))
+}
+
+fn reversed() -> CellData {
+    CellData {
+        symbol: "x".into(),
+        fg: 0,
+        bg: 0,
+        modifier: 1 << 6,
+        skip: false,
+        hyperlink: None,
+    }
+}
+
+/// A kept frame fades to the theme's own background, and its reversed text
+/// swaps the theme's own two colours.
+#[gpui::test]
+fn issue_1920_a_kept_frame_fades_to_the_themes_background(cx: &mut TestAppContext) {
+    for (theme, background, foreground) in [
+        (Palette::HighContrast, 0x000000, 0xffffff),
+        (Palette::OwnerDefault, 0x101419, 0xd8dee9),
+    ] {
+        let colors = cell_colors(&reversed(), &Theme::from_palette(theme));
+        assert_eq!(colors, (background, foreground), "{theme:?} reversed text");
+        let (cell, veil) = kept_fills(cx, theme);
+        assert_eq!(cell, Some(rgb(foreground).into()), "{theme:?} cell");
+        assert_eq!(veil, rgba(background << 8 | 0x99).into(), "{theme:?} veil");
+    }
+}
+
+#[gpui::test]
+fn issue_1100_the_terminal_is_painted_in_the_imported_theme(cx: &mut TestAppContext) {
+    let (cell, veil) = kept_fills(cx, Palette::Imported);
+    assert_eq!(cell, Some(rgb(0x101010).into()));
+    assert_eq!(veil, rgba(0xfafafa99).into());
 }

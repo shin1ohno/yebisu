@@ -11,7 +11,10 @@
 //! while the app is active (`store::Writer`), so a process that is suspended
 //! and killed has already left it. A launch with no record, or one that
 //! cannot be read, opens Herdr 2 `default` instead (`no_record.rs`).
+//! A launch after one that did not finish only shows the saved terminal, as
+//! under `Return: Tap reconnect` (`guard.rs`).
 mod auto_connect;
+mod guard;
 mod no_record;
 mod store;
 
@@ -20,11 +23,20 @@ use crate::{
     app::Smoke,
     shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
 };
-use gpui::Context;
-use std::collections::BTreeSet;
+use gpui::{AppLifecyclePhase, Context, Subscription};
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// The status of a restored terminal that waits for Reconnect.
 pub(crate) const TAP_RECONNECT: &str = "Not connected · tap Reconnect";
+/// The same after a launch that crashed, froze or was killed (`guard.rs`).
+pub(crate) const UNFINISHED: &str = "The last launch did not finish · tap Reconnect";
+
+/// The most a quit waits for the disk; GPUI ends the wait after 200 ms.
+const QUIT_WAIT: Duration = Duration::from_millis(150);
 
 /// What was open: the shown terminal, then the hidden ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,10 +81,19 @@ pub(crate) struct LaunchRestore {
     /// The record last handed to the writer.
     written: Option<Record>,
     writer: Option<store::Writer>,
+    pub(crate) guard: guard::Guard,
+    /// The app is not in front: its last phase but Foreground is not Active.
+    pub(crate) away: bool,
+    /// Keeps an app that was left running until its record is read.
+    loading: Option<store::Hold>,
+    /// `launch_quit`; ends with the view.
+    _quit: Option<Subscription>,
     /// Space checks still running: the record is not rewritten meanwhile.
     pending: usize,
     /// Hosts asked which servers answer (`auto_connect.rs`), one at a time.
     probing: BTreeSet<String>,
+    #[cfg(test)]
+    background: Option<fn() -> Option<store::Hold>>,
     #[cfg(test)]
     pub(crate) probe: Option<std::sync::Arc<SpaceProbe>>,
     #[cfg(test)]
@@ -119,10 +140,24 @@ fn usable(result: crate::Result<Option<Record>>) -> Option<Record> {
         .flatten()
 }
 
-fn probe_spaces(host: &str) -> crate::Result<BTreeSet<String>> {
+#[cfg(target_os = "ios")]
+fn hold() -> Option<store::Hold> {
+    herdr_uikit::BackgroundTask::begin("Ending the launch watch")
+        .map(|task| Box::new(task) as store::Hold)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn hold() -> Option<store::Hold> {
+    None
+}
+
+fn probe_spaces(
+    host: &str,
+    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] wanted: Option<&str>,
+) -> crate::Result<BTreeSet<String>> {
     #[cfg(target_os = "ios")]
     {
-        crate::core::probe_spaces(host)
+        crate::core::probe_spaces(host, wanted)
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -142,18 +177,30 @@ impl Smoke {
         let Some(root) = sheprd_client::local_path::state_dir() else {
             return;
         };
+        self.launch_from(root, cx);
+    }
+
+    fn launch_from(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.launch.phase = Phase::Loading;
+        self.launch._quit = Some(cx.on_app_quit(Self::launch_quit));
         match store::Writer::start(root.clone()) {
             Ok(writer) => self.launch.writer = Some(writer),
             Err(error) => tracing::warn!(%error, "launch record writer"),
         }
         let read = cx
             .background_executor()
-            .spawn(async move { store::load(&root) });
+            .spawn(async move { (store::begin(&root), store::load(&root)) });
         cx.spawn(async move |weak, cx| {
-            let result = read.await;
+            let (unfinished, result) = read.await;
             let _ = weak.update(cx, |this, _| {
+                this.launch.guard = guard::Guard::started(unfinished);
                 this.launch.phase = Phase::Loaded(usable(result));
+                // Left while the record was read: no phase follows until Active.
+                let loading = this.launch.loading.take();
+                if this.launch.away {
+                    this.launch_lifecycle(AppLifecyclePhase::Background);
+                }
+                drop(loading);
             });
         })
         .detach();
@@ -162,8 +209,27 @@ impl Smoke {
     /// Every poll (`poll_terminal`): restore once both the saved hosts and the
     /// Return setting are known, then keep the record current.
     pub(crate) fn poll_launch_restore(&mut self, cx: &mut Context<Self>) {
+        self.note_before_demo();
+        self.poll_launch_restore_at(Instant::now(), cx);
+    }
+
+    fn poll_launch_restore_at(&mut self, now: Instant, cx: &mut Context<Self>) {
         if self.terminal.reconnect.suspended {
             return;
+        }
+        if matches!(self.launch.phase, Phase::Done) {
+            let shown = guard::Shown {
+                connected: self.saved_host_live(),
+                hidden: self
+                    .board
+                    .hidden
+                    .values()
+                    .chain(self.board.hidden_core.values())
+                    .filter(|view| view.live.connected)
+                    .count(),
+            };
+            let LaunchRestore { guard, writer, .. } = &mut self.launch;
+            guard.poll(now, shown, writer.as_ref());
         }
         match &self.launch.phase {
             Phase::Loaded(_) if self.launch_inputs_ready() => {
@@ -192,8 +258,75 @@ impl Smoke {
         }
     }
 
+    /// Whether the shown terminal works and says that the saved ones may be
+    /// opened again: the demo runs in the app and says nothing about them.
+    fn saved_host_live(&self) -> bool {
+        self.terminal.live.connected && !crate::shell::demo::is(&self.terminal.reconnect.target)
+    }
+
+    /// Every scene phase (`reconnect.rs`): leaving the app is no crash.
+    pub(crate) fn launch_lifecycle(&mut self, phase: AppLifecyclePhase) {
+        let connected = self.saved_host_live();
+        #[cfg(test)]
+        let hold = self.launch.background.unwrap_or(hold);
+        match phase {
+            AppLifecyclePhase::Active => {
+                self.launch.away = false;
+                self.launch.loading = None;
+                let LaunchRestore { guard, writer, .. } = &mut self.launch;
+                guard.back(writer.as_ref());
+            }
+            AppLifecyclePhase::Foreground => {}
+            AppLifecyclePhase::Inactive
+            | AppLifecyclePhase::Background
+            | AppLifecyclePhase::Disconnected => {
+                self.launch.away = true;
+                if matches!(self.launch.phase, Phase::Loading) && self.launch.loading.is_none() {
+                    self.launch.loading = hold();
+                }
+                let LaunchRestore { guard, writer, .. } = &mut self.launch;
+                guard.leave(connected, writer.as_ref(), hold);
+            }
+        }
+    }
+
+    /// The process ends when this is done: a quit from the front has no phase
+    /// before it. The mark goes first, with a bounded wait.
+    fn launch_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        let (gone, wait) = std::sync::mpsc::channel::<()>();
+        let hold = move || Some(Box::new(gone) as store::Hold);
+        let LaunchRestore {
+            phase,
+            guard,
+            writer,
+            ..
+        } = &mut self.launch;
+        if let (Phase::Loading, Some(writer)) = (phase, writer.as_ref()) {
+            writer.mark(false, hold());
+        } else {
+            guard.leave(false, writer.as_ref(), hold);
+        }
+        // Ends when the writer lets `gone` go.
+        cx.background_executor().spawn(async move {
+            let _ = wait.recv_timeout(QUIT_WAIT);
+        })
+    }
+
+    /// `Return: Automatic`, unless the last launch did not finish.
+    fn launch_dials(&self) -> bool {
+        self.terminal.reconnect.automatic && !self.launch.guard.holds()
+    }
+
+    /// The launch is over and may ask hosts nobody tapped.
+    pub(crate) fn launch_may_ask(&self) -> bool {
+        matches!(self.launch.phase, Phase::Done) && self.launch_dials()
+    }
+
+    /// Hosts that could not be read are not "no hosts": a restore, and the
+    /// record written after it, would lose everything that was open.
     fn launch_inputs_ready(&self) -> bool {
         self.setup.loaded
+            && !self.setup.load_failed
             && !self.setup.busy
             && self
                 .settings
@@ -212,11 +345,11 @@ impl Smoke {
         self.launch.written = Some(record);
     }
 
-    /// What is open now, limited to saved hosts.
-    pub(crate) fn launch_snapshot(&self) -> Record {
-        let saved = |host: &str| self.setup.hosts.iter().any(|saved| saved == host);
+    /// The terminal on screen, when its host is saved.
+    pub(crate) fn shown_entry(&self) -> Option<Entry> {
         let target = self.terminal.reconnect.target.as_str();
-        let selected = (self.terminal.open && saved(target)).then(|| {
+        let saved = self.setup.hosts.iter().any(|saved| saved == target);
+        (self.terminal.open && saved).then(|| {
             let kind = self.terminal.herdr_kind();
             Entry {
                 host: target.to_owned(),
@@ -228,7 +361,18 @@ impl Smoke {
                     )
                 }),
             }
-        });
+        })
+    }
+
+    /// What is open now, limited to saved hosts.
+    pub(crate) fn launch_snapshot(&self) -> Record {
+        let saved = |host: &str| self.setup.hosts.iter().any(|saved| saved == host);
+        let selected = if crate::shell::demo::is(&self.terminal.reconnect.target) {
+            // The demo is no part of the record: the host under it stays.
+            self.shell.demo.before().filter(|entry| saved(&entry.host))
+        } else {
+            self.shown_entry()
+        };
         let herdr1 = self.board.hidden.keys().map(|host| Entry {
             host: host.clone(),
             kind: HerdrKind::Herdr1,
@@ -269,7 +413,7 @@ impl Smoke {
         let saved = |entry: &Entry| self.setup.hosts.contains(&entry.host);
         let selected = record.selected.filter(saved);
         let others = record.others.into_iter().filter(saved).collect::<Vec<_>>();
-        let automatic = self.terminal.reconnect.automatic;
+        let automatic = self.launch_dials();
         self.observation.record(serde_json::json!({
             "kind": "launch-restore", "automatic": automatic,
             "selected": selected.as_ref().map(|entry| entry.host.clone()),
@@ -305,7 +449,7 @@ impl Smoke {
                 self.terminal.live.status = format!("Opening space {space}…");
                 self.restore_space(host, space, Place::Selected(self.board.selection), cx);
             } else {
-                self.terminal.live.status = TAP_RECONNECT.into();
+                self.terminal.live.status = self.waiting_status().into();
             }
             return;
         }
@@ -313,7 +457,15 @@ impl Smoke {
         if automatic {
             self.start_herdr1_connection(host, cx);
         } else {
-            self.terminal.live.status = TAP_RECONNECT.into();
+            self.terminal.live.status = self.waiting_status().into();
+        }
+    }
+
+    fn waiting_status(&self) -> &'static str {
+        if self.terminal.reconnect.automatic && self.launch.guard.holds() {
+            UNFINISHED
+        } else {
+            TAP_RECONNECT
         }
     }
 
@@ -325,7 +477,7 @@ impl Smoke {
             self.open_restored_space(&host, space, None, place, cx);
             return;
         }
-        let listed = self.list_spaces(&host, cx);
+        let listed = self.list_spaces(&host, Some(&space), cx);
         cx.spawn(async move |weak, cx| {
             let listed = listed.await;
             let _ = weak.update(cx, |this, cx| {
@@ -354,23 +506,26 @@ impl Smoke {
         .detach();
     }
 
-    /// The spaces `host` lists, read off the UI thread. The record is not
+    /// The spaces `host` lists, read off the UI thread; `wanted` as in
+    /// `core::probe_spaces`. The record is not
     /// rewritten until the caller handles the answer and lowers `pending`.
     fn list_spaces(
         &mut self,
         host: &str,
+        wanted: Option<&str>,
         cx: &mut Context<Self>,
     ) -> gpui::Task<crate::Result<BTreeSet<String>>> {
         #[cfg(test)]
         let probe = self.launch.probe.clone();
         let host = host.to_owned();
+        let wanted = wanted.map(str::to_owned);
         self.launch.pending += 1;
         cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(probe) = probe {
                 return probe(&host);
             }
-            probe_spaces(&host)
+            probe_spaces(&host, wanted.as_deref())
         })
     }
 

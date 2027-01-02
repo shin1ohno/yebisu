@@ -158,6 +158,7 @@ fn hit_testing_follows_the_slide() {
     surface.panes = single(|_| {});
     let rect = surface.panes[0].inner_rect;
     let mut geometry = InputGeometry {
+        margin: Default::default(),
         grid: Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.))),
         cell_width: 10.,
         cell_height: 20.,

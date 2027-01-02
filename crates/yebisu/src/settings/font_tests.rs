@@ -22,6 +22,7 @@ fn size_edit_before_load_preserves_stored_family_and_durable_newest_draft() {
         font: TerminalFont {
             size: Some(18.),
             family: "Menlo".into(),
+            ..TerminalFont::default()
         },
         ..Values::default()
     };
@@ -143,6 +144,7 @@ fn regular_button_before_load_preserves_reset_intent_and_other_fields(
             font: TerminalFont {
                 size: Some(18.),
                 family: "Menlo".into(),
+                ..TerminalFont::default()
             },
             copy_on_select: true,
             theme: crate::theme_picker::Palette::HighContrast,
@@ -188,7 +190,10 @@ fn regular_button_before_load_preserves_reset_intent_and_other_fields(
         view.update(cx, |this, cx| {
             let host = this.settings.as_ref().unwrap_or_else(|| panic!("host"));
             assert!(!host.loaded, "test must click before Loaded");
-            assert!(host.edited_before_load.compact && host.edited_before_load.font_size);
+            assert!(
+                host.edited_before_load.compact
+                    && host.edited_before_load.font.has(super::font::Key::Size)
+            );
             assert!(host.revision > 0);
             this.select_host("regular-other-host");
             this.settings_lifecycle(gpui::AppLifecyclePhase::Background);
@@ -240,4 +245,82 @@ fn regular_button_before_load_preserves_reset_intent_and_other_fields(
         });
         fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+/// The glyph `code` maps to in a font file's format 12 character map.
+fn mapped(font: &[u8], code: u32) -> Option<u32> {
+    let u16_at = |at: usize| {
+        let bytes = font.get(at..at + 2)?;
+        Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+    };
+    let u32_at = |at: usize| Some((u32::from(u16_at(at)?) << 16) | u32::from(u16_at(at + 2)?));
+    let tables = usize::from(u16_at(4)?);
+    let record = (0..tables)
+        .map(|table| 12 + table * 16)
+        .find(|record| font.get(*record..record + 4) == Some(b"cmap".as_slice()))?;
+    let cmap = u32_at(record + 8)? as usize;
+    let maps = usize::from(u16_at(cmap + 2)?);
+    let map = (0..maps)
+        .filter_map(|map| Some(cmap + u32_at(cmap + 4 + map * 8 + 4)? as usize))
+        .find(|map| u16_at(*map) == Some(12))?;
+    (0..u32_at(map + 12)? as usize)
+        .map(|group| map + 16 + group * 12)
+        .find_map(|group| {
+            let (first, last) = (u32_at(group)?, u32_at(group + 4)?);
+            (first..=last)
+                .contains(&code)
+                .then(|| Some(u32_at(group + 8)? + code - first))
+                .flatten()
+        })
+        .filter(|glyph| *glyph != 0)
+}
+
+#[test]
+fn issue_356_icons_come_from_the_bundled_font_when_the_chosen_one_has_none() {
+    let chosen = TerminalFont {
+        family: "Menlo".into(),
+        ..TerminalFont::default()
+    };
+    let face = chosen.face();
+    assert_eq!(face.family.as_ref(), "Menlo");
+    assert_eq!(
+        face.fallbacks
+            .as_ref()
+            .map(gpui::FontFallbacks::fallback_list),
+        Some(["SauceCodePro Nerd Font Mono".to_owned()].as_slice())
+    );
+    let default = TerminalFont::default().face();
+    assert_eq!(default, gpui::font("SauceCodePro Nerd Font Mono"));
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/SauceCodePro/SauceCodeProNerdFontMono-Regular.ttf"
+    );
+    let bundled = fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    for icon in [
+        0xe22c, 0xec19, 0xee9c, 0xf115, 0xe60e, 0xf090, 0xf08b, 0xf00ba, 0xf1c0,
+    ] {
+        assert!(mapped(&bundled, icon).is_some(), "no U+{icon:04X}");
+    }
+    assert_eq!(mapped(&bundled, 0x1fb00), None, "the reader finds anything");
+}
+
+/// The painter and the IME's candidate bounds must measure one face.
+#[gpui::test]
+fn issue_356_the_terminal_paints_with_the_fallback_face(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| crate::app::Smoke::new(cx));
+    view.update(cx, |this, cx| {
+        this.select_host("font-face");
+        this.terminal.font.family = "Menlo".into();
+        this.terminal.open = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.font.family, "Menlo");
+        assert_eq!(
+            this.terminal.painter.face(),
+            Some(&this.terminal.font.face())
+        );
+    });
 }

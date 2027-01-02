@@ -406,3 +406,43 @@ fn yt_7_the_load_publishes_before_it_replies() -> Row {
         "the fixture's table is not three hosts",
     )
 }
+
+/// Issue 129: a host whose sshd listens on another port, typed in Add host.
+#[test]
+fn issue_129_a_typed_port_is_the_port_that_is_scanned() -> Row {
+    let root = ok(Root::new("issue129"))?;
+    let saved = ok(root.store().load_hosts())?;
+    let mut flow = AddHostFlow::default();
+    check(flow.edit_host("xiaoxin@192.168.1.5:4396"), "typed")?;
+    let target = flow.begin_scan().ok_or("the typed host can be scanned")?;
+    let calls = RefCell::new(Vec::new());
+    let options = flow.scanned_options.clone().ok_or("default options")?;
+    let reply = ok(scan(
+        &saved,
+        target.clone(),
+        &Pending::Typed(options.clone()),
+        scanner(&root, &[K1], &calls),
+    ))?;
+    let calls = calls.into_inner();
+    check(calls.len() == 1, "one scan")?;
+    check(
+        calls[0].target()
+            == &Target {
+                user: "xiaoxin".into(),
+                host: "192.168.1.5".into(),
+                port: 4396,
+            },
+        "the user, address and port as typed",
+    )?;
+    check(
+        calls[0].pin_name().as_str() == "[192.168.1.5]:4396",
+        "the key is pinned for that port",
+    )?;
+    let Reply::Scanned(scanned, _, HostKeyScan::New(_), fingerprint) = reply else {
+        return Err("a new key is shown".into());
+    };
+    check(
+        flow.finish_bound_scan(&scanned, &options, &ScanOutcome::New { fingerprint }),
+        "the reply belongs to the typed host",
+    )
+}

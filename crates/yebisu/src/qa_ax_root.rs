@@ -25,6 +25,7 @@ impl Smoke {
                 let this = view.read(cx);
                 let mut fields = this.qa_ax_fields(window);
                 fields.extend(this.qa_ax_window_fields(window));
+                fields.extend(super::fonts::field(window.text_system()));
                 fields
             }))
         }
@@ -172,7 +173,7 @@ impl Smoke {
             // and the selected host (P11, P15).
             ("p0_input", json!(self.input.text)),
             ("font_size", json!(self.terminal_font_metrics(window).0)),
-            ("theme", json!(self.local_theme.key())),
+            ("theme", json!(self.theme_key())),
             ("host", json!(self.terminal.reconnect.target)),
             // L61: the sidebar row whose long-press menu is open, so the
             // edit-menu target test sees that menu still opens.
@@ -222,6 +223,11 @@ impl Smoke {
                             "title": confirm.question.title(),
                         })
                     }),
+            ),
+            // F25, F26: the title of the open question about a tab or terminal.
+            (
+                "close_ask",
+                (self.shell.close.ask.as_ref()).map_or(Value::Null, |ask| json!(ask.title)),
             ),
             ("host_settings_entry", self.host_entry_qa(window)),
             ("settings_host_line", settings_host_line),

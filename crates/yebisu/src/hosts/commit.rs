@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{Error, Result};
 use herdr_ssh::{KnownHosts, PinName, Pins};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// The target's saved state when a job started (F-4): a commit made for a
 /// stale job is refused.
@@ -131,6 +131,45 @@ impl Store {
     )]
     pub(crate) fn save_with_name(&self, target: &str, name: Option<&str>) -> Result<()> {
         self.save_host(target, name, None, None).map(drop)
+    }
+
+    /// Adds the hosts `merge` puts after the saved ones. It changes none that
+    /// is saved and pins nothing: the added hosts have no trusted key, unless
+    /// their address already had one.
+    pub(super) fn add_hosts<T>(
+        &self,
+        merge: impl FnOnce(&SavedHosts, &dyn Fn(&PinName) -> Result<bool>) -> Result<(SavedHosts, T)>,
+    ) -> Result<(SavedHosts, T)> {
+        let guard = settings_file_guard::lock()?;
+        let before = self.load_hosts()?;
+        let known_hosts = KnownHosts::new(self.root.join("ssh/known_hosts"));
+        let (after, answer) = merge(&before, &|name| match known_hosts.pins(name) {
+            Ok(Pins::None) => Ok(false),
+            Ok(Pins::Keys(keys)) => Ok(!keys.is_empty()),
+            Err(error) => Err(ssh_error(error)),
+        })?;
+        let added: BTreeSet<String> = after
+            .targets
+            .iter()
+            .filter(|target| !before.targets.contains(target))
+            .cloned()
+            .collect();
+        if added.is_empty() {
+            return Ok((before, answer));
+        }
+        routes::validate(&after).map_err(refused)?;
+        routes::validate_keys(&after, &added, &|name: &PinName| known_hosts.pins(name))
+            .map_err(refused)?;
+        // As for one new host: no approval of an old one carries over.
+        guard.retire()?;
+        for target in &added {
+            self.forget_settings_file_locked(target, &guard)?;
+        }
+        self.write(&after)?;
+        step("write");
+        routes::publish(&after)?;
+        step("publish");
+        Ok((after, answer))
     }
 
     pub(super) fn commit(

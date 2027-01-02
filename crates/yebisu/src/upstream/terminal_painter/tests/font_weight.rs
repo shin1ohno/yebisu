@@ -47,6 +47,89 @@ fn regular_and_bold_cells_shape_relative_to_the_configured_weight() {
     assert_eq!(glyphs::styled_font(&font, bold()).weight, FontWeight::BOLD);
 }
 
+/// Bold CJK falls back to a system face whose bold is far heavier than its
+/// regular, so it keeps the configured weight; Latin beside it stays bold.
+#[test]
+fn issue_1035_bold_cjk_keeps_the_configured_weight() {
+    let shaped = |weight, symbol: &str, modifier| {
+        let cell = CellData {
+            modifier,
+            ..cell(symbol)
+        };
+        glyphs::styled_font(&terminal_font(weight), glyphs::cell_style(&cell))
+    };
+    for (weight, bold) in [
+        (FontWeight::NORMAL, FontWeight::BOLD),
+        (FontWeight::MEDIUM, FontWeight::EXTRA_BOLD),
+    ] {
+        // The halfwidth kana and Hangul fall back to the same faces.
+        for symbol in ["粗", "あ", "한", "が", "ｱ", "ｶﾞ", "ﾡ"] {
+            assert_eq!(shaped(weight, symbol, BOLD).weight, weight, "{symbol}");
+            let slanted = shaped(weight, symbol, BOLD | ITALIC);
+            assert_eq!(slanted.weight, weight, "{symbol}");
+            assert_eq!(slanted.style, FontStyle::Italic, "{symbol}");
+        }
+        for symbol in ["v", "é", "\u{2026}"] {
+            assert_eq!(shaped(weight, symbol, BOLD).weight, bold, "{symbol}");
+            assert_eq!(shaped(weight, symbol, 0).weight, weight, "{symbol}");
+        }
+    }
+}
+
+/// The painter asks for that face, not only the rule.
+#[gpui::test]
+fn issue_1035_a_bold_row_paints_cjk_regular_and_latin_bold(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let painter = std::rc::Rc::new(std::cell::RefCell::new(TerminalPainter::default()));
+    let drawn = painter.clone();
+    cx.draw(Point::default(), size(px(800.), px(600.)), |_, _| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let bold = |symbol: &str| CellData {
+                    modifier: BOLD,
+                    ..cell(symbol)
+                };
+                let skip = CellData {
+                    skip: true,
+                    ..bold("")
+                };
+                let frame = FrameData {
+                    width: 3,
+                    height: 1,
+                    cells: vec![bold("粗"), skip, bold("v")],
+                    cursor: None,
+                    hyperlinks: vec![],
+                    graphics: vec![],
+                };
+                drawn.borrow_mut().paint_frame(
+                    &frame,
+                    bounds.origin,
+                    None,
+                    Ground::Opaque,
+                    10.,
+                    &font("Courier"),
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+            },
+        )
+        .size_full()
+    });
+    let mut shaped: Vec<_> = painter
+        .borrow()
+        .glyphs
+        .iter()
+        .map(|(style, symbol, _)| (symbol, style))
+        .collect();
+    shaped.sort_unstable();
+    assert_eq!(shaped, [("v".into(), bold()), ("粗".into(), REGULAR)]);
+}
+
 #[gpui::test]
 fn a_weight_only_change_discards_cached_glyphs(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| Empty);

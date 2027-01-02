@@ -1,0 +1,24 @@
+[package]
+name = "yebisu-parity-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The browser demo of yebisu-parity: one screen, JSON events in, JSON views out"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The workspace lints, except for the C ABI in src/abi.rs, which needs unsafe.
+[lints.rust]
+unsafe_code = "deny"
+unused_qualifications = "deny"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"
+
+[dependencies]
+serde_json.workspace = true
+yebisu-parity = { path = "../yebisu-parity" }

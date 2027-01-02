@@ -26,6 +26,7 @@ fn point(action: EntryAction, place: Place, enabled: bool) -> EntryPoint {
 
 fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
     match item {
+        OverflowItem::Compose => Some(EntryAction::Compose),
         OverflowItem::Paste => Some(EntryAction::Paste),
         OverflowItem::PasteImage => Some(EntryAction::PasteImage),
         OverflowItem::SelectText => Some(EntryAction::Select),
@@ -35,7 +36,8 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         OverflowItem::Reconnect => Some(EntryAction::Reconnect),
         OverflowItem::NewTab => Some(EntryAction::NewTab),
         OverflowItem::Split => Some(EntryAction::Split),
-        OverflowItem::CloseTab
+        OverflowItem::Quote
+        | OverflowItem::CloseTab
         | OverflowItem::Detach
         | OverflowItem::Pane1
         | OverflowItem::Pane2
@@ -43,7 +45,12 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         | OverflowItem::NextPane
         | OverflowItem::ZoomPane
         | OverflowItem::ClosePane
-        | OverflowItem::ResizePanes => None,
+        | OverflowItem::ResizePanes
+        | OverflowItem::PaneMap
+        | OverflowItem::FitTab
+        | OverflowItem::KeepSize
+        | OverflowItem::SwipeArrows
+        | OverflowItem::Resume => None,
     }
 }
 
@@ -110,6 +117,12 @@ fn frame_entry_points(state: &ChromeState, out: &mut Vec<EntryPoint>) {
         out.push(point(EntryAction::Reconnect, Place::StatusBar, true));
     }
     out.push(point(EntryAction::Shortcuts, Place::StatusBar, true));
+    for place in [Place::StatusBar, Place::MenuBar, Place::Keyboard] {
+        out.push(EntryPoint {
+            reason: (!state.connected).then_some(overflow_menu::NOT_CONNECTED),
+            ..point(EntryAction::Compose, place, state.connected)
+        });
+    }
     if state.sidebar_forced {
         // The status bar hides "Show sidebar" while the width forces the
         // rail; the rail's own toggle carries the reason.
@@ -141,12 +154,12 @@ fn frame_entry_points(state: &ChromeState, out: &mut Vec<EntryPoint>) {
                 ..point(action, Place::Keyboard, reason.is_none())
             });
         }
-        if state.find_available {
-            out.push(point(EntryAction::Find, Place::Keyboard, true));
-        }
         for action in [EntryAction::Paste, EntryAction::Copy] {
             out.push(point(action, Place::LongPress, true));
         }
+    }
+    if state.find_available {
+        out.push(point(EntryAction::Find, Place::Keyboard, true));
     }
 }
 
@@ -223,6 +236,7 @@ pub(crate) fn required_entry_actions(state: &ChromeState) -> Vec<EntryAction> {
         EntryAction::Split,
         EntryAction::Shortcuts,
         EntryAction::ToggleSidebar,
+        EntryAction::Compose,
         // Issue 140: the Host menu, a host row's long press and Shortcuts.
         EntryAction::ForwardPort,
     ]);

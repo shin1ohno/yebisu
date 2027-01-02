@@ -4,7 +4,7 @@
 //! case beside its negative one, so removing the gate fails a named case.
 use super::{
     tap::{finger, received, target},
-    touch::{card, centre, connected, hold, lift, opened, show, tap_button},
+    touch::{card, centre, connected, hold, lift, opened, pane_context, show, tap_button},
 };
 use crate::{
     app::Smoke,
@@ -44,7 +44,7 @@ fn record(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rc<RefCell<Calls>
 }
 
 /// Edits the shown surface, in the drawn copy and the reader's mailbox.
-fn edit_surface(
+pub(super) fn edit_surface(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     edit: impl FnOnce(&mut sheprd_client::protocol::PaneSurfaceFrame),
@@ -253,7 +253,12 @@ fn t5_disallowed_targets_never_open(cx: &mut TestAppContext) {
             Some(destination.as_str()),
             "{named}"
         );
-        tap_button(cx, "url-card-open");
+        // A path offers the file on its host instead (#958).
+        if card.names_path() {
+            assert!(cx.debug_bounds("url-card-open").is_none(), "{named}");
+        } else {
+            tap_button(cx, "url-card-open");
+        }
         assert_eq!(cx.opened_url(), None, "{named} opened");
         tap_button(cx, "url-card-cancel");
         edit_surface(&view, cx, |surface| {
@@ -427,20 +432,50 @@ fn t7_boot(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn t7_surface_revision(cx: &mut TestAppContext) {
-    revoked_by(cx, "surface", |this, _| {
+    kept_by(cx, "surface", |this, _| {
         bump_surface(this, |s| s.surface_revision += 1)
     });
 }
 
+/// A list of panes without its frame: the card waits for that, and nothing
+/// opens meanwhile.
 #[gpui::test]
 fn t7_projection_revision(cx: &mut TestAppContext) {
-    revoked_by(cx, "projection", |this, _| {
-        bump_surface(this, |s| s.projection_revision += 1)
+    let (view, cx, _wire) = connected(cx);
+    let shown = show(&view, cx, "plain");
+    let open = centre(cx, "url-card-open");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            bump_surface(this, |s| s.projection_revision += 1);
+            this.url_card_open(shown.token, window, cx);
+        })
     });
+    cx.run_until_parked();
+    finger(cx, open);
+    assert_eq!(opened(&view, cx), 0, "opened without a frame");
+    assert_eq!(cx.opened_url(), None);
+    let token = card(&view, cx).map(|card| card.token);
+    assert_eq!(token, Some(shown.token), "the card waits");
 }
 
-/// T7 on a surface with a pane: its content revision, or its rectangle.
-fn revoked_in_pane(cx: &mut TestAppContext, name: &str, change: fn(&mut PaneSurfacePane)) {
+/// Other content of the pane may change while the card is read, as long as
+/// its link is there.
+fn kept_by(cx: &mut TestAppContext, name: &str, change: Change) {
+    let (view, cx, _wire) = connected(cx);
+    let shown = show(&view, cx, "plain");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            change(this, window);
+            this.url_card_open(shown.token, window, cx);
+        })
+    });
+    assert_eq!(opened(&view, cx), 1, "{name}: the card went");
+    assert_eq!(cx.opened_url().as_deref(), Some(qa::PLAIN), "{name}");
+}
+
+/// T7 on a surface with a pane: its rectangle and its ID. Its content may
+/// change.
+fn in_pane(cx: &mut TestAppContext, name: &str, opens: u64, change: fn(&mut PaneSurfacePane)) {
     let (view, cx, _wire) = connected(cx);
     edit_surface(&view, cx, |surface| {
         let rect = SurfaceRect {
@@ -465,7 +500,7 @@ fn revoked_in_pane(cx: &mut TestAppContext, name: &str, change: fn(&mut PaneSurf
         }];
     });
     let shown = show(&view, cx, "plain");
-    assert!(shown.context.pane.is_some(), "{name}: no pane read");
+    assert!(pane_context(&shown).pane.is_some(), "{name}: no pane read");
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             bump_surface(this, |s| {
@@ -476,22 +511,22 @@ fn revoked_in_pane(cx: &mut TestAppContext, name: &str, change: fn(&mut PaneSurf
             this.url_card_open(shown.token, window, cx);
         })
     });
-    assert_eq!(opened(&view, cx), 0, "{name}: opened after the change");
+    assert_eq!(opened(&view, cx), opens, "{name}");
 }
 
 #[gpui::test]
 fn t7_pane_content_revision(cx: &mut TestAppContext) {
-    revoked_in_pane(cx, "content", |pane| pane.content_revision += 1);
+    in_pane(cx, "content", 1, |pane| pane.content_revision += 1);
 }
 
 #[gpui::test]
 fn t7_pane_rect(cx: &mut TestAppContext) {
-    revoked_in_pane(cx, "rect", |pane| pane.inner_rect.height -= 1);
+    in_pane(cx, "rect", 0, |pane| pane.inner_rect.height -= 1);
 }
 
 #[gpui::test]
 fn t7_pane_id(cx: &mut TestAppContext) {
-    revoked_in_pane(cx, "id", |pane| pane.pane_id = "w1:p2".into());
+    in_pane(cx, "id", 0, |pane| pane.pane_id = "w1:p2".into());
 }
 
 #[gpui::test]
@@ -603,4 +638,32 @@ fn t7_away_and_back(cx: &mut TestAppContext) {
     cx.update(|window, cx| view.update(cx, |this, cx| this.url_card_open(shown.token, window, cx)));
     assert_eq!(opened(&view, cx), 0, "a card came back after a change");
     assert!(card(&view, cx).is_none(), "the card came back");
+}
+
+/// herdr-app #1166: a card would show the address that hidden text hides.
+#[gpui::test]
+fn issue_1166_hidden_text_takes_its_link_card_along(cx: &mut TestAppContext) {
+    revoked_by(cx, "hidden text", |this, _| {
+        this.terminal_look.text_hidden = true
+    });
+}
+
+/// Neither a held finger nor a Command click names a hidden address.
+#[gpui::test]
+fn issue_1166_a_press_on_hidden_text_names_no_address(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    view.update(cx, |this, cx| {
+        this.terminal_look.text_hidden = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = target(&view, cx, "plain");
+    hold(cx, at);
+    lift(cx, at);
+    assert!(card(&view, cx).is_none(), "a card over hidden text");
+    super::tap::press(cx, at, super::tap::command());
+    assert_eq!(cx.opened_url(), None);
+    view.read_with(cx, |this, _| {
+        assert!(this.actions.key_status.is_none(), "the status line");
+    });
 }

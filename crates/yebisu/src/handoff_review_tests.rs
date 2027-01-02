@@ -191,7 +191,9 @@ fn clipboard_shortcuts_honor_all_command_priority_combinations(cx: &mut TestAppC
                 } else {
                     assert_eq!(
                         events,
-                        if clipboard_route && key == "v" && bits == 0 {
+                        if clipboard_route && key == "v" {
+                            // Shift (Paste image) takes the text when there
+                            // is no image (#1285).
                             vec![ClientPaneInputEvent::Paste("clipboard-sentinel".into())]
                         } else {
                             vec![]

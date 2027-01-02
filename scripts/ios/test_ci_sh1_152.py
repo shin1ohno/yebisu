@@ -237,6 +237,8 @@ UNRELATED = {
                         "that backgrounds the app sees the links given up as before",
     "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
                    "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
+    "deep_link": "outside the checks: yebisu:// links (parity #1826), polled from app.rs; it does nothing until the system hands "
+                 "one over, which no edit-menu check does",
     "error": "crate error type; a break here fails the compile in the check job",
     "et": "outside the checks: the ET transport of Herdr 2, called from core/transport.rs, liveness.rs, suspend.rs and "
           "the Edit host sheet; it dials ET only for a host saved with an ET destination, which no edit-menu check saves",
@@ -248,8 +250,15 @@ UNRELATED = {
     "grace": "the Background grace's state for background_grace.rs, no I/O (same decision as background_grace)",
     "handoff_qa": "YEBISU_HANDOFF_QA is set only by testSH154CoreImage (SmokeQA.swift:532), which none of the four checks runs",
     "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",
+    "host_env": "outside the checks: a saved host's variables in the Keychain, read by the Herdr 2 worker and the Edit host "
+                "sheet; no edit-menu check opens that sheet or saves a variable",
+    "host_shell": "outside the checks: the shell chosen for a saved host, read by the Herdr 2 worker and the + menu; no "
+                  "edit-menu check opens that menu or chooses a shell",
     "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
                      "no edit-menu check opens that page or reads a host file",
+    "host_text": "outside the checks: what a remote command printed, as one line of an SSH failure text; the edit-menu "
+                 "checks run on in-process mock peers, which start no remote command",
+    "host_files": "outside the checks: reads files of a host after a tap (parity #958, #91); no edit-menu check taps one",
     "hosts": "outside the checks: host list, called from terminal_view.rs",
     "input_indicator": "#139: tells the SDK the cursor cell moved (invalidate_character_coordinates); decides no "
                        "selection, edit or menu. Its call site is in terminal_view.rs, which the pattern matches",
@@ -262,7 +271,11 @@ UNRELATED = {
                 "Simulator launch with a YEBISU_ variable holds links, so no edit-menu check reaches it",
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
+    "motion": "draws what moves over the app (a working agent's ring, a mod's loops); without a slot, as in every edit-menu "
+              "check, it only passes the app through",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
+    "network_path": "outside the checks: the route lookup of the auto-redial (core_redial.rs), whose policy is off on a "
+                    "QA launch",
     "notification_settings": "unreferenced",
     "notification_view": "outside the checks: notification banner, called from app.rs",
     "notifications": "delivery and sound; only notifications/preferences.rs is matched",
@@ -271,16 +284,22 @@ UNRELATED = {
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",
+    "remote_sh": "outside the checks: wraps the scripts sent to a host over SSH (same decision as host_text)",
     "settings_spike": "referenced only by settings_pages/INTEGRATION.md",
     "setup": "outside the checks: pairing setup, called from app.rs",
     "split_keyboard_qa": "#277 Simulator QA, called from app.rs: splits the keyboard only with YEBISU_QA_SPLIT_INSET, "
                          "which only testKeyboardSplitInset (SmokeQA+SplitInset.swift) sets; no edit-menu check runs it",
     "suspend": "the Background teardown from reconnect.rs; it also keeps the selected view's last frame "
                "(A2). Called from reconnect.rs and background_grace.rs (same decision as reconnect)",
+    "terminal_contrast": "moves a terminal cell's text colour to a readable contrast in the painter; it "
+                         "reads and changes nothing that the edit menu uses",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
+    "terminal_tap": "presses a program's button; it sends nothing unless the pane reports the mouse, which no "
+                    "edit-menu fixture's pane does",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
+    "window_title": "the window's fixed name for the app switcher and the text-entry element's label; decides no selection, edit or menu",
 }
 
 
@@ -399,7 +418,7 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/native_menus.rs", "crates/yebisu/src/native_edit_qa.rs", "crates/yebisu/src/native_observer_qa.rs",
             "crates/yebisu/src/terminal_controls.rs", "crates/yebisu/src/terminal_input.rs", "crates/yebisu/src/terminal_view.rs",
             "crates/yebisu/src/input.rs", "crates/yebisu/src/input_geometry.rs",
-            "crates/yebisu/src/mock_peer.rs", "crates/yebisu/src/core_mock.rs", "crates/yebisu/src/core_view.rs", "crates/yebisu/src/core_paste_view.rs",
+            "crates/yebisu/src/mock_peer.rs", "crates/yebisu/src/core_mock.rs", "crates/yebisu/src/output_wake.rs", "crates/yebisu/src/core_view.rs", "crates/yebisu/src/core_paste_view.rs",
             "crates/yebisu/src/observation.rs", "crates/yebisu/src/observation/tests.rs",
             # Issue #142 stage 2: its subscriber feeds the input receipts every check reads through qa.state.
             "crates/yebisu/src/diagnostics.rs",
@@ -467,6 +486,8 @@ class PathFilterTests(unittest.TestCase):
         names, dirs = menu_names_and_dirs()
         self.assertIn("settings_view", names)
         self.assertIn("handoff_clipboard", names)
+        # The menu's Paste asks for a copied file first.
+        self.assertIn("clipboard_file", names)
         self.assertIn("core", dirs)
         for name in names:
             with self.subTest(name=name):

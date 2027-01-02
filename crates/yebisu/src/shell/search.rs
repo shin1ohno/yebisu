@@ -18,13 +18,17 @@ use std::{
     task::{Context as TaskContext, Poll},
 };
 
+pub(in crate::shell) mod keys;
+mod pull;
+pub(crate) mod recents;
 pub(crate) mod results;
+pub(crate) mod terminals;
 
 pub(crate) const TITLE: &str = "Search spaces and agents";
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const CANCEL_LABEL: &str = "Cancel search";
 pub(crate) const PLACEHOLDER: &str = "Name or host";
-pub(crate) const HINT: &str = "Type a space, agent or host name.";
+pub(crate) const HINT: &str = "Type a name, title, folder or host.";
 pub(crate) const UNAVAILABLE: &str = "This space is no longer available.";
 pub(crate) const POPOVER_WIDTH: f32 = 360.;
 pub(crate) const POPOVER_HEIGHT: f32 = 560.;
@@ -218,6 +222,10 @@ pub(crate) struct SearchState {
     next_session: u64,
     /// The magnifier's painted bounds, the popover's anchor.
     pub(crate) anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The terminals opened last (`recents.rs`).
+    pub(crate) recent: recents::RecentState,
+    /// The finger that pulls the sidebar's list down (`pull.rs`).
+    pull: yebisu_parity::jump::Pull,
 }
 
 impl std::fmt::Debug for SearchState {
@@ -378,7 +386,7 @@ impl Smoke {
         });
         // Registered first: `sync_handoff` now yields no stamp, so a Paste
         // that was being prepared is dropped at its completion check.
-        self.handoff.sync(None);
+        self.cover_selection();
         self.handoff.cancel();
         self.handoff.select_mode = false;
         cx.notify();

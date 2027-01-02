@@ -8,6 +8,7 @@
 //! official app's (`herdr-app/defaults/programs.json` `shells`), and a name
 //! is read as its `base` does (`herdr-app/src/programs.rs`): the last path
 //! part, without a login shell's leading `-` or a Windows `.exe`.
+use crate::shell::sidebar::agent_icon::AgentIcon;
 use sheprd_core_client::wire::{Terminal, TerminalState};
 
 // keep-sorted start
@@ -31,7 +32,7 @@ const SHELLS: [&str; 15] = [
 // keep-sorted end
 
 /// A program name as the official app compares it.
-fn base(name: &str) -> &str {
+pub(super) fn base(name: &str) -> &str {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let name = name.trim_start_matches('-');
     match name.len().checked_sub(4) {
@@ -54,13 +55,41 @@ pub(crate) fn runs_program(terminal: &Terminal) -> bool {
     if terminal.status.is_some() {
         return true;
     }
-    let program = terminal
+    program(terminal).is_some_and(|name| !is_shell(&name))
+}
+
+/// The program in the foreground, else the one the terminal was started with.
+fn program(terminal: &Terminal) -> Option<String> {
+    terminal
         .foreground
         .as_ref()
         .and_then(|fg| fg.argv.first().cloned().or_else(|| Some(fg.name.clone())))
         .filter(|name| !name.is_empty())
-        .or_else(|| terminal.argv.first().cloned());
-    program.is_some_and(|name| !is_shell(&name))
+        .or_else(|| terminal.argv.first().cloned())
+}
+
+/// Whether the live `terminal` has an agent in front: a known one, or a
+/// program that reported a status. The status of an agent that ended can stay
+/// while its shell is in front again.
+pub(super) fn runs_agent(terminal: &Terminal) -> bool {
+    let known = |name: &str| AgentIcon::from_app(Some(name)) != AgentIcon::Generic;
+    terminal.state == TerminalState::Live
+        && match program(terminal) {
+            Some(name) => !is_shell(&name) && (terminal.status.is_some() || known(&name)),
+            None => terminal.status.is_some(),
+        }
+}
+
+/// Whether the live `terminal` has Vim or one of its names in front, which
+/// has splits and keys of its own to move between them.
+pub(crate) fn runs_vim(terminal: &Terminal) -> bool {
+    terminal.state == TerminalState::Live
+        && program(terminal).is_some_and(|name| {
+            matches!(
+                base(&name),
+                "gvim" | "nvim" | "nvimdiff" | "vi" | "view" | "vim" | "vimdiff"
+            )
+        })
 }
 
 /// The addresses of the live terminals in `terminals` that run a program or

@@ -155,3 +155,80 @@ fn herdr2_tabs_keep_their_menu(cx: &mut TestAppContext) {
     assert!(menu(&view, cx).is_null());
     end_herdr2(&view, cx, &root);
 }
+
+/// A secondary click and a Control-click on a tab open that tab's menu and
+/// do nothing else: no other menu, no move, no close, nothing sent.
+#[gpui::test]
+fn issue_1059_a_right_click_on_a_tab_opens_its_menu(cx: &mut TestAppContext) {
+    let (view, receipts, cx) = herdr1(cx);
+    let id = view.read_with(cx, |this, _| this.row_tabs()[0].0.clone());
+    // The × is part of the tab: a secondary click there closes nothing.
+    for place in ["shell-tab-body-0", "shell-tab-close-0"] {
+        for (what, button, modifiers) in [
+            ("secondary click", MouseButton::Right, Modifiers::none()),
+            ("Control-click", MouseButton::Left, control()),
+        ] {
+            let at = middle(cx, place);
+            click(cx, at, button, modifiers);
+            assert_eq!(
+                tab_menu(&view, cx).as_deref(),
+                Some(id.as_str()),
+                "{what} on {place}"
+            );
+            assert!(cx.debug_bounds("shell-tab-menu").is_some(), "{what}");
+            assert!(menu(&view, cx).is_null(), "{what}: no agent menu");
+            assert!(space_menu(&view, cx).is_none(), "{what}: no space menu");
+            view.read_with(cx, |this, _| {
+                assert!(this.terminal.navigating.is_none(), "{what}: no move");
+                assert!(this.row_tabs()[0].2, "{what}: the same tab is focused");
+            });
+            assert_eq!(
+                super::agent_menu::h1_received(&view, &receipts, cx),
+                [] as [String; 0],
+                "{what}: nothing is sent"
+            );
+            view.update(cx, |this, cx| {
+                this.shell.rename.tab_menu = None;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    }
+}
+
+/// The same for a rail item: its menu opens and it is not opened.
+#[gpui::test]
+fn issue_1059_a_right_click_on_a_rail_item_opens_its_menu(cx: &mut TestAppContext) {
+    let (view, receipts, cx) = herdr1(cx);
+    view.update(cx, |this, cx| {
+        this.actions.board_hidden = true;
+        this.shell.frame.sidebar_collapsed = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for (what, button, modifiers) in [
+        ("secondary click", MouseButton::Right, Modifiers::none()),
+        ("Control-click", MouseButton::Left, control()),
+    ] {
+        let at = middle(cx, "rail-item-2");
+        click(cx, at, button, modifiers);
+        assert!(
+            cx.debug_bounds("rail-menu-open").is_some(),
+            "{what}: the rail item's menu is painted"
+        );
+        view.read_with(cx, |this, _| {
+            assert!(this.shell.rail.menu_open(), "{what}");
+            assert!(this.terminal.navigating.is_none(), "{what}: no move");
+        });
+        assert_eq!(
+            super::agent_menu::h1_received(&view, &receipts, cx),
+            [] as [String; 0],
+            "{what}: nothing is sent"
+        );
+        view.update(cx, |this, cx| {
+            this.dismiss_rail_menu();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+}

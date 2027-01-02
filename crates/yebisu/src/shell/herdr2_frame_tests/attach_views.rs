@@ -85,7 +85,7 @@ fn a_viewer_and_the_agent_it_shows_have_one_row() {
     assert_eq!(hosts[0].agents.len(), 2);
     drop_viewers(&mut hosts, &shows("work-pro", &[("t1r3", "sh1-cloud/t3r")]));
     assert_eq!(rows_of(&hosts[0]), [row("t1r3", "bonsai · work-pro")]);
-    assert_eq!(hosts[0].agents[0].shown, TITLE);
+    assert_eq!(hosts[0].agents[0].shown, format!("tb1 · {TITLE}"));
 }
 
 /// T1, as the sidebar builds it: the views come from the session's own list.

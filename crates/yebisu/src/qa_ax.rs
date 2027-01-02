@@ -20,6 +20,9 @@ use gpui::AnyElement;
 
 #[path = "qa_ax_core.rs"]
 pub(crate) mod core;
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[path = "qa_ax_fonts.rs"]
+mod fonts;
 #[path = "qa_ax_ids.rs"]
 pub(crate) mod ids;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
@@ -89,6 +92,19 @@ pub(crate) fn mark(id: &'static str, label: impl Into<gpui::SharedString>) -> Op
         let _ = (id, label);
         None
     }
+}
+
+/// Counts a press on `id` that its mark cannot see: a finger on a layer that
+/// takes touches as drags, which gave the touch back as a tap. No mouse event
+/// comes of such a touch.
+pub(crate) fn pressed(id: &'static str) {
+    if !enabled() {
+        return;
+    }
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    layer::pressed(id);
+    #[cfg(not(any(all(target_os = "ios", target_abi = "sim"), test)))]
+    let _ = id;
 }
 
 /// Sets one field of `qa.state` (for a QA mode's own state, such as a key

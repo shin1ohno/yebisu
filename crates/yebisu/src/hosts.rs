@@ -1,15 +1,21 @@
 //! Container-local endpoint persistence; host fingerprints are always read from pins.
+pub(crate) mod accounts;
 pub(crate) mod commit;
 mod delete;
 mod display;
 pub(crate) mod jump_lines;
+pub(crate) mod key_refused;
 pub(crate) mod mutants;
 pub(crate) mod pin_owners;
+pub(crate) mod reach;
 pub(crate) mod route_messages;
 pub(crate) mod routes;
 mod settings_file;
 pub(crate) mod settings_file_guard;
 pub(crate) mod ssh_options;
+pub(crate) mod stage;
+pub(crate) mod suggestions;
+pub(crate) mod transfer;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;
@@ -19,12 +25,7 @@ pub(crate) use settings_file::SettingsFile;
 use crate::{Error, Result};
 use herdr_ssh::{KnownHosts, PinName, Pins, Target};
 use ssh_options::SshOptions;
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{Read as _, Write as _},
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, fs, io::Read as _, path::PathBuf};
 
 pub(crate) struct Store {
     pub(crate) root: PathBuf,
@@ -78,20 +79,12 @@ impl Store {
     /// crash leaves either the old file or the new one, never a mix. Only
     /// `Store::commit` calls it (`hosts/commit.rs`).
     fn write(&self, hosts: &SavedHosts) -> Result<()> {
-        fs::create_dir_all(&self.root)?;
-        let path = self.root.join("yebisu-target.pending");
-        let result = (|| -> Result<()> {
-            let mut file = fs::File::create(&path)?;
-            file.write_all(hosts.encode().to_string().as_bytes())?;
-            file.sync_all()?;
-            fs::rename(&path, self.root.join("yebisu-hosts.json"))?;
-            fs::File::open(&self.root)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(path);
-        }
-        result
+        let bytes = hosts.encode().to_string();
+        let (name, pending) = ("yebisu-hosts.json", "yebisu-target.pending");
+        let bytes = bytes.as_bytes();
+        Ok(crate::persist::write_atomic(
+            &self.root, name, pending, bytes,
+        )?)
     }
 
     /// The pins of the saved `target`, under its pin name.
@@ -140,6 +133,8 @@ fn parse(target: &str) -> Result<Target> {
 }
 
 #[cfg(all(test, not(target_os = "ios")))]
+mod accounts_tests;
+#[cfg(all(test, not(target_os = "ios")))]
 mod commit_order_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod commit_tests;
@@ -171,6 +166,8 @@ mod storage_tests;
 pub(crate) mod test_support;
 #[cfg(all(test, not(target_os = "ios")))]
 mod tests;
+#[cfg(all(test, not(target_os = "ios")))]
+mod transfer_tests;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SavedHosts {

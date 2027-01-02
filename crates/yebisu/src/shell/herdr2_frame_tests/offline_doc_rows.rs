@@ -221,6 +221,7 @@ fn offline_doc_projection_preserves_document_rows() {
                 id: "one".into(),
                 name: "First".into(),
                 auto_name: true,
+                unconfirmed: false,
                 folder: String::new(),
                 tabs: Vec::new(),
                 busy: Vec::new(),
@@ -229,6 +230,7 @@ fn offline_doc_projection_preserves_document_rows() {
                 id: "two".into(),
                 name: "Second".into(),
                 auto_name: false,
+                unconfirmed: false,
                 folder: String::new(),
                 tabs: Vec::new(),
                 busy: Vec::new(),
@@ -236,7 +238,9 @@ fn offline_doc_projection_preserves_document_rows() {
         ]),
         selected: Some("two".into()),
         local: Vec::new(),
+        unplaced: None,
         version: 1,
+        made: None,
     };
     let listed = [SessionInfo {
         name: "default".into(),
@@ -487,7 +491,9 @@ fn offline_doc_cached(
             state,
             selected: None,
             local: (0..local_tabs).map(|n| vec![format!("t9{n}")]).collect(),
+            unplaced: None,
             version: 1,
+            made: None,
         }),
     }
 }
@@ -667,6 +673,7 @@ fn offline_doc_cached_space(id: &str, local: usize) -> crate::core::SessionInfo 
         id: id.into(),
         name: "Document".into(),
         auto_name: false,
+        unconfirmed: false,
         folder: String::new(),
         tabs: Vec::new(),
         busy: Vec::new(),
@@ -933,6 +940,7 @@ fn offline_doc_failed_reopen_retains_cache_then_refresh_replaces_it(cx: &mut Tes
         .as_array_mut()
         .unwrap_or_else(|| panic!("spaces"))
         .pop();
+    host.set_live(&["t1", "t2"]);
     host.doc().set_silent(value);
     let (peer, _) = host
         .recorded(false)

@@ -25,7 +25,9 @@ docs/p5-design.md), the ET transport of Herdr 2 (`et_dialed`,
 `et_dialed_host_address` for one without an ET destination, `et_parked`,
 `et_lost`, `et_revoked`, `et_pinned_ssh`, `et_refused_end` and the `et_ssh_*` reasons a dial
 took SSH; docs/et-transport.md), connection transitions, the display keep-awake hold (`keep_awake_on`,
-`keep_awake_off`, `keep_awake_refused`) and error categories. It does not serialize
+`keep_awake_off`, `keep_awake_refused`), why a mod publication was refused
+(`mod_refused_*`, each at most once per launch; the region shows the words) and
+error categories. It does not serialize
 tracing messages, span fields, host messages, addresses, terminal output,
 keys, IME, clipboard data, credentials or error bodies. A panic hook enqueues
 only `panic`; it never formats the panic payload into the file. The original

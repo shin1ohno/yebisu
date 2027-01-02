@@ -101,7 +101,7 @@ impl Icon {
             .items_center()
             .justify_center()
             .size(px(metric::TOUCH))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .child(self.draw(ink))
     }
 }

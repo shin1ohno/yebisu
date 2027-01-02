@@ -140,3 +140,18 @@ fn shortcut_style_and_server_switch_survive_restart() {
         "the server switch stays off"
     );
 }
+
+/// herdr-app #1517: off unless asked for, and kept once it is.
+#[test]
+fn issue_1517_the_pane_shadow_choice_survives_a_restart() {
+    let root = directory("pane-shadow");
+    let mut host = open(&root);
+    assert!(!host.draft.pane_shadow);
+    let mut values = host.draft.clone();
+    Choice::PaneShadow.set(&mut values, true);
+    host.edit(values);
+    wait(&mut host, SettingsHost::ready);
+    drop(host);
+    let restarted = open(&root);
+    assert!(Choice::PaneShadow.get(&restarted.draft));
+}

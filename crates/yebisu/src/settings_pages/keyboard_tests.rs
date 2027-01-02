@@ -79,9 +79,18 @@ fn terminal_priority_over_command_control_marks_every_command_unavailable() {
             help.available, !masked,
             "priority={priority} control={control}"
         );
-        // Settings and the clipboard rows are native selectors, never masked.
-        for label in ["Settings", "Copy", "Paste"] {
-            assert!(rows.iter().any(|row| row.label == label && row.available));
+        // Settings is a native selector, never masked; the clipboard keys go
+        // to the program, and their rows say so.
+        for (label, plain, sent) in [
+            ("Settings", "Settings · ⌘,", "Settings · ⌘,"),
+            ("Copy", "Copy · ⌘C", "Copy · ⌘C (sent to the program)"),
+            ("Paste", "Paste · ⌘V", "Paste · ⌘V (sent to the program)"),
+        ] {
+            let row = rows
+                .iter()
+                .find(|row| row.label == label)
+                .unwrap_or_else(|| panic!("missing {label}"));
+            assert_eq!(row.display(false), if masked { sent } else { plain });
         }
         for row in actions::catalog_effective(&terminal, &actions, true) {
             let page = rows

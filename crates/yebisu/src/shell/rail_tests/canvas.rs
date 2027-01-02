@@ -464,3 +464,21 @@ fn rail_menu_closes_on_an_outside_press_that_stays_out_of_the_terminal(cx: &mut 
         "fixture: terminal can select"
     );
 }
+
+#[gpui::test]
+fn issue_753_the_rails_menu_lights_the_row_under_the_pointer(cx: &mut TestAppContext) {
+    use crate::shell::menu_hover::tests::{lit, over};
+    let (view, cx) = show(cx, "alpha");
+    view.update(cx, |this, cx| {
+        this.select_host("zeta");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    press_rail_row(cx, "rail-item-1");
+    assert!(!lit(cx, "rail-menu-open"), "lit without a pointer");
+    over(cx, "rail-menu-open");
+    assert!(lit(cx, "rail-menu-open"));
+    over(cx, "rail-menu-new-tab");
+    assert!(!lit(cx, "rail-menu-open"));
+    assert!(!lit(cx, "rail-menu-new-tab"), "a disabled row");
+}

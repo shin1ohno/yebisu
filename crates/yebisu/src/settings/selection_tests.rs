@@ -129,3 +129,21 @@ fn sh1_151_strip_edit_before_load_preserves_other_fields(cx: &mut TestAppContext
         fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
     }
 }
+
+/// #943: After copying is kept under its own key; Keep, the default, is not
+/// written, and an unknown name is Keep.
+#[test]
+fn issue_943_after_copying_is_remembered() {
+    let field = &super::after_copy::AFTER_COPY;
+    let mut document = serde_json::Map::new();
+    let mut values = Values::default();
+    super::input_options::save(&mut document, &values);
+    assert_eq!(document.get("after_copy"), None);
+    values.clear_after_copy = true;
+    super::input_options::save(&mut document, &values);
+    assert_eq!(document["after_copy"], "clear");
+    let stored = serde_json::Value::Object(document);
+    assert!(field.read(&stored));
+    assert!(!field.read(&serde_json::json!({"after_copy": "other"})));
+    assert!(!field.read(&serde_json::json!({"copy_on_select": true})));
+}

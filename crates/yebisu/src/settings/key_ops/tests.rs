@@ -216,6 +216,7 @@ fn f09_f12_lost_or_wrong_reply_is_unknown_after_join() {
                     } else {
                         Err(Failure::Provider)
                     },
+                    waiting: Vec::new(),
                 });
             }
         });
@@ -462,4 +463,30 @@ fn f05_f06_confirm_entry_consumes_the_ticket_when_spawn_or_queue_is_refused() {
         assert!(!owner.confirm(ticket, true, false), "{refusal:?} reuse");
         assert_eq!(fake.replacements.load(Ordering::SeqCst), 0, "{refusal:?}");
     }
+}
+
+/// Review 8954263055: a key that is not the one this iPad had is said, with
+/// the saved hosts that still have the old line.
+#[test]
+fn review_8954263055_a_new_key_names_the_hosts_that_need_its_line() {
+    let container = super::super::key_memory::tests::Container::new("owner");
+    container.hosts(&["me@one", "me@two"]);
+    let line = |blob: &str| {
+        Ok(format!(
+            "restrict ecdsa-sha2-nistp256 {blob} herdr-ipad-iPad"
+        ))
+    };
+    let fake = Fake::new();
+    let show = |fake: &Arc<Fake>, blob: &str| {
+        *fake.result.lock().unwrap_or_else(|e| e.into_inner()) = line(blob);
+        let mut owner = Owner::new(fake.clone());
+        owner.memory = Some(container.0.clone());
+        assert!(owner.read_or_initialize());
+        settle(&mut owner);
+        assert!(owner.line().is_some_and(|line| line.contains(blob)));
+        owner.waiting_hosts
+    };
+    assert!(show(&fake, "AAAA").is_empty());
+    assert!(show(&fake, "AAAA").is_empty(), "the same key");
+    assert_eq!(show(&fake, "BBBB"), ["me@one", "me@two"]);
 }

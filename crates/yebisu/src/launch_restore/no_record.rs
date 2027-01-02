@@ -23,7 +23,7 @@ impl Smoke {
         if self.shell.hosts_sheet.add.is_some() {
             return;
         }
-        let automatic = self.terminal.reconnect.automatic;
+        let automatic = self.launch_dials();
         self.observation.record(serde_json::json!({
             "kind": "launch-default", "automatic": automatic,
             "hosts": self.setup.hosts.len(),
@@ -33,7 +33,7 @@ impl Smoke {
             return;
         }
         for host in self.setup.hosts.clone() {
-            let listed = self.list_spaces(&host, cx);
+            let listed = self.list_spaces(&host, None, cx);
             cx.spawn(async move |weak, cx| {
                 let listed = listed.await;
                 let _ = weak.update(cx, |this, cx| {

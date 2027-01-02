@@ -8,7 +8,7 @@
 //! boot (Herdr restarted) or a missing object closes the field. The boot is
 //! never mixed: a target keeps the boot it was opened on, and is moved only
 //! to a connection whose snapshot is of that boot.
-use super::{RenameTarget, herdr2::DocNames};
+use super::{RenameObject, RenameTarget, herdr2::DocNames};
 use crate::{app::Smoke, board::snapshot, live::Live, shell::HerdrKind};
 
 /// What the connection says about the open field's target.
@@ -69,6 +69,11 @@ impl Smoke {
         let Some(target) = self.shell.rename.session.as_ref().map(|s| s.target.clone()) else {
             return Bound::Waiting;
         };
+        if let RenameObject::Group(id) = target.object {
+            return self
+                .group_rename_unavailable(id)
+                .map_or(Bound::Current, Bound::Gone);
+        }
         if self.terminal.reconnect.suspended {
             return Bound::Waiting;
         }

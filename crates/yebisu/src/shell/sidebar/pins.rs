@@ -1,12 +1,23 @@
-//! Agent pins are scoped to a host, Herdr kind, daemon boot and pane.
+//! Agent pins are scoped to a host, Herdr kind, daemon and pane. The daemon is
+//! Herdr 1's boot, or the id of the Herdr 2 core that runs the session: that
+//! one stays the same over a reconnect, a drawn row's boot does not.
+//!
+//! Herdr's clients share a Herdr 2 pin as the terminal's `herdr.pinned` label.
+//! yebisu reads it; the pinned client has no call to write it, so a pin or an
+//! unpin made here is kept on this iPad and wins over the label.
 use super::{AgentIdentity, HerdrKind};
-use crate::{Error, Result, app::Smoke};
+use crate::{
+    Error, Result,
+    app::Smoke,
+    shell::{herdr2_frame::session::split_pane_identity, inbox::actions::AgentTarget},
+};
 use gpui::Context;
 use serde_json::Value;
 use sheprd_client::protocol::ClientShellSnapshot;
 use std::{
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    collections::BTreeMap,
+    fs::File,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -17,28 +28,105 @@ const MAX_FILE: u64 = 256 * 1024;
 struct Pin {
     id: AgentIdentity,
     boot: String,
+    /// Unpinned here although the shared label pins it.
+    off: bool,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Pins {
+pub(crate) struct Pins {
     newest_first: Vec<Pin>,
     revision: u64,
+    /// The connected Herdr 2 sessions; not kept in the file.
+    cores: BTreeMap<(String, String), CorePins>,
+}
+
+/// What one Herdr 2 session said last.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CorePins {
+    pub(crate) core_id: String,
+    /// Every listed terminal, and whether its shared label pins it.
+    pub(crate) terminals: BTreeMap<String, bool>,
 }
 
 impl Pins {
-    pub(super) fn index(&self, id: &AgentIdentity, boot: &str) -> Option<usize> {
-        self.newest_first
-            .iter()
-            .position(|p| p.id == *id && p.boot == boot)
+    /// An agent's place: the pins made here, newest first, then the shared
+    /// ones by address.
+    pub(crate) fn index(&self, id: &AgentIdentity, boot: &str) -> Option<usize> {
+        let (scope, shared) = match id.kind {
+            HerdrKind::Herdr1 => (boot, None),
+            HerdrKind::Herdr2 => {
+                let (session, address) = split_pane_identity(&id.pane);
+                let core = self.cores.get(&(id.host.clone(), session.to_owned()))?;
+                let label = core.terminals.get(address).is_some_and(|pinned| *pinned);
+                let before = core.terminals.keys().take_while(|at| *at != address);
+                let place = self.newest_first.len() + before.count();
+                (core.core_id.as_str(), label.then_some(place))
+            }
+        };
+        match self.own(id, scope) {
+            Some(index) => (!self.newest_first[index].off).then_some(index),
+            None => shared,
+        }
     }
 
-    fn toggle(&mut self, id: AgentIdentity, boot: String) {
-        if let Some(index) = self.index(&id, &boot) {
+    /// The entry this iPad keeps for an agent, a pin or an unpin.
+    fn own(&self, id: &AgentIdentity, scope: &str) -> Option<usize> {
+        self.newest_first
+            .iter()
+            .position(|p| p.id == *id && p.boot == scope)
+    }
+
+    /// Pins or unpins; false for a Herdr 2 agent whose core is not known.
+    pub(crate) fn toggle(&mut self, id: AgentIdentity, boot: String) -> bool {
+        let pinned = self.index(&id, &boot).is_some();
+        let (scope, label) = match id.kind {
+            HerdrKind::Herdr1 => (boot, false),
+            HerdrKind::Herdr2 => {
+                let (session, address) = split_pane_identity(&id.pane);
+                let key = (id.host.clone(), session.to_owned());
+                let Some(core) = self.cores.get(&key).filter(|c| !c.core_id.is_empty()) else {
+                    return false;
+                };
+                let label = core.terminals.get(address).copied().unwrap_or(false);
+                (core.core_id.clone(), label)
+            }
+        };
+        if let Some(index) = self.own(&id, &scope) {
             self.newest_first.remove(index);
-        } else {
-            self.newest_first.insert(0, Pin { id, boot });
+        }
+        // The label alone gives the wanted answer when the two agree.
+        if pinned == label {
+            let entry = Pin {
+                id,
+                boot: scope,
+                off: pinned,
+            };
+            self.newest_first.insert(0, entry);
         }
         self.revision += 1;
+        true
+    }
+
+    /// Takes what the Herdr 2 sessions of every host say now, and drops what
+    /// this iPad kept for terminals that are gone. A session that is not
+    /// connected keeps its entries.
+    pub(crate) fn take_cores(&mut self, cores: BTreeMap<(String, String), CorePins>) {
+        if self.cores == cores {
+            return;
+        }
+        let len = self.newest_first.len();
+        self.newest_first.retain(|pin| {
+            let (session, address) = split_pane_identity(&pin.id.pane);
+            let key = (pin.id.host.clone(), session.to_owned());
+            let core = cores.get(&key).filter(|core| !core.core_id.is_empty());
+            pin.id.kind != HerdrKind::Herdr2
+                || core.is_none_or(|core| {
+                    let label = core.terminals.get(address);
+                    core.core_id == pin.boot && label.is_some_and(|label| *label || !pin.off)
+                })
+        });
+        self.revision += u64::from(self.newest_first.len() != len);
+        self.cores = cores;
     }
 
     /// Drops every pin of a deleted saved host (#250).
@@ -96,11 +184,12 @@ impl Pins {
             newest_first.push(Pin {
                 id,
                 boot: string("boot")?,
+                off: pin["off"].as_bool().unwrap_or(false),
             });
         }
         Ok(Self {
             newest_first,
-            revision: 0,
+            ..Self::default()
         })
     }
 
@@ -113,29 +202,21 @@ impl Pins {
                     HerdrKind::Herdr1 => 1,
                     HerdrKind::Herdr2 => 2,
                 };
-                serde_json::json!({
+                let mut record = serde_json::json!({
                     "host": pin.id.host, "herdr": kind, "pane": pin.id.pane, "boot": pin.boot,
-                })
+                });
+                if pin.off {
+                    record["off"] = true.into();
+                }
+                record
             })
             .collect::<Vec<_>>();
         let bytes = serde_json::to_vec(&records).map_err(|_| invalid())?;
         if bytes.len() as u64 > MAX_FILE {
             return Err(invalid());
         }
-        fs::create_dir_all(root)?;
-        let pending = root.join("yebisu-agent-pins.pending");
-        let result = (|| -> Result<()> {
-            let mut file = File::create(&pending)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(&pending, root.join(FILE))?;
-            File::open(root)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(pending);
-        }
-        result
+        let pending = "yebisu-agent-pins.pending";
+        Ok(crate::persist::write_atomic(root, FILE, pending, &bytes)?)
     }
 }
 
@@ -160,6 +241,7 @@ impl Smoke {
     /// Keeps pins loaded and reconciled even while the sidebar header is hidden.
     pub(crate) fn load_sidebar_agent_pins(&mut self, cx: &mut Context<Self>) {
         self.flush_sidebar_pins(cx);
+        self.flush_space_groups(cx);
     }
 
     pub(crate) fn toggle_sidebar_agent_pin(
@@ -169,18 +251,13 @@ impl Smoke {
         generation: u64,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let current = self
-            .terminal_for(&id.host, id.kind)
-            .filter(|terminal| {
-                id.kind == HerdrKind::Herdr1
-                    && !terminal.core_mode
-                    && terminal.live.connected
-                    && terminal.link.generation == generation
-            })
-            .and_then(|t| crate::board::snapshot(&t.live));
-        if !current.is_some_and(|s| {
-            s.boot_id == boot && s.panes.iter().any(|pane| pane.pane_id == id.pane)
-        }) {
+        let target = AgentTarget {
+            epoch: self.agent_epoch(&id),
+            id,
+            boot: boot.to_owned(),
+            generation,
+        };
+        if !self.agent_target_current(&target) {
             return Err(Error::NativeMenu("Agent pane changed; reopen the menu"));
         }
         let state = &mut self.shell.sidebar;
@@ -189,8 +266,11 @@ impl Smoke {
         {
             return Err(Error::NativeMenu("Sidebar pins are unavailable"));
         }
-        state.pins.borrow_mut().toggle(id, boot.to_owned());
+        if !state.pins.borrow_mut().toggle(target.id, target.boot) {
+            return Err(Error::NativeMenu("Herdr 2 session not listed yet"));
+        }
         self.flush_sidebar_pins(cx);
+        self.redraw_inbox(cx);
         cx.notify();
         Ok(())
     }
@@ -199,7 +279,31 @@ impl Smoke {
     /// is rewritten without its pins.
     pub(crate) fn forget_sidebar_host(&mut self, host: &str, cx: &mut Context<Self>) {
         self.shell.sidebar.forget_host(host);
+        self.forget_recent_host(host, cx);
+        self.forget_inbox_host(host, cx);
+        self.flush_space_groups(cx);
         self.flush_sidebar_pins(cx);
+    }
+
+    /// A file that could not be read is never written over.
+    fn sidebar_pins_loaded(&mut self, root: PathBuf, result: Result<Pins>) {
+        let state = &mut self.shell.sidebar;
+        match result {
+            Ok(mut pins) => {
+                let cores = std::mem::take(&mut state.pins.borrow_mut().cores);
+                pins.take_cores(cores);
+                state.pins.replace(pins);
+                state.pin_store = Store::Ready {
+                    root,
+                    saved: 0,
+                    writing: false,
+                };
+            }
+            Err(error) => {
+                state.pin_store = Store::Unavailable;
+                self.terminal.live.status = error.to_string();
+            }
+        }
     }
 
     pub(super) fn flush_sidebar_pins(&mut self, cx: &mut Context<Self>) {
@@ -222,21 +326,7 @@ impl Smoke {
                 cx.spawn(async move |weak, cx| {
                     let result = load.await;
                     let _ = weak.update(cx, |this, cx| {
-                        let state = &mut this.shell.sidebar;
-                        match result {
-                            Ok(pins) => {
-                                state.pins.replace(pins);
-                                state.pin_store = Store::Ready {
-                                    root,
-                                    saved: 0,
-                                    writing: false,
-                                };
-                            }
-                            Err(error) => {
-                                state.pin_store = Store::Unavailable;
-                                this.terminal.live.status = error.to_string();
-                            }
-                        }
+                        this.sidebar_pins_loaded(root, result);
                         cx.notify();
                     });
                 })

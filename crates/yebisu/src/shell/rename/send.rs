@@ -119,6 +119,10 @@ impl Smoke {
         if text.is_empty() && !target.allows_empty() {
             return;
         }
+        if let RenameObject::Group(id) = target.object {
+            self.commit_group_name(id, &text, cx);
+            return;
+        }
         let sent = match target.kind {
             crate::shell::HerdrKind::Herdr2 => self.send_doc_rename(target, &text),
             crate::shell::HerdrKind::Herdr1 => self.send_rename_inner(target, &text),
@@ -165,9 +169,11 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh(target.object.closed_text().into()));
         }
-        if !target.object.method().advertised_in(&live.methods) {
-            return Err(crate::Error::Ssh(super::NO_METHOD.into()));
-        }
+        let method = target
+            .object
+            .method()
+            .filter(|method| method.advertised_in(&live.methods))
+            .ok_or_else(|| crate::Error::Ssh(super::NO_METHOD.into()))?;
         if normalize_name(&target.object.host_name(shown)) == text {
             return Ok(None);
         }
@@ -178,11 +184,7 @@ impl Smoke {
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
         let request = handle
-            .request(
-                &target.boot,
-                target.object.method(),
-                target.object.params(text),
-            )
+            .request(&target.boot, method, target.object.params(text))
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
         live.rename = Some(RenameTicket {
             request: request.clone(),
@@ -201,7 +203,7 @@ impl Smoke {
         });
         self.observation.record(serde_json::json!({
             "kind": "rename",
-            "method": target.object.method().as_str(),
+            "method": method.as_str(),
         }));
         Ok(Some(request))
     }

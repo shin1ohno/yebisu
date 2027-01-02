@@ -34,6 +34,9 @@ pub(crate) struct Retirement {
     pending: Option<Ticket>,
     prepared: Option<Ticket>,
     pub reason: Option<&'static str>,
+    /// Requests a host test's native side would have received.
+    #[cfg(test)]
+    pub requests: usize,
     #[cfg(target_os = "ios")]
     pub native: Option<crate::native_retirement::Binding>,
     #[cfg(target_os = "ios")]
@@ -108,6 +111,22 @@ impl Smoke {
         result
     }
 
+    /// A discard fence just dropped text or marked text that UIKit typed.
+    /// Without another request a refused retirement would leave the software
+    /// keyboard, which sends no key release, typing into the fence for good.
+    /// The dropped text is not kept, and one request follows one callback, so
+    /// a refusal never repeats by itself.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn retire_after_dropped_text(&mut self) {
+        let input = &self.terminal.input;
+        if input.requires_gesture()
+            && input.held_until_tap().is_none()
+            && input.destination.is_some()
+        {
+            self.request_text_retirement();
+        }
+    }
+
     #[cfg(not(target_os = "ios"))]
     pub(crate) fn request_text_retirement(&mut self) {
         // The search panel's field holds first responder until
@@ -116,6 +135,10 @@ impl Smoke {
             return;
         }
         if self.terminal.input.requires_gesture() {
+            #[cfg(test)]
+            {
+                self.retirement.requests += 1;
+            }
             self.retirement.reason = Some("Text input paused · native retirement unavailable");
         }
     }

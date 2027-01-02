@@ -3,8 +3,8 @@
 //! forwards, and the footer's Forward.
 use super::{
     CHIP_HEIGHT, CHIP_HIT_HEIGHT, CLOSE, CLOSE_WIDTH, FOOTER_HEIGHT, HEADER_HEIGHT, LIST_HEADING,
-    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, intro, sheet_top,
-    sheet_width,
+    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, SUBMIT_AND_OPEN, TITLE, chip_label, chips_heading,
+    hidden_ports_line, intro, sheet_top, sheet_width,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -59,7 +59,7 @@ impl Smoke {
             .text_color(rgb(color::TEXT))
             .border_1()
             .border_color(rgb(color::RAISED))
-            .rounded(px(radius::SHEET))
+            .rounded(radius::of(radius::SHEET))
             .shadow(vec![shadow::SHEET.box_shadow()])
             .overflow_hidden()
             .child(self.forward_sheet_header(cx))
@@ -133,6 +133,7 @@ impl Smoke {
             .child(
                 div()
                     .id("forward-close")
+                    .debug_selector(|| "forward-close".into())
                     .relative()
                     .w(px(CLOSE_WIDTH))
                     .h(px(metric::TOUCH))
@@ -153,7 +154,8 @@ impl Smoke {
     /// no tool to list them).
     fn forward_chips(&self, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ports = self.shell.forward_sheet.chips.as_ref()?;
-        if ports.is_empty() {
+        let hidden = hidden_ports_line(self.shell.forward_sheet.chips_hidden);
+        if ports.is_empty() && hidden.is_none() {
             return None;
         }
         let selected = self.shell.forward_sheet.selected_chip;
@@ -166,7 +168,7 @@ impl Smoke {
                 .px(px(CHIP_PADDING))
                 .flex()
                 .items_center()
-                .rounded(px(CHIP_RADIUS))
+                .rounded(radius::of(CHIP_RADIUS))
                 .border_1()
                 .when(chosen, |chip| {
                     chip.bg::<Rgba>(tint::SELECTED.into())
@@ -203,6 +205,13 @@ impl Smoke {
                         .child(chips_heading(name)),
                 )
                 .child(row)
+                .children(hidden.map(|line| {
+                    div()
+                        .debug_selector(|| "forward-chips-hidden".into())
+                        .text_points(text::SECONDARY)
+                        .text_color(rgb(color::MUTED))
+                        .child(line)
+                }))
                 .into_any_element(),
         )
     }
@@ -256,16 +265,21 @@ impl Smoke {
             .child(
                 div()
                     .id("forward-submit")
+                    .debug_selector(|| "forward-submit".into())
                     .relative()
                     .h(px(SUBMIT_HEIGHT))
                     .px(px(SUBMIT_PADDING))
                     .flex()
                     .items_center()
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .bg(rgb(color::ACCENT))
                     .text_color(rgb(color::BACKGROUND))
                     .font_weight(weight::SEMIBOLD)
-                    .child(SUBMIT)
+                    .child(if self.sheet_opens_page() {
+                        SUBMIT_AND_OPEN
+                    } else {
+                        SUBMIT
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         let _ = this.submit_forward(window, cx);
                     }))
@@ -368,7 +382,7 @@ fn row_button(
         .px(px(metric::INSET))
         .flex()
         .items_center()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .bg(rgb(ROW_BUTTON_FILL))
         .text_points(text::BASE)
         .child(label)

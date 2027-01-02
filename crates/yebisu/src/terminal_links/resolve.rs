@@ -20,7 +20,10 @@ use crate::{app::Smoke, live::Live, terminal::in_rect};
 use gpui::Context;
 use serde_json::{Value, json};
 use sheprd_client::{Method, protocol::PaneSurfaceFrame};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// How long a press waits for Herdr's answer before giving up.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -57,6 +60,16 @@ impl Mailbox {
     pub(crate) fn purpose(&self) -> Option<Purpose> {
         self.ticket.as_ref().map(|ticket| ticket.purpose)
     }
+}
+
+/// A press that found the connection's mailbox held by its reader, asked
+/// again at each poll.
+#[derive(Debug)]
+pub(crate) struct Ask {
+    surface: Arc<PaneSurfaceFrame>,
+    cell: (u16, u16),
+    pub(super) purpose: Purpose,
+    pressed: Instant,
 }
 
 #[derive(Clone)]
@@ -146,13 +159,15 @@ impl Smoke {
     /// Asks Herdr where the address at frame cell (`column`, `row`) ends.
     /// Returns false when this connection cannot ask: Herdr 2, whose frames
     /// prove their wraps with soft-wrap marks instead, or a daemon that does
-    /// not advertise the request.
+    /// not advertise the request. A mailbox its reader holds now says neither,
+    /// so the next poll asks.
     pub(super) fn resolve_link(
         &mut self,
-        surface: &PaneSurfaceFrame,
+        surface: &Arc<PaneSurfaceFrame>,
         (column, row): (u16, u16),
         purpose: Purpose,
     ) -> bool {
+        self.terminal.url_actions.ask = None;
         if self.terminal.core_mode {
             return false;
         }
@@ -160,7 +175,13 @@ impl Smoke {
             return false;
         };
         let Ok(mut live) = self.terminal.link.inbox.try_lock() else {
-            return false;
+            self.terminal.url_actions.ask = Some(Ask {
+                surface: surface.clone(),
+                cell: (column, row),
+                purpose,
+                pressed: Instant::now(),
+            });
+            return true;
         };
         if !Method::PaneLinkResolve.advertised_in(&live.methods) {
             return false;
@@ -210,8 +231,38 @@ impl Smoke {
         true
     }
 
+    /// Asks for a press that could not ask yet, on the screen it read.
+    fn retry_link_resolve(&mut self, cx: &mut Context<Self>) {
+        let Some(ask) = self.terminal.url_actions.ask.take() else {
+            return;
+        };
+        let current = self.terminal.coherent_frame().is_some_and(|(_, now)| {
+            now.boot_id == ask.surface.boot_id
+                && now.surface_revision == ask.surface.surface_revision
+                && now.projection_revision == ask.surface.projection_revision
+        });
+        let refusal = if !current {
+            Refusal::Changed
+        } else if ask.pressed.elapsed() >= TIMEOUT {
+            Refusal::Unanswered
+        } else if self.resolve_link(&ask.surface, ask.cell, ask.purpose) {
+            if let Some(again) = &mut self.terminal.url_actions.ask {
+                again.pressed = ask.pressed;
+            }
+            return;
+        } else {
+            Refusal::Unproven
+        };
+        match ask.purpose {
+            Purpose::CommandOpen => self.refuse_link(&refusal),
+            Purpose::CardPreview(token) => self.url_card_resolved(token, Err(refusal)),
+        }
+        cx.notify();
+    }
+
     /// Opens what Herdr's answer names, once it arrived; called every poll.
     pub(crate) fn poll_link_resolve(&mut self, cx: &mut Context<Self>) {
+        self.retry_link_resolve(cx);
         let (ticket, answer) = {
             let Ok(mut live) = self.terminal.link.inbox.try_lock() else {
                 return;
@@ -233,7 +284,8 @@ impl Smoke {
                 // A wrapped address is shown whole: no row of the screen
                 // shows it so.
                 let joined = resolved.joined.then_some(resolved.url.as_str());
-                self.open_web_link(&resolved.url, joined, cx);
+                // Only Herdr 1 is asked, whose terminals are the host's own.
+                self.open_web_link(&resolved.url, joined, None, cx);
             }
             (Purpose::CommandOpen, Err(reason)) => self.refuse_link(&reason),
             (Purpose::CardPreview(token), resolved) => self.url_card_resolved(token, resolved),
@@ -256,7 +308,15 @@ impl Smoke {
             return Err(Refusal::NoAddress);
         }
         let text = region_text(&surface, ticket.origin, &regions).ok_or(Refusal::Changed)?;
-        let url = plain::web(&text).ok_or(Refusal::NoAddress)?;
+        // Herdr reads on into Chinese or Japanese text; the address ends
+        // before it, as it does where no row edge is met.
+        let address = text.get(..plain::address_end(&text));
+        let url = address.and_then(plain::web).ok_or(Refusal::NoAddress)?;
+        let url = match plain::target(url) {
+            super::Target::Web(url) => url,
+            super::Target::Refused(refusal) => return Err(refusal),
+            super::Target::Terminal(_) => return Err(Refusal::NoAddress),
+        };
         Ok(Resolved {
             url,
             joined: regions.len() > 1,

@@ -7,6 +7,7 @@ use gpui::{
 #[derive(Clone, Copy)]
 pub(super) enum RailIcon {
     NewSpace,
+    Inbox,
     Hosts,
     Settings,
     Expand,
@@ -35,6 +36,7 @@ pub(super) fn icon(kind: RailIcon, enabled: bool) -> AnyElement {
             .debug_selector(move || {
                 match kind {
                     RailIcon::NewSpace => "rail-new-space-icon",
+                    RailIcon::Inbox => "rail-inbox-icon",
                     RailIcon::Hosts => "rail-hosts-icon",
                     RailIcon::Settings => "rail-settings-icon",
                     RailIcon::Expand => "rail-expand-icon",
@@ -61,6 +63,25 @@ fn draw(kind: RailIcon, bounds: Bounds<Pixels>, color: Hsla, window: &mut Window
             for ((x1, y1), (x2, y2)) in [((10., 4.), (10., 16.)), ((4., 10.), (16., 10.))] {
                 path.move_to(at(x1, y1));
                 path.line_to(at(x2, y2));
+            }
+        }
+        // A tray: not on the canvas, drawn in its icons' stroke.
+        RailIcon::Inbox => {
+            path.move_to(at(3., 11.));
+            for (x, y) in [
+                (5.5, 4.),
+                (14.5, 4.),
+                (17., 11.),
+                (17., 16.),
+                (3., 16.),
+                (3., 11.),
+                (7., 11.),
+                (8.5, 13.),
+                (11.5, 13.),
+                (13., 11.),
+                (17., 11.),
+            ] {
+                path.line_to(at(x, y));
             }
         }
         RailIcon::Hosts => {

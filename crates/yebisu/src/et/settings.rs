@@ -24,12 +24,7 @@ use super::{
     registry,
 };
 use crate::{Error, Result};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{Read as _, Write as _},
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, io::Read as _, path::Path};
 
 /// The file's name in the container directory.
 pub(crate) const FILE: &str = "yebisu-et.json";
@@ -176,20 +171,13 @@ pub(crate) fn host_in(root: &Path, target: &str) -> Option<HostEt> {
 /// Replaces the file in `root` with `settings`: a pending file, flushed,
 /// renamed over the old one, and the directory flushed.
 fn write(root: &Path, settings: &EtSettings) -> Result<()> {
-    fs::create_dir_all(root)?;
-    let pending = root.join(PENDING);
-    let result = (|| -> Result<()> {
-        let mut file = fs::File::create(&pending)?;
-        file.write_all(settings.encode().as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&pending, root.join(FILE))?;
-        fs::File::open(root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(pending);
-    }
-    result
+    let bytes = settings.encode();
+    Ok(crate::persist::write_atomic(
+        root,
+        FILE,
+        PENDING,
+        bytes.as_bytes(),
+    )?)
 }
 
 /// Sets `target`'s setting in `root`, its destination (or none) and its

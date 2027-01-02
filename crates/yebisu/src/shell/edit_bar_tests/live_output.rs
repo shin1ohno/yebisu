@@ -18,11 +18,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Wire = mpsc::Receiver<(u32, Vec<u8>)>;
+pub(super) type Wire = mpsc::Receiver<(u32, Vec<u8>)>;
 
-const ITEMS: [(EditBarItem, &str); 5] = [
+const ITEMS: [(EditBarItem, &str); 6] = [
     (EditBarItem::Copy, "edit-bar-copy"),
     (EditBarItem::CopyOneLine, "edit-bar-copy-one-line"),
+    (EditBarItem::Quote, "edit-bar-quote"),
     (EditBarItem::Paste, "edit-bar-paste"),
     (EditBarItem::PasteImage, "edit-bar-paste-image"),
     (EditBarItem::Cancel, "edit-bar-cancel"),
@@ -37,7 +38,7 @@ enum Input {
     Pointer,
 }
 
-fn pump(
+pub(super) fn pump(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -82,8 +83,29 @@ fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     }
 }
 
-/// The program writes `text` (the mock core echoes it into the pane).
-fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire, text: &str) {
+fn shows(this: &Smoke, text: &str) -> bool {
+    let surface = this.terminal.live.surface.as_ref();
+    surface.is_some_and(|surface| {
+        let frame = &surface.frame;
+        frame
+            .cells
+            .chunks(usize::from(frame.width).max(1))
+            .any(|row| {
+                let row: String = row.iter().map(|cell| cell.symbol.as_str()).collect();
+                row.contains(text)
+            })
+    })
+}
+
+/// The program writes `text` (the mock core echoes it into the pane), and the
+/// screen shows `shown`, its last part.
+fn program_writes(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    wire: &Wire,
+    text: &str,
+    shown: &str,
+) {
     let destination = view.update(cx, |this, _| {
         crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)
             .unwrap_or_else(|| panic!("destination"))
@@ -107,11 +129,15 @@ fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire,
         assert!(Instant::now() < deadline, "{text:?} not written");
         view.update(cx, |this, cx| this.poll_terminal(cx));
     }
+    // The terminal has the text now, but its echo is still to come. On a busy
+    // machine a quiet moment is no sign of it: a selection made before the
+    // echo would end with it.
+    pump(view, cx, "the echo", |this| shows(this, shown));
     settle(view, cx);
 }
 
 /// A Herdr 2 pane at `width` x 1000 with eight lines of output.
-fn session<'a>(
+pub(super) fn session<'a>(
     cx: &'a mut TestAppContext,
     host: &str,
     width: f32,
@@ -131,7 +157,7 @@ fn session<'a>(
     let rows = (0..8)
         .map(|row| format!("row {row} text\r\n"))
         .collect::<String>();
-    program_writes(&view, cx, &wire, &rows);
+    program_writes(&view, cx, &wire, &rows, "row 7 text");
     (view, cx, wire)
 }
 
@@ -144,7 +170,7 @@ fn cell(view: &Entity<Smoke>, cx: &mut VisualTestContext, col: f32, row: f32) ->
 }
 
 /// A trackpad drag from row 3 to row 5, below the bar at the terminal's top.
-fn drag_select(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn drag_select(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let (from, to) = (cell(view, cx, 1., 3.), cell(view, cx, 6., 5.));
     cx.simulate_mouse_move(from, None, Modifiers::none());
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
@@ -236,7 +262,7 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
                         selection.surface_text(surface, true),
                     )
                 });
-                program_writes(&view, cx, &wire, "tick");
+                program_writes(&view, cx, &wire, "tick", "tick");
                 assert!(
                     view.read_with(cx, |this, _| this.handoff.selection.is_some()),
                     "{case}: output on another row ended the selection"
@@ -272,6 +298,14 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
                         );
                         assert!(selection, "{case}: Copy keeps the selection");
                     }
+                    EditBarItem::Quote => {
+                        let quoted = view.read_with(cx, |this, cx| {
+                            let field = this.compose_field()?;
+                            Some(field.read(cx).composer().view().text.lines().count())
+                        });
+                        assert_eq!(quoted, Some(4), "{case}: three rows, an empty line");
+                        assert!(writes == 0, "{case}: Quote copied");
+                    }
                     EditBarItem::Paste => {
                         let deadline = Instant::now() + Duration::from_secs(10);
                         while !wire
@@ -292,14 +326,10 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
             }
         }
     }
-    // Only the compact bar moves Paste image to the ... menu (edit_bar_fit).
-    assert_eq!(
-        out_of_bar,
-        [
-            (EditBarItem::PasteImage, 340.),
-            (EditBarItem::PasteImage, 340.)
-        ]
-    );
+    // Only the compact bar moves Quote and Paste image to the ... menu
+    // (edit_bar_fit).
+    let moved = [(EditBarItem::Quote, 340.), (EditBarItem::PasteImage, 340.)];
+    assert_eq!(out_of_bar, [moved, moved].concat());
 }
 
 /// Output over the selected cells ends the selection; the same poll takes
@@ -312,7 +342,7 @@ fn output_over_the_selection_takes_the_edit_bar_away(cx: &mut TestAppContext) {
         drag_select(&view, cx);
         let copy = button(cx, "edit-bar-copy").unwrap_or_else(|| panic!("Copy"));
         // Rewrite row 4 (1-based 5), one of the selected rows.
-        program_writes(&view, cx, &wire, "\x1b[5;1Hrewritten");
+        program_writes(&view, cx, &wire, "\x1b[5;1Hrewritten", "rewritten");
         assert!(
             view.read_with(cx, |this, _| this.handoff.selection.is_none()),
             "{input:?}: the selected text changed but the selection stayed"

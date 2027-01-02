@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>yebisu 公式アプリ対応</title>
+<meta name="claude:search" content="Progress page for bringing every feature of the official Herdr iPad app to yebisu. Has a playable iPad screen with an agent inbox, row swipes, pane map, compose and key bar, a feature comparison table, a searchable list of issue decisions, and what the owner has to do. Teal ground with a dark iPad.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="page.css">
+<style>.scroll{overflow-x:auto}</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+<header class="band sky">
+  <div class="wide">
+    <h1>公式アプリの全機能を yebisu へ</h1>
+    <p class="lead" id="summary">集計を読み込んでいます。</p>
+    <nav class="scroll"><a href="#need">必要なもの</a><a href="#features">機能の対応表</a><a href="#issues">課題の対応表</a><a href="#measure">測り方</a></nav>
+  </div>
+  <div class="wide stage">
+    <div class="ipad"><div id="screen" class="screen" tabindex="0" aria-label="yebisu の画面の再現"><p class="boot">画面を準備しています。</p></div></div>
+    <aside class="try">
+      <h2>触って試せること</h2>
+      <ul id="hints"></ul>
+      <h2>端末に届いた文字</h2>
+      <ol id="wire" aria-live="polite"></ol>
+      <button id="reset" type="button">最初の状態に戻す</button>
+    </aside>
+  </div>
+  <p class="wide note">これはブラウザ用の再現で、描画は HTML です。並べ替え、未読、スワイプの判定、地図、作成、キー列、検索は、アプリに入れる Rust のコード（<code>yebisu-parity</code>）をそのまま動かしています。日本語 IME、マイク、写真の選択、指のスワイプは、iPad の実機でだけ確かめられます。登場するエージェントは架空です。</p>
+</header>
+<main>
+<section class="band" id="need"><div class="wide"><h2>あなたに必要なもの</h2><ol class="asks" id="asks"></ol></div></section>
+<section class="band tint" id="features"><div class="wide"><h2>機能の対応表</h2><p id="fsum"></p>
+  <div class="filters" role="group" aria-label="機能の絞り込み" id="ffilter"></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>公式アプリの機能</th><th>作業前</th><th>現在</th><th>内容</th></tr></thead><tbody id="ftable"></tbody></table></div></div></section>
+<section class="band" id="issues"><div class="wide"><h2>課題の対応表</h2><p id="isum"></p>
+  <div class="filters"><input id="iq" type="search" placeholder="番号、語句、理由で検索" aria-label="課題を検索"><select id="istate" aria-label="状態"></select><select id="iarea" aria-label="分野"></select></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>課題</th><th>判定</th><th>理由と検査</th><th>状態</th></tr></thead><tbody id="itable"></tbody></table></div>
+  <p class="more"><button id="imore" type="button">さらに表示</button></p></div></section>
+<section class="band tint" id="measure"><div class="wide"><h2>測り方と現在の値</h2><dl id="numbers"></dl><div id="rules"></div></div></section>
+</main>
+<script src="play.js"></script><script src="tables.js"></script>
+</body></html>

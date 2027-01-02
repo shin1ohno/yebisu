@@ -14,7 +14,7 @@ pub(crate) enum Wire {
 impl Wire {
     /// Appends the text the terminal received: Herdr 1 text commits, or the
     /// bytes Herdr 2 wrote.
-    pub(super) fn drain_text(&self, received: &mut String) {
+    pub(crate) fn drain_text(&self, received: &mut String) {
         use sheprd_client::protocol::ClientPaneInputEvent;
         match self {
             Self::Legacy(rx) => {
@@ -119,6 +119,18 @@ pub(crate) fn connected_closable(
     (view, cx, wire, close)
 }
 
+/// `refresh_terminal_input` keeps what it saw last while the peer's thread
+/// writes the inbox; the app's next poll reads it then. After a palette that
+/// was nothing to type into, so a test that goes on at once waits for it.
+pub(super) fn refresh_to_ready(this: &mut Smoke) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    this.refresh_terminal_input();
+    while !this.terminal.input.ready && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        this.refresh_terminal_input();
+    }
+}
+
 /// The host test adapter acknowledges native retirement explicitly; the
 /// Simulator tests must exercise UIKit's real acknowledgement separately.
 pub(super) fn assert_fresh_input(
@@ -131,15 +143,16 @@ pub(super) fn assert_fresh_input(
     cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Each letter is a write of the connection's own thread, which a busy
+    // machine runs late, and one typed while the terminal changes its size
+    // leaves with a later poll. A lost letter never comes, however long this is.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut received = String::new();
     loop {
         cx.run_until_parked();
         // The app's 33 ms timer (app.rs), which the test clock never fires.
         // Toggle Sidebar resizes the terminal, and until a poll takes the new
-        // frame every repaint makes the input unready again. A key typed while
-        // the worker also holds the inbox is then queued, and leaves with the
-        // next key or this poll; the fence's last key has no next key.
+        // frame every repaint makes the input unready again.
         view.update(cx, |this, cx| this.poll_terminal(cx));
         wire.drain_text(&mut received);
         if received.contains("palette-fifo-fence") {

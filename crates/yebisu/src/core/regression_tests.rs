@@ -463,3 +463,140 @@ fn sh1_155_inactive_keeps_core_identity_input_and_paint(cx: &mut TestAppContext)
         });
     }
 }
+
+/// Each switch attaches the tab's terminals again: the channels of the tab
+/// left behind must close, or every switch leaves one open for good.
+#[gpui::test]
+fn issue_751_switching_tabs_all_day_leaves_one_open_channel(cx: &mut TestAppContext) {
+    use super::live_core_tests::{tabs, wait_tab};
+    use std::sync::atomic::Ordering;
+    const ROUND_TRIPS: usize = 200;
+    let probe = crate::core_mock::paste::Probe::default();
+    let (backend, _wire) = crate::core_mock::Host::default()
+        .with_paste(false, probe.clone())
+        .unwrap_or_else(|e| panic!("peer: {e}"));
+    let view = cx.new(Smoke::new);
+    let cx = cx.add_empty_window();
+    view.update(cx, |this, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    wait_frame(&view, cx, |live| live.connected);
+    let first = tabs(&view, cx)[0].id.clone();
+    command(&view, cx, Command::NewTab);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while tabs(&view, cx).len() != 2 {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        assert!(Instant::now() < deadline, "second tab not listed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let second = tabs(&view, cx)[1].id.clone();
+    assert_ne!(first, second);
+    let before = probe.attached.load(Ordering::Acquire);
+    for _ in 0..ROUND_TRIPS {
+        for id in [&first, &second] {
+            command(&view, cx, Command::SelectTab(id.clone()));
+            wait_tab(&view, cx, id);
+        }
+    }
+    let attached = probe.attached.load(Ordering::Acquire);
+    assert_eq!(attached - before, 2 * ROUND_TRIPS, "one attach per switch");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let open = || attached - probe.detached.load(Ordering::Acquire);
+    while open() != 1 {
+        assert!(Instant::now() < deadline, "{} channels still open", open());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(tabs(&view, cx).len(), 2);
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
+/// Review 8276471800: `exit` in the last pane leaves its final screen, and
+/// the hosts and a new tab stay one tap away without a reconnect.
+#[gpui::test]
+fn review_8276471800_after_exit_the_hosts_and_a_new_tab_still_open(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let wire = start(&view, cx);
+    let type_text = |cx: &mut gpui::VisualTestContext, text: &str| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal_focus.focus(window, cx);
+                this.refresh_terminal_input();
+                this.terminal.input.fresh_gesture();
+                this.replace_text_in_range(None, text, window, cx);
+            });
+        });
+    };
+    type_text(cx, "exit\r");
+    assert_eq!(receive(&view, cx, &wire), (1, b"exit\r".to_vec()));
+    wait_frame(&view, cx, |live| {
+        live.status.contains("ended: 1") && text(live).contains("pane exited")
+    });
+    let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
+
+    view.update(cx, |this, cx| assert!(this.open_hosts(cx)));
+    cx.run_until_parked();
+    view.update(cx, |this, cx| {
+        assert!(this.shell.hosts_sheet.list_open, "the hosts are reachable");
+        this.hosts_close(cx);
+    });
+    cx.run_until_parked();
+
+    // As the New Tab button: refused if the ended pane made the catalog so.
+    view.update(cx, |this, _| {
+        this.run_action(sheprd_commands::Command::Tab)
+            .unwrap_or_else(|error| panic!("New Tab: {error}"));
+    });
+    wait_frame(&view, cx, |live| {
+        live.connected && !live.status.contains("ended") && live.surface.is_some()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)
+            .is_none()
+    }) {
+        assert!(Instant::now() < deadline, "the new pane takes no input");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    type_text(cx, "AFTER");
+    let (channel, bytes) = receive(&view, cx, &wire);
+    assert_eq!(bytes, b"AFTER");
+    assert_ne!(channel, 1, "typed into the new terminal");
+    view.update(cx, |this, _| {
+        assert_eq!(this.terminal.link.generation, generation, "no reconnect");
+        assert!(this.terminal.live.connected);
+        this.terminal.core.take();
+    });
+}
+
+/// Issue 2141: a window squeezed to one column while a program writes wide
+/// characters. The emulator cannot hold them in one column, and its panic
+/// ended the connection.
+#[gpui::test]
+fn issue_2141_a_squeezed_window_keeps_the_terminal_running(cx: &mut TestAppContext) {
+    let view = cx.new(Smoke::new);
+    let cx = cx.add_empty_window();
+    let wire = start(&view, cx);
+    let one = Size::new(1, 24).unwrap_or_else(|e| panic!("size: {e}"));
+    let whole = Size::new(80, 24).unwrap_or_else(|e| panic!("size: {e}"));
+    command(&view, cx, Command::Resize(one));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.refresh_terminal_input();
+            this.terminal.input.fresh_gesture();
+            this.replace_text_in_range(None, "界界", window, cx);
+        });
+    });
+    assert_eq!(receive(&view, cx, &wire).1, "界界".as_bytes());
+    command(&view, cx, Command::Resize(whole));
+    wait_frame(&view, cx, |live| {
+        live.connected
+            && text(live).contains('界')
+            && live.surface.as_ref().is_some_and(|s| s.frame.width == 80)
+    });
+    view.update(cx, |this, _| this.terminal.core.take());
+}

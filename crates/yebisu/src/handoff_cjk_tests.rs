@@ -66,6 +66,22 @@ fn check_cjk(a: &str, b: &str, c: &str, skip: bool) {
     }
     assert_eq!(select(&f, 3, 3).text().as_deref(), Some("本"));
 }
+/// #1627: a drag from 中 that stops on the left half of 文, and the way back.
+#[test]
+fn issue_1627_a_drag_ending_on_half_a_wide_character_highlights_all_of_it() {
+    for (first, second) in [("中", "文"), ("日", "本"), ("한", "국")] {
+        for (spacer, skip) in [("", false), (" ", false), ("", true)] {
+            let row = ["A", "B", first, spacer, second, spacer, "C", "D"];
+            let row = frame(&row, skip);
+            for (anchor, end) in [(2, 4), (4, 2)] {
+                let selection = select(&row, anchor, end);
+                let case = format!("{first}{second} {spacer:?} {skip} {anchor}..{end}");
+                assert_eq!(selection.highlights()[0].columns, 2..6, "{case}");
+                assert_eq!(selection.text(), Some(format!("{first}{second}")), "{case}");
+            }
+        }
+    }
+}
 #[test]
 fn sh1_150_vs16_preserves_real_space_and_covered_text() {
     for spacer in ["", " "] {

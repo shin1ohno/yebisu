@@ -3,7 +3,7 @@
 //! session, a sheet, a suspended app), and Herdr 1's Open, Pin and Rename…
 //! keep their actions.
 use super::agent_menu::{
-    H1_ROW, H2_ROW, Input, OPEN, PIN, RENAME, click, close_menu, drawn, end_herdr2, focused,
+    ESC, H1_ROW, H2_ROW, Input, OPEN, PIN, RENAME, click, close_menu, drawn, end_herdr2, focused,
     h1_received, herdr1, herdr2, herdr2_after, menu, middle, send, wait_for,
 };
 use crate::{
@@ -223,8 +223,11 @@ fn herdr1_items_keep_their_actions(cx: &mut TestAppContext) {
         this.shell.sidebar.is_agent_pinned(&id, "boot-v1")
     }));
     send(cx, H1_ROW, Input::ControlClick);
-    assert_eq!(menu(&view, cx)["items"], json!(["open", "unpin", "rename"]));
-    assert_eq!(drawn(cx), [OPEN, PIN, RENAME]);
+    assert_eq!(
+        menu(&view, cx)["items"],
+        json!(["open", "unpin", "rename", "send-esc"])
+    );
+    assert_eq!(drawn(cx), [OPEN, PIN, RENAME, ESC]);
     let unpin = middle(cx, PIN);
     click(cx, unpin, MouseButton::Left, Modifiers::none());
     assert!(!view.read_with(cx, |this, _| {

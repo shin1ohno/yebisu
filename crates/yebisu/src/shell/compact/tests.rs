@@ -9,7 +9,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size}
 fn compact_status_shows_saved_name_and_falls_back_to_derived_name(cx: &mut TestAppContext) {
     use crate::{
         hosts::test_support::{MINI, STUDIO, named_setup},
-        shell::ChromeState,
+        shell::{ChromeState, status_bar::status_line},
     };
 
     let view = cx.new(Smoke::new);
@@ -21,8 +21,12 @@ fn compact_status_shows_saved_name_and_falls_back_to_derived_name(cx: &mut TestA
         };
         for (target, label) in [(STUDIO, "Studio Mac"), (MINI, "mini")] {
             this.terminal.reconnect.target = target.into();
-            let (line, spoken) = this.compact_status_labels(&state);
-            assert_eq!(line, format!("{label} · Herdr 1 · Connected"));
+            let model = this.current_status_bar_model(&state);
+            let spoken = model.accessibility_label.clone();
+            assert_eq!(
+                status_line(&model),
+                format!("{label} · Herdr 1 · Connected")
+            );
             assert_eq!(spoken, format!("{label}, Herdr 1, Connected"));
         }
     });
@@ -47,11 +51,11 @@ fn page_row_takes_44_points_only_when_visible() {
         bottom: 0.0,
     };
     assert_eq!(
-        window.fit(false, false),
+        window.fit(false, false, true),
         TerminalFit::Fits(Rect::new(0.0, 53.0, 320.0, 680.0)),
     );
     assert_eq!(
-        window.fit(true, false),
+        window.fit(true, false, true),
         TerminalFit::Fits(Rect::new(0.0, 97.0, 320.0, 636.0)),
     );
 }
@@ -298,4 +302,141 @@ fn compact_settings_first_larger_click_and_qa_use_the_terminal_default(cx: &mut 
         assert!(Instant::now() < until, "settings saved");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// The selected tab's tint stays inside the Tabs card's rounded corners, for
+/// the first and last tab and for a row half scrolled out of the list.
+#[gpui::test]
+fn issue_566_the_selected_tab_stays_inside_the_rounded_card(cx: &mut TestAppContext) {
+    use crate::{
+        mock_peer,
+        shell::style::{radius, tint},
+    };
+    use std::time::{Duration, Instant};
+
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(320.0), px(834.0)));
+    let (client, _receipts) =
+        mock_peer::connect_quiet().unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, _| {
+        this.select_host("sandbox");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        !this.row_tabs().is_empty()
+    }) {
+        assert!(Instant::now() < deadline, "no tabs");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update(cx, |this, cx| {
+        this.toggle_compact_panel(super::Panel::Tabs);
+        cx.notify();
+    });
+    for (tabs, active, scrolled) in [(1, 0, 0.), (3, 0, 0.), (3, 2, 0.), (40, 1, 60.)] {
+        view.update(cx, |this, cx| {
+            let snapshot = this.terminal.live.snapshot.as_mut();
+            let snapshot = std::sync::Arc::make_mut(snapshot.unwrap_or_else(|| panic!("tabs")));
+            let mut tab = snapshot.tabs[0].clone();
+            tab.workspace_id = snapshot.focused_workspace_id.clone().unwrap_or_default();
+            snapshot.tabs = (0..tabs)
+                .map(|index| {
+                    tab.tab_id = format!("tab-{index}");
+                    tab.focused = index == active;
+                    tab.clone()
+                })
+                .collect();
+            let list = this.shell.indicators.compact_tabs.handle();
+            list.set_offset(gpui::point(px(0.), px(-scrolled)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let card = cx
+            .debug_bounds("shell-compact-tabs")
+            .unwrap_or_else(|| panic!("the Tabs card"));
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            // The card less its corner arcs.
+            let core = card.inset(px(radius::POPOVER)).scale(scale);
+            let radius = px(radius::POPOVER).scale(scale);
+            let selected = gpui::Rgba::from(tint::SELECTED).into();
+            let quads = window.painted_quads();
+            let tint = quads
+                .iter()
+                .find(|quad| quad.background == selected)
+                .unwrap_or_else(|| panic!("no selected tab"));
+            let shown = tint.bounds.intersect(&tint.content_mask.bounds);
+            assert!(!shown.is_empty(), "the selected tab is out of view");
+            for corner in [
+                shown.origin,
+                shown.top_right(),
+                shown.bottom_left(),
+                shown.bottom_right(),
+            ] {
+                let near = gpui::point(
+                    corner.x.clamp(core.left(), core.right()),
+                    corner.y.clamp(core.top(), core.bottom()),
+                );
+                let (x, y) = ((corner.x - near.x).0, (corner.y - near.y).0);
+                assert!(
+                    x.hypot(y) <= radius.0,
+                    "tab {active} of {tabs}: {corner:?} is outside {card:?}"
+                );
+            }
+        });
+    }
+}
+
+/// herdr-app #2106: in a short window the bars take a quarter of the height.
+/// A hardware keyboard has the keys, so their row is the terminal's.
+#[gpui::test]
+fn issue_2106_a_hardware_keyboard_gives_the_key_row_to_the_terminal(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(340.0), px(744.0)));
+    let (client, _receipts) =
+        crate::mock_peer::connect_quiet().unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, _| {
+        this.select_host("short");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.surface.is_some()
+    }) {
+        assert!(std::time::Instant::now() < deadline, "no frame");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut attached = |hardware: bool| {
+        view.update(cx, |this, cx| {
+            this.shell.fit.hardware_keyboard_attached = hardware;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let terminal = cx
+            .debug_bounds("shell-terminal")
+            .unwrap_or_else(|| panic!("terminal"));
+        let fit = view.update_in(cx, |this, window, _| {
+            this.compact_terminal_fit(window)
+                .and_then(|fit| fit.rect())
+                .unwrap_or_else(|| panic!("terminal fit"))
+        });
+        assert_eq!(terminal.size.height, px(fit.height), "fit and drawing");
+        (
+            terminal.size.height,
+            cx.debug_bounds("key-band-ctrl").is_some(),
+        )
+    };
+    let (touch, keys) = attached(false);
+    assert!(keys, "a finger needs the keys");
+    assert_eq!(attached(true), (touch + px(56.0), false));
+    assert_eq!(
+        attached(false),
+        (touch, true),
+        "back with the keyboard gone"
+    );
 }

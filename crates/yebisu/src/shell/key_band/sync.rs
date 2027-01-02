@@ -6,10 +6,10 @@
 use super::{
     Action,
     bar::{self, Layout, Surface},
-    keys,
 };
 use crate::{app::Smoke, layout::Size};
 use gpui::{Context, Edges, Modifiers, Pixels, Window};
+use yebisu_parity::key_rows::{EDIT_ID, catalog};
 
 /// What the last frame put on the row and the bar, and the press reader.
 #[derive(Debug, Default)]
@@ -49,12 +49,13 @@ impl Smoke {
     }
 
     /// The latch the band and the bar draw selected.
-    fn drawn_latch(&self) -> Modifiers {
+    pub(super) fn drawn_latch(&self) -> Modifiers {
         let destination = self.terminal.input.destination.as_ref();
         let state = &self.shell.frame.key_band;
         Modifiers {
             control: state.pressed(Action::Control, destination),
             alt: state.pressed(Action::Alt, destination),
+            shift: state.pressed(Action::Shift, destination),
             platform: state.pressed(Action::Command, destination),
             ..Modifiers::default()
         }
@@ -140,7 +141,7 @@ impl Smoke {
             }
         }
         self.shell.frame.key_bar.layout = layout.or(self.shell.frame.key_bar.layout);
-        let model = bar::model(layout, self.drawn_latch());
+        let model = bar::model(&self.shell.frame.key_rows, layout, self.drawn_latch());
         if self.shell.frame.key_bar.last.as_ref() == Some(&model) {
             return;
         }
@@ -155,11 +156,18 @@ impl Smoke {
         self.shell.frame.key_bar.last = Some(model);
     }
 
-    /// A press of the keyboard bar's item `id`.
+    /// A press of the keyboard bar's item `id`. The press waited in a queue:
+    /// a key deleted meanwhile does nothing, and its id is never used again.
     pub(crate) fn press_bar_key(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.frame.key_bar.presses += 1;
-        if let Some(key) = keys::by_id(id) {
-            self.press_key_band(key.action, window, cx);
+        if id == EDIT_ID {
+            self.open_key_rows(window, cx);
+            return;
+        }
+        let action = catalog::by_id(id).map(|key| key.action);
+        let custom = || self.shell.frame.key_rows.custom(id);
+        if let Some(action) = action.or_else(|| custom().map(|key| Action::Custom(key.id()))) {
+            self.press_key_band(action, window, cx);
         }
     }
 
@@ -199,21 +207,14 @@ impl Smoke {
         let latch: Vec<&str> = [
             (drawn.control, "ctrl"),
             (drawn.alt, "alt"),
+            (drawn.shift, "shift"),
             (drawn.platform, "cmd"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
         .collect();
         let items = model.map_or(0, |model| model.items().count());
-        let menu = model.map_or(0, |model| {
-            model
-                .items()
-                .map(|item| match item {
-                    bar::Item::More(entries) => entries.len(),
-                    _ => 0,
-                })
-                .sum::<usize>()
-        });
+        let menu = model.map_or(0, bar::Model::menu_keys);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let (sample, language) = (
             herdr_uikit::keyboard_placement_sample(window.window_handle()),

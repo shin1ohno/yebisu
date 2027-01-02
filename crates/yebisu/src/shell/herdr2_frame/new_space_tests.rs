@@ -98,6 +98,7 @@ fn click(cx: &mut gpui::VisualTestContext, name: &'static str) {
     cx.simulate_click(center, gpui::Modifiers::none());
 }
 
+#[track_caller]
 fn wait(
     view: &gpui::Entity<Smoke>,
     cx: &mut gpui::VisualTestContext,
@@ -246,7 +247,11 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
     view.update(cx, |this, _| this.terminal.core_test_backend = Some(mock));
     click(cx, "new-space-create-0");
     let name = view.read_with(cx, |this, _| {
-        assert!(!this.new_space_open());
+        // Create closes the sheet. This peer keeps no document, so its
+        // refusal, as soon as it is here, brings the sheet back (#981).
+        if let Some(sheet) = &this.shell.herdr2.new_space {
+            assert!(sheet.error.is_some(), "Create left the sheet open");
+        }
         this.terminal
             .core
             .as_ref()
@@ -256,6 +261,10 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
     });
     assert_eq!(name, "default", "no space-<ms> session");
     wait(&view, cx, |this| this.terminal.live.connected);
+    wait(&view, cx, |this| {
+        let sheet = this.shell.herdr2.new_space.as_ref();
+        sheet.is_some_and(|sheet| sheet.error.is_some())
+    });
     cx.run_until_parked();
     view.update(cx, |this, cx| {
         assert_eq!(this.shell.herdr2.selected_session(HOST), name);
@@ -274,7 +283,7 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
 #[gpui::test]
 fn herdr2_new_space_writes_document_space(cx: &mut gpui::TestAppContext) {
     use crate::core::herdr_doc_sync::{DocPlan, DocSource};
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     // Every terminal the document names is live: a space whose terminals
     // ended would be taken out of it (`core/ended_spaces.rs`).
     host.set_live(&["t1", "t2", "t30"]);
@@ -553,4 +562,410 @@ fn new_space_blocks_direct_core_paste_before_the_peer_fence(cx: &mut gpui::TestA
         bytes, b"core FIFO fence",
         "input leaked before the core FIFO fence"
     );
+}
+
+impl Smoke {
+    /// As the iOS-only probe of a tapped host starts (shell/demo_tests).
+    pub(crate) fn new_space_probe_started(&mut self) {
+        if let Some(chooser) = self.shell.herdr2.new_space.as_mut() {
+            chooser.checking = true;
+        }
+    }
+}
+/// Twelve machines: one full-width row each, and the one tapped is chosen.
+#[gpui::test]
+fn issue_1282_twelve_machines_get_a_readable_row_each(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    // Narrow enough to be tall; the second height does not hold the list.
+    for height in [1133., 480.] {
+        cx.simulate_resize(gpui::size(px(744.), px(height)));
+        view.update(cx, |this, cx| {
+            this.setup.hosts = (1..=12).map(|n| format!("studio-build-{n:02}")).collect();
+            this.open_new_space(cx);
+        });
+        cx.run_until_parked();
+        let rows = (0..12)
+            .map(|n| {
+                let name: &'static str = Box::leak(format!("new-space-host-{n}").into_boxed_str());
+                cx.debug_bounds(name)
+                    .unwrap_or_else(|| panic!("{name} is not laid out"))
+            })
+            .collect::<Vec<_>>();
+        let list = view.read_with(cx, |this, _| {
+            this.shell.indicators.new_space.handle().bounds()
+        });
+        for (n, row) in rows.iter().enumerate() {
+            assert!(row.size.height >= px(44.), "row {n}: {row:?}");
+            assert_eq!(row.left(), list.left(), "row {n}");
+            assert_eq!(row.right(), list.right(), "row {n}");
+            assert!(row.size.width >= px(200.), "row {n}: {row:?}");
+            if n > 0 {
+                assert!(
+                    row.top() >= rows[n - 1].bottom(),
+                    "row {n} is on its own line"
+                );
+            }
+        }
+        cx.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2_000.))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Started,
+            source: gpui::ScrollSource::Touch,
+        });
+        cx.run_until_parked();
+        let last = cx
+            .debug_bounds("new-space-host-11")
+            .unwrap_or_else(|| panic!("last row"));
+        assert!(
+            last.bottom() <= list.bottom() + px(0.5),
+            "{last:?} in {list:?}"
+        );
+        click(cx, "new-space-host-11");
+        cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            let chooser = this
+                .shell
+                .herdr2
+                .new_space
+                .as_ref()
+                .unwrap_or_else(|| panic!("chooser"));
+            assert_eq!(chooser.selected_host, Some(11));
+            let name = chooser.hosts[11].name.to_string();
+            assert!(name.contains("studio-build-12"), "{name}");
+            this.shell.herdr2.new_space = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// The New space button of the sidebar: painted at a full touch target and
+/// opening the chooser.
+fn tap_new_space_button(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let button = cx
+        .debug_bounds("shell-footer-new-space")
+        .unwrap_or_else(|| panic!("no New space button without a space"));
+    assert_eq!(button.size, gpui::size(px(44.), px(44.)));
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |this, _| this.new_space_open()));
+}
+
+/// After the last space closed, the wide layout still makes a new one.
+#[gpui::test]
+fn issue_1620_the_wide_layout_makes_a_space_after_the_last_one_closed(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::core::{
+        Command,
+        herdr_doc_sync::{DocPlan, DocSource},
+    };
+    let host = crate::core_mock::Host::own();
+    host.set_live(&["t1", "t2"]);
+    let mut value: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
+            .unwrap_or_else(|error| panic!("fixture: {error}"));
+    if let Some(spaces) = value["spaces"].as_array_mut() {
+        spaces.truncate(1);
+    }
+    let space = value["spaces"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    host.doc().set_silent(value);
+    let (backend, _) = host
+        .recorded(false)
+        .unwrap_or_else(|error| panic!("Herdr 2 peer: {error}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(px(1376.), px(1032.)));
+    view.update(cx, |this, _| {
+        this.setup.hosts = vec![HOST.into()];
+        this.select_host(HOST);
+        this.terminal.reconnect.begin(HOST.into());
+        this.terminal.open = true;
+        let generation = this.terminal.link.reset_for_core();
+        this.terminal.core_mode = true;
+        this.terminal.core = Some(
+            crate::core::Session::start_doc(
+                HOST.into(),
+                generation,
+                this.terminal.link.inbox.clone(),
+                move || Ok(backend),
+                None,
+                crate::shell::single_pane::Mailbox::detached(),
+                DocPlan {
+                    source: DocSource::Core,
+                    period: std::time::Duration::from_millis(200),
+                },
+            )
+            .unwrap_or_else(|error| panic!("start: {error}")),
+        );
+    });
+    wait(&view, cx, |this| this.core_tabs().len() == 2);
+    view.update(cx, |this, _| {
+        this.try_core_command(Command::CloseDocSpace(space.clone()))
+            .unwrap_or_else(|error| panic!("close: {error}"));
+    });
+    wait(&view, cx, |this| this.core_tabs().is_empty());
+    let spaces = || {
+        let (value, _) = host.doc().doc();
+        value["spaces"].as_array().cloned().unwrap_or_default()
+    };
+    assert_eq!(spaces(), [] as [serde_json::Value; 0]);
+    tap_new_space_button(&view, cx);
+    click(cx, "new-space-host-0");
+    cx.run_until_parked();
+    view.update(cx, |this, _| {
+        let chooser = this
+            .shell
+            .herdr2
+            .new_space
+            .as_mut()
+            .unwrap_or_else(|| panic!("chooser"));
+        chooser.select_kind(HerdrKind::Herdr2);
+        assert_eq!(chooser.selection(), Some((HOST, HerdrKind::Herdr2)));
+    });
+    cx.run_until_parked();
+    click(cx, "new-space-create-0");
+    wait(&view, cx, |this| this.core_tabs().len() == 1);
+    assert_eq!(spaces().len(), 1);
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shell-tab-0").is_some(), "its tab is drawn");
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
+type Receipts = std::sync::mpsc::Receiver<sheprd_client::protocol::ClientMessage>;
+
+/// A wide window on a Herdr 1 host that lists no workspace any more.
+fn without_workspaces(
+    cx: &mut gpui::TestAppContext,
+) -> (gpui::Entity<Smoke>, Receipts, &mut gpui::VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(px(1376.), px(1032.)));
+    let (client, receipts) =
+        workspace_peer().unwrap_or_else(|error| panic!("workspace peer: {error}"));
+    view.update(cx, |this, _| {
+        this.setup.hosts = vec![HOST.into()];
+        this.select_host(HOST);
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    wait(&view, cx, |this| this.terminal.live.surface.is_some());
+    view.update(cx, |this, _| {
+        let empty = |live: &mut crate::live::Live| {
+            let snapshot = live.snapshot.as_mut().unwrap_or_else(|| panic!("snapshot"));
+            let snapshot = std::sync::Arc::make_mut(snapshot);
+            snapshot.workspaces.clear();
+            snapshot.tabs.clear();
+            snapshot.panes.clear();
+            snapshot.agents.clear();
+            snapshot.focused_workspace_id = None;
+            snapshot.focused_tab_id = None;
+            snapshot.focused_pane_id = None;
+        };
+        empty(&mut this.terminal.live);
+        let mut inbox = this
+            .terminal
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        empty(&mut inbox);
+    });
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    (view, receipts, cx)
+}
+
+/// The methods the host was asked for.
+fn requested(receipts: &Receipts) -> Vec<serde_json::Value> {
+    use sheprd_client::protocol::ClientMessage;
+    let mut requests = Vec::new();
+    while let Ok(message) = receipts.recv_timeout(std::time::Duration::from_secs(1)) {
+        if let ClientMessage::ClientShellEndpointRequest { request, .. } = message {
+            let request: serde_json::Value =
+                serde_json::from_str(&request).unwrap_or_else(|error| panic!("request: {error}"));
+            requests.push(request["method"].clone());
+        }
+    }
+    requests
+}
+
+/// The same on Herdr 1, whose host lists no workspace any more.
+#[gpui::test]
+fn issue_1620_the_wide_layout_makes_a_workspace_after_the_last_one_closed(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, receipts, cx) = without_workspaces(cx);
+    tap_new_space_button(&view, cx);
+    click(cx, "new-space-host-0");
+    cx.run_until_parked();
+    click(cx, "new-space-create-0");
+    assert_eq!(requested(&receipts), ["workspace.create"]);
+}
+
+/// The tab row's + with no space open is drawn, and starts a space.
+#[gpui::test]
+fn issue_1899_the_new_tab_button_starts_a_space_when_none_is_open(cx: &mut gpui::TestAppContext) {
+    let (_view, receipts, cx) = without_workspaces(cx);
+    click(cx, "shell-new-tab");
+    assert_eq!(requested(&receipts), ["workspace.create"]);
+}
+
+/// Refusals of a space that come after the sheet closed.
+#[path = "new_space_tests/refused.rs"]
+mod refused;
+/// Opens New space and taps `host`.
+fn open_and_pick(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, host: &'static str) {
+    view.update(cx, |this, cx| this.open_new_space(cx));
+    cx.run_until_parked();
+    click(cx, host);
+    cx.run_until_parked();
+}
+
+fn selection(
+    view: &gpui::Entity<Smoke>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<(String, HerdrKind)> {
+    view.read_with(cx, |this, _| {
+        let chooser = this.shell.herdr2.new_space.as_ref()?;
+        let (host, kind) = chooser.selection()?;
+        Some((host.to_owned(), kind))
+    })
+}
+
+type Answers = std::rc::Rc<std::cell::RefCell<Vec<gpui::Task<Checked>>>>;
+
+/// A window with the hosts Studio Mac (index 0) and mini (index 1), whose
+/// probes give `answers`, last one first, or never answer. Returns the
+/// destinations asked.
+fn probed(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<Smoke>,
+    &mut gpui::VisualTestContext,
+    Answers,
+    std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+) {
+    let answers = Answers::default();
+    let asked = std::rc::Rc::<std::cell::RefCell<Vec<String>>>::default();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let executor = cx.background_executor.clone();
+    view.update(cx, |this, _| {
+        this.setup = crate::hosts::test_support::named_setup();
+        let (answers, asked) = (answers.clone(), asked.clone());
+        this.shell.herdr2.test_check = Some(TestCheck(Box::new(move |host| {
+            asked.borrow_mut().push(host.to_owned());
+            let answer = answers.borrow_mut().pop();
+            answer.unwrap_or_else(|| executor.spawn(std::future::pending()))
+        })));
+    });
+    (view, cx, answers, asked)
+}
+
+const STUDIO: &str = "dev@studio.local";
+
+/// Issue 292: a host already connected needs no answer to be used, and its
+/// probe is not started again while it runs.
+#[gpui::test]
+fn issue_292_a_known_herdr_can_be_chosen_while_the_host_is_asked(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, asked) = probed(cx);
+    view.update(cx, |this, _| {
+        this.terminal.reconnect.target = STUDIO.into();
+        this.terminal.open = true;
+        this.terminal.live.connected = true;
+        this.shell.herdr2.confirm_session(STUDIO, "default");
+        // Herdr 1 is not known: the panel still asks for it.
+        this.terminal.core_mode = true;
+    });
+    for _ in 0..2 {
+        open_and_pick(&view, cx, "new-space-host-0");
+        assert_eq!(
+            selection(&view, cx),
+            Some((STUDIO.to_owned(), HerdrKind::Herdr2))
+        );
+        view.read_with(cx, |this, _| {
+            let chooser = this.shell.herdr2.new_space.as_ref();
+            assert!(chooser.is_some_and(|chooser| chooser.checking));
+        });
+        assert!(cx.debug_bounds("new-space-kind-1").is_some(), "Herdr 2");
+        assert_eq!(*asked.borrow(), [STUDIO], "asked once");
+        click(cx, "new-space-cancel-0");
+        cx.run_until_parked();
+    }
+    // Create answers at once: here it says why it cannot, with setup busy.
+    open_and_pick(&view, cx, "new-space-host-0");
+    view.update(cx, |this, _| this.setup.busy = true);
+    click(cx, "new-space-create-0");
+    view.read_with(cx, |this, _| {
+        assert!(this.terminal.live.status.contains("host setup"));
+    });
+}
+
+#[gpui::test]
+fn issue_292_a_hosts_answer_is_kept_for_a_minute(cx: &mut gpui::TestAppContext) {
+    let (view, cx, answers, asked) = probed(cx);
+    let ready = |kinds: &[HerdrKind]| gpui::Task::ready(Ok(kinds.to_vec()));
+    // Out of reach first: that answer is not kept.
+    answers.borrow_mut().extend([
+        ready(&[HerdrKind::Herdr1]),
+        ready(&[HerdrKind::Herdr1]),
+        ready(&[]),
+    ]);
+    open_and_pick(&view, cx, "new-space-host-0");
+    assert_eq!(selection(&view, cx), None);
+    for _ in 0..3 {
+        click(cx, "new-space-cancel-0");
+        open_and_pick(&view, cx, "new-space-host-0");
+        assert_eq!(
+            selection(&view, cx),
+            Some((STUDIO.to_owned(), HerdrKind::Herdr1))
+        );
+        assert_eq!(asked.borrow().len(), 2);
+    }
+    cx.executor().advance_clock(check::KEPT);
+    click(cx, "new-space-cancel-0");
+    open_and_pick(&view, cx, "new-space-host-0");
+    assert_eq!(asked.borrow().len(), 3, "asked again after a minute");
+}
+
+/// An answer that comes late adds a choice; it does not change the one made,
+/// nor the host picked meanwhile.
+#[gpui::test]
+fn issue_292_a_late_answer_leaves_the_choice_alone(cx: &mut gpui::TestAppContext) {
+    let (view, cx, answers, asked) = probed(cx);
+    let executor = cx.executor();
+    let clock = executor.clone();
+    let slow = executor.spawn(async move {
+        clock.timer(std::time::Duration::from_secs(2)).await;
+        Ok(vec![HerdrKind::Herdr1, HerdrKind::Herdr2])
+    });
+    answers.borrow_mut().push(slow);
+    view.update(cx, |this, _| {
+        this.terminal.reconnect.target = STUDIO.into();
+        this.terminal.live.connected = true;
+    });
+    open_and_pick(&view, cx, "new-space-host-0");
+    let first = selection(&view, cx);
+    assert_eq!(first, Some((STUDIO.to_owned(), HerdrKind::Herdr1)));
+    assert!(cx.debug_bounds("new-space-kind-1").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(selection(&view, cx), first, "still Herdr 1");
+    assert!(cx.debug_bounds("new-space-kind-1").is_some(), "now offered");
+    view.read_with(cx, |this, _| {
+        let chooser = this.shell.herdr2.new_space.as_ref();
+        assert!(chooser.is_some_and(|chooser| !chooser.checking));
+    });
+    // The answer is fresh: another tap starts nothing.
+    click(cx, "new-space-host-0");
+    assert_eq!(asked.borrow().len(), 1);
 }

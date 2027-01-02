@@ -9,14 +9,26 @@ use crate::{
     terminal_input::Destination,
     upstream::wheel::{DEFAULT_MOUSE_SCROLL_LINES, WheelTarget, wheel_rows, wheel_target},
 };
-use gpui::{Context, DispatchPhase, HitboxBehavior, ScrollEvent, Window, canvas, prelude::*};
+use gpui::{
+    Context, DispatchPhase, HitboxBehavior, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
+    Window, canvas, prelude::*, px,
+};
+
+#[path = "terminal_wheel/page_keys.rs"]
+mod page_keys;
+#[path = "terminal_wheel/scrollbar.rs"]
+pub(crate) mod scrollbar;
+
 /// Wheel scrolling draws Herdr 1 scrollback between rows (issue #137 PR 4,
 /// owner decision 5). yebisu has no setting for it yet; the fork's default.
 pub(crate) const DEFAULT_SMOOTH_SCROLL: bool = true;
 
 use sheprd_client::{
     Method,
-    protocol::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame},
+    protocol::{
+        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame,
+        PaneSurfacePane,
+    },
 };
 
 impl Smoke {
@@ -28,12 +40,29 @@ impl Smoke {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
+                let (dragged, dragged_from) = (entity.clone(), hitbox.clone());
+                let (moved, released) = (entity.clone(), entity.clone());
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     // An occluding sheet or popover in front takes the scroll.
-                    if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
-                        return;
+                    let here = hitbox.should_handle_scroll(window);
+                    let _ = entity.update(cx, |this, cx| match phase {
+                        DispatchPhase::Capture => this.end_covered_swipe(event, here, window, cx),
+                        DispatchPhase::Bubble if here => this.terminal_wheel(event, window, cx),
+                        DispatchPhase::Bubble => {}
+                    });
+                });
+                Smoke::follow_drag_outside(dragged, dragged_from, window);
+                // A dragged scroll thumb follows outside the terminal too.
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = moved.update(cx, |this, cx| this.thumb_pointer_moved(event, cx));
                     }
-                    let _ = entity.update(cx, |this, cx| this.terminal_wheel(event, window, cx));
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = released
+                            .update(cx, |this, cx| this.thumb_pointer_up(event, window, cx));
+                    }
                 });
             },
         )
@@ -52,8 +81,13 @@ impl Smoke {
         if self.front_layers.covers(event.position, window) {
             return;
         }
+        // What was pressed is no longer under the pointer.
+        self.handoff.click = None;
         // A scroll outside an open link card closes it, then scrolls once.
         self.url_card_outside_scroll(cx);
+        if self.swipe_for_arrows(event, window, cx) {
+            return;
+        }
         if self.find.is_some()
             || self.find_handoff.paused
             || self.terminal.input.composition.marked.is_some()
@@ -81,7 +115,13 @@ impl Smoke {
         let Some(target) = pointed_target(&geometry, &surface, event.position) else {
             return;
         };
-        cx.stop_propagation();
+        // Sideways motion that no program reads goes on to the coast stop
+        // behind this canvas (terminal_view.rs), which ends its momentum: a
+        // coast that moves nothing would only take the next tap.
+        if target.mouse_reporting || !sideways(event) {
+            cx.stop_propagation();
+        }
+        let event = &self.feel.scroll_speed.scaled(event);
         let mut steps = self.terminal.wheel.steps(
             &target,
             event,
@@ -143,9 +183,10 @@ impl Smoke {
             && surface.popup.is_none()
     }
 
-    /// Herdr 1 takes the pane's events in one message; the Herdr 2 worker
-    /// writes each to the pane's own terminal.
-    fn send_wheel(
+    /// Mouse input for `pane`, which need not be the focused one. Herdr 1 takes
+    /// the pane's events in one message; the Herdr 2 worker writes each to the
+    /// pane's own terminal.
+    pub(crate) fn send_wheel(
         &self,
         destination: &Destination,
         pane: &InputTarget,
@@ -192,66 +233,107 @@ impl Smoke {
     /// reads neither the mouse nor the alternate screen: a program would read
     /// it as reports or arrow keys. Returns whether a request was made.
     pub(crate) fn scroll_to_bottom(&mut self, pane_id: &str) -> bool {
+        self.scroll_history(pane_id, 0)
+    }
+
+    /// Whether `scroll_history` can move `pane`.
+    pub(crate) fn scrolls_history(&self, pane: &PaneSurfacePane) -> bool {
+        pane.scroll.is_some() && self.can_scroll(pane)
+    }
+
+    /// Scrolls `pane_id` to `wanted` rows above its bottom, by the ways of
+    /// `scroll_to_bottom`.
+    pub(crate) fn scroll_history(&mut self, pane_id: &str, wanted: u64) -> bool {
+        let surface = self.terminal.live.surface.as_ref();
+        let offset = surface
+            .and_then(|surface| surface.panes.iter().find(|pane| pane.pane_id == pane_id))
+            .and_then(|pane| pane.scroll)
+            .map(|scroll| scroll.offset_from_bottom)
+            .filter(|offset| *offset != wanted);
+        offset.is_some_and(|offset| self.scroll_pane(pane_id, offset, wanted))
+    }
+
+    /// Whether `scroll_pane` can move `pane` (see there).
+    fn can_scroll(&self, pane: &PaneSurfacePane) -> bool {
+        !(pane.mouse_reporting || pane.alternate_screen_active)
+            || (self.terminal.core.is_none()
+                && Method::PaneScroll.advertised_in(&self.terminal.live.methods))
+    }
+
+    /// Asks Herdr 1 to show `pane_id` from `to` rows above its bottom.
+    fn request_scroll(
+        &self,
+        destination: &Destination,
+        pane_id: &str,
+        to: u64,
+    ) -> crate::Result<String> {
+        let link = &self.terminal.link;
+        let handle = link.handle.as_ref();
+        let params = serde_json::json!({"pane_id": pane_id, "offset_from_bottom": to});
+        handle
+            .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?
+            .request(&destination.boot, Method::PaneScroll, params)
+            .map_err(|error| crate::Error::Ssh(error.to_string()))
+    }
+
+    /// Moves `pane_id` from `from` rows above its bottom to `to`, by the ways
+    /// `scroll_to_bottom` names. Returns whether a request was made.
+    fn scroll_pane(&mut self, pane_id: &str, from: u64, to: u64) -> bool {
         let Some(destination) = self.terminal.input.destination.clone() else {
             return false;
         };
-        let Some(surface) = self.terminal.live.surface.clone() else {
+        let surface = self.terminal.live.surface.as_ref();
+        let pane = surface.and_then(|surface| surface.panes.iter().find(|p| p.pane_id == pane_id));
+        if !pane.is_some_and(|pane| self.can_scroll(pane)) {
             return false;
-        };
-        let Some(pane) = surface.panes.iter().find(|pane| pane.pane_id == pane_id) else {
+        }
+        let asks = self.terminal.core.is_none()
+            && Method::PaneScroll.advertised_in(&self.terminal.live.methods);
+        if !asks {
+            // Without the method, the wheel scrolls the scrollback.
+            return self.scroll_by_wheel(pane_id, from, to);
+        }
+        if self.terminal.link.handle.is_none() {
             return false;
-        };
-        let Some(offset) = pane
-            .scroll
-            .map(|scroll| scroll.offset_from_bottom)
-            .filter(|offset| *offset > 0)
-        else {
-            return false;
-        };
-        let wheel = |offset: u64| ClientPaneInputEvent::Mouse {
-            kind: ClientMouseKind::ScrollDown,
-            position: ClientMousePosition::Cell { column: 0, row: 0 },
-            geometry: None,
-            modifiers: 0,
-            lines: u16::try_from(offset).unwrap_or(u16::MAX),
-        };
-        let reads_wheel = pane.mouse_reporting || pane.alternate_screen_active;
-        let result = if let Some(core) = &self.terminal.core {
-            if reads_wheel {
-                return false;
-            }
-            // The emulator scrolls its own history; one event, any count.
-            core.send(crate::core::Command::Wheel {
-                destination: destination.clone(),
-                pane: pane_id.to_owned(),
-                event: wheel(offset),
-            })
-        } else if Method::PaneScroll.advertised_in(&self.terminal.live.methods) {
-            let Some(handle) = &self.terminal.link.handle else {
-                return false;
-            };
-            handle
-                .request(
-                    &destination.boot,
-                    Method::PaneScroll,
-                    serde_json::json!({"pane_id": pane_id, "offset_from_bottom": 0}),
-                )
-                .map(drop)
-                .map_err(|error| crate::Error::Ssh(error.to_string()))
-        } else if !reads_wheel {
-            // Without the method, the wheel scrolls the scrollback back down.
-            self.terminal.link.send_wheel(
-                &destination,
-                &InputTarget::Pane(pane_id.to_owned()),
-                vec![wheel(offset)],
-            )
-        } else {
-            return false;
-        };
-        if let Err(error) = result {
+        }
+        if let Err(error) = self.request_scroll(&destination, pane_id, to) {
             self.terminal.live.status = error.to_string();
         }
         true
+    }
+
+    /// Scrolls `pane_id`, whose program must read neither the wheel nor the
+    /// alternate screen's arrow keys, from one offset to the other.
+    fn scroll_by_wheel(&mut self, pane_id: &str, from: u64, to: u64) -> bool {
+        let Some(destination) = self.terminal.input.destination.clone() else {
+            return false;
+        };
+        // The emulator scrolls its own history; one event, any count.
+        let event = ClientPaneInputEvent::Mouse {
+            kind: if to > from {
+                ClientMouseKind::ScrollUp
+            } else {
+                ClientMouseKind::ScrollDown
+            },
+            position: ClientMousePosition::Cell { column: 0, row: 0 },
+            geometry: None,
+            modifiers: 0,
+            lines: u16::try_from(to.abs_diff(from)).unwrap_or(u16::MAX),
+        };
+        let pane = InputTarget::Pane(pane_id.to_owned());
+        if let Err(error) = self.send_wheel(&destination, &pane, vec![event]) {
+            self.terminal.live.status = error.to_string();
+        }
+        true
+    }
+}
+
+/// Whether `event` moves sideways only, as a finger's pan does once GPUI has
+/// locked its axis.
+fn sideways(event: &ScrollEvent) -> bool {
+    match event.delta {
+        ScrollDelta::Pixels(delta) => delta.x != px(0.) && delta.y == px(0.),
+        ScrollDelta::Lines(delta) => delta.x != 0. && delta.y == 0.,
     }
 }
 

@@ -146,16 +146,24 @@ class LifecycleWaits(unittest.TestCase):
 
 
 class SelectionAfterScroll(unittest.TestCase):
-    """Issue #161: the scroll in SH1-151 ends in a fling that reaches the content's end. The gpui-pre fork ends
-    such a fling, so the first tap after the drag must press Double tap itself: no touch-ready press, no pause."""
+    """Issue #161: the last scroll in SH1-151 ends in a fling at the content's end. The gpui-pre fork ends such a
+    fling, so the first tap after the drag must press Close itself: no touch-ready press, no pause. A page that
+    still moves takes the first touch as a catch, so the scroll to the edits waits until it rests."""
 
-    def test_the_first_tap_after_the_scroll_is_the_edit(self):
+    def test_the_edit_waits_for_the_page_to_rest(self):
         test = statements(body(swift_source(), "func testSH1151SelectionSettings("))
         drag = next(at for at, line in enumerate(test) if "thenDragTo:" in line)
-        press = next(at for at, line in enumerate(test) if line.startswith("try qa.press(QAIds.startDoubleTap"))
-        self.assertEqual(drag + 1, press, "the drag, then at once the Double tap press")
-        self.assertNotIn("touchReady", "\n".join(test[drag:press + 1]))
-        self.assertNotIn("sleep(", "\n".join(test[drag:press + 1]))
+        self.assertEqual(test[drag + 1], "try qa.rests(QAIds.startDoubleTap)")
+        self.assertTrue(test[drag + 2].startswith("try qa.press(QAIds.startDoubleTap"), test[drag + 2])
+
+    def test_the_first_tap_after_the_fling_at_the_end_presses(self):
+        test = statements(body(swift_source(), "func testSH1151SelectionSettings("))
+        *_, drag = (at for at, line in enumerate(test) if "thenDragTo:" in line)
+        # The drag before it reaches the end, and the page rests there.
+        self.assertIn("dy: -500", test[drag - 2])
+        self.assertEqual(test[drag - 1], "try qa.rests(QAIds.startDoubleTap)")
+        press = next(at for at, line in enumerate(test) if line.startswith("try qa.press(QAIds.settingsClose"))
+        self.assertEqual(drag + 1, press, "the drag, then at once the Close press")
         # The drag must stay a fling (released while moving), or this would not exercise #161.
         self.assertNotIn("thenHoldForDuration", test[drag])
         manifest = (Path(__file__).resolve().parents[2] / "Cargo.toml").read_text()

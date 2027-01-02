@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui::{KeyDownEvent, Keystroke};
 use sheprd_client::{ConnectOptions, protocol::ClientPaneInputEvent};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Destination {
@@ -116,6 +117,24 @@ fn ends_composition(keystroke: &Keystroke) -> bool {
         && matches!(keystroke.key.as_str(), "c" | "d")
 }
 
+/// Control-Command-Space (the emoji picker) and Control-Command-F (full
+/// screen on a Mac) are the system's: Command as Ctrl must not turn them
+/// into the program's Control-Space and Control-F.
+fn is_system_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    modifiers.control
+        && modifiers.platform
+        && modifiers.number_of_modifiers() == 2
+        && matches!(keystroke.key.as_str(), "space" | "f")
+}
+
+/// Command-Period is Esc for a keyboard without that key, as elsewhere on an
+/// iPad. With Command as Ctrl it stays the program's.
+fn is_command_period(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    keystroke.key == "." && modifiers.platform && modifiers.number_of_modifiers() == 1
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {
@@ -128,6 +147,8 @@ pub(crate) struct InputOptions {
     pub option_alt: bool,
     pub command_control: bool,
     pub caret_anchor: bool,
+    /// Control-J is the input method's, never the program's (#1128).
+    pub control_j_ime: bool,
 }
 
 #[derive(Default)]
@@ -142,7 +163,13 @@ pub(crate) struct TerminalInput {
     /// fresh key press may release it; a discard fence never sets this.
     key_resumes: bool,
     retirement_revision: u64,
+    /// Input leaves at once: there is a destination, its surface has the
+    /// requested size and nothing waits behind a full queue (`stalled`).
     pub ready: bool,
+    /// The connection's command queue was full, so the oldest event waits in
+    /// `pending` and later input stays behind it until `flush_terminal` gets
+    /// through again.
+    stalled: bool,
     pub report_all: bool,
     gap: Option<&'static str>,
     reported: std::cell::Cell<Option<&'static str>>,
@@ -154,7 +181,27 @@ pub(crate) struct TerminalInput {
     /// gesture (`fresh_gesture`). Unlike a discard fence, native retirement
     /// never ends it, and a detach, a sync or a reconnect keeps it.
     tap_hold: Option<&'static str>,
+    /// The key of a press left to the input method (`leaves_to_ime`) is
+    /// down: a Return UIKit types for it is not the user's.
+    ime_press: bool,
+    /// Herdr 1: another pane the daemon focuses while the user types holds
+    /// the rest of the typing (`taken`). Set before each `sync`.
+    pub guards_focus: bool,
+    /// The last key or text for the terminal, and the last time this iPad
+    /// chose where typing goes (a command, a switch, a tap).
+    typed_at: Option<Instant>,
+    chosen_at: Option<Instant>,
+    /// Where that key or text went. It outlasts the moments without a
+    /// destination: a new focus shows before its frame does.
+    typed_into: Option<Destination>,
+    /// The pane that took the focus while its typing waits (`FOCUS_TAKEN`).
+    taken_by: Option<InputTarget>,
 }
+
+/// How long after a key the user still counts as typing (herdr-app #883).
+const TYPING: Duration = Duration::from_secs(3);
+/// Why typing waits after another client moved the focus.
+const FOCUS_TAKEN: &str = "Another pane opened";
 
 impl TerminalInput {
     pub fn sync(&mut self, live: &Live, generation: u64, size: Option<ConnectOptions>) {
@@ -165,18 +212,73 @@ impl TerminalInput {
             self.reported.set(None);
         }
         if self.destination != next {
+            if !self.composition.text.is_empty() {
+                // Choosing among candidates sends nothing for a while.
+                self.note_typing();
+            }
+            if self.tap_hold == Some(FOCUS_TAKEN) {
+                if self.focus_is_meant(next.as_ref()) {
+                    self.tap_hold = None;
+                } else if let Some(next) = &next {
+                    self.taken_by = Some(next.target.clone());
+                }
+            }
+            if self.guards_focus && self.tap_hold.is_none() && self.taken(live, next.as_ref()) {
+                self.taken_by = next.as_ref().map(|next| next.target.clone());
+                self.tap_hold = Some(FOCUS_TAKEN);
+            }
             self.discard();
             self.held = HeldKeys::default();
             self.pending = None;
+            self.stalled = false;
             self.destination = next;
         }
-        self.ready = self.destination.is_some()
-            && size.is_none_or(|size| {
-                live.surface.as_ref().is_some_and(|s| {
-                    s.frame.width == size.surface_size.cols
-                        && s.frame.height == size.surface_size.rows
-                })
-            });
+        // A tab at the computer's size takes keys at that size: the first one
+        // gives it this iPad's (`core/keep.rs`).
+        let sized = self.destination.is_some()
+            && (live.watching
+                || size.is_none_or(|size| {
+                    live.surface.as_ref().is_some_and(|s| {
+                        s.frame.width == size.surface_size.cols
+                            && s.frame.height == size.surface_size.rows
+                    })
+                }));
+        self.stalled &= sized && self.pending.is_some();
+        self.ready = sized && !self.stalled;
+    }
+    fn note_typing(&mut self) {
+        self.typed_at = Some(Instant::now());
+        self.typed_into.clone_from(&self.destination);
+    }
+    /// Whether typing held for a pane that took the focus may go on without
+    /// a tap: the pane typed into has the focus again, or this iPad chose
+    /// another one since.
+    fn focus_is_meant(&self, next: Option<&Destination>) -> bool {
+        let Some(next) = next else { return false };
+        let back = self.typed_into.as_ref().is_some_and(|old| {
+            (old.generation, &old.boot, &old.target) == (next.generation, &next.boot, &next.target)
+        });
+        let chosen = self.chosen_at.is_some_and(|at| at.elapsed() < TYPING);
+        back || (chosen && self.taken_by.as_ref() != Some(&next.target))
+    }
+    /// Whether `next` is a pane that another client focused while the user
+    /// types into one that is still there. A closed pane's neighbour takes
+    /// the typing as always, and so does a pane this iPad chose.
+    fn taken(&self, live: &Live, next: Option<&Destination>) -> bool {
+        let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < TYPING);
+        let (Some(old), Some(next)) = (&self.typed_into, next) else {
+            return false;
+        };
+        let (InputTarget::Pane(old_pane), InputTarget::Pane(pane)) = (&old.target, &next.target)
+        else {
+            return false;
+        };
+        let snapshot = live.snapshot.as_ref();
+        old_pane != pane
+            && (old.generation, &old.boot) == (next.generation, &next.boot)
+            && recent(self.typed_at)
+            && !recent(self.chosen_at)
+            && snapshot.is_some_and(|s| s.panes.iter().any(|known| known.pane_id == *old_pane))
     }
     pub fn accepts(&self, focused: bool, setup: bool) -> bool {
         focused && !setup && self.destination.is_some()
@@ -191,6 +293,9 @@ impl TerminalInput {
         let key_resumes = self.key_resumes;
         let size_hold = self.size_hold;
         let tap_hold = self.tap_hold;
+        let typed_at = self.typed_at;
+        let typed_into = self.typed_into.take();
+        let taken_by = self.taken_by.take();
         let options = std::mem::take(&mut self.options);
         *self = Self::default();
         self.options = options;
@@ -199,6 +304,10 @@ impl TerminalInput {
         self.retirement_revision = revision;
         self.size_hold = size_hold;
         self.tap_hold = tap_hold;
+        self.typed_at = typed_at;
+        self.typed_into = typed_into;
+        self.taken_by = taken_by;
+        self.chosen_at = Some(Instant::now());
     }
     /// L9: while `hold` is true the window is too small for one pane (Q1,
     /// D2), so no input reaches the terminal. Entering the hold drops what
@@ -316,6 +425,15 @@ impl TerminalInput {
             observation.record(serde_json::json!({"kind":"input-dropped", "reason":reason}));
         }
     }
+    /// How much longer the user counts as typing into the terminal, if they
+    /// do: a sheet nobody asked for just now waits that long.
+    pub fn typing_for(&self) -> Option<Duration> {
+        if !self.composition.text.is_empty() {
+            return Some(TYPING);
+        }
+        let left = TYPING.checked_sub(self.typed_at?.elapsed())?;
+        (!left.is_zero()).then_some(left)
+    }
     pub fn requires_gesture(&self) -> bool {
         self.cancelled
     }
@@ -355,12 +473,22 @@ impl TerminalInput {
         self.cancelled = false;
         self.key_resumes = false;
         self.tap_hold = None;
+        self.chosen_at = Some(Instant::now());
+    }
+    /// A key was pressed, on a keyboard or on the key bar: a person types
+    /// here again, so a fence without a composition (`fence`) ends.
+    pub fn fresh_press(&mut self) {
+        if self.key_resumes {
+            self.cancelled = false;
+            self.key_resumes = false;
+        }
     }
     pub fn mark(&mut self, text: &str, selected: Option<std::ops::Range<usize>>) {
         if self.destination.is_none() || self.cancelled || self.tap_hold.is_some() {
             self.reject_mark(text);
             return;
         }
+        self.note_typing();
         self.composition = Input::default();
         self.composition.replace(None, text, true, selected);
     }
@@ -384,6 +512,27 @@ impl TerminalInput {
         }
         self.commit(text)
     }
+    /// Whether the press is the input method's by the user's choice, with or
+    /// without a composition: it must go on to UIKit untouched.
+    pub fn leaves_to_ime(&mut self, event: &KeyDownEvent) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let left = self.options.control_j_ime
+            && event.keystroke.key == "j"
+            && modifiers.control
+            && modifiers.number_of_modifiers() == 1;
+        self.ime_press = left;
+        left
+    }
+    /// Whether the press is only the line break UIKit types, once or again
+    /// and again, while such a key is down and no input method takes it.
+    /// herdr-uikit makes a Return key of it (its editing.rs `insert_text`).
+    pub fn is_ime_newline(&self, event: &KeyDownEvent) -> bool {
+        self.ime_press && event.keystroke.key == "enter" && !event.keystroke.modifiers.modified()
+    }
+    /// `key` went up: the next Return is the user's.
+    pub fn ime_press_ended(&mut self, key: &str) {
+        self.ime_press &= key != "j";
+    }
     pub fn commit(&mut self, text: &str) -> Option<GeneratedInput> {
         self.composition = Input::default();
         if self.cancelled
@@ -396,15 +545,28 @@ impl TerminalInput {
         self.generated(ClientPaneInputEvent::TextCommit(text.into()))
     }
     pub fn key_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
+        self.key_down_as(event, report_all, false)
+    }
+    /// `key_down` for a key that names Alt itself, as a key of the key bar
+    /// does: Alt is Alt then, whatever the hardware Option key types, and
+    /// Control-J is Control-J, as no input method would get it.
+    pub fn chord_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
+        self.key_down_as(event, report_all, true)
+    }
+    fn key_down_as(
+        &mut self,
+        event: &KeyDownEvent,
+        report_all: bool,
+        named: bool,
+    ) -> Option<GeneratedInput> {
         self.held.forget(&event.keystroke.key);
         // A key press cannot acknowledge native composition cancellation; it
         // only ends a fence that holds none (`fence`).
-        if self.key_resumes && !event.is_held {
-            self.cancelled = false;
-            self.key_resumes = false;
+        if !event.is_held {
+            self.fresh_press();
         }
         self.destination.as_ref()?;
-        if self.tap_hold.is_some() {
+        if self.tap_hold.is_some() || (!named && self.leaves_to_ime(event)) {
             return None;
         }
         if !self.composition.text.is_empty() {
@@ -416,12 +578,24 @@ impl TerminalInput {
             self.discard();
         }
         let mut mapped = event.clone();
-        if self.options.command_control && mapped.keystroke.modifiers.platform {
+        if !self.options.command_control && is_command_period(&mapped.keystroke) {
+            mapped.keystroke = Keystroke {
+                key: "escape".into(),
+                ..Keystroke::default()
+            };
+        }
+        if self.options.command_control
+            && mapped.keystroke.modifiers.platform
+            && !is_system_chord(&mapped.keystroke)
+        {
             mapped.keystroke.modifiers.platform = false;
             mapped.keystroke.modifiers.control = true;
         }
-        let event = crate::terminal::key_input(&mapped, self.options.option_alt)?;
-        let event = self.held.press(&mapped.keystroke.key, event, report_all);
+        let alt_keys = named || self.options.option_alt;
+        // Held under its own name, which is what its release tells.
+        let pressed = &event.keystroke.key;
+        let event = crate::terminal::key_input(&mapped, alt_keys)?;
+        let event = self.held.press(pressed, event, report_all);
         self.generated(event)
     }
     fn generated(&self, event: ClientPaneInputEvent) -> Option<GeneratedInput> {
@@ -447,16 +621,64 @@ impl TerminalInput {
         if target != &input.destination {
             return false;
         }
+        if !matches!(input.event, ClientPaneInputEvent::Mouse { .. }) {
+            self.typed_at = Some(Instant::now());
+            self.typed_into = Some(input.destination.clone());
+        }
         self.pending
             .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
             .push(input.event)
     }
+    /// Queues a run of keys that only mean something together: all, or none
+    /// when other input still waits.
+    pub fn queue_run(&mut self, run: Vec<GeneratedInput>) -> bool {
+        let Some(target) = self.destination.as_ref().filter(|_| !self.size_hold) else {
+            return false;
+        };
+        run.iter().all(|input| &input.destination == target)
+            && self
+                .pending
+                .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
+                .push_run(run.into_iter().map(|input| input.event))
+    }
     pub fn next(&mut self) -> Option<ClientPaneInputEvent> {
-        if !self.ready || self.size_hold {
+        if !(self.ready || self.stalled) || self.size_hold {
             return None;
         }
         let target = self.destination.as_ref()?;
-        self.pending.as_mut()?.pop(&target.boot, &target.target)
+        let next = self.pending.as_mut()?.pop(&target.boot, &target.target);
+        if next.is_none() && self.stalled {
+            self.stalled = false;
+            self.ready = true;
+        }
+        next
+    }
+    /// The queue had no room for `event`, which `next` just gave: it stays
+    /// the oldest, and nothing overtakes it.
+    pub fn stall(&mut self, event: ClientPaneInputEvent) {
+        if let Some(pending) = &mut self.pending {
+            pending.put_back(event);
+            self.stalled = true;
+            self.ready = false;
+        }
+    }
+    /// Whether input waits for room in the connection's queue.
+    #[cfg(test)]
+    pub fn stalled(&self) -> bool {
+        self.stalled
+    }
+    /// Whether typed input waits that may leave now: a paint found the size
+    /// right again, and no frame has to come after it.
+    pub fn may_leave(&self) -> bool {
+        (self.ready || self.stalled)
+            && !self.size_hold
+            && self.pending.as_ref().is_some_and(|held| !held.is_empty())
+    }
+    /// Whether typed input still waits for a frame of the requested size, or
+    /// nothing may be sent at all (L9): a paste sent past the queue now would
+    /// overtake it.
+    pub fn holds_back(&self) -> bool {
+        self.size_hold || !self.ready && self.pending.as_ref().is_some_and(|held| !held.is_empty())
     }
     /// Read-only gate for the P13 probe's after-close barriers: nothing is
     /// held and the last sync found the surface at the requested size, so

@@ -2,12 +2,15 @@
 //! The caller serializes send/registration with the connection reader mailbox.
 pub(crate) mod adapter;
 pub(crate) mod closing_press;
+pub(crate) mod core_find;
+pub(crate) mod everywhere;
 pub(crate) mod field;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
 mod native_probe;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
 mod native_queries;
 pub(crate) mod retirement;
+pub(crate) mod rows;
 use sheprd_client::scrollback::{
     CopySearchParams, CopySearchResult, MAX_SEARCH_QUERY_BYTES, SearchDirection, TextPoint,
 };
@@ -69,6 +72,8 @@ pub(crate) struct Search {
     pub result: Option<CopySearchResult>,
     flight: Option<Flight>,
     queued: Option<SearchDirection>,
+    /// How long an answer may take.
+    pub patience: Duration,
 }
 impl Search {
     pub fn new(scope: Scope, supported: bool) -> Self {
@@ -83,6 +88,7 @@ impl Search {
             result: None,
             flight: None,
             queued: None,
+            patience: TIMEOUT,
         }
     }
     pub fn set_query(&mut self, query: &str) {
@@ -171,7 +177,7 @@ impl Search {
         if !self
             .flight
             .as_ref()
-            .is_some_and(|f| now.saturating_duration_since(f.sent) >= TIMEOUT)
+            .is_some_and(|f| now.saturating_duration_since(f.sent) >= self.patience)
         {
             return false;
         }

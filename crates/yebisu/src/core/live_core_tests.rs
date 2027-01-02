@@ -17,7 +17,7 @@ use std::{
 
 const BINARY: &str = "YEBISU_HERDR_CORE_TEST_BINARY";
 
-struct Sandbox {
+pub(super) struct Sandbox {
     dir: PathBuf,
     binary: OsString,
     child: Child,
@@ -26,7 +26,7 @@ struct Sandbox {
 }
 
 impl Sandbox {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let binary = std::env::var_os(BINARY).unwrap_or_else(|| panic!("{BINARY} is not set"));
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         // Unix socket paths are short; keep the directory name short too.
@@ -51,13 +51,7 @@ impl Sandbox {
             ("XDG_RUNTIME_DIR", at("run")),
             ("XDG_STATE_HOME", at("state")),
         ];
-        let child = Self::command(&binary, &vars)
-            .arg("serve")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap_or_else(|e| panic!("herdr-core serve: {e}"));
+        let child = Self::serve(&binary, &vars);
         let sandbox = Self {
             dir,
             binary,
@@ -67,6 +61,32 @@ impl Sandbox {
         };
         sandbox.wait_ready();
         sandbox
+    }
+
+    fn serve(binary: &OsString, vars: &[(&'static str, OsString)]) -> Child {
+        Self::command(binary, vars)
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("herdr-core serve: {e}"))
+    }
+
+    /// Ends the core and starts one in its place, without the old one's
+    /// state when it is `anew`.
+    pub(super) fn restart(&mut self, anew: bool) {
+        self.stop();
+        if anew {
+            for name in ["config", "state", "run", "home"] {
+                let dir = self.dir.join(name);
+                std::fs::remove_dir_all(&dir)
+                    .and_then(|()| std::fs::create_dir_all(&dir))
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+            }
+        }
+        self.child = Self::serve(&self.binary, &self.vars);
+        self.wait_ready();
     }
 
     fn command(binary: &OsString, vars: &[(&'static str, OsString)]) -> std::process::Command {
@@ -91,7 +111,7 @@ impl Sandbox {
 
     /// `hc connect --session live` on a socket pair, as SSH carries it for
     /// the iPad: the protocol over the bridge's standard input and output.
-    fn bridge(&mut self) -> sheprd_core_client::CoreBackend {
+    pub(super) fn bridge(&mut self) -> sheprd_core_client::CoreBackend {
         let (ours, theirs) = UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"));
         let input = theirs.try_clone().unwrap_or_else(|e| panic!("clone: {e}"));
         let child = Self::command(&self.binary, &self.vars)
@@ -106,13 +126,12 @@ impl Sandbox {
             .unwrap_or_else(|e| panic!("read timeout: {e}"));
         ours.set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap_or_else(|e| panic!("write timeout: {e}"));
-        let core = sheprd_core_client::Core::over(ours).unwrap_or_else(|e| panic!("hello: {e}"));
-        sheprd_core_client::CoreBackend::new(core, 10000)
+        history::over(ours).unwrap_or_else(|e| panic!("hello: {e}"))
     }
 
     /// The network drops: the bridges this test started end; the core and
     /// its programs keep running.
-    fn cut(&mut self) {
+    pub(super) fn cut(&mut self) {
         for bridge in &mut self.bridges {
             let _ = bridge.kill();
             let _ = bridge.wait();
@@ -134,7 +153,7 @@ impl Sandbox {
     }
 
     /// A second, independent client: what `hc ls` would show.
-    fn list(&self) -> Vec<sheprd_core_client::wire::Terminal> {
+    pub(super) fn list(&self) -> Vec<sheprd_core_client::wire::Terminal> {
         let endpoint = sheprd_core_client::Endpoint::resolve(|name| {
             self.vars
                 .iter()
@@ -151,7 +170,7 @@ impl Sandbox {
 
     /// Ends this sandbox's own core through its private socket, then reaps
     /// the exact children this test started.
-    fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         let _ = Self::command(&self.binary, &self.vars)
             .args(["server", "stop"])
             .output();
@@ -346,6 +365,32 @@ fn live_core_control_d_in_one_pane_keeps_the_session(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(20));
     }
     survivor_runs(&view, cx);
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
+/// F39: a real core passes a program's picture on, and the answer reaches the
+/// program that printed it.
+#[gpui::test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn live_core_a_picture_is_shown_and_its_answer_arrives(cx: &mut TestAppContext) {
+    let mut sandbox = Sandbox::start();
+    let (view, cx) = split_session(&mut sandbox, cx);
+    survivor_runs(&view, cx);
+    // Past the first paint, in which nothing is answered.
+    std::thread::sleep(Duration::from_millis(400));
+    survivor_runs(&view, cx);
+    let program = "stty raw -echo; \
+        printf '\\033_Ga=T,f=24,s=1,v=1,c=2,r=1,i=7;AAAA\\033\\\\'; \
+        dd bs=1 count=11 2>/dev/null | od -An -c; stty sane\r";
+    type_text(&view, cx, program);
+    wait(&view, cx, "the picture and its answer", |live| {
+        // `od` wraps in half a screen, beside the line between the panes.
+        let text = text(live).replace('│', " ");
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        live.pictures.len() == 1 && words.contains("_ G i = 7 ; O K")
+    });
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });

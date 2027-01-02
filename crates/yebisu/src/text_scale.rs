@@ -312,7 +312,7 @@ impl Smoke {
 
     /// "Command: Ctrl" with "Shortcut priority: Terminal" gives every ⌘ key to
     /// the terminal while it has the keys.
-    fn terminal_claims_command_keys(&mut self, window: &Window) -> bool {
+    pub(crate) fn terminal_claims_command_keys(&mut self, window: &Window) -> bool {
         // A host just selected may still hold a new view's defaults.
         self.sync_input_settings();
         crate::actions::command_priority_masked(&self.terminal, &self.actions)
@@ -324,12 +324,20 @@ impl Smoke {
             && !self.actions.palette.is_open()
     }
 
-    /// `run_action`, or one step of the app zoom, which needs `cx`.
+    /// `run_action`, or what needs `cx`: one step of the app zoom, New
+    /// Worktree, and Back and Forward.
     pub(crate) fn run_command(
         &mut self,
         command: Command,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        use Command::{Back, Forward};
+        if command == Command::NewWorktree {
+            return self.ask_worktree_here(cx);
+        }
+        if let Back | Forward = command {
+            return self.visit_tab(command == Back, cx);
+        }
         let Some(step) = Step::for_command(command) else {
             return self.run_action(command);
         };

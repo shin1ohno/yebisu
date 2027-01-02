@@ -92,7 +92,10 @@ pub(crate) fn command_unavailable(
         return Some(no_names(terminal));
     };
     let held = match command {
-        C::RenameWorkspace => doc.selected.is_some(),
+        C::RenameWorkspace => doc
+            .selected
+            .as_ref()
+            .is_some_and(|id| doc.spaces.iter().any(|space| space.id == *id)),
         C::RenameTab => doc
             .drawn
             .iter()
@@ -112,6 +115,11 @@ impl DocNames {
             (HERDR2_SESSION, Some(id)) => self.spaces.iter().find(|space| space.id == id),
             _ => None,
         }
+    }
+
+    /// The folder of the document space `object` names (the Changes view).
+    pub(crate) fn space_folder(&self, object: &RenameObject) -> Option<String> {
+        self.space(object).map(|space| space.folder.clone())
     }
 
     fn tab(&self, id: &str) -> Option<(usize, &TabInfo)> {

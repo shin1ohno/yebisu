@@ -27,10 +27,10 @@ fn terminal() -> TerminalView {
 
 /// The catalog rows the OS menu lists (all but search), aligned with its rows.
 fn menu_catalog(terminal: &TerminalView, menus: &NativeMenus) -> Vec<actions::Action> {
-    let rows: Vec<_> = actions::catalog(terminal)
-        .into_iter()
-        .filter(in_os_menu)
-        .collect();
+    let rows = actions::catalog(terminal).into_iter().filter(in_os_menu);
+    let (last, mut rows): (Vec<_>, Vec<_>) =
+        rows.partition(|row| actions::came_later(row.info.command));
+    rows.extend(last);
     assert_eq!(
         rows.len(),
         menus.rows.len(),
@@ -732,3 +732,48 @@ fn hint_native_menu_refreshes_after_read_and_omits_unbound_and_disconnected_keys
 
 #[path = "native_menus_palette_tests.rs"]
 mod palette_parity;
+
+#[test]
+fn the_menu_bar_offers_leave_demo_and_names_the_demo() {
+    let scope = MenuScope {
+        host: yebisu_parity::demo::HOST.into(),
+        space: None,
+    };
+    let menus = host_menu_rows(&scope, "", &ChromeState::default(), true);
+    let rows = format!("{menus:?}");
+    assert!(rows.contains("\"Leave demo\""), "{rows}");
+    assert!(rows.contains("Reconnect — Demo herd"), "{rows}");
+}
+
+/// Commands that came later stand below the ones the menu had: Toggle Sidebar
+/// and the Command Palette stay where a person finds them without scrolling.
+#[test]
+fn later_commands_move_no_earlier_one_down() {
+    let (terminal, actions) = (terminal(), actions::Actions::default());
+    let rows = catalog_rows(&terminal, &actions, true);
+    let names = rows.iter().map(|row| row.info.name).collect::<Vec<_>>();
+    let place = |name: &str| names.iter().position(|row| *row == name);
+    let later = [
+        "back",
+        "forward",
+        "new_worktree",
+        "reopen_closed_tab",
+        "copy_mode",
+        "move_tab_previous",
+        "move_tab_next",
+    ];
+    for name in ["toggle_sidebar", "command_palette"]
+        .into_iter()
+        .chain(later)
+    {
+        assert!(place(name).is_some(), "{name} left the menu: {names:?}");
+    }
+    for name in later {
+        assert!(place(name) > place("toggle_sidebar"), "{names:?}");
+        assert!(place(name) > place("command_palette"), "{names:?}");
+    }
+    // What the menu had at the start keeps its order: a row of 38 points
+    // each, the sidebar's is the 32nd, inside a 13-inch iPad's 1,376.
+    assert_eq!(names.len() - later.len(), 33, "{names:?}");
+    assert!(place("toggle_sidebar") <= Some(31), "{names:?}");
+}

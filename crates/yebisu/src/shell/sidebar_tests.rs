@@ -2,19 +2,27 @@
 use super::*;
 
 #[path = "sidebar_tests/agent_menu.rs"]
-mod agent_menu;
+pub(crate) mod agent_menu;
 #[path = "sidebar_tests/agent_menu_gates.rs"]
 mod agent_menu_gates;
 #[path = "sidebar_tests/agent_menu_propagation.rs"]
 mod agent_menu_propagation;
+#[path = "sidebar_tests/both_herdrs.rs"]
+mod both_herdrs;
+#[path = "sidebar_tests/family.rs"]
+mod family;
 #[path = "sidebar_tests/forward.rs"]
 mod forward;
 #[path = "sidebar_tests/hosts_rows.rs"]
 mod hosts_rows;
 #[path = "sidebar_tests/identity.rs"]
 mod identity;
+#[path = "sidebar_tests/issues.rs"]
+mod issues;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
+#[path = "sidebar_tests/marks.rs"]
+mod marks;
 #[path = "sidebar_tests/menu_regression.rs"]
 mod menu_regression;
 #[path = "sidebar_tests/order.rs"]
@@ -27,6 +35,8 @@ mod rows;
 mod status;
 #[path = "sidebar_tests/tap.rs"]
 mod tap;
+#[path = "sidebar_tests/w0i1_compact_open.rs"]
+mod w0i1_compact_open;
 #[path = "sidebar_tests/wave1.rs"]
 mod wave1;
 

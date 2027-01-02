@@ -308,3 +308,60 @@ fn root_draws_unsized_text_at_the_canvas_base(cx: &mut gpui::TestAppContext) {
         16. * phi
     );
 }
+
+/// No region is light while the app has only dark colours. The system's own
+/// parts are pinned to match (`UIUserInterfaceStyle`, test_info_plist.py).
+#[test]
+fn issue_84_every_surface_is_dark_and_its_text_is_readable() {
+    use crate::{
+        theme::Theme,
+        theme_picker::{
+            SUPPORTED,
+            legibility::{READABLE, contrast, luminance},
+        },
+    };
+    let hsla = |color: u32| Hsla::from(gpui::rgb(color));
+    let mut regions = vec![
+        (color::BACKGROUND, color::TEXT),
+        (color::SURFACE, color::TEXT),
+        (color::RAISED, color::TEXT),
+    ];
+    regions.extend(SUPPORTED.iter().map(|palette| {
+        let theme = Theme::from_palette(*palette);
+        (theme.background, theme.foreground)
+    }));
+    for (surface, ink) in regions {
+        let (light, ratio) = (luminance(hsla(surface)), contrast(hsla(surface), hsla(ink)));
+        assert!(light < 0.1, "{surface:06x} is light: {light}");
+        assert!(ratio >= READABLE, "{ink:06x} on {surface:06x}: {ratio}");
+    }
+}
+
+/// A rounded outline with no fill, as GPUI splits it to skip its interior.
+#[gpui::test]
+fn issue_564_an_outline_strokes_only_its_outer_edges(cx: &mut gpui::TestAppContext) {
+    use gpui::{Bounds, Empty, div, prelude::*, rgb, size};
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let outline = Bounds::new(point(px(10.), px(20.)), size(px(60.), px(40.)));
+    cx.draw(outline.origin, outline.size, |_, _| {
+        div()
+            .w(outline.size.width)
+            .h(outline.size.height)
+            .rounded(px(radius::RAIL_ITEM))
+            .border_1()
+            .border_color(rgb(color::ACCENT))
+    });
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let interior = outline.inset(px(8.)).scale(scale);
+        let edges = window.painted_quads();
+        assert!(!edges.is_empty(), "no outline");
+        for edge in edges {
+            assert_eq!(edge.border_color, rgb(color::ACCENT).into());
+            // A strip with bounds of its own would stroke all four sides.
+            assert_eq!(edge.bounds, outline.scale(scale));
+            let shown = edge.content_mask.bounds.intersect(&interior);
+            assert!(shown.is_empty(), "the interior is painted: {shown:?}");
+        }
+    });
+}

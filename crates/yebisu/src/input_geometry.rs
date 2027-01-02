@@ -39,22 +39,47 @@ pub(crate) struct InputGeometry {
     /// The pane drawn between rows after a wheel scroll and how many rows
     /// below its grid position (issue #137 PR 4), set where it is painted.
     pub slide: Option<(SurfaceRect, f32)>,
+    /// The gap between the terminal's edge and its cells.
+    pub margin: TerminalMargin,
+}
+
+/// Settings › Fonts: the gap around the terminal's cells. Split panes keep
+/// the padding inside their own borders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TerminalMargin {
+    #[default]
+    Standard,
+    Narrow,
+}
+
+impl TerminalMargin {
+    /// The horizontal and vertical gap in points.
+    pub(crate) fn points(self) -> (f32, f32) {
+        match self {
+            // Selection.dc.html:77 and Rail.dc.html:86.
+            Self::Standard => (14., 12.),
+            Self::Narrow => (4., 4.),
+        }
+    }
 }
 
 impl InputGeometry {
-    /// Selection.dc.html:77 and Rail.dc.html:86.
-    const TERMINAL_PADDING_X: f32 = 14.;
-    const TERMINAL_PADDING_Y: f32 = 12.;
-
+    /// The geometry with the standard margin.
+    #[cfg(test)]
     pub fn from_canvas(bounds: Bounds<Pixels>, cell_width: f32, cell_height: f32) -> Self {
+        Self::with_margin(bounds, cell_width, cell_height, TerminalMargin::Standard)
+    }
+
+    pub fn with_margin(
+        bounds: Bounds<Pixels>,
+        cell_width: f32,
+        cell_height: f32,
+        margin: TerminalMargin,
+    ) -> Self {
+        let (x, y) = margin.points();
         Self {
-            grid: inset(
-                bounds,
-                Self::TERMINAL_PADDING_X,
-                Self::TERMINAL_PADDING_Y,
-                Self::TERMINAL_PADDING_X,
-                Self::TERMINAL_PADDING_Y,
-            ),
+            grid: inset(bounds, x, y, x, y),
+            margin,
             cell_width,
             cell_height,
             slide: None,
@@ -62,7 +87,8 @@ impl InputGeometry {
     }
 
     pub fn canvas_bounds(&self) -> Bounds<Pixels> {
-        let padding = point(px(Self::TERMINAL_PADDING_X), px(Self::TERMINAL_PADDING_Y));
+        let (x, y) = self.margin.points();
+        let padding = point(px(x), px(y));
         Bounds::from_corners(
             self.grid.origin - padding,
             self.grid.bottom_right() + padding,
@@ -102,6 +128,8 @@ impl InputGeometry {
         terminal::input_cursor_bounds(surface, self.grid.origin, self.cell_width, self.cell_height)
     }
 
+    /// Where input lands and its composition stays: the popup, or the cells of
+    /// the pane that takes input.
     pub fn area(&self, surface: Option<&PaneSurfaceFrame>) -> Bounds<Pixels> {
         let grid = self.grid;
         let Some(surface) = surface else { return grid };
@@ -119,7 +147,28 @@ impl InputGeometry {
             );
         }
         if let Some(placement) = panes.iter().find(|placement| placement.pane.focused) {
-            return placement.body;
+            // The body can hold a scrollbar column and part of a cell more.
+            let rect = placement.pane.inner_rect;
+            let cells = Bounds::new(
+                placement.body.origin,
+                self.cell_size(rect.width, rect.height),
+            );
+            return placement.body.intersect(&cells);
+        }
+        if surface.popup.is_none()
+            && let Some(cursor) = &surface.frame.cursor
+            && let Some(rect) = surface
+                .panes
+                .iter()
+                .map(|pane| pane.inner_rect)
+                .find(|rect| terminal::in_rect(*rect, cursor.x, cursor.y))
+        {
+            let offset = self.cell_size(rect.x, rect.y);
+            let origin = grid.origin + point(offset.width, offset.height);
+            return grid.intersect(&Bounds::new(
+                origin,
+                self.cell_size(rect.width, rect.height),
+            ));
         }
         terminal::input_area(Some(surface), grid, self.cell_width, self.cell_height)
     }

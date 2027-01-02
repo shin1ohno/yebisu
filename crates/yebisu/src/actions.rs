@@ -2,13 +2,14 @@
 //! Keyless native menus and Settings labels also derive from this catalog.
 pub(crate) mod availability;
 pub(crate) mod herdr_keys;
+pub(crate) mod moves;
 pub(crate) mod presentation;
 
 use crate::{
     app::Smoke,
     board::{Navigation, Target, snapshot},
     core::{
-        Command as CoreCommand, SessionInfo, TabInfo,
+        Command as CoreCommand, DocRows, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
     terminal_view::TerminalView,
@@ -22,12 +23,20 @@ pub(crate) struct Actions {
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
+    pub held_key: crate::terminal_controls::unfinished::HeldKey,
+    /// When the app was away from the front last, its return included: every
+    /// press from before is over.
+    pub away_at: Option<std::time::Instant>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
+    pub key_style: herdr_keys::Style,
     /// Why the last key binding's command did not run. Kept apart from the
     /// live status, which each live update replaces (L57).
     pub key_status: Option<KeyStatus>,
+    /// The publication (connection, epoch) drawn when a change of the
+    /// Herdr 2 panes was sent (`moves.rs`).
+    pub panes_changing: Option<(u64, u64)>,
 }
 
 /// A key binding's failure reason, for the terminal it happened on: another
@@ -62,10 +71,14 @@ impl Default for Actions {
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
+            held_key: crate::terminal_controls::unfinished::HeldKey::default(),
+            away_at: None,
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
+            key_style: herdr_keys::Style::default(),
             key_status: None,
+            panes_changing: None,
         }
     }
 }
@@ -82,6 +95,8 @@ impl Actions {
             .labels(terminal, self.use_server_keybindings, command)
     }
 
+    /// The key to show beside `command`, or `None` when no key runs it: no
+    /// Herdr binding, or a ⌘ key that terminal priority gives to the program.
     pub(crate) fn first_shortcut(
         &self,
         terminal: &TerminalView,
@@ -93,7 +108,7 @@ impl Actions {
                 .into_iter()
                 .next()
         } else {
-            Some(ipad.into())
+            (!command_priority_masked(terminal, self)).then(|| ipad.into())
         }
     }
 }
@@ -113,9 +128,12 @@ pub(crate) fn supported(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             // New space (plan v2 7.6): a Herdr 1 workspace, from the footer.
             | Workspace
+            // Of the open space (`shell/worktree.rs`).
+            | NewWorktree
             | SplitRight
             | SplitDown
             | NextTab
@@ -136,6 +154,12 @@ pub(crate) fn supported(command: Command) -> bool {
             | ResizeDown
             | ResizeMode
             | CloseTab
+            | ReopenClosedTab
+            | MoveTabPrevious
+            | MoveTabNext
+            // Through the tabs shown before (`shell/tab_history.rs`).
+            | Back
+            | Forward
             | TabNumber(1..=9)
             | ToggleSidebar
             | Palette
@@ -170,6 +194,24 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
             .is_none_or(|s| s.popup.is_none())
         && terminal.input.composition.text.is_empty()
 }
+/// The commands that came after those a person learned first: they push none
+/// of them from its place or its key.
+pub(crate) fn came_later(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        Back | Forward | NewWorktree | ReopenClosedTab | CopyMode | MoveTabPrevious | MoveTabNext
+    )
+}
+/// The keys of `info`. With Settings › Command key: Ctrl a program gets ⌘[ as
+/// Escape, ⌘N as Control-N and so on: the commands added later take none of
+/// the keys it had.
+fn default_shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
+    if came_later(info.command) && terminal.input.options.command_control {
+        return &[];
+    }
+    info.default_shortcuts()
+}
 pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
     let core = current_core_session(terminal);
     sheprd_commands::COMMANDS
@@ -184,7 +226,7 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: info.default_shortcuts(),
+                shortcuts: default_shortcuts(terminal, info),
                 available,
                 reason,
                 unavailable_reason,
@@ -245,7 +287,15 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Tab | CloseTab
+        Find | CopyMode
+            | Tab
+            | CloseTab
+            | NewWorktree
+            | ReopenClosedTab
+            | MoveTabPrevious
+            | MoveTabNext
+            | Back
+            | Forward
             | SplitRight
             | SplitDown
             | TabNumber(1..=9)
@@ -292,6 +342,15 @@ fn core_action(
             .ok_or(R::MissingTarget)
     };
     match command {
+        // With nothing open and a shared layout that can be read, a new tab
+        // is a new shared space, not a tab only the iPad has.
+        Tab if session.tabs.is_empty()
+            && session.doc.as_ref().is_some_and(
+                |doc| matches!(&doc.state, DocRows::Readable(spaces) if spaces.is_empty()),
+            ) =>
+        {
+            Ok(CoreCommand::NewDocSpace(0))
+        }
         Tab => Ok(CoreCommand::NewTab),
         CloseTab => current
             .map(|tab| CoreCommand::CloseTab(tab.id.clone()))
@@ -321,6 +380,14 @@ fn core_action(
             };
             select(index)
         }
+        MoveTabPrevious | MoveTabNext => {
+            if session.tabs.len() < 2 {
+                return Err(R::NeedTwoTabs);
+            }
+            let tab = current.ok_or(R::MissingTarget)?;
+            Ok(CoreCommand::MoveTab(tab.id.clone(), command == MoveTabNext))
+        }
+        ReopenClosedTab => Ok(CoreCommand::Reopen),
         NextPane | PreviousPane | FocusLeft | FocusRight | FocusUp | FocusDown => {
             focus_action(command, current.ok_or(R::MissingTarget)?)
         }
@@ -539,8 +606,19 @@ impl Smoke {
                 "terminal action blocked by settings".into(),
             ));
         }
-        self.handoff.cancel();
+        if matches!(command, Command::CloseTab | Command::ClosePane) {
+            self.note_close();
+        }
+        // Copy mode types nothing, so a message on its way goes on.
+        if command != Command::CopyMode {
+            self.handoff.cancel();
+        }
         self.handoff.selection = None;
+        if let Some(step) = moves::step(command)
+            && moves::follows_pane_change(&self.terminal, &self.actions, command)
+        {
+            return self.try_core_command(CoreCommand::FocusPane(step));
+        }
         if !catalog(&self.terminal)
             .iter()
             .any(|a| a.info.command == command && a.available)
@@ -548,6 +626,7 @@ impl Smoke {
             return Err(crate::Error::Ssh("Action unavailable".into()));
         }
         match command {
+            Command::ToggleSidebar if self.toggle_compact_sidebar() => return Ok(()),
             Command::ToggleSidebar => {
                 // Command-B and the palette row would change nothing while
                 // the width forces the rail: say why (L4 review F1).
@@ -562,8 +641,23 @@ impl Smoke {
             }
             command if rename(command) => return self.run_rename_command(command),
             // `run_command` runs these.
-            Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
+            Command::IncreaseFontSize
+            | Command::DecreaseFontSize
+            | Command::ResetFontSize
+            | Command::NewWorktree
+            | Command::Back
+            | Command::Forward => {
                 return Err(crate::Error::PaletteUiContext);
+            }
+            // Asks first (`close_ask.rs`); the answer sends it.
+            Command::CloseTab | Command::ClosePane => {
+                if let Some(asked) = self.ask_close_command(command) {
+                    return asked;
+                }
+            }
+            Command::CopyMode => {
+                self.start_copy_mode();
+                return Ok(());
             }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();
@@ -584,7 +678,10 @@ impl Smoke {
                 }
                 // Close Pane asks first; the confirmation sends it.
                 CoreCommand::ClosePane(pane) => self.ask_close_pane(pane),
-                _ => self.try_core_command(action)?,
+                _ => {
+                    let step = moves::step(command).map(CoreCommand::FocusPane);
+                    self.try_core_command(step.unwrap_or(action))?;
+                }
             }
             return Ok(());
         }
@@ -614,7 +711,7 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh("Focus changed; try again".into()));
         }
-        let (method, params) = sheprd_commands::request(command, current)
+        let (method, params) = availability::request(command, current)
             .ok_or_else(|| crate::Error::Ssh("Target unavailable".into()))?;
         if !live
             .methods

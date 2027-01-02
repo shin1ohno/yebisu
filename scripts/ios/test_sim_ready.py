@@ -242,7 +242,10 @@ class CallSiteTests(unittest.TestCase):
     def test_the_drivers_run_only_these_hosted_checks(self):
         """A new hosted check must be added here (and get the wait)."""
         smoke = (HERE / "ci-smoke.py").read_text()
-        self.assertEqual(re.findall(r"with_name\('([a-z0-9_-]+\.py)'\)", smoke), ["smoke-check.py", "p9-check.py"])
+        # What it runs; crash_reports.py beside them is only loaded.
+        runs = re.findall(r"sys\.executable, str\(Path\(__file__\)\.with_name\('([a-z0-9_-]+\.py)'\)\)", smoke)
+        self.assertEqual(runs, ["smoke-check.py", "p9-check.py"])
+        self.assertEqual(smoke.count("sys.executable"), len(runs))
         menu = (HERE / "ci-sh1-152.py").read_text()
         for name in re.findall(r'"([a-z0-9_-]+(?:-check|_targets)\.py)"', menu):
             self.assertIn(name, SITES)

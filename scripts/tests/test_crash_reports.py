@@ -1,5 +1,9 @@
-"""Issue #261: the edit-menu job keeps the crash reports its Simulator run wrote."""
+"""Issues #261 and #301: a Simulator job keeps the crash reports its run wrote, and after a failure the
+Simulator's own log: an app that never started leaves no report."""
+import contextlib
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -7,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("crash_reports", REPO / "scripts/ios/crash_reports.py")
@@ -61,7 +66,62 @@ class CopySince(unittest.TestCase):
         self.assertEqual(copied[1], "SpringBoard-b.ips")
 
 
+class Keep(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.source = Path(temporary.name) / "DiagnosticReports"
+        self.source.mkdir()
+        self.kept = Path(temporary.name) / "crash-reports"
+
+    def keep(self, failed, run):
+        log = io.StringIO()
+        with patch.object(crash_reports.subprocess, "run", side_effect=run) as ran, contextlib.redirect_stdout(log):
+            crash_reports.keep("CI SMOKE", "udid", time.time() - 60, self.kept, failed=failed, source=self.source)
+        return ran, log.getvalue()
+
+    def test_a_crash_of_the_app_is_named_in_the_job_log(self):
+        body = {"exception": {"type": "EXC_CRASH", "signal": "SIGABRT"}, "faultingThread": 0, "usedImages": [{"name": "yebisu"}],
+                "threads": [{"name": "main", "triggered": True, "frames": [{"imageIndex": 0, "symbol": "startup_probe"}]}]}
+        (self.source / "yebisu-2027-01-01.ips").write_text("{}\n" + json.dumps(body))
+        ran, log = self.keep(False, None)
+        self.assertIn("CI SMOKE crash reports 1 yebisu-2027-01-01.ips", log)
+        self.assertIn("EXC_CRASH SIGABRT", log)
+        self.assertIn("yebisu startup_probe", log)
+        ran.assert_not_called()  # a passing run keeps no log
+
+    def test_a_failed_run_keeps_what_the_simulator_logged_of_the_app(self):
+        def run(command, **kwargs):
+            self.assertEqual(command[:6], ["xcrun", "simctl", "spawn", "udid", "log", "show"])
+            self.assertIn("com.shin1ohno.yebisu", command[-1])
+            self.assertIsNotNone(kwargs["timeout"])
+            kwargs["stdout"].write(b"runningboardd: launch refused\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        _, log = self.keep(True, run)
+        self.assertIn("CI SMOKE crash reports 0", log)
+        self.assertIn("simulator.log 30 bytes, exit 0", log)
+        self.assertEqual((self.kept / "simulator.log").read_text(), "runningboardd: launch refused\n")
+
+    def test_a_log_that_cannot_be_kept_does_not_hide_the_failure(self):
+        for error in (subprocess.TimeoutExpired("log", 120), FileNotFoundError("xcrun")):
+            _, log = self.keep(True, error)
+            self.assertIn(f"no simulator log: {type(error).__name__}", log)
+
+
 class SuiteWiring(unittest.TestCase):
+    def test_the_simulator_smoke_runs_keep_theirs_before_deleting_the_simulator(self):
+        workflow = (REPO / ".github/workflows/ci.yml").read_text()
+        for script, call, directory, artifact in (
+            ("ci-smoke.py", "crash_reports.keep('CI SMOKE'", "target/ios-smoke/*/", "simulator-smoke-evidence"),
+            ("p12-ci.py", 'smoke.crash_reports.keep("P12 CI"', "target/p12-evidence/", "p12-native-menu-evidence"),
+        ):
+            with self.subTest(script=script):
+                source = (REPO / "scripts/ios" / script).read_text()
+                finally_block = source.split("    finally:\n", 1)[1]
+                self.assertLess(finally_block.index(call), finally_block.index("'delete'" if "'delete'" in finally_block else '"delete"'))
+                self.assertIn(directory, workflow.split(f"name: {artifact}", 1)[1][:400])
+
     def test_the_edit_menu_suite_copies_reports_before_deleting_its_simulator(self):
         source = (REPO / "scripts/ios/ci-sh1-152.py").read_text()
         finally_block = source.split("    finally:\n", 1)[1]

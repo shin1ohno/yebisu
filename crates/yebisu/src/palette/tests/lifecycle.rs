@@ -51,7 +51,7 @@ fn inactive_palette_defers_restore_until_the_terminal_is_ready(cx: &mut TestAppC
                 live.connected = true;
                 drop(live);
                 this.terminal.size = None;
-                this.refresh_terminal_input();
+                super::support::refresh_to_ready(this);
                 assert!(this.terminal.input.ready, "inbox has a ready destination");
                 this.terminal.live.connected = false;
                 this.restore_pending_terminal_keys(window, cx);
@@ -193,7 +193,7 @@ fn close_during_a_resize_queues_the_first_keys_in_order(cx: &mut TestAppContext)
         };
         // A real resize request whose reply cannot be published yet.
         cx.simulate_resize(size(px(1100.), px(1000.)));
-        cx.run_until_parked();
+        crate::terminal_view::settle::settled(cx);
         view.update(cx, |this, _| {
             // The last sync before the mailbox closed saw the old surface.
             this.terminal

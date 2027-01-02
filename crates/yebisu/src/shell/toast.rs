@@ -37,16 +37,36 @@ pub(crate) fn toast_lift_points(
     (wanted - base).max(0.0)
 }
 
+/// What the … menu takes from its column's right edge.
+const MENU_ROOM: f32 = metric::MENU_WIDTH + 2. * metric::SMALL_INSET;
+
 impl Smoke {
     /// Extra distance above `notification_view::overlay_bottom`.
     pub(crate) fn toast_lift(&self, window: &Window) -> Pixels {
-        let layout = self.frame_layout(window);
+        let compact = self.compact_status_top(window);
+        let top = compact.unwrap_or_else(|| self.frame_layout(window).status_bar.y);
         px(toast_lift_points(
             f32::from(window.viewport_size().height),
-            layout.status_bar.y,
+            top,
             f32::from(overlay_bottom(&window.insets())),
             overlay::toast_slot(),
         ))
+    }
+
+    /// How far the band stands from the window's right edge: beside the open
+    /// … menu, whose last rows it would cover. `None` when there is no room
+    /// beside it; the band waits for the menu then.
+    pub(crate) fn toast_aside(&self, window: &Window) -> Option<Pixels> {
+        if !self.shell.frame.overflow_open {
+            return Some(px(0.));
+        }
+        let width = f32::from(window.viewport_size().width);
+        let column = match self.compact_status_top(window) {
+            Some(_) => width,
+            None => self.frame_layout(window).tab_row.right(),
+        };
+        let aside = width - column + MENU_ROOM;
+        (width - aside >= f32::from(self.toast_max_width(window))).then_some(px(aside))
     }
 }
 

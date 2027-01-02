@@ -266,3 +266,59 @@ fn test_sessions_start_without_a_poll() {
     std::thread::sleep(Duration::from_millis(50));
     assert!(session.statuses().is_none(), "no list in test builds");
 }
+
+#[test]
+fn issue_747_the_list_keeps_the_names_given_and_tells_a_rename() {
+    let list = |name: Option<&str>| -> Vec<Terminal> {
+        let listed = |address: &str, name: Option<&str>| {
+            serde_json::from_value(
+                serde_json::json!({"address": address, "state": "live", "name": name}),
+            )
+            .unwrap_or_else(|e| panic!("terminal: {e}"))
+        };
+        vec![
+            listed("t1", name),
+            listed("t2", None),
+            listed("t3", Some(" ")),
+        ]
+    };
+    let mailbox = StatusMailbox::default();
+    let read = |name| {
+        let statuses = mailbox.note(Instant::now(), &list(name), ("", ""));
+        mailbox.publish(statuses)
+    };
+    assert!(read(Some("fix\nlogin")));
+    assert!(!read(Some("fix\nlogin")), "nothing changed");
+    // Only the name differs: the pane's frame is drawn again.
+    assert!(read(Some("review")));
+    assert!(!read(Some("review")));
+    let names = mailbox.names().into_iter().collect::<Vec<_>>();
+    assert_eq!(names, [("t1".to_owned(), "review".to_owned())]);
+    assert!(read(None) && mailbox.names().is_empty());
+    // So is a pane without a name once another program runs in it.
+    let runs = |program: &str| {
+        let mut terminals = list(None);
+        terminals[0].argv = vec![program.to_owned()];
+        let statuses = mailbox.note(Instant::now(), &terminals, ("", ""));
+        mailbox.publish(statuses)
+    };
+    assert!(runs("vim"));
+    assert!(!runs("vim"));
+    assert!(runs("top"));
+}
+
+/// Two New spaces in a row: the refusal of the first says nothing about the
+/// second, whose sheet waits for its own.
+#[test]
+fn issue_981_a_refusal_belongs_to_the_space_it_is_about() {
+    let mailbox = StatusMailbox::default();
+    mailbox.ask_space();
+    mailbox.ask_space();
+    let last = mailbox.asked_space();
+    mailbox.refuse_space(1, "the first");
+    assert_eq!(mailbox.take_space_refusal(last), None);
+    mailbox.refuse_space(2, "the second");
+    let told = mailbox.take_space_refusal(last);
+    assert_eq!(told.as_deref(), Some("the second"));
+    assert_eq!(mailbox.take_space_refusal(last), None, "told once");
+}

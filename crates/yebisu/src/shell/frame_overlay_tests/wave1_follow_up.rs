@@ -115,9 +115,11 @@ fn copy_as_one_line_follows_copy_in_the_edit_bar(cx: &mut TestAppContext) {
     redraw(&view, cx);
     let copy = bounds(cx, "edit-bar-copy");
     let one_line = bounds(cx, "edit-bar-copy-one-line");
+    let quote = bounds(cx, "edit-bar-quote");
     let paste = bounds(cx, "edit-bar-paste");
     assert_eq!(one_line.left(), copy.right());
-    assert_eq!(one_line.right(), paste.left());
+    assert_eq!(one_line.right(), quote.left());
+    assert_eq!(quote.right(), paste.left());
     tap(cx, "edit-bar-copy-one-line");
     assert_eq!(
         view.read_with(cx, |this, _| this.handoff.clipboard_writes),
@@ -199,7 +201,10 @@ fn herdr2_chrome_dispatches_tab_actions_and_scrolls_above_the_keyboard(cx: &mut 
     wait_for_core(&view, cx, |this| this.row_tabs().len() == 2);
     tap(cx, "shell-tab-body-0");
     wait_for_core(&view, cx, |this| this.row_tabs()[0].2);
+    // Closing asks first (F25).
     tap(cx, "shell-tab-close-1");
+    redraw(&view, cx);
+    tap(cx, "close-ask-confirm");
     wait_for_core(&view, cx, |this| this.row_tabs().len() == 1);
 
     tap(cx, "shell-more");
@@ -228,7 +233,7 @@ fn herdr2_chrome_dispatches_tab_actions_and_scrolls_above_the_keyboard(cx: &mut 
     assert!(before.bottom() > menu.bottom());
     cx.simulate_event(ScrollEvent {
         position: menu.center(),
-        delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-380.))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
         source: ScrollSource::Touch,
@@ -293,4 +298,18 @@ fn tab_strip_keeps_the_drawn_catalog_while_a_newer_one_is_published(cx: &mut Tes
 
     wait_for_core(&view, cx, |this| this.row_tabs()[0].2);
     assert_eq!(active(cx), [true, false]);
+}
+
+#[gpui::test]
+fn issue_753_the_space_picker_lights_the_row_under_the_pointer(cx: &mut TestAppContext) {
+    let client = mock_peer::connect_board().unwrap_or_else(|e| panic!("board peer: {e}"));
+    let (view, cx) = terminal_with_peer(cx, client);
+    view.update(cx, |this, _| this.actions.board_hidden = true);
+    redraw(&view, cx);
+    tap(cx, "shell-space-switcher");
+    crate::shell::menu_hover::tests::follows(
+        cx,
+        "shell-space-picker-row-1",
+        "shell-space-picker-row-0",
+    );
 }

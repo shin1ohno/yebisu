@@ -58,12 +58,17 @@ extension SmokeQA {
 
     /// Command + taps link `name`; the app must record one open request whose address passes
     /// `want`, send the terminal nothing, and Safari must come to the front. Then back to yebisu.
+    /// A `labelled` link, whose text is not its address, first shows the link card (parity #314).
     private func opens(_ app: XCUIApplication, _ qa: QAAx, _ name: String, _ what: String,
-                       want: (String) -> Bool) throws {
+                       labelled: Bool = false, want: (String) -> Bool) throws {
         let (before, at) = try fixture(qa, name)
         print("URL \(name): Command + tap at \(at), url_open=\(before.count("url_open")) inputs=\(before.peerInputs)")
         print("URL \(name): targets \(before.raw["url_targets"] ?? "nil") surface=\(before.raw["surface"] ?? "nil")")
         commandTap(app, at)
+        if labelled {
+            let open = try qa.find(QAIds.urlCardOpen, timeout: 10)
+            try qa.coordinate(open, id: QAIds.urlCardOpen, at: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         // UIKit opened the browser: Safari comes to the front, and yebisu's qa.state is out of
         // reach until yebisu is back.
         let safari = XCUIApplication(bundleIdentifier: Self.safari)
@@ -142,7 +147,9 @@ extension SmokeQA {
         try opens(app, qa, "wrapped", "address wrapped at the right edge") {
             $0 == "https://example.com/l66/wrapped/0123456789abcdef"
         }
-        try opens(app, qa, "osc8", "OSC 8 hyperlink") { $0 == "https://example.com/l66/osc8" }
+        try opens(app, qa, "osc8", "OSC 8 hyperlink", labelled: true) {
+            $0 == "https://example.com/l66/osc8"
+        }
     }
 
     func testUrlCommandTapHerdr2() throws {
@@ -156,7 +163,9 @@ extension SmokeQA {
         _ = try fixture(qa, "core_plain")
         save("url-herdr2-fixture")
         try opens(app, qa, "core_plain", "Herdr 2 plain address") { $0 == "https://example.com/l66/core-plain" }
-        try opens(app, qa, "core_osc8", "Herdr 2 OSC 8 hyperlink") { $0 == "https://example.com/l66/core-osc8" }
+        try opens(app, qa, "core_osc8", "Herdr 2 OSC 8 hyperlink", labelled: true) {
+            $0 == "https://example.com/l66/core-osc8"
+        }
         // Herdr 2's frames carry the emulator's soft-wrap mark (#141): the address the terminal
         // wrapped opens whole, `x` twice the pane's columns after the prefix (qa.rs herdr2_output).
         let prefix = "https://example.com/l66/core-wrapped/"

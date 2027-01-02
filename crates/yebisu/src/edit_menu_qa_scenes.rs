@@ -1,17 +1,18 @@
 //! Two real GPUI/UIKit scenes, kept out of the product's window-creation flow.
 use crate::{app::Smoke, edit_menu_qa_native as native, edit_menu_qa_sh1_152::case};
-use gpui::{App, AppContext, Context, Window, WindowHandle, WindowOptions};
+use gpui::{AnyWindowHandle, App, AppContext, Context, Window, WindowOptions};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 #[derive(Default)]
 struct Scenes {
-    first: Option<WindowHandle<Smoke>>,
+    /// Of any root: the product wraps `Smoke` in its own (`motion.rs`).
+    first: Option<AnyWindowHandle>,
     first_menu: Option<Rc<native::Capture>>,
 }
 thread_local! { static SCENES: RefCell<Scenes> = RefCell::default(); }
 
 pub(crate) fn open_second(window: &Window, stage: usize, cx: &mut Context<Smoke>) {
-    SCENES.with_borrow_mut(|scenes| scenes.first = window.window_handle().downcast());
+    SCENES.with_borrow_mut(|scenes| scenes.first = Some(window.window_handle()));
     create_second(stage, cx);
 }
 

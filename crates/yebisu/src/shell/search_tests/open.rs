@@ -269,6 +269,8 @@ fn paste_prepared_before_open_dropped(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
     let fake = install_fake(&view, cx);
     let gate = completion_gate(&view, cx);
+    // Before the first frame of its size, a Paste queues with no worker.
+    crate::handoff_view::touch_selection_fixture::ready(&view, cx);
     start_paste(&view, cx, "prepared-before-open");
     assert_eq!(
         view.read_with(cx, |this, _| this.handoff.workers),

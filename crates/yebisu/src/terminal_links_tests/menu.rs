@@ -69,7 +69,12 @@ fn t11_the_card_fits_the_terminal_and_reserves_no_layout(cx: &mut TestAppContext
         canvas.contains(&shown.origin) && canvas.contains(&shown.bottom_right()),
         "card {shown:?} outside {canvas:?}"
     );
-    for button in ["url-card-open", "url-card-copy-paste", "url-card-cancel"] {
+    for button in [
+        "url-card-open",
+        "url-card-paste",
+        "url-card-copy-paste",
+        "url-card-cancel",
+    ] {
         let b = drawn(cx, button);
         assert!(b.size.height >= px(metric::TOUCH), "{button} {b:?}");
         assert!(b.size.width >= px(metric::TOUCH), "{button} {b:?}");
