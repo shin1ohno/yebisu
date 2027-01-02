@@ -458,3 +458,11 @@ fn asked_round(ipad: &mut Ipad<'_>) -> Option<(Asked, Wanted)> {
         Some((asked, wanted))
     })
 }
+
+/// The chord that the card asks for now, whether the hand may press it, and how many are left.
+pub(super) fn asked_chord(ipad: &mut Ipad<'_>) -> Option<(String, bool, usize)> {
+    asked_round(ipad).and_then(|(asked, wanted)| match wanted {
+        Wanted::Key(chord, _) => Some((chord, asked.ready, asked.left)),
+        _ => None,
+    })
+}

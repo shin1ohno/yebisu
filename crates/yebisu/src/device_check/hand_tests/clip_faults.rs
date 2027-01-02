@@ -269,7 +269,7 @@ faults! {
         fails ["dc-p11-154/P11-1.25", "dc-p11-154/P11-1.22"], open [];
     escape_closes_the_settings_over_the_question: "clip.settings",
         [Moment::Pressing("escape") => |ipad| ipad.app(|this, _, _| this.key_ticket = None),],
-        fails ["dc-p11-154/P11-1.29", "dc-p11-154/P11-1.21", "dc-p11-154/P11-1.22"], open [];
+        fails ["dc-p11-154/P11-1.29", "dc-p11-154/P11-1.21"], open [];
     escape_answers_the_question: "clip.settings",
         [Moment::Pressing("escape") => |ipad| {
             if is_asking(ipad) && let Some(key) = own_key() {

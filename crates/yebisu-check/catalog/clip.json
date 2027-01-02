@@ -65,10 +65,10 @@
               "times": { "at_least": 1 }
             },
             {
-              "check": "follows", "first": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
-              "then": { "is": "pasted", "text": "menu-hard" }
-            },
-            { "check": "receives", "stream": "<paste:menu-hard>", "at": "h1/p1", "releases": true }
+              "check": "during", "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "each": true, "times": { "at_least": 1 },
+              "checks": [{ "check": "receives", "stream": "<paste:menu-hard>", "at": "h1/p1", "releases": true }]
+            }
           ]
         },
         {
@@ -125,7 +125,7 @@
       ],
       "hints": [
         {
-          "say": "画面を撮るには、上のボタンと音量ボタンを同時に1回押します。",
+          "say": "画面を撮るには、上のボタンと音量ボタンを同時に1回押します。写真は消してかまいません。",
           "when": { "is": "selected" },
           "until": { "is": "picture", "by": "system" }
         }
@@ -177,10 +177,10 @@
             },
             { "check": "selects", "pointer": "finger", "block": "日本語", "clipboard": "lines" },
             {
-              "check": "follows", "first": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" },
-              "then": { "is": "copied", "own": true }
+              "check": "during", "from": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" },
+              "each": true, "times": { "at_least": 1 },
+              "checks": [{ "check": "seen", "what": { "is": "copied", "own": true }, "times": { "exactly": 1 } }]
             },
-            { "check": "seen", "what": { "is": "copied", "own": true }, "times": { "exactly": 1 } },
             {
               "check": "receives_nothing",
               "given": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
@@ -202,7 +202,12 @@
           "checks": [
             { "check": "answer", "question": "selected", "is": ["both_dark"], "unsure": ["unseen"] },
             {
-              "check": "follows", "first": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" },
+              "check": "follows",
+              "first": {
+                "is": "after",
+                "first": { "is": "touched", "pointer": "finger", "on": "text:日", "ended_off": "text:日本" },
+                "then": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
+              },
               "then": { "is": "copied", "text": "日本語", "own": true }
             }
           ]
@@ -283,16 +288,17 @@
               "times": { "at_least": 1 }
             },
             {
-              "check": "follows", "first": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
-              "then": { "is": "pasted", "text": "menu-both" }
-            },
-            { "check": "receives", "stream": "<paste:menu-both>", "at": "h1/p1", "releases": true }
+              "check": "during", "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "each": true, "times": { "at_least": 1 },
+              "checks": [{ "check": "receives", "stream": "<paste:menu-both>", "at": "h1/p1", "releases": true }]
+            }
           ]
         }
       ]
     },
     {
       "id": "clip.hold_paste", "title": "長押しのメニューから貼り付ける",
+      "keeps": [{ "name": "menus", "what": { "item": "dc-log-p8/p8r2-3.15" } }],
       "steps": ["端末の文字を長押しし、指を離して Paste を選びます。", "数が減ってから次をします。"],
       "seconds": 16,
       "prepare": [
@@ -311,7 +317,17 @@
         "asks": [
           {
             "name": "a", "say": "長押し → Paste",
-            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "hand": {
+              "is": "after", "first": { "is": "menu", "name": "edit" },
+              "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+            },
+            "slip": {
+              "is": "any_of",
+              "of": [
+                { "is": "menu", "name": "edit_bar", "picked": "Paste" },
+                { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+              ]
+            },
             "done": { "is": "pasted", "text": "clip-hard" },
             "before": [
               { "do": "set", "option": "command_key", "value": "local" },
@@ -321,7 +337,17 @@
           },
           {
             "name": "b", "say": "長押し → Paste",
-            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "hand": {
+              "is": "after", "first": { "is": "menu", "name": "edit" },
+              "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+            },
+            "slip": {
+              "is": "any_of",
+              "of": [
+                { "is": "menu", "name": "edit_bar", "picked": "Paste" },
+                { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+              ]
+            },
             "done": { "is": "pasted", "text": "clip-menu-b" },
             "before": [
               { "do": "set", "option": "command_key", "value": "local" },
@@ -331,7 +357,17 @@
           },
           {
             "name": "c", "say": "長押し → Paste",
-            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "hand": {
+              "is": "after", "first": { "is": "menu", "name": "edit" },
+              "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+            },
+            "slip": {
+              "is": "any_of",
+              "of": [
+                { "is": "menu", "name": "edit_bar", "picked": "Paste" },
+                { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+              ]
+            },
             "done": { "is": "pasted", "text": "clip-menu-c" },
             "before": [
               { "do": "set", "option": "command_key", "value": "ctrl" },
@@ -341,7 +377,17 @@
           },
           {
             "name": "d", "say": "長押し → Paste",
-            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "hand": {
+              "is": "after", "first": { "is": "menu", "name": "edit" },
+              "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+            },
+            "slip": {
+              "is": "any_of",
+              "of": [
+                { "is": "menu", "name": "edit_bar", "picked": "Paste" },
+                { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+              ]
+            },
             "done": { "is": "pasted", "text": "clip-hard-both" },
             "before": [
               { "do": "set", "option": "command_key", "value": "ctrl" },
@@ -362,18 +408,7 @@
           "checks": [
             {
               "check": "in_round", "round": "a",
-              "checks": [
-                {
-                  "check": "seen",
-                  "what": {
-                    "is": "after",
-                    "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
-                    "then": { "is": "menu", "name": "edit" }
-                  },
-                  "times": { "at_least": 1 }
-                },
-                { "check": "receives", "stream": "<paste:clip-hard>", "at": "h1/p1", "releases": true }
-              ]
+              "checks": [{ "check": "receives", "stream": "<paste:clip-hard>", "at": "h1/p1", "releases": true }]
             }
           ]
         },
@@ -387,18 +422,7 @@
           "checks": [
             {
               "check": "in_round", "round": "d",
-              "checks": [
-                {
-                  "check": "seen",
-                  "what": {
-                    "is": "after",
-                    "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
-                    "then": { "is": "menu", "name": "edit" }
-                  },
-                  "times": { "at_least": 1 }
-                },
-                { "check": "receives", "stream": "<paste:clip-hard-both>", "at": "h1/p1", "releases": true }
-              ]
+              "checks": [{ "check": "receives", "stream": "<paste:clip-hard-both>", "at": "h1/p1", "releases": true }]
             }
           ]
         },
@@ -412,63 +436,19 @@
           "checks": [
             {
               "check": "in_round", "round": "a",
-              "checks": [
-                {
-                  "check": "seen",
-                  "what": {
-                    "is": "after",
-                    "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
-                    "then": { "is": "menu", "name": "edit" }
-                  },
-                  "times": { "at_least": 1 }
-                },
-                { "check": "receives", "stream": "<paste:clip-hard>", "at": "h1/p1", "releases": true }
-              ]
+              "checks": [{ "check": "receives", "stream": "<paste:clip-hard>", "at": "h1/p1", "releases": true }]
             },
             {
               "check": "in_round", "round": "b",
-              "checks": [
-                {
-                  "check": "seen",
-                  "what": {
-                    "is": "after",
-                    "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
-                    "then": { "is": "menu", "name": "edit" }
-                  },
-                  "times": { "at_least": 1 }
-                },
-                { "check": "receives", "stream": "<paste:clip-menu-b>", "at": "h1/p1", "releases": true }
-              ]
+              "checks": [{ "check": "receives", "stream": "<paste:clip-menu-b>", "at": "h1/p1", "releases": true }]
             },
             {
               "check": "in_round", "round": "c",
-              "checks": [
-                {
-                  "check": "seen",
-                  "what": {
-                    "is": "after",
-                    "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
-                    "then": { "is": "menu", "name": "edit" }
-                  },
-                  "times": { "at_least": 1 }
-                },
-                { "check": "receives", "stream": "<paste:clip-menu-c>", "at": "h1/p1", "releases": true }
-              ]
+              "checks": [{ "check": "receives", "stream": "<paste:clip-menu-c>", "at": "h1/p1", "releases": true }]
             },
             {
               "check": "in_round", "round": "d",
-              "checks": [
-                {
-                  "check": "seen",
-                  "what": {
-                    "is": "after",
-                    "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
-                    "then": { "is": "menu", "name": "edit" }
-                  },
-                  "times": { "at_least": 1 }
-                },
-                { "check": "receives", "stream": "<paste:clip-hard-both>", "at": "h1/p1", "releases": true }
-              ]
+              "checks": [{ "check": "receives", "stream": "<paste:clip-hard-both>", "at": "h1/p1", "releases": true }]
             }
           ]
         }
@@ -696,6 +676,9 @@
         {
           "items": ["dc-log-p8/p8r2-3.15"],
           "say": "メニューの Paste のあとの ⌘C と ⌘V", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": { "kept": "clip.hold_paste/menus" }, "value": "pass", "given": { "is": "start" } }
+          ],
           "checks": [
             { "check": "key_cycle", "press": "cmd-c" },
             { "check": "key_cycle", "press": "cmd-v" },
@@ -708,7 +691,7 @@
           "checks": [
             {
               "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
-              "given": { "is": "any_key", "origin": "hardware" }
+              "given": { "is": "round", "what": "*", "over": true, "left": 0 }
             }
           ]
         }
@@ -1004,7 +987,7 @@
           "checks": [
             {
               "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
-              "given": { "is": "any_key", "origin": "hardware" }
+              "given": { "is": "round", "what": "*", "over": true, "left": 0 }
             }
           ]
         }
@@ -1228,7 +1211,7 @@
           "checks": [
             {
               "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
-              "given": { "is": "any_key", "origin": "hardware" }
+              "given": { "is": "round", "what": "*", "over": true, "left": 0 }
             }
           ]
         }
@@ -1402,7 +1385,7 @@
           "checks": [
             {
               "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
-              "given": { "is": "any_key", "origin": "hardware" }
+              "given": { "is": "round", "what": "*", "over": true, "left": 0 }
             }
           ]
         }
@@ -1410,7 +1393,7 @@
       "questions": [
         {
           "id": "held", "ask": "いまの6回は、どう押しましたか",
-          "when": { "is": "nth", "n": 2, "of": { "is": "round", "what": "cmd-shift-v", "over": true } },
+          "when": { "is": "round", "what": "*", "over": true, "left": 0 },
           "choices": [
             { "id": "without", "label": "fn を押さなかった回がある" },
             { "id": "with", "label": "毎回 fn も一緒に押した" },
@@ -1423,8 +1406,11 @@
     {
       "id": "clip.screenshot", "title": "撮った画面を Herdr 2 に貼り付ける",
       "steps": [
-        "⇧⌘4 で画面を撮り、開いた画面の ✓ から「コピーして削除」を選びます。",
-        "⌘V、⇧⌘V の順に、1秒ほどあけて1回ずつ押します。"
+        {
+          "say": "⇧⌘4 で画面を撮り、開いた画面の ✓ から「コピーして削除」を選びます。",
+          "done": { "is": "copied", "own": false, "image_only": true }
+        },
+        "⌘V を1回押し、/practice/paste.png と出たら、⇧⌘V を1回押します。"
       ],
       "seconds": 20,
       "prepare": [
@@ -1450,20 +1436,30 @@
                 "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
               },
               "times": { "at_least": 1 }
+            },
+            {
+              "check": "never",
+              "what": {
+                "is": "after",
+                "first": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+                "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+              },
+              "given": { "is": "start" }
             }
           ],
           "checks": [
             {
-              "check": "during", "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
-              "each": true, "times": { "exactly": 1 },
-              "until": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+              "check": "during",
+              "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
+              "until": { "is": "pasted", "text": "/practice/paste.png" }, "each": true,
+              "times": { "at_least": 1 },
               "checks": [
                 {
                   "check": "receives", "stream": "<image><paste:/practice/paste.png>", "at": "h2/p1", "releases": true
-                }
+                },
+                { "check": "image_of_the_screen" }
               ]
-            },
-            { "check": "image_of_the_screen" }
+            }
           ]
         },
         {
@@ -1478,13 +1474,27 @@
                 "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
               },
               "times": { "at_least": 1 }
+            },
+            {
+              "check": "never",
+              "what": {
+                "is": "after",
+                "first": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+                "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+              },
+              "given": { "is": "start" }
             }
           ],
           "checks": [
             {
-              "check": "during", "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
-              "each": true, "times": { "exactly": 1 },
-              "until": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+              "check": "follows", "first": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
+              "then": { "is": "pasted", "text": "/practice/paste.png" }
+            },
+            {
+              "check": "during",
+              "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
+              "until": { "is": "pasted", "text": "/practice/paste.png" }, "each": true,
+              "times": { "at_least": 1 },
               "checks": [
                 {
                   "check": "receives", "stream": "<image><paste:/practice/paste.png>", "at": "h2/p1", "releases": true
@@ -1509,13 +1519,26 @@
             {
               "check": "never", "what": { "is": "copied", "own": false },
               "given": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+            },
+            {
+              "check": "never",
+              "what": {
+                "is": "after",
+                "first": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+                "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+              },
+              "given": { "is": "start" }
             }
           ],
           "checks": [
             {
               "check": "during",
-              "from": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" }, "each": true,
-              "times": { "exactly": 1 },
+              "from": {
+                "is": "after", "first": { "is": "pasted", "text": "/practice/paste.png" },
+                "then": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" }
+              },
+              "until": { "is": "pasted", "text": "/practice/paste.png" }, "each": true,
+              "times": { "at_least": 1 },
               "checks": [
                 {
                   "check": "receives", "stream": "<image><paste:/practice/paste.png>", "at": "h2/p1", "releases": true
@@ -1661,13 +1684,22 @@
                 "is": "nth", "n": 2,
                 "of": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
               },
-              "until": { "is": "key", "chord": "e", "phase": "down", "origin": "hardware" },
+              "until": { "is": "key", "chord": "e", "phase": "up", "origin": "hardware" },
               "checks": [
                 {
                   "check": "seen", "what": { "is": "drawn", "part": "settings", "gone": true },
                   "times": { "at_least": 1 }
                 }
               ]
+            },
+            {
+              "check": "during",
+              "from": {
+                "is": "nth", "n": 2,
+                "of": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+              },
+              "until": { "is": "key", "chord": "escape", "phase": "up", "origin": "hardware" },
+              "checks": [{ "check": "receives_nothing", "given": { "is": "start" } }]
             }
           ]
         },
@@ -1682,10 +1714,14 @@
           ],
           "checks": [
             {
-              "check": "seen", "what": { "is": "key", "chord": "e", "phase": "up", "origin": "hardware" },
-              "times": { "at_least": 1 }
+              "check": "during", "from": { "is": "key", "chord": "e", "phase": "down", "origin": "hardware" },
+              "each": true, "times": { "at_least": 1 },
+              "checks": [{ "check": "receives", "stream": "e", "at": "h1/p1", "releases": true }]
             },
-            { "check": "receives", "stream": "e", "at": "h1/p1", "releases": true },
+            {
+              "check": "receives", "stream": "{maybe:<escape><escape:up>}e{maybe:e}", "at": "h1/p1",
+              "releases": true
+            },
             {
               "check": "is", "fact": "focus", "value": ["terminal", true],
               "given": { "is": "key", "chord": "e", "phase": "down", "origin": "hardware" }

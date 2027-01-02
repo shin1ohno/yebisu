@@ -164,7 +164,14 @@ fn chords(id: &str) -> Tape {
             let Round::Press(key, state) = round else {
                 panic!("{id} has keys only")
             };
-            press(set(tape, state), step, key, given(key, state), &text)
+            let left = rounds.len() - step;
+            press(
+                set(tape, state),
+                (step, left),
+                key,
+                given(key, state),
+                &text,
+            )
         })
 }
 
@@ -183,18 +190,18 @@ fn given<'a>(key: &'a Key, state: &State) -> &'a Gives {
     found.unwrap_or_else(|| panic!("{} gives nothing", key.press))
 }
 
-fn press(tape: Tape, step: usize, key: &Key, gives: &Gives, text: &str) -> Tape {
+/// The round `step`, with `left` still to do before it.
+fn press(tape: Tape, (step, left): (usize, usize), key: &Key, gives: &Gives, text: &str) -> Tape {
     let input = gives.input.trim_start_matches("{maybe:");
     let outcome = match gives.runs.as_deref() {
         Some("none") | None if input.is_empty() => Outcome::Swallowed,
         Some("none") | None => Outcome::Terminal,
         Some(name) => Outcome::Command(name.into()),
     };
-    let tape = tape.round(step, &key.press, false).wait(300).key_event(
-        &key.press,
-        KeyPhase::Down,
-        outcome,
-    );
+    let tape = tape
+        .round_of(step, &key.press, false, left)
+        .wait(300)
+        .key_event(&key.press, KeyPhase::Down, outcome);
     let tape = if gives.reads == Some(true) {
         tape.add(Event::PasteboardRead {
             by: "paste".into(),
@@ -222,7 +229,7 @@ fn press(tape: Tape, step: usize, key: &Key, gives: &Gives, text: &str) -> Tape 
     up.into_iter()
         .fold(tape, Tape::got)
         .wait(160)
-        .round(step, &key.press, true)
+        .round_of(step, &key.press, true, left - 1)
         .wait(300)
 }
 

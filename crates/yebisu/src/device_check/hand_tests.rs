@@ -44,7 +44,7 @@ use gpui::TestAppContext;
 use std::{collections::BTreeSet, process::Command};
 use yebisu_check::{
     catalog::{Catalog, Gesture, Program},
-    checks::Check,
+    checks::{Check, Fact},
     result::{ClaimResult, Environment, Status},
 };
 
@@ -69,6 +69,7 @@ macro_rules! plays {
 mod alone;
 mod clip;
 mod clip_faults;
+mod clip_slips;
 mod eyes;
 mod faults;
 mod glass;
@@ -184,10 +185,30 @@ fn act(hand: &mut Hand<'_>, gesture: &Gesture) {
         .1(hand);
 }
 
-/// Plays the gestures `ids` in one session, to the end of it.
+/// The gestures that left something for the claims of `gesture`.
+fn read_by(gesture: &Gesture) -> impl Iterator<Item = &str> {
+    let conditions = gesture.claims.iter().flat_map(|claim| &claim.only_if);
+    conditions.filter_map(|check| match check {
+        Check::Is {
+            fact: Fact::Kept(name),
+            ..
+        } => Some(name.rsplit_once('/')?.0),
+        _ => None,
+    })
+}
+
+/// Plays the gestures `ids` in one session, to the end of it, each behind those that it
+/// reads something from. The results are theirs alone.
 #[track_caller]
 fn play(ids: &[&str], player: Player, cx: &mut TestAppContext) -> Results {
-    let catalog = shipped().select(|gesture| ids.contains(&gesture.id.as_str()));
+    let all = shipped();
+    let asked = all
+        .gestures
+        .iter()
+        .filter(|one| ids.contains(&one.id.as_str()));
+    let first: BTreeSet<&str> = asked.flat_map(read_by).collect();
+    let wanted = |id: &str| ids.contains(&id) || first.contains(id);
+    let catalog = all.clone().select(|gesture| wanted(&gesture.id));
     let mut hand = Hand::begin(catalog, player, cx);
     while let Some(gesture) = hand.turn() {
         // Of many gestures only those of the hand are waited for.
@@ -196,7 +217,10 @@ fn play(ids: &[&str], player: Player, cx: &mut TestAppContext) -> Results {
         }
         hand.close(&gesture);
     }
-    hand.results()
+    let mut results = hand.results();
+    let mine = |claim: &ClaimResult| ids.contains(&claim.gesture.as_str());
+    results.claims.retain(mine);
+    results
 }
 
 /// Every claim passed, except that those about the items `fails` failed and
