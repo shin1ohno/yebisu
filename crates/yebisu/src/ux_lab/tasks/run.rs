@@ -56,6 +56,9 @@ pub(crate) struct Job {
     /// each step with its time.
     pub(crate) touches: bool,
     pub(crate) film: Option<Reel>,
+    /// A folder for what the app itself writes down of the run when its owner
+    /// measures (`crate::measure`), to hold it against the record.
+    pub(crate) measure: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -261,6 +264,21 @@ impl Watch {
     }
 }
 
+/// The app writes down into `folder` what it is measured by, or ends to
+/// (`crate::measure`), for a job that holds it against the record.
+#[cfg(not(ux_lab_unmeasured))]
+fn measure(screen: &mut Screen, folder: Option<&String>) -> crate::Result<()> {
+    if let Some(folder) = folder {
+        crate::measure::here().write_to(folder.into());
+    }
+    screen.app(|this, _, cx| this.measure(folder.is_some(), cx))
+}
+
+#[cfg(ux_lab_unmeasured)]
+fn measure(_: &mut Screen, _: Option<&String>) -> crate::Result<()> {
+    Err(failed("this commit cannot measure".into()))
+}
+
 /// Runs one job in a freshly launched app.
 pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     choose(&job.design).map_err(|e| failed(format!("design: {e}")))?;
@@ -290,9 +308,15 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     if let Some(reel) = &job.film {
         screen.hands.film = Some(Film::new(reel, screen.world.clone())?);
     }
+    if let Some(folder) = &job.measure {
+        measure(&mut screen, Some(folder))?;
+    }
     let limit = setup.limit_seconds;
     let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, limit, habits);
     let score = watch.end(&mut screen, &setup, &outcome);
+    if job.measure.is_some() {
+        measure(&mut screen, None)?;
+    }
     screen.hands.film = None;
     let touches = screen.hands.trace.take().map(|trace| trace.told(start));
     let did = job.touches.then(|| {

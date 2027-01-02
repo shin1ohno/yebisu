@@ -40,7 +40,7 @@ fn warned(command: &str) -> Question {
 
 /// A question of Claude Code in the agent's own words, with its usual last
 /// two answers.
-fn chosen(options: &[&str], notes: &[String]) -> Question {
+pub(super) fn chosen(options: &[&str], notes: &[String]) -> Question {
     let mut options: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
     options.extend(["Type something.".into(), "Chat about this".into()]);
     let mut notes = notes.to_vec();

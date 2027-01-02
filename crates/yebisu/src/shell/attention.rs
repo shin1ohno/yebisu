@@ -225,6 +225,7 @@ impl Smoke {
         if answered || !attention.stands(id, guard, now) || attention.reads_on(id) {
             return;
         }
+        self.measure_answer(id);
         let undo = Duration::from_millis(design.undo_ms);
         let linger = Duration::from_millis(design.linger_ms);
         let held = (!undo.is_zero()).then(|| now + undo);

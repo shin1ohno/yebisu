@@ -26,5 +26,15 @@ class ResizableScene(unittest.TestCase):
         self.assertEqual(len(set(self.info["UISupportedInterfaceOrientations~ipad"])), 4)
 
 
+class Documents(unittest.TestCase):
+    """The Files app shows an app's Documents only with both keys: the owner takes the files of Measure out there
+    (crates/yebisu/src/measure.rs)."""
+
+    def test_the_files_app_shows_them(self):
+        info = plistlib.loads(PLIST.read_bytes())
+        self.assertIs(info.get("UIFileSharingEnabled"), True)
+        self.assertIs(info.get("LSSupportsOpeningDocumentsInPlace"), True)
+
+
 if __name__ == "__main__":
     unittest.main()

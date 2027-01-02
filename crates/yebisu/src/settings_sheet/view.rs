@@ -16,6 +16,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod measure;
 mod shortcut_style;
 mod zoom;
 
@@ -269,6 +270,7 @@ impl Smoke {
                     .occlude()
                     .flex()
                     .flex_col()
+                    .children(crate::measure::mark(crate::measure::places::SETTINGS))
                     .child(header)
                     .children(notices)
                     .child(body),
@@ -582,7 +584,9 @@ impl Smoke {
             .child(choice_row("Board", None, options));
         // Where the lab chose the design, this choice would change nothing.
         if crate::shell::design::follows_settings() {
-            view = view.child(self.settings_screen(values, enabled, cx));
+            view = view
+                .child(self.settings_screen(values, enabled, cx))
+                .child(self.settings_measure(values, enabled, cx));
         }
         view.into_any_element()
     }

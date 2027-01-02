@@ -247,6 +247,7 @@ impl Smoke {
                             .flex_1()
                             .min_h_0()
                             .w_full()
+                            .children(crate::measure::mark(crate::measure::places::TERMINAL))
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)

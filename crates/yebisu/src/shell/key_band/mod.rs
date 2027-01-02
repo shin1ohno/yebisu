@@ -191,7 +191,8 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
             action == Action::Hide,
             |button| button.child(hide_icon()),
             |button| button.child(key.label),
-        );
+        )
+        .children(crate::measure::mark(crate::measure::places::KEYS));
     let face = if action == Action::Control {
         face.relative()
             .children(crate::qa_ax::mark(crate::qa_ax::ids::KEY_BAND_CTRL, "ctrl"))

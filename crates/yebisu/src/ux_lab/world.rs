@@ -60,6 +60,8 @@ pub(super) struct Machine {
     /// The events so far, as `type` and `data` of the wire.
     pub(super) events: Vec<Value>,
     down: Vec<(f64, f64)>,
+    /// It tells of no change by itself: only its lists do.
+    hushed: bool,
     news: Vec<Entry>,
 }
 
@@ -104,6 +106,7 @@ impl Machine {
             version: 1,
             events: Vec::new(),
             down: spec.down.clone(),
+            hushed: false,
             news: Vec::new(),
         };
         let mut spaces = Vec::new();
@@ -175,7 +178,7 @@ impl Machine {
                 viewer.output.push_str(&output);
             }
         }
-        if !news.is_empty() {
+        if !news.is_empty() && !self.hushed {
             let status = agent.status();
             self.events
                 .push(json!({"type": "status", "terminal": address,
@@ -497,6 +500,15 @@ impl World {
                 machine.down.push((now, f64::MAX));
             }
         });
+    }
+
+    /// Whether `host` keeps its changes to itself until it is asked for a list.
+    #[allow(
+        dead_code,
+        reason = "a laboratory without its own tests asks nobody to"
+    )]
+    pub(crate) fn hush(&self, host: &str, hushed: bool) {
+        self.with(host, |machine, _| machine.hushed = hushed);
     }
 
     /// Whether `host` refuses connections now; an unknown one always does.

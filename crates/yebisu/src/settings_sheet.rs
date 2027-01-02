@@ -192,3 +192,7 @@ mod key_on_open_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/window_controls.rs"]
 mod window_controls_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/measure.rs"]
+mod measure_tests;

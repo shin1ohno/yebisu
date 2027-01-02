@@ -560,6 +560,7 @@ impl Smoke {
                     })),
             )
             .child(long_press_layer(press, cx))
+            .children(crate::measure::mark(crate::measure::places::SIDEBAR_HOST))
             .children(qa)
             .into_any_element()
     }
@@ -629,6 +630,7 @@ impl Smoke {
                         .bg(rgb(color::ACCENT)),
                 )
             })
+            .children(crate::measure::mark(crate::measure::places::SIDEBAR_SPACE))
             .child(
                 div()
                     .flex()
@@ -845,6 +847,10 @@ impl Smoke {
             // press, a secondary click or a Control-click.
             .child(agent_press_layer(press.clone(), cx))
             .children(design.dead_edges(height))
+            .children(crate::measure::of_agent(
+                crate::measure::places::SIDEBAR_AGENT,
+                &id,
+            ))
             .when(current_agent, |row| {
                 row.children(crate::qa_ax::mark(
                     crate::qa_ax::ids::SIDEBAR_CURRENT_AGENT,

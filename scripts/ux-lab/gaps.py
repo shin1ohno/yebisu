@@ -328,7 +328,8 @@ def seconds(row, bits, a, b, eyes=1.0, mental=1.0, notice=1.0):
 # A recording of real work: regions of the app instead of names, and nobody
 # knows what was read.
 
-AT_WORK = {'sidebar': 'open', 'keyboard': 'key'}
+# `dock` is told by measured.py alone: a recording does not see those answers.
+AT_WORK = {'dock': 'answer', 'keyboard': 'key', 'sidebar': 'open'}
 
 
 def gaps_at_work(recording):

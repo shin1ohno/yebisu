@@ -249,6 +249,7 @@ impl Smoke {
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
+        self.measure_typing(&typed);
         self.flush_terminal();
         self.note_typing(&typed);
     }

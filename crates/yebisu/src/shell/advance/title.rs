@@ -61,8 +61,15 @@ impl AdvanceState {
 }
 
 fn button(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    use crate::measure::places::{TITLE, TITLE_BACK, TITLE_NEXT};
+    let told = match id {
+        "agent-back" => TITLE_BACK,
+        "pane-next" => TITLE_NEXT,
+        _ => TITLE,
+    };
     div()
         .id(id)
+        .children(crate::measure::mark(told))
         .debug_selector(move || id.into())
         .role(Role::Button)
         .aria_label(label.into())

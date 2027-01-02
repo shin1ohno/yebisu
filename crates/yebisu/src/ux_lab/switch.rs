@@ -61,7 +61,7 @@ fn fleet() -> FleetSpec {
 }
 
 /// The app as it is in the owner's hands: Settings decides what is drawn.
-fn launch(fleet: &FleetSpec, device: Device) -> Screen {
+pub(super) fn launch(fleet: &FleetSpec, device: Device) -> Screen {
     choose(None);
     switch::set(ScreenDesign::AsBefore);
     let mut screen = Screen::boot(fleet, device).unwrap_or_else(|e| panic!("{e}"));
@@ -80,7 +80,7 @@ fn keys(name: &str) -> Device {
 }
 
 /// Chooses a screen as the owner does.
-fn settings(screen: &mut Screen, segment: &str) {
+pub(super) fn settings(screen: &mut Screen, segment: &str) {
     press(screen, "shell-footer-settings", 0.6);
     press(screen, "settings-page-sidebar", 0.4);
     press(screen, segment, 0.4);
@@ -213,7 +213,7 @@ fn an_answer_on_its_way_arrives_in_the_other_screen() {
 }
 
 /// Changes the screen without the way through Settings.
-fn draw(screen: &mut Screen, to: ScreenDesign) {
+pub(super) fn draw(screen: &mut Screen, to: ScreenDesign) {
     let drawn = screen.app(|this, _, cx| {
         let mut values = this.settings_values();
         values.screen_design = to;

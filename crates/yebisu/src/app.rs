@@ -64,6 +64,7 @@ pub(crate) struct Smoke {
     pub(crate) key_ticket: Option<crate::settings::key_ops::Ticket>,
     pub(crate) local_theme: crate::theme_picker::Palette,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
+    pub(crate) measuring: crate::measure::view::State,
     pub(crate) settings_error: Option<String>,
     pub(crate) focus: FocusHandle,
     pub(crate) terminal_focus: FocusHandle,
@@ -187,6 +188,7 @@ impl Smoke {
                         this.poll_forwards(cx);
                         this.collect_notifications(cx);
                         this.alert_waiting(cx);
+                        this.poll_measure(cx);
                         // After the polls, so it sees each host's latest status.
                         this.sync_keep_awake(cx);
                     })
@@ -243,6 +245,7 @@ impl Smoke {
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
             text_scale: Default::default(),
+            measuring: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
             input: Input::default(),
@@ -371,11 +374,18 @@ impl Render for Smoke {
         // Every root below draws unsized text at the canvas body size
         // (shell/style.rs), not GPUI's 16; sized text keeps its own size.
         let root_text = crate::shell::style::text::BASE;
+        // Settings › Sidebar › Measure: listens before anything else, and
+        // says above everything else that it does.
+        let [listener, mark] = self
+            .measure_layer(window)
+            .map_or([None, None], |l| l.map(Some));
         let screen = div()
             .size_full()
             .text_points(root_text)
             .on_action(cx.listener(Self::native_command_action))
+            .children(listener)
             .child(screen)
+            .children(mark)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))
             .into_any_element();

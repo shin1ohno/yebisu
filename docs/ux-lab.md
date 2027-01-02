@@ -42,6 +42,8 @@ scripts/ux-lab/fit.py            the person fitted to the owner, from runs and t
   recording.py watching.py       timings out of a screen recording, on the owner's machine
   touching.py                    which changes of the picture were touches
   owners.py                      made-up owners and films, to test the above
+scripts/ux-lab/measured.py       both screens compared, out of what the app wrote down
+  measure_check.py               how far that is off, with the lab's people
 scripts/ux-lab/sealed.py         tasks no designer has seen: totals only, five runs
   jail.py submission.py vault.py the room, the lines to read, the private folder
   situations.py example_…py      how a private set is written (both public)
@@ -92,7 +94,8 @@ One run = one design x task x device x person x seed, one JSON line:
 person, seed}` and, when wanted, `name` (what the record calls the design),
 `pictures` (a folder for the first and the last screen), `person_file` (below),
 `fresh` (the app as a launch leaves it and no practice, as on the comparison page),
-`touches` (adds every touch and step to the record) and `film` (`trace.rs`). Each job gets an app
+`touches` (adds every touch and step to the record), `film` (`trace.rs`) and
+`measure` (a folder for what the app itself writes down, `measure_check.py`). Each job gets an app
 of its own and prints one line `RECORD {..}`; a job that breaks prints a record
 with `error` and ends the process.
 
@@ -363,26 +366,23 @@ the tab, also of a pane that is not shown, sooner than it can be tapped.
 `person/` starts from `ux_lab/person/priors.json` (each value with its source).
 Until the owner has played, every report says "public timing data".
 
-What the owner does. The first line is what counts; the recording is extra:
+What the owner does. The first two lines are what counts; the recording is extra:
 
 1. On the iPad used every day, open the published comparison page and play its three tasks twice or more on both designs: ten minutes. There is nothing to send.
-2. For a recording of real work: turn on a Focus, so that no message is filmed, leave trackpad and mouse alone if you can, and start Screen Recording from Control Center with the microphone off.
-3. Open yebisu over the whole screen, work as always for 30 minutes, and stop at the red mark in the status bar.
-4. Send the video to the Mac by AirDrop. It shows terminal text: it goes nowhere else.
-5. On the Mac, once: `brew install ffmpeg uv`. uv brings Python and numpy when a program below needs them.
-6. In a checkout of this repository: `uv run scripts/ux-lab/recording.py VIDEO --out ~/work.json --hold-back 0.25 --sealed ~/held.json`
-7. Read `work.json` (times only) and attach it where you talk with whoever fits the person. Leave `held.json` on the Mac until the keeper of the sealed runs asks for it; nobody else gets it. Delete the video.
+2. In yebisu, turn on Settings › Sidebar › Measure and work as always, for hours or days. In the Files app, under On My iPad › yebisu › measure, choose the files and share them with whoever fits the person. They hold times, places on the glass and names of controls, and no text.
+3. Only when somebody asks for it, a recording: turn on a Focus, start Screen Recording from Control Center with the microphone off, work for 30 minutes over the whole screen, and send the video to the Mac by AirDrop. It shows terminal text: it goes nowhere else. There, `brew install ffmpeg uv`, `uv run scripts/ux-lab/recording.py VIDEO --out ~/work.json --hold-back 0.25 --sealed ~/held.json`, read `work.json`, attach it, keep `held.json` for the keeper of the sealed runs, and delete the video.
 
 Whoever fits the person exports the collection `results` of the page's database
 to a file outside the repository, as JSON or one document a line, and runs
-`uv run scripts/ux-lab/fit.py results.jsonl work.json --out owner.json`. The page
+`uv run scripts/ux-lab/fit.py results.jsonl work.json --out owner.json`, with
+`work.json` from `measured.py FILES --fit work.json` or from `recording.py`. The page
 offers no export of its own, and opened anywhere but at its published address it
 keeps its runs in that browser alone.
 
 **The finger is not in the video.** iPadOS has no switch for it: none was found up to
 iPadOS 27 (December 2026). AssistiveTouch draws only gestures replayed from its
-menu; the pointer of a trackpad is filmed. Only an app can draw its own
-touches, and yebisu does not yet. So `recording.py` infers touches from what only a
+menu; the pointer of a trackpad is filmed. So the app itself writes its touches
+down (Measure), and `recording.py` infers touches from what only a
 touch does (a list follows the finger, a key turns dark, another terminal is
 shown) and marks each as inferred with how far off it may be. Round marks count
 as fingers only when most of these touches had one under them, and a mark that
@@ -403,6 +403,7 @@ every key, as the search does, shows its rhythm.
 | a run of the page | `job`, `which`, `round`, `seconds`, `size`, `touches`: `[ms since the start, tap/key/scroll/asked/answered/answered-wrong, x, y, control or host/agent]`; a list `asked` or `answered` beside it is read too |
 | `round` in it | how many results of this task on this design the page had before, so it counts from 0; the questions are those of `makeFleet(job, round + 1)`. This number from 1 on is the `fleet` of `fit.py` and `gaps.json` |
 | `recording.py` | `touches`, `changes`, `pauses`, `parts`, all described by `--help`; it refuses to write any word that is not on its list |
+| `measured.py --fit` | the same, out of what the app wrote down: every touch the app got, `seen` and not inferred, with the region `dock` for an answer on a card and a change of the terminal when another agent was shown |
 | `gaps.json` | what the lab's typical person does between two touches, by kind of gap and fleet, who asks in each fleet, and how many questions were found late: made by `owners.py table`, no real person's data |
 | `owner.json` | `priors.json` with one type, `owner`; a job names it with `"person": "owner", "person_file": "/path/owner.json"`. It describes a person and stays out of the repository |
 
@@ -488,42 +489,78 @@ no real pointer, has been read yet.
 ## On the owner's iPad
 
 One TestFlight build has both screens: Settings › Sidebar › Screen, "As before"
-or "New". The choice is drawn at once, without a restart; connections,
-terminals and what is typed stay (`shell/design/switch.rs`). "New" is
-`shell/design/new_screen.rs`, and `ux_lab/switch.rs` holds it against its file
-in `designs/`.
+or "New". The choice is drawn at once; connections, terminals and what is typed
+stay (`shell/design/switch.rs`). "New" is `shell/design/new_screen.rs`, and
+`ux_lab/switch.rs` holds it against its file in `designs/`.
 
-**Before the first round** the tasks, the drawn order and the limits below are
-written into the pull request. What changes them later starts another
-comparison. Whoever hands over the build tells the owner how to do it, and not
-which result is expected. That one screen is new cannot be hidden; the limits
-are fixed before because of it.
+**Measure**, the row below, is off until the owner turns it on. The app then
+writes down its own touches and when agents wait (`crates/yebisu/src/measure.rs`),
+and a red mark at the upper edge says so. Every On begins a file, also when it
+is on, and so does every launch, which goes on with the round before. They are in
+the Files app under On My iPad › yebisu › measure, at most 4 MB each and 100 in
+all, for 30 days; "Delete files" in Settings deletes them. `python3
+scripts/ux-lab/measured.py FILES` compares.
 
-**A round** is the same three tasks with the same agents, two and a half
-minutes. Four rounds are the ten minutes of a screen.
+| A line says | With |
+|---|---|
+| `tap`, `scroll` | when, where, and the QA identifier of the control |
+| `key` | never which. Of all that is typed until the next touch, another terminal or a rest of 20 s, `n` tells how many up to four, whatever agents do meanwhile. For a waiting agent `until` is the moment of the last key: **how long the typing took is told**, how many letters it had is not |
+| `asks`, `stops` | an agent, as a number that is new in every file; when only a list told of it, `after` is the last moment at which it was not so. `away`: the connection to its host ended, and nobody here could answer it; `back`: it waits when the host is back |
+| `question` | `allow`, `choose` or `write`, and how many others ask the identical thing |
+| `sent`, `shows` | a touch, or a key after the four, answered an agent that waited; whose terminal is shown |
+| `screen`, `device`, `front` | New or As before; window and keyboard; whether the app is in front |
+| `begin`, `lost`, `full`, `end` | when, and whether the owner `pressed` On or the app was launched; lines that the queue had no room for; the file is over |
+
+**Both screens are measured alike**, though one reads the list of agents once a
+second and the other hears of a change at once. While Measure is on, every connection
+hears its host's events and the questions are read, whichever screen is drawn;
+an answer is at its last touch, not when the app learned of it. Held against the
+lab's people and hosts (`measure_check.py`, 48 runs, 240 answers), the seconds of nine
+of ten answers are within 0.08 s on either screen, the worst 0.46 s on a far host;
+touches are exact, except the keys of a text; and a gain of x0.694 is
+measured as x0.694. A host that tells of no change leaves up to a second of
+doubt, the same on both screens, and the file says so.
+
+An answer counts when the agent went on within 5 s of the last touch or key that
+went to it; `measured.py` names the others. It belongs to the screen it was given
+on, and the time in which a host was away is nobody's wait.
+
+**Work of every day** comes first: change the screen each morning for two weeks.
+Each stretch with one screen is a round, however often the app was launched or On
+was pressed in it: answers of one day are alike, and launches drawn as rounds made
+a difference out of nothing in one comparison of three. `measured.py` compares the
+same kinds of questions and says when there is too little: it takes three such
+stretches on each screen. Days differ more than screens do, so only a large
+difference shows.
+
+**Ordered rounds** show a smaller one. A round is the same three tasks with the
+same agents, two and a half minutes:
 
 | Task | From | To |
 |---|---|---|
-| Notice and answer one: the owner reads in another agent | the agent asks, 10 to 50 s after the start | its command runs |
-| Clear what waits: five agents on two hosts or more; `x` gets a No | the fifth one asks | the last command runs |
+| Notice and answer one: the owner reads in another agent | the agent asks, 10 to 50 s after the start | its answer |
+| Clear what waits: five agents on two hosts or more; `x` gets a No | the fifth one asks | the last answer |
 | Find back: the agent on the round's line of the sheet, then the one before | the last answer | the one before is shown again |
 
-The rounds make four pairs with one round on each screen. Which one is first is
-drawn, each screen twice: `python3 -c "import random as r;
-print(r.sample(['New first'] * 2 + ['As before first'] * 2, 4))"`. iPad,
-orientation, text size, keyboard and open sidebar stay as they are all the
-time. One pair on the day before tries the preparation and does not count.
+Four pairs have one round on each screen. Which one is first is drawn, each
+twice: `python3 -c "import random as r; print(r.sample(['New first'] * 2 + ['As
+before first'] * 2, 4))"`. In Settings, the screen and then On begin a round. With
+a round too many, or the two of a pair on two days, `measured.py` takes the files for
+work of every day. iPad, orientation, text size, keyboard and open sidebar stay as
+they are; a pair on the day before tries the preparation and does not count. The
+tasks, the drawn order and the limits below are written into the pull request before
+the first round, and whoever hands over the build does not say which result is
+expected.
 
 **The questions** have to come alike on both screens, so they are ordered. The
 agents of the rounds run in `~/ux` of each host, where three files are:
 
 ```
 # did ROUND NAME SECONDS      (what the agents ask for)
-echo "$1 $2 runs $(date +%s)" >> ~/ux/times
+echo "$1 $2 runs" >> ~/ux/runs
 # wait      (a hook of the agent: it holds the question back until its second)
 set -- $(sed -n 's/.*ux\/did \([0-9]*\) \([a-z]*\) \([0-9]*\).*/\1 \2 \3/p'); [ $3 ] || exit 0
 until [ -s ~/ux/go-$1 ] && [ $(date +%s) -ge $(($(cat ~/ux/go-$1) + $3)) ]; do sleep 1; done
-echo "$1 $2 asks $(date +%s)" >> ~/ux/times
 # .claude/settings.json
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
   {"type": "command", "command": "sh ~/ux/wait", "timeout": 3600}]}]}}
@@ -531,55 +568,42 @@ echo "$1 $2 asks $(date +%s)" >> ~/ux/times
 
 Each agent is told its rounds at once: run `sh ~/ux/did 1 a 75`, when it is done
 `sh ~/ux/did 2 a 75`, and so on up to 8, one at a time. The one to notice has
-another time in every round, the others have 75, and `x` has 70: it waits
-longest, so that the round does not end with a No, which leaves no time behind.
-It stops there and gets its next round on the Mac. `date +%s > ~/ux/go-1` on
-every host, from the Mac, starts round 1. `times` has rounds, names and seconds
-and no other word; the clocks of the hosts have to agree to the second. A
-question takes "Yes" for once or "No": the answer that switches to auto mode
-ends the questions of its agent.
+another time in every round, the others have 75, and `x` has 70. `x` stops at its
+No and gets its next round on the Mac. `date +%s > ~/ux/go-1` on every host, from
+the Mac, starts round 1; the clocks of the hosts have to agree to the second. A
+question takes "Yes" for once or "No": the answer that switches to auto mode ends
+the questions of its agent.
 
-The agent asks at once and the hook lets the question through in its second
-after the start, so neither the time the agent thinks nor the limit of its
-commands moves it, and `asks` is when it can be seen. Claude Code 2.1.358 with a
-stand-in for its model showed its question in the same second as `asks`, also
-after 200 s in the hook. Another agent program takes part only after the same
-test. Herdr was not in it: the pair on the day before has to show that an agent
-counts as working while its hook waits. After that pair, on every host,
-`rm -f ~/ux/go-* ~/ux/times`: with an old start the agents ask at once.
+The agent asks at once and the hook lets the question through in its second after
+the start, so neither the time the agent thinks nor the limit of its commands moves
+it. Claude Code 2.1.358 with a stand-in for its model showed its question within a
+second of it, also after 200 s in the hook. Another agent program takes part only
+after the same test. Herdr was not in it: the pair on the day before has to show that
+an agent counts as working while its hook waits. After that pair, on every host,
+`rm -f ~/ux/go-* ~/ux/runs`: with an old start the agents ask at once.
 
-**The recording** is made as in "Fitting to the owner", steps 2 to 4, one for
-all rounds. What is said there of the finger holds here: iPadOS has no switch
-that shows touches, and AssistiveTouch does not draw them. So a touch is
-counted by what the app did.
+**Mistakes are not in the files**: the app does not know what an answer should have
+been. `x runs` in `~/ux/runs`, or any answer twice, is one; the owner says after
+a round how often a tap did nothing and who was opened in vain. A screen
+recording is an extra for a round that surprises. `recording.py`'s own count is not
+comparable: it found 48 of 51 touches on the one screen and none of 11 answers
+in the dock of the other.
 
-| Number | Comes from |
-|---|---|
-| seconds | `times`; for finding back, the recording, **by eye on both screens**: from the picture in which the last answer goes to the one in which the agent before is shown again |
-| touches | the recording, counted **by eye on both screens** at half speed: each answer, row, control, scroll and key that did something |
-| mistakes | `x runs` in `times`, or any answer twice; by eye, an agent opened in vain and a question left; the owner says after a round how often a tap did nothing |
-
-`uv run scripts/ux-lab/recording.py VIDEO --from A --to B --out round-1.json`
-reads one round: `watching.py` tells what moved and `touching.py` which of it
-were touches. It writes times and regions, no word and no picture. It only
-checks the count by eye of the screen as before and tells where in the video to
-look. **What it finds must not be compared between the screens**: on films of
-the lab it found 48 of 51 touches on the one and none of 11 answers in the dock
-of the other, so it would show a gain that is none. Nor does it give the seconds
-of finding back: of the two changes of the terminal in such a film `changes` has
-none on the screen as before and only the first on New. The video is only looked
-at on the owner's Mac and deleted afterwards. What leaves it is `times`, the
-files of `recording.py` after they were read, and the counts.
-
-**What counts.** For each task and number the ratio of New to As before in each
-pair, and their geometric mean. The limits are judgement, not data; luck alone
-puts four pairs on one given side once in 16.
+**What counts.** For each number the ratio of New to As before over all pairs, its
+interval (nine of ten) and the ratio in each pair; `measured.py` prints them, and
+the word below from four pairs on. A pair in which one round lacks the number is
+left out whole. The limits are judgement, not data.
 
 | | Limit |
 |---|---|
-| better | at most 0.8, and below 1 in all four pairs |
-| worse | at least 1.25, and above 1 in all four pairs |
-| the same | everything else, whatever it feels like |
+| better | at most 0.8, below 1 in every pair, and the interval below 1 |
+| worse | at least 1.25, above 1 in every pair, and the interval above 1 |
+| the same | the interval between 0.8 and 1.25 |
+| open | everything else, whatever it feels like |
+
+With made-up rounds of eight answers that differ by a third from each other, four
+pairs called screens that are alike better or worse in 9 of 100 comparisons, and
+found a New that takes half the time in 67 of 100: open is not the same.
 
 **What refutes the new screen**, each alone: an answer that reached an agent it
 was not meant for, or `x runs`, on New; more mistakes in all on New; neither
@@ -696,8 +720,9 @@ opened while the other agent of the tab worked.
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs`, `ux_lab/facts.rs` and
 `ux_lab/whole.rs` test the cards against hosts, `ux_lab/docked.rs` the design of
-`facts-at-one-place.json` as it is, and `ux_lab/switch.rs` the change from one
-screen to the other in the running app; `ux_lab::whole::pictures` draws one
+`facts-at-one-place.json` as it is, `ux_lab/switch.rs` the change from one
+screen to the other in the running app, and `ux_lab/measured.rs` what the app
+writes down of itself; `ux_lab::whole::pictures` draws one
 command on a card.
 
 ## In a browser

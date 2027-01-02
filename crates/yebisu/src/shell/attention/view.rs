@@ -300,6 +300,10 @@ impl Smoke {
             }))
             .bg(rgb(color::RAISED))
             .relative()
+            .children(crate::measure::of_agent(
+                crate::measure::places::DOCK_CARD,
+                id,
+            ))
             .children(flash.map(|light| light.rounded(px(radius::CARD))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.tap_card(&open, line_of_dock, window, cx);

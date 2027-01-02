@@ -48,7 +48,7 @@ pub(in crate::shell) fn pane_identity(session: &str, address: &str) -> String {
     }
 }
 
-pub(in crate::shell) fn split_pane_identity(identity: &str) -> (&str, &str) {
+pub(crate) fn split_pane_identity(identity: &str) -> (&str, &str) {
     identity
         .split_once('\0')
         .unwrap_or((HERDR2_SESSION, identity))

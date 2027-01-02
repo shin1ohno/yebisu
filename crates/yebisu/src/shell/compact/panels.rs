@@ -55,6 +55,7 @@ impl Smoke {
                         )
                         .blur_radius(px(SIDEBAR_SHADOW_BLUR)),
                     ])
+                    .children(crate::measure::mark(crate::measure::places::SIDEBAR))
                     .child(self.compact_sidebar_header(cx))
                     .child(
                         div()

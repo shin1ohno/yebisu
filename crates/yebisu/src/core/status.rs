@@ -94,9 +94,11 @@ impl PollPlan {
                 let backend = backend.clone();
                 let mailbox = mailbox.clone();
                 Some(Box::new(move || {
+                    let asked = mailbox.watch.asks();
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
+                    mailbox.watch.listed(asked, &list.terminals);
                     Some(mailbox.note(&list.terminals))
                 }))
             }
@@ -125,6 +127,8 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
+    /// Hears since when each agent waits, while the owner measures.
+    watch: crate::measure::Watch,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -139,6 +143,13 @@ struct Listing {
 }
 
 impl StatusMailbox {
+    pub(crate) fn watched(watch: crate::measure::Watch) -> Self {
+        Self {
+            watch,
+            ..Self::default()
+        }
+    }
+
     /// Shares the flag that asks for a list before its time.
     pub(crate) fn news(&self) -> Arc<AtomicBool> {
         self.news.clone()
