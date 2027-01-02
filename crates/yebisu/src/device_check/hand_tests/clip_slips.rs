@@ -287,6 +287,26 @@ slips! {
     };
 }
 
+/// 「操作したのに反応がない」 from an owner who did not give the picture its time.
+#[gpui::test]
+fn a_picture_that_is_on_its_way_is_not_missing(cx: &mut TestAppContext) {
+    if alone(concat!(
+        module_path!(),
+        "::a_picture_that_is_on_its_way_is_not_missing"
+    )) {
+        let results = done("clip.screenshot", cx, |hand| {
+            copies_the_screen(hand);
+            hand.ipad.press("cmd");
+            hand.ipad.press("v");
+            hand.ipad.let_go();
+            hand.finger_on("device-check-nothing");
+            hand.ipad.chord("cmd-shift-v", 66);
+            arrives(hand);
+        });
+        holds(&results, &[], &[]);
+    }
+}
+
 /// The owner begins again while the picture is still on its way: it belongs to the attempt
 /// before, and the next one must not find it.
 #[gpui::test]

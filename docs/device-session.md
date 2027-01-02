@@ -809,7 +809,8 @@ On the card:
   What was wrong is said in Japanese (`view_words.rs`), with the record's own
   reason behind it. While an image is on its way these buttons wait for it, 3 s at most:
   it belongs to the attempt in which it was pasted.
-- 「操作したのに反応がない」 is for an act that had no effect. It is judged at once:
+- 「操作したのに反応がない」 is for an act that had no effect. It is judged at once, or as
+  soon as an image that is on its way has arrived:
   what the hand did counts, and what is missing fails. When the record has
   nothing of the hand either, nothing fails, and the card asks to do it again.
   When it has all of it and only an answer is missing, the card asks for that.

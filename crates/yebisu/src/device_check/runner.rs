@@ -147,8 +147,9 @@ pub(crate) struct DeviceCheck {
     waits: Option<Waits>,
 }
 
-/// A button that ends the attempt, tapped while an image was still on its way to a host.
-/// It is that attempt's: in the next one nobody would have asked for it.
+/// A button that ends the attempt or says that nothing came, tapped while an image was
+/// still on its way to a host. It is that attempt's: in the next one nobody would have
+/// asked for it.
 struct Waits {
     drawn: Drawn,
     press: Press,
@@ -698,7 +699,10 @@ impl Smoke {
         let now = tap::now();
         let mut check = std::mem::take(&mut self.device_check);
         check.poll(self, now, cx);
-        let ends = matches!(press, Press::Again | Press::Cannot(_) | Press::Keep);
+        let ends = matches!(
+            press,
+            Press::Again | Press::Cannot(_) | Press::Keep | Press::Nothing
+        );
         if ends && self.sends_an_image() {
             check.waits = Some(Waits {
                 drawn,
