@@ -35,6 +35,7 @@ const MAX_SHOWN: usize = 8192;
 pub(crate) const OPEN_LABEL: &str = "Open in Browser";
 pub(crate) const COPY_LINK_LABEL: &str = "Copy Link";
 pub(crate) const COPY_PATH_LABEL: &str = "Copy Path";
+pub(crate) const PASTE_LABEL: &str = "Paste";
 pub(crate) const COPY_PASTE_LABEL: &str = "Copy/Paste…";
 pub(crate) const CANCEL_LABEL: &str = "Cancel";
 const CARD_LABEL: &str = "Link";
@@ -189,6 +190,7 @@ impl Smoke {
             None => CardButton::CopyLink,
         };
         let copies = card.copies().is_some();
+        let pastes = !card.held && self.takes_paste();
         let body = div()
             .id("url-card")
             .debug_selector(|| "url-card".into())
@@ -254,7 +256,8 @@ impl Smoke {
             .child(
                 card_row()
                     .child(card_button(CardButton::Cancel, token, true, cx))
-                    .children(of_pane.then(|| card_button(CardButton::CopyPaste, token, true, cx))),
+                    .children(of_pane.then(|| card_button(CardButton::CopyPaste, token, true, cx)))
+                    .children(of_pane.then(|| card_button(CardButton::Paste, token, pastes, cx))),
             )
             .children(crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD, CARD_LABEL));
         let layer =
@@ -284,6 +287,7 @@ enum CardButton {
     File,
     CopyLink,
     CopyPath,
+    Paste,
     CopyPaste,
     Cancel,
 }
@@ -302,6 +306,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         CardButton::File => ("url-card-file", FILE_LABEL),
         CardButton::CopyLink => ("url-card-copy-link", COPY_LINK_LABEL),
         CardButton::CopyPath => ("url-card-copy-path", COPY_PATH_LABEL),
+        CardButton::Paste => ("url-card-paste", PASTE_LABEL),
         CardButton::CopyPaste => ("url-card-copy-paste", COPY_PASTE_LABEL),
         CardButton::Cancel => ("url-card-cancel", CANCEL_LABEL),
     };
@@ -313,6 +318,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         CardButton::CopyLink | CardButton::CopyPath => {
             crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_COPY, label)
         }
+        CardButton::Paste => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_PASTE, PASTE_LABEL),
         CardButton::CopyPaste => {
             crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_COPY_PASTE, COPY_PASTE_LABEL)
         }
@@ -352,6 +358,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
                 CardButton::CopyLink | CardButton::CopyPath => {
                     this.url_card_copy(token, window, cx)
                 }
+                CardButton::Paste => this.url_card_paste(token, window, cx),
                 CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),
                 CardButton::Cancel => this.url_card_cancel(token, cx),
             }))

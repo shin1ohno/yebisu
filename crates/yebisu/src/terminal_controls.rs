@@ -68,16 +68,7 @@ impl Smoke {
                 copy,
                 // Preserve D3: Cut copies terminal cells without deleting them.
                 cut: copy,
-                // A paste during a resize waits in line (`clipboard.rs`).
-                paste: focused
-                    && self.terminal.input.destination.is_some()
-                    && !self.terminal.input.holds_size()
-                    && self.handoff.workers == 0
-                    && self
-                        .handoff
-                        .core_ticket
-                        .as_ref()
-                        .is_none_or(|ticket| ticket.is_finished()),
+                paste: focused && self.takes_paste(),
                 select_all: focused && self.edit_menu.offers_all && self.shown_text().is_some(),
             }
         })

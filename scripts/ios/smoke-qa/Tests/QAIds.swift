@@ -255,6 +255,7 @@ enum QAIds {
     static let urlCardOpen = "qa.url-card.open"
     static let urlCardGo = "qa.url-card.go"
     static let urlCardCopy = "qa.url-card.copy"
+    static let urlCardPaste = "qa.url-card.paste"
     static let urlCardCopyPaste = "qa.url-card.copy-paste"
     static let urlCardCancel = "qa.url-card.cancel"
 }

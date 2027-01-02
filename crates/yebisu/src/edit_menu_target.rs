@@ -2,7 +2,7 @@
 //! does not move the focus, but Paste goes to the focused pane, so a Paste
 //! chosen over another pane focuses that pane first.
 use crate::{app::Smoke, terminal::InputTarget, terminal_input::Destination};
-use gpui::{Context, Pixels, Point};
+use gpui::{Context, Pixels, Point, Window};
 use std::time::{Duration, Instant};
 
 /// How long a Paste waits for its pane to take the focus.
@@ -34,6 +34,37 @@ impl Smoke {
         let stamp = self.handoff.stamp.as_ref()?;
         (stamp.destination.target != InputTarget::Pane(pane.pane_id.clone()))
             .then(|| pane.pane_id.clone())
+    }
+
+    /// Whether a focused terminal can take a Paste now. One during a resize
+    /// waits in line (`clipboard.rs`).
+    pub(crate) fn takes_paste(&self) -> bool {
+        let ticket = self.handoff.core_ticket.as_ref();
+        self.terminal.input.destination.is_some()
+            && !self.terminal.input.holds_size()
+            && self.handoff.workers == 0
+            && ticket.is_none_or(|ticket| ticket.is_finished())
+    }
+
+    /// Paste on a link's card: what the edit menu's Paste at `at` does, which
+    /// the card stands in for. The menu would have focused the terminal.
+    pub(crate) fn paste_at(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_focus.focus(window, cx);
+        self.dismiss_edit_menu(window);
+        let allowed = self
+            .native_edit_availability(window)
+            .is_some_and(|edits| edits.paste);
+        if allowed {
+            self.edit_menu.pressed = self.unfocused_pane_at(at);
+            self.paste_from_menu(cx);
+        } else {
+            self.refuse_paste(STALE, cx);
+        }
     }
 
     /// The menu's Paste, into the pane the menu was opened on.
