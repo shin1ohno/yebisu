@@ -12,6 +12,9 @@ use yebisu_check::{
     session::{Session, Standing, Unsettled},
 };
 
+/// The stages that the page's stand-in for the iPad has a demonstration of (hands.js).
+const SHOWN: [&str; 3] = ["ime", "keys", "start"];
+
 static REQUEST: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static REPLY: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -55,9 +58,11 @@ fn run(request: &Value) -> Result<Value, String> {
     let text = |key: &str| request[key].as_str().unwrap_or_default();
     let mut slot = hold(&SESSION);
     if text("op") == "start" {
-        // The page shows what the hand does; what the app does alone needs the app.
+        // The page shows what the hand does; what the app does alone needs the app, and so
+        // does a stage whose menus and shortcuts a browser keeps for itself.
         let catalog = Catalog::shipped().map_err(|error| error.to_string())?;
-        let catalog = catalog.select(|gesture| !gesture.alone);
+        let catalog =
+            catalog.select(|gesture| !gesture.alone && SHOWN.contains(&gesture.stage.as_str()));
         // The page can begin at any gesture; the app always begins at the first.
         let from = text("from");
         let first = catalog
@@ -128,6 +133,7 @@ fn describe(session: &Session, acts: Vec<Act>) -> Value {
         Unsettled::Missed => "missed",
         Unsettled::Nothing => "nothing",
         Unsettled::Unanswered => "unanswered",
+        Unsettled::Rounds => "rounds",
     });
     let asked: Vec<&str> = session.asked().iter().map(|one| one.id.as_str()).collect();
     let standing = match standing {
