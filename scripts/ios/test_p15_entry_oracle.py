@@ -12,7 +12,7 @@ def sample():
     messages = [{"ClientShellPaneInput": {"pane_id": "w1:p1", "events": [
         {"TextCommit": "P15ENTRY-start"}, {"TextCommit": "P15ENTRY-end"}]}}]
     names = ["P15ENTRY-start", f"open-{oracle.ALPHA}", "default-off", "typed", "save-off",
-             "approval-on", "save-read", "read-again", "late-callback", "P15ENTRY-end", "switch", f"open-{oracle.BETA}",
+             "approval-on", "save-read", "read-again", "P15ENTRY-end", "switch", f"open-{oracle.BETA}",
              "typed", "save-off", "switch", f"open-{oracle.ALPHA}", "reopen-approved",
              "invalid-draft", f"open-{oracle.ALPHA}", "invalid-discarded", f"open-{oracle.ALPHA}", "background-return", f"open-{oracle.ALPHA}",
              "failed-off", f"open-{oracle.ALPHA}", "failed-off-reopen", f"open-{oracle.ALPHA}",
@@ -32,7 +32,6 @@ def sample():
     }
     for event in events:
         event["state"]["host_settings_entry"].update(data.get(event["name"], {}))
-    next(event for event in events if event["name"] == "late-callback")["state"]["host_entry_late_callback"] = {"result": "refused", "scope": "installed-app callback gate (Simulator), not a physical UIKit IME"}
     return sidecar, messages, events
 
 
@@ -75,7 +74,7 @@ class EntryOracleTests(unittest.TestCase):
     def test_actual_sidecar_fifo_ui_and_termination_negatives(self):
         sidecar, messages, events = sample()
         for mutation in ("wrong-target", "wrong-profile", "wrong-root", "missing-save", "duplicate-action",
-                         "leaked-input", "truncated-record", "auto-read", "stale-accepted", "not-terminated"):
+                         "leaked-input", "truncated-record", "auto-read", "not-terminated"):
             disk, wire, ui = copy.deepcopy((sidecar, messages, events))
             terminated = True
             if mutation == "wrong-target": disk["files"]["other"] = disk["files"].pop(oracle.BETA)
@@ -86,7 +85,6 @@ class EntryOracleTests(unittest.TestCase):
             if mutation == "leaked-input": wire[0]["ClientShellPaneInput"]["events"].append({"TextCommit": oracle.PATH_A})
             if mutation == "truncated-record": wire[0]["ClientShellPaneInput"].pop("events")
             if mutation == "auto-read": next(e for e in ui if e["name"] == "failed-off-relaunch")["state"]["host_settings_entry"]["read_intents"] = 1
-            if mutation == "stale-accepted": next(e for e in ui if e["name"] == "late-callback")["state"]["host_entry_late_callback"]["result"] = "accepted"
             if mutation == "not-terminated": terminated = False
             with self.subTest(mutation=mutation), self.assertRaises((ValueError, KeyError)):
                 oracle.validate(disk, wire, ui, terminated=terminated)

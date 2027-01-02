@@ -85,7 +85,7 @@ class ReceiptGates(unittest.TestCase):
         self.assertNotIn("register_global", body(text, "fn render("))
 
     def test_the_drain_runs_before_the_refresh_of_each_poll(self):
-        poll = body((SRC / "terminal_view.rs").read_text(), "pub(crate) fn poll_terminal(")
+        poll = body((SRC / "terminal_view.rs").read_text(), "fn poll_connections(")
         self.assertLess(poll.index("qa_ax::input::drain(&self.observation)"), poll.index("qa_ax::refresh_if_wanted(cx)"))
 
     def test_the_heartbeat_runs_on_the_one_second_tick(self):

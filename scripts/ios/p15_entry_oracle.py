@@ -68,7 +68,7 @@ def validate(sidecar, messages, events, *, terminated, host_evidence=None):
         raise ValueError("terminal FIFO differs or entry text leaked")
     names = [event.get("name") for event in events]
     wanted = ["P15ENTRY-start", f"open-{ALPHA}", "default-off", "typed", "save-off",
-              "approval-on", "save-read", "read-again", "late-callback", "P15ENTRY-end", "switch", f"open-{BETA}",
+              "approval-on", "save-read", "read-again", "P15ENTRY-end", "switch", f"open-{BETA}",
               "typed", "save-off", "switch", f"open-{ALPHA}", "reopen-approved",
               "invalid-draft", f"open-{ALPHA}", "invalid-discarded", f"open-{ALPHA}", "background-return", f"open-{ALPHA}",
               "failed-off", f"open-{ALPHA}", "failed-off-reopen", f"open-{ALPHA}",
@@ -83,9 +83,6 @@ def validate(sidecar, messages, events, *, terminated, host_evidence=None):
         if not isinstance(state, dict) or not isinstance(state.get("host_settings_entry"), dict):
             raise ValueError("missing entry state " + name)
         return state["host_settings_entry"]
-    late = next(event for event in events if event["name"] == "late-callback")["state"].get("host_entry_late_callback", {})
-    if late.get("result") != "refused" or late.get("scope") != "installed-app callback gate (Simulator), not a physical UIKit IME":
-        raise ValueError("retired callback was not refused in the installed simulator")
     if entry("default-off").get("desired_approval") is not False:
         raise ValueError("initial consent not off")
     on = entry("approval-on")

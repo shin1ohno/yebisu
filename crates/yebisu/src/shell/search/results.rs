@@ -3,7 +3,7 @@
 //! it opens. A row's target is the one it was drawn with (host, boot ID and
 //! link generation), so a tap on a row drawn before a reconnect is refused
 //! as stale, as in the sidebar.
-use super::{HINT, SearchEmpty, SearchItem, SearchResults, SearchSection};
+use super::HINT;
 use crate::{
     app::Smoke,
     shell::{
@@ -13,7 +13,6 @@ use crate::{
         sidebar_list::ListRow,
     },
 };
-use std::collections::HashMap;
 
 pub(crate) const SPACES: &str = "SPACES";
 pub(crate) const AGENTS: &str = "AGENTS";
@@ -46,67 +45,47 @@ pub(crate) enum RowTarget {
     },
 }
 
-type Shown = (u64, HashMap<u64, RowTarget>);
-
-/// `(revision, id) -> target` for the results on screen and the ones they
-/// just replaced: a tap UIKit sent before it showed the new list resolves.
-#[derive(Debug, Default)]
-pub(crate) struct RowTable {
-    /// Ids are numbered once per session and never reused.
-    next_id: u64,
-    current: Option<Shown>,
-    previous: Option<Shown>,
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SearchResults {
+    pub(crate) status: String,
+    pub(crate) sections: Vec<SearchSection>,
+    pub(crate) empty: Option<SearchEmpty>,
 }
 
-impl RowTable {
-    fn next_id(&mut self) -> u64 {
-        self.next_id += 1;
-        self.next_id
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SearchSection {
+    pub(crate) title: &'static str,
+    pub(crate) items: Vec<SearchItem>,
+}
 
-    /// `revision`'s rows are on screen now; the ones before stay one more.
-    pub(crate) fn replace(&mut self, revision: u64, rows: Vec<(u64, RowTarget)>) {
-        let shown = (revision, rows.into_iter().collect());
-        self.previous = self.current.replace(shown);
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SearchItem {
+    pub(crate) target: RowTarget,
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    /// The status dot's color (`0xrrggbb`).
+    pub(crate) dot: u32,
+    pub(crate) accessibility_label: String,
+}
 
-    pub(crate) fn lookup(&self, revision: u64, id: u64) -> Option<&RowTarget> {
-        [self.current.as_ref(), self.previous.as_ref()]
-            .into_iter()
-            .flatten()
-            .find(|(shown, _)| *shown == revision)
-            .and_then(|(_, rows)| rows.get(&id))
-    }
-
-    /// The revisions the table still resolves, newest first.
-    #[cfg(test)]
-    pub(crate) fn revisions(&self) -> Vec<u64> {
-        [self.current.as_ref(), self.previous.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(|(revision, _)| *revision)
-            .collect()
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SearchEmpty {
+    pub(crate) message: String,
+    pub(crate) clear_label: &'static str,
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// The results for `query`, with fresh ids from `table`, and each id's target.
-pub(crate) fn build(
-    app: &mut Smoke,
-    query: &str,
-    table: &mut RowTable,
-) -> (SearchResults, Vec<(u64, RowTarget)>) {
+/// The results for `query`, each row with what it opens.
+pub(crate) fn build(app: &mut Smoke, query: &str) -> SearchResults {
     let shown = app.sidebar_rows(query);
-    let mut targets = Vec::new();
     let mut spaces = Vec::new();
     for row in &shown.rows {
         let ListRow::Space(space) = row else {
             continue;
         };
-        let id = table.next_id();
         let host = app.setup.host_name(&space.host);
         let tabs = plural(space.entry.tabs, "tab", "tabs");
         let target = match space.kind {
@@ -118,12 +97,11 @@ pub(crate) fn build(
                 row: CoreTarget::Space(space.entry.id.clone()),
             },
         };
-        targets.push((id, target));
         spaces.push(SearchItem {
-            id,
+            target,
             title: space.entry.name.clone(),
             detail: format!("{host} · {tabs}"),
-            dot: Some(space.entry.dot.dot_color()),
+            dot: space.entry.dot.dot_color(),
             accessibility_label: format!(
                 "Open {}, {host}, {tabs}, {}",
                 space.entry.name,
@@ -141,7 +119,6 @@ pub(crate) fn build(
         else {
             continue;
         };
-        let id = table.next_id();
         let host = app.setup.host_name(&identity.host);
         let target = match identity.kind {
             HerdrKind::Herdr1 => RowTarget::Herdr1(SidebarTap::Agent {
@@ -157,12 +134,11 @@ pub(crate) fn build(
                 row: CoreTarget::Agent(identity.pane.clone()),
             },
         };
-        targets.push((id, target));
         agents.push(SearchItem {
-            id,
+            target,
             title: line.shown.clone(),
             detail: line.place(&host),
-            dot: Some(line.row.status.dot_color()),
+            dot: line.row.status.dot_color(),
             accessibility_label: format!("Open {}", accessibility_name(&line.row, &host)),
         });
     }
@@ -178,25 +154,18 @@ pub(crate) fn build(
     };
     let empty = (!blank && spaces.is_empty() && agents.is_empty()).then(|| SearchEmpty {
         message: format!("No matches for “{}”", query.trim()),
-        clear_label: filter::CLEAR_LABEL.to_owned(),
+        clear_label: filter::CLEAR_LABEL,
     });
     let sections = [(SPACES, spaces), (AGENTS, agents)]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
-        .map(|(title, items)| SearchSection {
-            title: title.to_owned(),
-            items,
-        })
+        .map(|(title, items)| SearchSection { title, items })
         .collect();
-    (
-        SearchResults {
-            status: Some(status),
-            message: None,
-            sections,
-            empty,
-        },
-        targets,
-    )
+    SearchResults {
+        status,
+        sections,
+        empty,
+    }
 }
 
 #[cfg(test)]

@@ -37,6 +37,40 @@ pub(crate) fn scope(live: &Live, host: &str, generation: u64) -> Option<Scope> {
         pane,
     })
 }
+
+/// The terminal a search was opened on, as the reader last saw it.
+pub(crate) enum Sight {
+    /// Drawn, under this scope: its epoch moves when a frame was missing for
+    /// a moment, though the terminal is the same.
+    Shown(Scope),
+    /// The same terminal; its frame is on the way.
+    Coming,
+    Gone,
+}
+
+pub(crate) fn sight(live: &Live, was: &Scope, generation: u64) -> Sight {
+    if !capable(live) {
+        return Sight::Gone;
+    }
+    match scope(live, &was.host, generation) {
+        Some(now) => {
+            let same =
+                now.generation == was.generation && now.boot == was.boot && now.pane == was.pane;
+            if same { Sight::Shown(now) } else { Sight::Gone }
+        }
+        None => {
+            let same = generation == was.generation
+                && live.link_up()
+                && live.popup().is_none()
+                && live.snapshot.as_ref().is_some_and(|snapshot| {
+                    snapshot.boot_id == was.boot
+                        && snapshot.focused_pane_id.as_deref() == Some(was.pane.as_str())
+                });
+            if same { Sight::Coming } else { Sight::Gone }
+        }
+    }
+}
+
 pub(crate) fn capable(live: &Live) -> bool {
     Method::PaneCopySearch.advertised_in(&live.methods)
 }

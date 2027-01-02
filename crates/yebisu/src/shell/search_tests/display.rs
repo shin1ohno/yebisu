@@ -3,7 +3,7 @@
 use super::*;
 use crate::shell::{
     filter::{SEARCH_LABEL, magnifier_ink},
-    search::{DismissReason, Restored, search_label},
+    search::search_label,
     style::color,
 };
 
@@ -20,10 +20,11 @@ fn magnifier_accent_and_label() {
     );
 }
 
-fn kept_filter(view: &Entity<Smoke>, fake: &RecordedSearch, cx: &mut VisualTestContext) {
-    opened(view, fake, cx);
-    push(fake, cx, SearchEvent::QueryChanged("repo".into()));
-    close(fake, cx, DismissReason::Return, Restored::Text);
+fn kept_filter(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    opened(view, cx);
+    type_text(view, cx, "repo");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     assert_eq!(filter(view, cx), "repo", "fixture: the filter was kept");
 }
 
@@ -31,19 +32,14 @@ fn kept_filter(view: &Entity<Smoke>, fake: &RecordedSearch, cx: &mut VisualTestC
 fn filtered_by_row_normal_and_compact(cx: &mut TestAppContext) {
     for width in [1200., 340.] {
         let (view, _receipts, cx) = terminal_at(cx, "A", width);
-        let fake = install_fake(&view, cx);
         if width < 352. {
-            let menu = cx
-                .debug_bounds("shell-compact-menu")
-                .unwrap_or_else(|| panic!("fixture: the compact menu button"));
-            cx.simulate_click(menu.center(), Modifiers::none());
-            cx.run_until_parked();
+            tap(cx, "shell-compact-menu");
         }
         assert!(
             cx.debug_bounds("filter-banner").is_none(),
             "width {width}: a banner without a filter"
         );
-        kept_filter(&view, &fake, cx);
+        kept_filter(&view, cx);
         assert!(
             cx.debug_bounds("filter-banner").is_some(),
             "width {width}: no \"Filtered by\" row"
@@ -59,17 +55,12 @@ fn filtered_by_row_normal_and_compact(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clear_with_results(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    kept_filter(&view, &fake, cx);
+    kept_filter(&view, cx);
     assert!(
         cx.debug_bounds("sidebar-space-A-w1").is_some(),
         "fixture: the filter has results"
     );
-    let clear = cx
-        .debug_bounds("filter-clear")
-        .unwrap_or_else(|| panic!("the Clear button is absent with results"));
-    cx.simulate_click(clear.center(), Modifiers::none());
-    cx.run_until_parked();
+    tap(cx, "filter-clear");
     assert_eq!(filter(&view, cx), "");
     assert!(cx.debug_bounds("filter-banner").is_none());
     assert!(cx.debug_bounds("sidebar-space-A-w2").is_some());

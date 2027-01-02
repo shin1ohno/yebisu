@@ -7,7 +7,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -148,7 +148,7 @@ fn normal_worker_creates_no_history_fixture_terminals() -> crate::Result<()> {
         let live = Arc::new(Mutex::new(crate::live::Live::default()));
         let sessions = Arc::new(Mutex::new(SessionLists::default()));
         let removal = Mutex::<Option<Removal>>::new(None);
-        let epoch = AtomicU64::new(0);
+        let refused = Arc::new(crate::input_target::Refusals::default());
         let column = crate::shell::single_pane::Mailbox::detached();
         let target = SessionTarget {
             host: "host".into(),
@@ -162,7 +162,7 @@ fn normal_worker_creates_no_history_fixture_terminals() -> crate::Result<()> {
             target,
             7,
             (&live, &sessions, &removal),
-            (&worker_stop, &epoch, &column, &worker_ready),
+            (&worker_stop, &refused, &column, &worker_ready),
             (receiver, None),
             None,
         )

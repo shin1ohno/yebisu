@@ -23,7 +23,6 @@ extension SmokeQA {
         app.launchEnvironment["YEBISU_TERMINAL_QA"] = "1"
         app.launchEnvironment["YEBISU_BOARD_QA"] = "1"
         app.launchEnvironment["YEBISU_P15_ENTRY_QA"] = "1"
-        app.launchEnvironment["YEBISU_P15_ENTRY_LATE_QA"] = "1"
         app.launchEnvironment["YEBISU_SMOKE_OBSERVE"] = "1"
         app.launchEnvironment["YEBISU_QA_AX"] = "1"
         XCUIDevice.shared.orientation = .portrait
@@ -84,11 +83,6 @@ extension SmokeQA {
         state = try qa.press(QAIds.settingsHostFileRead, what: "explicit read again") { (entry($0)["read_intents"] as? Int ?? -1) == count + 2 }
         keep("read-again", state)
         try close()
-        state = try qa.waitState("retired callback refused") {
-            let late = $0.raw["host_entry_late_callback"] as? [String: Any]
-            return late?["result"] as? String == "refused"
-        }
-        keep("late-callback", state)
         try terminal("P15ENTRY-end")
         try switchHost(QAIds.sidebarHostEntryBeta, beta)
         try open(beta)

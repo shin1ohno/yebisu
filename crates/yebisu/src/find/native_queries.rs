@@ -1,13 +1,12 @@
 //! Opt-in receiving query probe on captured real native clients. No OS oracle.
 use super::native_probe::barrier_after_flush;
-use crate::app::Smoke;
+use crate::{app::Smoke, input_port::world::field};
 use gpui::{
     AnyElement, AnyWindowHandle, AsyncWindowContext, ClipboardItem, Context, WeakEntity, div,
     prelude::*,
 };
 use herdr_uikit::retirement_probe::{
-    NativeClient, NativeCutProbeResult, NativeQuery, NativeQueryError, capture, key,
-    next_native_turn,
+    NativeClient, NativeCutProbeResult, NativeQuery, NativeQueryError, capture, next_native_turn,
 };
 use serde_json::{Value, json};
 use std::{
@@ -166,15 +165,14 @@ fn query_step(
                 q["setup"] = json!([all, caret, selected]);
                 q
             }
-            // Q03 was captured with the Cut; this phase only injects Escape.
+            // Q03 was captured with the Cut.
             2 => {
-                // Production composing Escape, never native unmark/commit. This
-                // is an injected native-origin event, not physical-key evidence.
-                let handled = key(handle, "escape", true);
+                // What an input source says when Escape gives its composition
+                // up: UIKit has the key, and tells the text view this.
+                client.mark("");
                 let _ = context.update(|_, cx| {
                     let _ = weak.update(cx, |this, _| {
-                        this.observation
-                            .record(json!({"kind":"p13-query-escape","handled":handled}));
+                        this.observation.record(json!({"kind":"p13-query-abandon"}));
                     });
                 });
                 query_step(3, handle, context, weak);
@@ -189,54 +187,27 @@ fn query_step(
                         cx.notify();
                     });
                 });
-                super::native_probe::after_input_settles(
-                    handle,
-                    context,
-                    weak,
-                    move |context, weak, settle| {
-                        let Some(current) = capture(handle) else {
-                            return;
-                        };
-                        client.mark("Q05-fresh");
-                        client.insert("Q05-fresh");
-                        client.unmark();
-                        client.delete();
-                        client.edit_actions();
-                        barrier_after_flush(
-                            context,
-                            weak,
-                            "query-old-after-close",
-                            move |context, weak| {
-                                current.mark("abcdef");
-                                let ready = current.text_readiness();
-                                let mut q = observe(&current, "Q05-current", 0, 6);
-                                // Query the retained old endpoint, never recapture it.
-                                q["old"] = observe(&client, "Q05-old", 0, 0);
-                                q["ready"] = json!([ready.0, ready.1, ready.2]);
-                                q["settled"] = json!(settle.drawn);
-                                q["responder"] = json!(settle.responder);
-                                q["settle_turns"] = json!(settle.turns);
-                                current.insert("Q05-fresh");
-                                barrier_after_flush(
-                                    context,
-                                    weak,
-                                    "query-fresh-after-close",
-                                    move |mut context, weak| {
-                                        let _ = context.update(|_, cx| {
-                                            let _ = weak.update(cx, |this, cx| {
-                                                q["paused"] = json!(this.find_handoff.paused);
-                                                q["reason"] = json!(this.find_handoff.reason);
-                                                this.observation.record(q);
-                                                cx.notify();
-                                            });
-                                        });
-                                        query_step(5, handle, context, weak);
-                                    },
-                                );
-                            },
-                        );
-                    },
-                );
+                // The same client types into the terminal from here on.
+                barrier_after_flush(context, weak, "query-closed", move |context, weak| {
+                    client.mark("abcdef");
+                    let ready = client.text_readiness();
+                    let mut q = observe(&client, "Q05", 0, 6);
+                    q["ready"] = json!([ready.0, ready.1, ready.2]);
+                    q["same_client"] = json!(
+                        capture(handle).is_some_and(|now| now.identity() == client.identity())
+                    );
+                    client.insert("Q05-fresh");
+                    let done = "query-after-close";
+                    barrier_after_flush(context, weak, done, move |mut context, weak| {
+                        let _ = context.update(|_, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.observation.record(q);
+                                cx.notify();
+                            });
+                        });
+                        query_step(5, handle, context, weak);
+                    });
+                });
                 return;
             }
             5 => json!({"kind":"p13-query-done","captured":client.identity()}),
@@ -258,11 +229,10 @@ fn query_step(
 fn publish(context: &mut AsyncWindowContext, weak: &WeakEntity<Smoke>, mut record: Value) {
     let _ = context.update(|_, cx| {
         let _ = weak.update(cx, |this, cx| {
-            if let Some(bar) = &this.find {
-                let field = bar.field.read(cx);
-                record["text"] = json!(field.input.text);
-                record["marked"] = json!(field.input.marked);
-                record["model_selection"] = json!(field.input.selected);
+            if let Some(typed) = this.input_port.core.field(field::FIND) {
+                record["text"] = json!(typed.text());
+                record["marked"] = json!(typed.marked());
+                record["model_selection"] = json!(typed.selected());
             }
             record["clipboard"] = json!(cx.read_from_clipboard().and_then(|i| i.text()));
             this.observation.record(record);

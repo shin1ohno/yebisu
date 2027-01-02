@@ -18,7 +18,6 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 pub(crate) struct FrameState {
     /// The tab row's ... menu is open.
     pub(crate) overflow_open: bool,
-    pub(crate) key_band: key_band::State,
     /// The keyboard bar's last buttons and its press reader (#229).
     pub(crate) key_bar: key_band::sync::BarSync,
     /// L0 collapsed the sidebar in the last frame. `board_in_band` reads it
@@ -202,13 +201,6 @@ impl Smoke {
         } else {
             0.0
         }
-    }
-
-    /// A latch applies while its keys show, on the keyboard's bar or the band.
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) fn key_band_can_apply(&self, window: &Window) -> bool {
-        self.shell.frame.key_band.is_armed()
-            && self.key_surface_now(window) != key_band::bar::Surface::None
     }
 
     /// `frame_layout` for a window `size` with the platform's `platform`
@@ -423,7 +415,7 @@ impl Smoke {
             })
             .child(column);
         if self.key_surface_now(window) == key_band::bar::Surface::None {
-            self.shell.frame.key_band.clear();
+            self.input_port.core.clear_latch();
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);

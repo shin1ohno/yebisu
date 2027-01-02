@@ -8,7 +8,7 @@
 //! at every place the name is drawn, in the muted color (`PendingLabel`);
 //! the snapshot itself is never rewritten.
 use super::{RenameObject, RenameTarget, normalize::normalize_name};
-use crate::{app::Smoke, board::snapshot, shell::style::color};
+use crate::{app::Smoke, board::snapshot, kept::Kind, shell::style::color};
 use gpui::Context;
 use std::time::{Duration, Instant};
 
@@ -150,12 +150,16 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh(super::OTHER_HOST.into()));
         }
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let (target, text) = (target.clone(), text.to_owned());
+            self.keep(Kind::Rename, move |this, _, cx| {
+                this.send_rename(&target, &text, cx);
+                Ok(())
+            })?;
+            return Ok(None);
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
         let shown =
             snapshot(&live).ok_or_else(|| crate::Error::Ssh("Waiting for snapshot".into()))?;
         if !live.connected
@@ -228,7 +232,7 @@ impl Smoke {
             .ok_or_else(|| crate::Error::Ssh(super::herdr2::NOT_IN_DOCUMENT.into()))?;
         self.try_core_command(command)?;
         // No request id answers a document write: the timer keys on this.
-        let request = format!("doc-{}-{}", doc.version, self.shell.rename.next_session);
+        let request = format!("doc-{}-{}", doc.version, self.shell.rename.started);
         self.shell.rename.pending = Some(PendingLabel {
             boot: target.boot.clone(),
             object: target.object.clone(),

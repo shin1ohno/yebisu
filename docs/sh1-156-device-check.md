@@ -8,31 +8,38 @@ P8 steps there still hold (P8 second review, step 4).
 
 Run these first; they repeat the P13 owner check steps 7-13 and 21-25.
 
-1. In a disposable terminal, leave a composition discarded (status "Text input
-   paused …"). With Start: Drag, tap the terminal once with a finger. Type `a`
-   on the hardware keyboard. `a` must arrive; Select must stay off and no cell
-   may stay highlighted.
+Since the input core a composition is not discarded: it arrives once in the
+terminal it was begun in, and no status line speaks of paused input.
+
+1. In a disposable terminal, begin a composition and open Settings over it. It
+   must have arrived once when Settings closes. With Start: Drag, tap the
+   terminal once with a finger. Type `a` on the hardware keyboard. `a` must
+   arrive; Select must stay off.
 2. Repeat step 1 with a trackpad click.
 3. Press Select (it reads "Select: On"), type `b`: `b` arrives and Select turns
    off. Press Select twice (on, then off), type `c`: `c` arrives.
-4. Without touching the screen, discard a composition, release every key, then
-   type `d`. Record whether `d` arrives and the status line text.
+4. Without touching the screen, open and close Settings over a composition with
+   Command-comma and Escape, then type `d`. It must arrive behind the
+   composition's text.
 5. Open Settings and close it without touching the terminal. Type `e`: `e` must
    arrive (the first letter after the sheet).
 
 ## SH1-156: Simulator pointer check (hosted CI)
 
 `scripts/ios/sh1-156-check.py` runs in the edit-menu job (`ci-sh1-152.py`). Its
-XCTest `testSH1156PointerClickAfterDiscard` leaves a discarded composition with a
-Simulator-only fixture (`sh1_156_qa.rs`: the setMarkedText adapter, then the
-production discard), clicks the terminal row with `XCUICoordinate.click`, types,
+XCTest `testSH1156PointerClickAfterDiscard` opens Settings over a composition
+with a Simulator-only fixture (`sh1_156_qa.rs`: the setMarkedText adapter), clicks the terminal row with `XCUICoordinate.click`, types,
 turns Select on and off with the button, and types again; then it opens and
 closes Settings and types without touching the terminal (R7). The check requires
-exactly the typed letters in the private peer's receipts. It shows UIKit's
-Simulator pointer and keyboard delivery, not a physical trackpad, hardware
-keyboard or IME; steps 1-3 above still need the device.
+the composition once and then exactly the typed letters in the private peer's
+receipts. It shows UIKit's Simulator pointer and keyboard delivery, not a
+physical trackpad, hardware keyboard or IME; steps 1-3 above still need the device.
 
 ## SH1-156: hardware input after composition discard (partial repair)
+
+Written before the input core. Where a step expects a composition or keys typed
+during a switch to be lost, [input-core.md](input-core.md) applies instead: they
+arrive once in the terminal they were typed for, or are refused aloud.
 
 These are acceptance steps, not recorded passes. The partial selection/key repair
 is not a complete SH1-156 fix. Signing requires the owner's locally unlocked login keychain;

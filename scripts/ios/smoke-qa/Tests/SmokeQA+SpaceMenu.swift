@@ -105,8 +105,7 @@ extension SmokeQA {
         // H1-c: a long press on the current space's row, Rename…: the field, a name, Return.
         try openSpaceMenu(app, qa, at: rows.current, row: "w1", secondary: false)
         try qa.press(QAIds.sidebarSpaceRename, what: "the rename starts") { $0.count("space_menu_rename") == 1 }
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 15), "the rename field opened")
+        try qa.find(QAIds.renameField, timeout: 15)
         app.typeText("ship\n")
         sleep(3)
         let end = try qa.waitState("each item ran once") { _ in true }
@@ -151,8 +150,7 @@ extension SmokeQA {
         // H2-c: a secondary click on Build, Rename…, a name, Return: one write.
         try openSpaceMenu(app, qa, at: rows.current, row: build, secondary: true)
         try qa.press(QAIds.sidebarSpaceRename, what: "the rename starts") { $0.count("space_menu_rename") == 1 }
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 15), "the rename field opened")
+        try qa.find(QAIds.renameField, timeout: 15)
         app.typeText("ship\n")
         try qa.waitState("the renamed space is written and read back", timeout: 30) {
             $0.herdrDocSpaces == ["ship:2"] && $0.herdrDocWrites == 2 && $0.herdrDocLast == "saved"

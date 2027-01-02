@@ -33,7 +33,7 @@ use super::{
     tab_row::HOST_UNAVAILABLE,
 };
 use crate::shell::text_size::TextPoints as _;
-use crate::{app::Smoke, board::snapshot, core::DocSpace};
+use crate::{app::Smoke, board::snapshot, core::DocSpace, kept::Kind};
 use gpui::{
     AnyElement, Context, Pixels, Point, Role, anchored, deferred, div, prelude::*, px, rgb,
 };
@@ -324,7 +324,7 @@ impl Smoke {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
         match target.kind {
-            HerdrKind::Herdr1 => self.input_transition(|this| this.close_workspace(target))?,
+            HerdrKind::Herdr1 => self.close_workspace(target)?,
             HerdrKind::Herdr2 => match self.doc_space(&target.space) {
                 Some(space) => {
                     self.try_core_command(crate::core::Command::CloseDocSpace(space.id))?;
@@ -390,12 +390,19 @@ impl Smoke {
         self.handoff.cancel();
         self.handoff.selection = None;
         self.actions.palette.retire();
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let focused =
+                snapshot(&self.terminal.live).and_then(|s| s.focused_workspace_id.as_ref());
+            let kind = if focused == Some(&target.space) {
+                Kind::Moves
+            } else {
+                Kind::Stays
+            };
+            let target = target.clone();
+            return self.keep(kind, move |this, _, _| this.close_workspace(&target));
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
         let shown =
             snapshot(&live).ok_or_else(|| crate::Error::Ssh("Waiting for snapshot".into()))?;
         if !Method::WorkspaceClose.advertised_in(&live.methods) {
@@ -416,6 +423,8 @@ impl Smoke {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
         let revision = shown.revision;
+        // Closing another space leaves the focus where it is.
+        let moves = shown.focused_workspace_id.as_ref() == Some(&target.space);
         let handle = terminal
             .link
             .handle
@@ -428,16 +437,14 @@ impl Smoke {
                 serde_json::json!({ "workspace_id": target.space }),
             )
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(crate::board::Navigation {
+        let navigation = crate::board::Navigation {
             boot: target.boot.clone(),
             revision,
             target: crate::board::Target::Command,
-            request: request.clone(),
-        });
-        terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+            request,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, moves);
         Ok(())
     }
 

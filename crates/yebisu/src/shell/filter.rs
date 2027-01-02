@@ -4,13 +4,12 @@
 //! matching rule, the empty-result outcome and the query kept in
 //! `RailState`; the sidebar list (L3) calls them.
 //!
-//! The magnifier in the sidebar header takes no keyboard focus and no keys
-//! itself (owner decision 2026-11-19, `pr77-filter-no-input-decision.json`:
-//! keys typed into a GPUI field reached the remote shell). It opens
-//! herdr-uikit's native search panel (`shell::search`), whose UIKit field
-//! owns keys, composition and Paste while it is up; the query it sends is
-//! kept here and stays after the panel closed, shown by the magnifier's
-//! color and the "Filtered by" row with its Clear button.
+//! The magnifier in the sidebar header opens the search panel
+//! (`shell::search`), whose field narrows the list as it is typed in. The
+//! query is kept here and stays after the panel closed, shown by the
+//! magnifier's color and the "Filtered by" row with its Clear button. A
+//! field in the header itself once let keys reach the remote shell (owner
+//! decision 2026-11-19, `pr77-filter-no-input-decision.json`).
 use super::sidebar::{AgentRow, model::AgentLine};
 use crate::app::Smoke;
 use crate::shell::style::{color, metric};
@@ -95,8 +94,7 @@ impl Smoke {
     }
 
     /// The magnifier in the sidebar header (normal and compact): it opens
-    /// the native search panel, anchored at its painted bounds. It has no
-    /// focus handle and registers no text input; it is in the accent color
+    /// the search panel at its painted bounds, and is in the accent color
     /// while a filter is set.
     pub(crate) fn render_filter_field(&self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.sidebar_filter();
@@ -109,14 +107,14 @@ impl Smoke {
             .relative()
             .child(
                 canvas(
-                    move |bounds, _window, _| {
+                    move |bounds, _, _| {
                         anchor.set(Some(bounds));
                         #[cfg(all(
                             target_os = "ios",
                             target_abi = "sim",
                             feature = "test-support"
                         ))]
-                        super::search_qa::publish(_window.window_handle(), qa.0.clone(), &qa.1);
+                        super::search_qa::publish(qa.0.clone(), &qa.1);
                     },
                     |_, (), _, _| {},
                 )

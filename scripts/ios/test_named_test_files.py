@@ -253,8 +253,7 @@ HELPER_USERS = {
     "palette/tests/support.rs": [
         "palette/tests/entry_points.rs", "palette/tests/field.rs", "palette/tests/input.rs",
         "palette/tests/keyboard_requests.rs", "palette/tests/lifecycle.rs", "palette/tests/model.rs",
-        "palette/tests/retirement.rs", "palette/tests/view.rs", "native_menus_palette_tests.rs",
-        "input_hold_tests.rs"],
+        "palette/tests/owner.rs", "palette/tests/view.rs", "native_menus_palette_tests.rs"],
     "settings_pages/tests/support.rs": [
         "settings_pages/tests/host_switch.rs", "settings_pages/tests/persistence.rs",
         "settings_pages/tests/save_status.rs", "settings_pages/tests/toolbar_sync.rs"],
@@ -266,6 +265,18 @@ HELPER_USERS = {
         "core/screen_tests/hidden.rs", "core/screen_tests/keyboard_zoom.rs", "core/screen_tests/links.rs",
         "core/screen_tests/minimum.rs", "core/screen_tests/narrow.rs", "core/screen_tests/scroll.rs",
         "core/screen_tests/tree.rs", "core/screen_tests/wrap.rs"],
+    "input_port/tests/support.rs": [
+        "action_tests.rs", "actions/herdr_keys/input_paths.rs", "host_settings/page_receiving_tests.rs",
+        "input_port/tests/fields.rs", "input_port/tests/gaps.rs", "input_port/tests/keys.rs",
+        "input_port/tests/lab.rs", "input_port/tests/native.rs", "input_port/tests/past.rs",
+        "input_port/tests/recovery.rs", "input_port/tests/switches.rs", "input_port/tests/terminal.rs",
+        "native_menus_tests.rs", "p15_settings_view/field_tests.rs", "palette/tests/input.rs",
+        "settings_sheet/tests.rs", "shell/forward_sheet_tests.rs", "shell/hosts_sheet/fields_tests.rs",
+        "shell/hosts_sheet/options_et_tests.rs", "shell/hosts_sheet_tests/first_run.rs",
+        "shell/hosts_sheet_tests/ssh_options.rs",
+        "shell/rename_tests/field.rs", "shell/rename_tests/isolation.rs", "shell/rename_tests/reconnect.rs",
+        "shell/rename_tests/terminal.rs", "shell/search_tests/field.rs", "shell/sidebar_tests/tap.rs",
+        "text_scale_tests.rs"],
     "shell/edit_bar_tests/support.rs": [
         "shell/edit_bar_tests/cancel.rs", "shell/edit_bar_tests/chrome.rs", "shell/edit_bar_tests/scroll.rs",
         "shell/edit_bar_tests/status.rs", "shell/edit_bar_tests/visibility.rs"],
@@ -277,18 +288,22 @@ HELPER_USERS = {
         "shell/single_pane_tests/split.rs", "shell/single_pane_tests/zoom.rs"],
     # Built for tests and the Simulator QA app only (answer 1 of task 9b300954581f4554).
     "mock_peer.rs": [
-        "action_tests.rs", "find/peer.rs", "mock_peer/kind.rs", "mock_peer/resize.rs", "native_menus_tests.rs",
+        "action_tests.rs", "find/peer.rs", "input_port/tests/lab.rs", "input_port/tests/recovery.rs",
+        "input_port/tests/support.rs", "input_port/tests/switches.rs", "mock_peer/kind.rs", "mock_peer/resize.rs", "native_menus_tests.rs",
         "palette/tests/entry_points.rs", "palette/tests/retirement.rs", "palette/tests/support.rs",
-        "palette/tests/view.rs", "settings_pages/tests/toolbar_sync.rs", "shell/edit_bar_tests/support.rs",
+        "palette/tests/view.rs", "shell/edit_bar_tests/support.rs",
         "shell/fit_tests/too_small.rs", "shell/footer_tests.rs", "shell/herdr2_frame/new_space_tests.rs",
-        "shell/host_menus_tests/support.rs", "shell/sidebar_tests.rs", "shell/single_pane_tests/support.rs",
+        "shell/host_menus_tests/support.rs", "shell/hosts_sheet_tests/first_run.rs", "shell/sidebar_tests.rs",
+        "shell/single_pane_tests/support.rs",
         "shell/tab_row_tests.rs"],
+    "mock_peer/barrier.rs": ["mock_peer.rs"],
     "mock_peer/kind.rs": ["mock_peer.rs"],
     "mock_peer/resize.rs": ["mock_peer.rs"],
     "mock_peer/split.rs": ["mock_peer.rs"],
     "mock_peer/test_end.rs": ["core_mock.rs", "mock_peer.rs"],
     "mock_commands.rs": ["mock_peer.rs"],
-    "core_mock.rs": ["palette/tests/entry_points.rs", "palette/tests/support.rs", "shell/herdr2_frame/new_space_tests.rs"],
+    "core_mock.rs": ["input_port/tests/support.rs", "palette/tests/entry_points.rs", "palette/tests/support.rs",
+        "shell/herdr2_frame/new_space_tests.rs"],
     "core_mock/agent_menu.rs": ["core_mock.rs"],
     "core_mock/doc.rs": ["core_mock.rs"],
     "core_mock/history.rs": ["core_mock.rs"],
@@ -402,12 +417,9 @@ class CrateHelpers(unittest.TestCase):
         # The review M1 reproductions: before this rule each selected no case.
         p12, layout = self.scripts["p12"], self.scripts["layout"]
         palette = [name for name, *_, test in p12.CASES if test.startswith("palette::tests::")]
-        self.assertEqual(len(palette), 50)
-        # input_hold_tests.rs (SH1-420) uses palette::tests::support too.
-        hold = [name for name, *_, test in p12.CASES if test.startswith("input::hold_tests::")]
-        self.assertEqual(len(hold), 3)
+        self.assertEqual(len(palette), 51)
         self.assertEqual(sorted(p12.select([SRC + "palette/tests/support.rs"])),
-                         sorted([*palette, *hold, "M-F8-palette"]))
+                         sorted([*palette, "M-F8-palette"]))
         self.assertEqual(layout.select([SRC + "palette/tests/support.rs"]), ["l6-catalog-filter"])
         self.assertEqual(layout.select([SRC + "settings_pages/tests/support.rs"]),
                          ["l1-input-options-saved", "l1-saved-after-write", "l1-toolbar-sheet-sync"])
@@ -421,8 +433,8 @@ class CrateHelpers(unittest.TestCase):
         # Answer 1: mock_peer.rs selects every case whose tests run against it (about 78).
         p12, layout = self.scripts["p12"], self.scripts["layout"]
         self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (62, 16))
-        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 54)
-        self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 9)
+        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 61)
+        self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 8)
 
     def test_an_unrelated_file_selects_nothing(self):
         # terminal_links.rs is used by case tests but also builds for a device, so it is no helper.

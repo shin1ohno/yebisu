@@ -593,7 +593,7 @@ fn initial_selection_late_old_reader_cannot_replace_newer_connection() {
     };
     current
         .send(super::Command::Input(
-            destination,
+            destination.into(),
             sheprd_backend::ClientPaneInputEvent::TextCommit("race-marker".into()),
         ))
         .unwrap_or_else(|e| panic!("input: {e}"));

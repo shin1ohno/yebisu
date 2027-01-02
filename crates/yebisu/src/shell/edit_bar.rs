@@ -1,6 +1,6 @@
 //! L5: the edit bar shown only while selecting. Owner: L5.
 //!
-//! While a selection pauses typing (`Handoff::blocks_input`), the bar offers
+//! While a selection pauses typing (`Handoff::is_selecting`), the bar offers
 //! Copy, Copy as One Line, Paste, Paste image and Cancel, and the status bar explains why typing
 //! is paused. Cancel ends the selection and resumes typing the same way the
 //! `Select` toggle does (`toggle_selection_inner`). The frame (L2a) places the
@@ -183,7 +183,7 @@ impl Smoke {
     /// Typing is paused for a selection: Select mode, or a live selection
     /// that is not a passive highlight kept after typing resumed.
     pub(crate) fn is_selecting(&self) -> bool {
-        self.handoff.blocks_input()
+        self.handoff.is_selecting()
     }
 
     /// The frame reports the width it can give the bar (`None` clears it).
@@ -236,11 +236,10 @@ impl Smoke {
         })
     }
 
-    /// Cancel: clears the selection and resumes typing (`input.rs:153`).
+    /// Cancel: clears the selection and gives the keyboard back.
     pub(crate) fn cancel_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.end_selection());
-        self.terminal_focus.focus(window, cx);
-        window.request_virtual_keyboard();
+        self.end_selection();
+        self.take_keyboard(window, cx);
         cx.notify();
     }
 
@@ -251,11 +250,7 @@ impl Smoke {
         self.handoff.passive_highlight = false;
         self.handoff.select_mode = false;
         self.handoff.cancel();
-        self.terminal.input.detach();
         self.handoff.selection = None;
-        if !self.find_handoff.paused {
-            self.terminal.input.fresh_gesture();
-        }
     }
 }
 

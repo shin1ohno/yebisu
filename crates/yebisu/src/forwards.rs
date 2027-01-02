@@ -555,7 +555,7 @@ impl Smoke {
         changed |= polled.changed;
         changed |= self.poll_forward_sheet();
         crate::qa_ax::report("forwards", || self.forwards.qa_state());
-        let sheet = self.forward_sheet_qa(cx);
+        let sheet = self.forward_sheet_qa();
         crate::qa_ax::report("forward_sheet", || sheet);
         // forward-check.py authorizes this public line on its private sshd.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]

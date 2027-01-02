@@ -177,14 +177,14 @@ class InstalledUIWireOracle(unittest.TestCase):
     # F3: the app itself recorded that it dropped the input
     def test_launch_time_drop_before_the_first_destination_is_not_a_lost_control(self):
         records, messages, ui = self.fixture()
-        records.insert(0, dict(kind="input-dropped", reason="not-connected"))
+        records.insert(0, dict(kind="input-dropped", reason="input_refused_terminal_gone"))
         records.insert(1, dict(kind="terminal", time=0, input_pane="w1:p1", host="qa-alpha", settings_modal=False))
         p15.validate_ui_wire(records, messages, ui)
 
     def test_f3_input_dropped_record_fails_with_its_reason(self):
         # The drop is inside the first typing window: after the first input paint, before
         # the first modal opens.
-        for reason in ["no-destination", "not-connected", "incoherent", "fenced"]:
+        for reason in ["input_refused_no_cursor", "input_refused_terminal_gone", "input_refused_switch_failed"]:
             records, messages, ui = self.fixture()
             records.insert(0, dict(kind="terminal", time=0, input_pane="w1:p1", host="qa-alpha", settings_modal=False))
             records.insert(1, dict(kind="input-dropped", reason=reason))
@@ -215,7 +215,7 @@ def paint(modal, host="qa-alpha", pane="w1:p1"):
     return dict(kind="terminal", input_pane=pane, host=host, settings_modal=modal)
 
 
-def drop(reason="not-connected"):
+def drop(reason="input_refused_terminal_gone"):
     return dict(kind="input-dropped", reason=reason)
 
 
@@ -261,7 +261,7 @@ class LaunchTimeDrops(unittest.TestCase):
 
     def test_drop_after_the_host_switch_is_not_typing(self):
         records = first_launch()
-        records.insert(8, drop("no-destination"))  # between the host switch (7) and modal 2
+        records.insert(8, drop("input_refused_no_cursor"))  # between the host switch (7) and modal 2
         p15.validate_fifo(records, good_wire())
 
     def test_reviewer_replay_case_is_accepted(self):
@@ -275,20 +275,20 @@ class LaunchTimeDrops(unittest.TestCase):
 
     def test_drop_in_the_first_typing_window_is_still_rejected(self):
         records = first_launch()
-        records.insert(4, drop("fenced"))  # after the first input paint, before modal 1
-        with self.assertRaisesRegex(ValueError, "input dropped by the app \\(fenced\\)"):
+        records.insert(4, drop("input_refused_queue_full"))  # after the first input paint, before modal 1
+        with self.assertRaisesRegex(ValueError, "input dropped by the app \\(input_refused_queue_full\\)"):
             p15.validate_fifo(records, good_wire())
 
     def test_drop_in_the_second_typing_window_is_still_rejected(self):
         records = first_launch()
-        records.insert(6, drop("incoherent"))  # after modal 1 closed, before the host switch
-        with self.assertRaisesRegex(ValueError, "input dropped by the app \\(incoherent\\)"):
+        records.insert(6, drop("input_refused_switch_failed"))  # after modal 1 closed, before the host switch
+        with self.assertRaisesRegex(ValueError, "input dropped by the app \\(input_refused_switch_failed\\)"):
             p15.validate_fifo(records, good_wire())
 
     def test_typing_drop_is_rejected_even_when_a_relaunch_drop_is_also_present(self):
         records = first_launch() + relaunch()
-        records.insert(4, drop("no-destination"))
-        with self.assertRaisesRegex(ValueError, "input dropped by the app \\(no-destination\\)"):
+        records.insert(4, drop("input_refused_no_cursor"))
+        with self.assertRaisesRegex(ValueError, "input dropped by the app \\(input_refused_no_cursor\\)"):
             p15.validate_fifo(records, good_wire())
 
     def test_lost_control_is_still_rejected_without_any_drop_record(self):

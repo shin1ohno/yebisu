@@ -5,8 +5,36 @@ use sheprd_client::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, OnceLock, atomic::AtomicU64},
+    sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicU64},
 };
+
+/// What a Herdr 2 worker adds to a state for the input core. Herdr 1 leaves
+/// it as it is.
+#[derive(Clone, Default)]
+pub(crate) struct CoreLive {
+    /// A worker made this state.
+    pub published: bool,
+    /// The last command whose result this state shows (`Session::send`).
+    pub answered: u64,
+    /// The terminal each of the last answered commands led to. One that is
+    /// not here did not happen.
+    pub led: Arc<Vec<(u64, String)>>,
+    /// The terminals the worker is attached to: input reaches these.
+    pub attached: Option<Arc<Vec<String>>>,
+    /// The focused pane is attached and has not painted yet.
+    pub first_frame: bool,
+}
+
+/// An ordered request sent behind a navigation whose result cannot be read
+/// off the snapshot. Its answer names the first projection that shows it.
+#[derive(Clone)]
+pub(crate) struct Barrier {
+    /// The navigation's request.
+    pub behind: String,
+    pub request: String,
+    /// `None` until answered; `Some(None)` when the host named none.
+    pub projection: Option<Option<u64>>,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct Live {
@@ -18,12 +46,19 @@ pub(crate) struct Live {
     /// `input_epoch` as of the last completed `apply`, readable without this
     /// mailbox's lock. Shared with Link like `version_mismatch`.
     pub published_epoch: Arc<AtomicU64>,
+    /// What the last completed `apply` left to send to, readable while the
+    /// reader holds this mailbox. Shared with Link like `published_epoch`.
+    pub published_reach: Arc<Mutex<crate::input_target::Reach>>,
+    pub core: CoreLive,
     pub snapshot: Option<Arc<ClientShellSnapshot>>,
     pub pending_snapshot: Option<Arc<ClientShellSnapshot>>,
     pub surface: Option<Arc<PaneSurfaceFrame>>,
     pub surface_images: Arc<sheprd_client::SurfaceImages>,
     pub pending_surface_images: Option<Arc<sheprd_client::SurfaceImages>>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
+    /// The popup of a surface dropped for a newer snapshot, until the next
+    /// surface says whether it is still open.
+    gap_popup: Option<String>,
     pub keyboard_report_all: bool,
     pub status: String,
     /// Shared with Link and retired inboxes; UI polling cannot lose a stop.
@@ -41,6 +76,7 @@ pub(crate) struct Live {
     /// One correlated receipt survives later focus snapshots until the next move.
     pub completed_request: Option<String>,
     pub navigation: Option<crate::board::Navigation>,
+    pub barrier: Option<Barrier>,
     /// Reader-side history survives coalescing and focus moving on again.
     pub observed_navigation: Option<(String, u64)>,
     pub dirty: bool,
@@ -53,9 +89,30 @@ pub(crate) fn coherent(snapshot: &ClientShellSnapshot, surface: &PaneSurfaceFram
 }
 
 impl Live {
+    /// The connection takes input, though a frame may be on the way.
+    pub fn link_up(&self) -> bool {
+        (self.connected || self.core.first_frame) && self.version_mismatch.get().is_none()
+    }
+    /// The popup over the panes, as last shown.
+    pub fn popup(&self) -> Option<&str> {
+        match &self.surface {
+            Some(surface) => surface.popup.as_ref().map(|p| p.terminal_id.as_str()),
+            None => self.gap_popup.as_deref(),
+        }
+    }
+    fn publish_reach(&self) {
+        let reach = crate::input_target::Reach::of(self);
+        // Held for the store alone: the UI thread reads it.
+        *self
+            .published_reach
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = reach;
+    }
+
     pub fn begin_navigation(&mut self, navigation: Option<crate::board::Navigation>) {
         self.pending_request = navigation.as_ref().map(|n| n.request.clone());
         self.navigation = navigation;
+        self.barrier = None;
         self.completed_request = None;
         self.failed_request = None;
         self.observed_navigation = None;
@@ -97,6 +154,11 @@ impl Live {
             } => {
                 crate::find::adapter::receive(self, &request_id, &response);
                 crate::terminal_links::resolve::receive(self, &request_id, &response);
+                if let Some(barrier) = &mut self.barrier
+                    && barrier.request == request_id
+                {
+                    barrier.projection = Some(response["result"]["projection_revision"].as_u64());
+                }
                 if crate::shell::rename::RenameTicket::answer(
                     &mut self.rename,
                     &request_id,
@@ -134,6 +196,7 @@ impl Live {
                 self.status = format!("Version mismatch: {mismatch:?}");
                 let _ = self.version_mismatch.set(mismatch);
                 self.surface = None;
+                self.gap_popup = None;
             }
             ClientEvent::Disconnected { reason, ssh: _ } => {
                 self.notifications.clear();
@@ -145,6 +208,7 @@ impl Live {
                     self.status = format!("Disconnected: {reason}");
                 }
                 self.surface = None;
+                self.gap_popup = None;
                 self.future_surface = None;
                 self.pending_snapshot = None;
                 self.keyboard_report_all = false;
@@ -197,6 +261,7 @@ impl Live {
             self.published_epoch
                 .store(self.input_epoch, std::sync::atomic::Ordering::Release);
         }
+        self.publish_reach();
     }
 
     /// A rejected command other than a rename: the link resolve, Find and
@@ -212,6 +277,11 @@ impl Live {
             self.search.answer = Some(Err(crate::find::State::SendFailed));
         }
         crate::diagnostics::record("command_rejected");
+        if let Some(barrier) = &mut self.barrier
+            && request_id.as_ref() == Some(&barrier.request)
+        {
+            barrier.projection = Some(None);
+        }
         if request_id == self.pending_request {
             self.failed_request = request_id;
             self.pending_request = None;
@@ -269,6 +339,7 @@ impl Live {
             .as_ref()
             .is_some_and(|surface| !coherent(&snapshot, surface))
         {
+            self.gap_popup = self.popup().map(str::to_owned);
             self.surface = None;
         }
         self.pending_snapshot = None;

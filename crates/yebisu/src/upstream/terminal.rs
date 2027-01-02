@@ -190,59 +190,6 @@ fn keystroke_input(
     })
 }
 
-/// Key presses sent while the daemon reported `ClientShellKeyboardReportAll`,
-/// by GPUI key name, so a key-up releases exactly the key that was pressed even
-/// when its modifiers were let go first. Bounded: a key-up lost to a focus
-/// change must not grow it.
-#[derive(Default)]
-pub struct HeldKeys(Vec<(String, ClientPaneInputEvent)>);
-
-impl HeldKeys {
-    const LIMIT: usize = 16;
-
-    /// Records a press about to be sent and marks it as tracking its release.
-    /// Without report-all the press is returned unchanged and nothing is held.
-    pub fn press(
-        &mut self,
-        key: &str,
-        mut input: ClientPaneInputEvent,
-        report_all: bool,
-    ) -> ClientPaneInputEvent {
-        self.forget(key);
-        if !report_all {
-            return input;
-        }
-        let ClientPaneInputEvent::Key { tracks_release, .. } = &mut input else {
-            return input;
-        };
-        *tracks_release = true;
-        let mut release = input.clone();
-        if let ClientPaneInputEvent::Key {
-            kind, repeat_count, ..
-        } = &mut release
-        {
-            *kind = ClientKeyKind::Release;
-            *repeat_count = 1;
-        }
-        if self.0.len() == Self::LIMIT {
-            self.0.remove(0);
-        }
-        self.0.push((key.to_owned(), release));
-        input
-    }
-
-    /// Drops a held key whose latest press went somewhere other than the pane.
-    pub fn forget(&mut self, key: &str) {
-        self.0.retain(|(held, _)| held != key);
-    }
-
-    /// The release for a key-up, if its press was sent while held.
-    pub fn release(&mut self, key: &str) -> Option<ClientPaneInputEvent> {
-        let index = self.0.iter().position(|(held, _)| held == key)?;
-        Some(self.0.remove(index).1)
-    }
-}
-
 fn key_code(key: &Keystroke, alt_keys: bool) -> Option<ClientKeyCode> {
     use ClientKeyCode::*;
     if key.modifiers.platform {

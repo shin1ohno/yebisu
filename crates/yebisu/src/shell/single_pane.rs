@@ -476,9 +476,12 @@ impl Smoke {
         ) else {
             return;
         };
-        let available = crate::actions::catalog(&self.terminal)
-            .iter()
-            .any(|a| a.info.command == Command::Zoom && a.available);
+        // Nobody asked for it, so it does not wait for a busy reader as an act
+        // of the person does (`kept.rs`): the next frame sees anew.
+        let available = matches!(self.free_state(&self.terminal.link.inbox), Ok(Some(_)))
+            && crate::actions::catalog(&self.terminal)
+                .iter()
+                .any(|a| a.info.command == Command::Zoom && a.available);
         if available && self.run_action(Command::Zoom).is_ok() {
             self.shell
                 .single_pane
@@ -511,9 +514,9 @@ impl Smoke {
         }
     }
 
-    /// `run_action` cancels a selection, closes the palette and discards typed
-    /// and composing input, so the automatic Zoom waits while any of that is
-    /// in use. It is sent on the first frame after.
+    /// `run_action` cancels a selection and a Zoom moves what is composed, so
+    /// the automatic Zoom waits while any of that is in use. It is sent on
+    /// the first frame after.
     fn auto_zoom_would_discard_input(&self) -> bool {
         self.handoff.select_mode
             || self.handoff.selection.is_some()
@@ -521,10 +524,9 @@ impl Smoke {
             || self.input_modal()
             || self.find.is_some()
             || self.actions.palette.is_open()
-            || !self.terminal.input.composition.text.is_empty()
-            // Keys typed while the surface is still at the old size wait in
-            // the input queue; `detach` would drop them.
-            || !self.terminal.input.ready
+            // A new size would move the text being composed.
+            || self.composing_at_terminal()
+            || !self.terminal.at_size()
     }
 
     /// Records how many panes the screen shows, when that changes.

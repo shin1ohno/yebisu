@@ -188,7 +188,6 @@ fn leaving_destination_keeps_resumed_core_and_link(cx: &mut TestAppContext) {
             .as_ref()
             .unwrap_or_else(|| panic!("no resumed worker"));
         let finished = worker.finished.clone();
-        let epoch = worker.probe_input_epoch();
         let inbox = kept.link.inbox.clone();
         let active = kept.link.notification_active.clone();
         let generation = kept.link.generation;
@@ -199,10 +198,6 @@ fn leaving_destination_keeps_resumed_core_and_link(cx: &mut TestAppContext) {
             .as_ref()
             .unwrap_or_else(|| panic!("leaving the destination retired its worker"));
         assert!(Arc::ptr_eq(&finished, &worker.finished));
-        assert!(
-            worker.probe_input_epoch() > epoch,
-            "leaving did not cancel the queued input"
-        );
         assert!(kept.live.connected);
         assert!(Arc::ptr_eq(&inbox, &kept.link.inbox));
         assert!(active.load(Ordering::Acquire));

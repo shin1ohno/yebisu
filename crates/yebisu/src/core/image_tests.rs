@@ -3,7 +3,6 @@ use crate::{
     core_mock::{self, paste::Probe, transport::Control},
     handoff::{CORE_IMAGE_LIMIT, Payload, Prepared},
     handoff_ticket::TestHooks,
-    terminal_input::GeneratedInput,
 };
 use gpui::{ClipboardEntry, ClipboardItem, Entity, TestAppContext};
 use serde_json::json;
@@ -68,7 +67,7 @@ fn connect(
     let (backend, _) =
         core_mock::controlled(probe, control).unwrap_or_else(|e| panic!("peer: {e}"));
     view.update(cx, |this, cx| {
-        this.setup_input.text = host.into();
+        this.setup_target = host.into();
         this.terminal.open = false;
         this.connect_core_using(cx, move |_| Ok(backend));
     });
@@ -82,33 +81,19 @@ fn start(view: &Entity<Smoke>, cx: &mut TestAppContext, image_only: bool) {
 // Observe the mailbox and the latest resize in the same UI update as the
 // gesture. A connected frame can belong to the previous viewport.
 fn input_frame_ready(this: &mut Smoke) -> bool {
-    let terminal = &mut this.terminal;
-    let Ok(live) = terminal.link.inbox.try_lock() else {
-        return false;
-    };
-    terminal
-        .input
-        .sync(&live, terminal.link.generation, terminal.size);
-    terminal.input.ready
+    this.terminal.link.inbox.try_lock().is_ok() && this.typing_is_live()
 }
 
 #[track_caller]
 fn admit(view: &Entity<Smoke>, cx: &mut TestAppContext, image_only: bool) {
     wait_for(view, cx, |this, cx| {
-        if !input_frame_ready(this)
-            || this.handoff.workers != 0
-            || this
-                .handoff
-                .core_ticket
-                .as_ref()
-                .is_some_and(|ticket| !ticket.is_finished())
-        {
+        if !input_frame_ready(this) || this.input_port.pastes.running != 0 {
             return false;
         }
-        let before = this.handoff.clipboard_reads;
+        let before = this.input_port.pastes.clipboard_reads;
         this.start_paste(image_only, cx);
         assert_eq!(
-            this.handoff.clipboard_reads - before,
+            this.input_port.pastes.clipboard_reads - before,
             1,
             "paste not admitted, status={}",
             this.terminal.live.status
@@ -118,19 +103,9 @@ fn admit(view: &Entity<Smoke>, cx: &mut TestAppContext, image_only: bool) {
 }
 
 fn key(view: &Entity<Smoke>, cx: &mut TestAppContext, text: &str) {
-    view.update(cx, |this, _| {
-        let destination = this
-            .handoff
-            .stamp
-            .as_ref()
-            .unwrap_or_else(|| panic!("stamp"))
-            .destination
-            .clone();
-        this.send_terminal(GeneratedInput {
-            destination,
-            event: sheprd_backend::ClientPaneInputEvent::Paste(text.into()),
-        });
-    });
+    // UIKit has said by now what it had for the place shown before.
+    cx.run_until_parked();
+    view.update(cx, |this, cx| this.type_text(text, cx));
 }
 fn inputs(probe: &Probe) -> Vec<Vec<u8>> {
     probe
@@ -168,7 +143,7 @@ fn image_clipboard_uses_put_then_one_path_and_text_has_priority(cx: &mut TestApp
         clipboard(cx, both);
         admit(&view, cx, image_only);
         wait(&view, cx, |this| {
-            this.handoff.workers == 0 && probe.lock().inputs.len() >= inputs
+            this.input_port.pastes.running == 0 && probe.lock().inputs.len() >= inputs
         });
         assert_eq!(probe.lock().puts.len(), puts);
     }
@@ -188,7 +163,7 @@ fn image_clipboard_uses_put_then_one_path_and_text_has_priority(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn pending_put_holds_keys_fifo_and_refuses_double_tap(cx: &mut TestAppContext) {
+fn pending_put_holds_keys_and_a_second_paste_in_order(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let probe = Probe::default();
     probe.lock().replies.push_back(None);
@@ -204,21 +179,22 @@ fn pending_put_holds_keys_fifo_and_refuses_double_tap(cx: &mut TestAppContext) {
     assert!(inputs(&probe).is_empty());
     release(&probe, 0);
     wait(&view, cx, |this| {
-        this.handoff.workers == 0 && probe.lock().inputs.len() == 4
+        this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 5
     });
     assert_eq!(
         inputs(&probe),
         [
-            b"/released-0.png".to_vec(),
-            b"a".to_vec(),
-            b"b".to_vec(),
-            b"c".to_vec()
+            b"/released-0.png".as_slice(),
+            b"a",
+            b"b",
+            b"c",
+            br"/state\ with\ space/paste-1.png"
         ]
     );
 }
 
 #[gpui::test]
-fn refused_and_invalid_puts_release_slot_discard_keys_and_allow_new_paste(cx: &mut TestAppContext) {
+fn a_refused_put_drops_the_paste_and_not_the_keys_after_it(cx: &mut TestAppContext) {
     let replies = vec![
         json!({"path":"/p"}),
         json!({"path":"/p","bytes":"bad"}),
@@ -244,22 +220,25 @@ fn refused_and_invalid_puts_release_slot_discard_keys_and_allow_new_paste(cx: &m
         connect(&view, cx, probe.clone(), Control::default(), "failure");
         clipboard(cx, false);
         admit(&view, cx, true);
-        key(&view, cx, "discard");
-        assert_eq!(view.update(cx, |this, _| this.handoff.held.len()), 1);
+        key(&view, cx, "kept");
+        assert!(view.update(cx, |this, _| this.typing_waits()));
         wait(&view, cx, |_| probe.lock().puts.len() == 1);
-        probe.lock().releases.push((0, reply));
-        wait(&view, cx, |this| this.handoff.workers == 0);
         assert!(inputs(&probe).is_empty());
-        assert!(view.update(cx, |this, _| this.handoff.held.is_empty()));
-
+        probe.lock().releases.push((0, reply));
+        wait(&view, cx, |this| {
+            this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
+        });
         admit(&view, cx, true);
         wait(&view, cx, |this| {
-            this.handoff.workers == 0 && !probe.lock().inputs.is_empty()
+            this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 2
         });
         assert_eq!(probe.lock().puts.len(), 2);
         assert_eq!(
             inputs(&probe),
-            [br"/state\ with\ space/paste-1.png".to_vec()]
+            [
+                b"kept".to_vec(),
+                br"/state\ with\ space/paste-1.png".to_vec()
+            ]
         );
     }
 }
@@ -276,17 +255,19 @@ fn optional_method_and_injected_busy_fail_without_retry(cx: &mut TestAppContext)
         let hooks = Arc::new(TestHooks::default());
         hooks.put_busy.store(mode == 1, Ordering::Release);
         hooks.input_busy.store(mode == 2, Ordering::Release);
-        view.update(cx, |this, _| this.handoff.core_test = Some(hooks));
+        view.update(cx, |this, _| this.input_port.pastes.core_test = Some(hooks));
         clipboard(cx, false);
         admit(&view, cx, true);
-        key(&view, cx, "discard");
-        wait(&view, cx, |this| this.handoff.workers == 0);
-        assert!(inputs(&probe).is_empty());
+        key(&view, cx, "kept");
+        wait(&view, cx, |this| {
+            this.input_port.pastes.running == 0 && !probe.lock().inputs.is_empty()
+        });
+        assert_eq!(inputs(&probe), [b"kept".to_vec()]);
         assert_eq!(probe.lock().puts.len(), usize::from(mode == 2));
         if mode != 0 {
             admit(&view, cx, true);
             wait(&view, cx, |this| {
-                this.handoff.workers == 0 && probe.lock().inputs.len() == 1
+                this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 2
             });
         }
     }
@@ -400,16 +381,16 @@ fn command_v_with_only_image_uses_the_full_machine_address(cx: &mut TestAppConte
     let (backend, _) =
         core_mock::named(probe.clone(), "machine/t7").unwrap_or_else(|e| panic!("peer:{e}"));
     view.update(cx, |this, cx| {
-        this.setup_input.text = "remote".into();
+        this.setup_target = "remote".into();
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     wait(&view, cx, |this| {
-        this.terminal.input.ready && this.handoff.stamp.is_some()
+        this.typing_is_live() && this.handoff.stamp.is_some()
     });
     clipboard(cx, false);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             let key = gpui::Keystroke {
                 key: "v".into(),
                 key_char: Some("v".into()),
@@ -418,7 +399,7 @@ fn command_v_with_only_image_uses_the_full_machine_address(cx: &mut TestAppConte
                     ..Default::default()
                 },
             };
-            this.terminal_key_down(
+            this.input_key_down(
                 &gpui::KeyDownEvent {
                     keystroke: key.clone(),
                     is_held: false,
@@ -427,11 +408,11 @@ fn command_v_with_only_image_uses_the_full_machine_address(cx: &mut TestAppConte
                 window,
                 cx,
             );
-            this.terminal_key_up(&gpui::KeyUpEvent { keystroke: key }, window, cx);
+            this.input_key_up(&gpui::KeyUpEvent { keystroke: key }, window, cx);
         })
     });
     wait(&view, cx, |this| {
-        this.handoff.workers == 0 && probe.lock().inputs.len() == 1
+        this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
     });
     let state = probe.lock();
     assert_eq!(state.puts.len(), 1);

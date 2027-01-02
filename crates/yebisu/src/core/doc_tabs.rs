@@ -197,7 +197,7 @@ impl DocTabs {
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<String> {
         let space = workspace
             .doc_view
             .space
@@ -213,8 +213,8 @@ impl DocTabs {
             pane_id: pane,
             terminal: terminal.address,
         })?;
-        workspace.doc_view.tabs.insert(space, tab);
-        Ok(())
+        workspace.doc_view.tabs.insert(space, tab.clone());
+        Ok(tab)
     }
 
     /// Herdr 2's New space (decision 10): a document space whose folder is
@@ -224,7 +224,7 @@ impl DocTabs {
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<String> {
         let writer = writer
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
@@ -237,9 +237,9 @@ impl DocTabs {
             pane_id: pane,
             terminal: terminal.address,
         })?;
-        workspace.doc_view.tabs.insert(space.clone(), tab);
+        workspace.doc_view.tabs.insert(space.clone(), tab.clone());
         self.pending = Some(space);
-        Ok(())
+        Ok(tab)
     }
 
     /// Rename Space or Rename Tab (#144 D3): the intent for a space or tab

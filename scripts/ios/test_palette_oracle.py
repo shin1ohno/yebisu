@@ -31,7 +31,7 @@ def fixture():
     by_stage["settings-palette"]["palette"].update(session=5, painted_session=5)
     by_stage["lifecycle-open"]["palette"].update(session=6, painted_session=6)
     by_stage["lifecycle-open"]["lifecycle_inactive"] = 1
-    by_stage["foreground"].update(active=True, lifecycle_inactive=2)
+    by_stage["foreground"].update(active=True, lifecycle_inactive=2, palette={"open": True})
     by_stage["settings-open"].update(sheet="settings", settings_page="input")
     records = [{"ClientShellPaneInput": {"pane_id": "fixture-pane", "events": [
         {"TextCommit": token} for token in oracle.SENTINELS]}}]
@@ -124,7 +124,7 @@ class PaletteOracleTests(unittest.TestCase):
         self.assertEqual(oracle.validate_background(events, wire)["target"], "t3")
         bad = copy.deepcopy(events)
         bad[1]["state"]["lifecycle_inactive"] = 1
-        with self.assertRaisesRegex(ValueError, "background retirement"):
+        with self.assertRaisesRegex(ValueError, "close or reconnection"):
             oracle.validate_background(bad, wire)
         wire[0]["bytes"].append(27)
         with self.assertRaisesRegex(ValueError, "FIFO mismatch"):

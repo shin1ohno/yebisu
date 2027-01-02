@@ -37,33 +37,6 @@ fn large_image_is_bounded() -> crate::Result<()> {
     Ok(())
 }
 #[test]
-fn host_switch_cancels_late_paste_and_following_input() {
-    let d = Destination {
-        generation: 1,
-        epoch: 1,
-        boot: "boot".into(),
-        target: crate::terminal::InputTarget::Pane("pane".into()),
-    };
-    let mut h = Handoff::default();
-    h.sync(Some(Stamp {
-        selection: 1,
-        destination: d.clone(),
-    }));
-    let serial = h.serial;
-    h.preparing = true;
-    assert!(h.hold(GeneratedInput {
-        destination: d.clone(),
-        event: ClientPaneInputEvent::Paste("after".into())
-    }));
-    h.sync(Some(Stamp {
-        selection: 2,
-        destination: d,
-    }));
-    assert_ne!(serial, h.serial);
-    assert!(!h.preparing);
-    assert!(h.held.is_empty());
-}
-#[test]
 fn valid_image_round_trip_and_text_limit() -> crate::Result<()> {
     let source = image::DynamicImage::new_rgba8(32, 32);
     let mut out = std::io::Cursor::new(Vec::new());
@@ -161,12 +134,7 @@ fn cancelled_reservation_cannot_reach_another_peer() -> crate::Result<()> {
             ClientClipboardImageTarget::Pane("pane-v1".into()),
         )
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-    let mut h = Handoff {
-        cancellation: Some(upload.cancellation_handle()),
-        preparing: true,
-        ..Default::default()
-    };
-    h.cancel();
+    upload.cancellation_handle().cancel();
     assert!(
         Prepared::Text("stale-paste".into())
             .publish(upload)
@@ -220,61 +188,13 @@ fn busy_reader_is_not_a_target_change(cx: &mut gpui::TestAppContext) {
         this.terminal.link.inbox = Arc::new(std::sync::Mutex::new(live));
         this.sync_handoff();
         assert!(this.handoff.stamp.is_some());
-        this.handoff.preparing = true;
         let serial = this.handoff.serial;
         let inbox = this.terminal.link.inbox.clone();
         let _lock = inbox.lock().unwrap_or_else(|e| panic!("lock: {e}"));
         this.sync_handoff();
         assert_eq!(this.handoff.serial, serial);
-        assert!(this.handoff.preparing);
     });
 }
-#[test]
-fn held_input_is_fifo_and_failure_discards_tail() {
-    let d = Destination {
-        generation: 1,
-        epoch: 1,
-        boot: "b".into(),
-        target: crate::terminal::InputTarget::Pane("p".into()),
-    };
-    let mut h = Handoff::default();
-    for text in ["one", "two"] {
-        assert!(h.hold(GeneratedInput {
-            destination: d.clone(),
-            event: ClientPaneInputEvent::TextCommit(text.into())
-        }));
-    }
-    assert_eq!(
-        h.held.pop_front().map(|e| e.event),
-        Some(ClientPaneInputEvent::TextCommit("one".into()))
-    );
-    h.cancel();
-    assert!(h.held.is_empty());
-}
-
-#[test]
-fn busy_paste_drops_only_the_tail_after_its_refusal() {
-    let d = Destination {
-        generation: 1,
-        epoch: 1,
-        boot: "b".into(),
-        target: crate::terminal::InputTarget::Pane("p".into()),
-    };
-    let event = |text: &str| GeneratedInput {
-        destination: d.clone(),
-        event: ClientPaneInputEvent::TextCommit(text.into()),
-    };
-    let mut h = Handoff::default();
-    assert!(h.hold(event("before-refusal")));
-    h.refused_tail = true;
-    assert!(!h.hold(event("after-refusal")));
-    assert_eq!(h.held.len(), 1);
-    assert_eq!(
-        h.held.pop_front().map(|e| e.event),
-        Some(event("before-refusal").event)
-    );
-}
-
 #[test]
 fn selecting_the_second_cell_of_a_wide_glyph_copies_the_whole_glyph() {
     let selection = Selection {

@@ -1,5 +1,8 @@
 //! Existing tab commands kept separate from the worker loop.
-use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
+use super::{
+    Active, DocTabs, ListedTerminal, Typed, Workspace, active_layout, drawn_ids, label, new_tab,
+    spawn_tab,
+};
 use crate::core::{Observations, SessionInfo, TabInfo, sort_sessions, store};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
@@ -39,30 +42,31 @@ pub(super) fn select(
 
 pub(super) fn focus_address(
     backend: &CoreBackend,
-    workspace: &mut Workspace,
-    doc: &mut DocTabs,
-    active: &mut Active,
+    (workspace, doc): (&mut Workspace, &mut DocTabs),
+    (active, typed): (&mut Active, &mut Typed),
     address: &str,
-    size: Size,
-    column: Option<ColumnMetrics>,
+    (size, column): (Size, Option<ColumnMetrics>),
 ) -> crate::Result<bool> {
+    let ids = drawn_ids(workspace);
     let switched = doc.focus(address, workspace);
     if let Some((tab, pane)) = locate(workspace, address) {
-        if switched || tab != workspace.active {
-            workspace.active = tab;
-            workspace.tabs[tab].layout.active = pane;
-            *active = Active::attach(backend, workspace, size, column)?;
-        } else {
+        if !switched && tab == workspace.active {
             let saved = &mut workspace.tabs[tab].layout;
             active.focus(saved, pane)?;
+            doc.note_tab(workspace);
+            return Ok(true);
         }
+        workspace.active = tab;
+        workspace.tabs[tab].layout.active = pane;
     } else {
         let available = backend.core().list(false)?.terminals;
         if !focus_existing_or_create(workspace, address, &available) {
             return Ok(false);
         }
-        *active = Active::attach(backend, workspace, size, column)?;
     }
+    typed.before_switch();
+    let next = Active::attach(backend, workspace, size, column)?;
+    typed.switch((active, &ids), next, active_layout(workspace))?;
     doc.note_tab(workspace);
     Ok(true)
 }

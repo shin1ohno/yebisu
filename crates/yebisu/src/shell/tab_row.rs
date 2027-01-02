@@ -14,6 +14,7 @@ use super::{
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
+    kept::Kind,
     layout::TAB_ROW_HEIGHT,
 };
 use gpui::{AnyElement, Context, MouseButton, Role, deferred, div, prelude::*, px, rgb};
@@ -453,34 +454,26 @@ impl Smoke {
                     })
                     .child(name)
                     .child(self.tab_press_layer(press, cx))
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if this.terminal.core_mode != core_mode {
-                                return;
-                            }
-                            // The first tap moved to the tab; the second renames it.
-                            if event.click_count() == 2 {
-                                this.tab_double_tap(
-                                    &rename_host,
-                                    &rename_id,
-                                    &rename_boot,
-                                    generation,
-                                );
-                                cx.notify();
-                                return;
-                            }
-                            let result = if core_mode {
-                                this.core_tab_action(&select_host, generation, &select_id, false)
-                            } else {
-                                this.focus_tab(&select_host, &select_id, &select_boot, generation)
-                            };
-                            if let Err(error) = result {
-                                this.terminal.live.status = error.to_string();
-                            }
-                            window.dismiss_virtual_keyboard();
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                        if this.terminal.core_mode != core_mode {
+                            return;
+                        }
+                        // The first tap moved to the tab; the second renames it.
+                        if event.click_count() == 2 {
+                            this.tab_double_tap(&rename_host, &rename_id, &rename_boot, generation);
                             cx.notify();
-                        }),
-                    ),
+                            return;
+                        }
+                        let result = if core_mode {
+                            this.core_tab_action(&select_host, generation, &select_id, false)
+                        } else {
+                            this.focus_tab(&select_host, &select_id, &select_boot, generation)
+                        };
+                        if let Err(error) = result {
+                            this.terminal.live.status = error.to_string();
+                        }
+                        cx.notify();
+                    })),
             )
             .child(
                 div()
@@ -496,7 +489,7 @@ impl Smoke {
                     .justify_center()
                     .text_color(rgb(color::MUTED))
                     .child("×")
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if this.terminal.core_mode != core_mode {
                             return;
                         }
@@ -508,7 +501,6 @@ impl Smoke {
                         if let Err(error) = result {
                             this.terminal.live.status = error.to_string();
                         }
-                        window.dismiss_virtual_keyboard();
                         cx.stop_propagation();
                         cx.notify();
                     })),
@@ -662,7 +654,7 @@ impl Smoke {
                                 from_agent_status(workspace.agent_status).dot_color(),
                             ))
                             .child(div().min_w_0().truncate().child(label))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 this.shell.shortcuts.space_picker_open = false;
                                 if this.terminal.reconnect.target == host
                                     && let Err(error) = this.navigate_board(
@@ -674,7 +666,6 @@ impl Smoke {
                                 {
                                     this.terminal.live.status = error.to_string();
                                 }
-                                window.dismiss_virtual_keyboard();
                                 cx.stop_propagation();
                                 cx.notify();
                             }))
@@ -692,19 +683,9 @@ impl Smoke {
 
     /// Closes the tab `id` without focusing it first (S-9: × closes and does
     /// not select). It takes the same path as `run_action`'s Close tab: the
-    /// input transition (native text retirement), the Settings fence, the
-    /// handoff cleanup, and the suspended / version-mismatch refusals.
+    /// Settings fence, the handoff cleanup, and the suspended /
+    /// version-mismatch refusals.
     pub(crate) fn close_tab_by_id(
-        &mut self,
-        host: &str,
-        id: &str,
-        boot: &str,
-        generation: u64,
-    ) -> crate::Result<()> {
-        self.input_transition(|this| this.close_tab_by_id_inner(host, id, boot, generation))
-    }
-
-    fn close_tab_by_id_inner(
         &mut self,
         host: &str,
         id: &str,
@@ -726,12 +707,20 @@ impl Smoke {
             return Err(crate::Error::Ssh(HOST_UNAVAILABLE.into()));
         }
         self.actions.palette.retire();
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let focused = snapshot(&self.terminal.live).and_then(|s| s.focused_tab_id.as_deref());
+            let kind = if focused == Some(id) {
+                Kind::Moves
+            } else {
+                Kind::Stays
+            };
+            let (host, id, boot) = (host.to_owned(), id.to_owned(), boot.to_owned());
+            return self.keep(kind, move |this, _, _| {
+                this.close_tab_by_id(&host, &id, &boot, generation)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
         let s = snapshot(&live).ok_or_else(|| crate::Error::Ssh("Waiting for snapshot".into()))?;
         if !live.connected
             || live.version_mismatch.get().is_some()
@@ -744,6 +733,8 @@ impl Smoke {
             return Err(crate::Error::Ssh("Tab unavailable".into()));
         }
         let revision = s.revision;
+        // Closing another tab leaves the focus where it is.
+        let moves = s.focused_tab_id.as_deref() == Some(id);
         let handle = terminal
             .link
             .handle
@@ -752,16 +743,14 @@ impl Smoke {
         let request = handle
             .request(boot, Method::TabClose, serde_json::json!({ "tab_id": id }))
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(crate::board::Navigation {
+        let navigation = crate::board::Navigation {
             boot: boot.into(),
             revision,
             target: Target::Command,
-            request: request.clone(),
-        });
-        terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+            request,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, moves);
         Ok(())
     }
 }

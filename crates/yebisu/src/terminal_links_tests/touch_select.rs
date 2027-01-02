@@ -12,9 +12,9 @@ use gpui::{
 fn select_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     // A finger lands on an active scene.
     cx.update(|window, _| window.activate_window());
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
         this.toggle_selection();
     });
     cx.run_until_parked();
@@ -23,9 +23,9 @@ fn select_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 
 fn ready(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
     });
 }
 

@@ -17,9 +17,10 @@ use crate::{
         test_support::{FakeLink, FakeRevisions},
     },
     hosts::{SavedHosts, mutants},
+    input_port::tests::support::retype,
     setup::Reply,
 };
-use gpui::{TestAppContext, VisualTestContext, size};
+use gpui::{Entity, TestAppContext, VisualTestContext, size};
 use std::{path::Path, sync::Arc};
 
 const HOST: &str = "dev@box.home.local";
@@ -58,14 +59,17 @@ fn edit_sheet_of<'a>(
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     view.update(cx, |this, cx| {
-        this.apply_setup_result(Ok(Reply::Hosts(
-            SavedHosts {
-                selected: host.into(),
-                targets: vec![host.into()],
-                ..SavedHosts::default()
-            },
-            String::new(),
-        )));
+        this.apply_setup_result(
+            Ok(Reply::Hosts(
+                SavedHosts {
+                    selected: host.into(),
+                    targets: vec![host.into()],
+                    ..SavedHosts::default()
+                },
+                String::new(),
+            )),
+            cx,
+        );
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         this.shell.hosts_sheet.et.root = Some(root.to_owned());
@@ -224,11 +228,8 @@ fn e2b_et_saves_the_destination_and_ends_the_hosts_et_sessions(cx: &mut TestAppC
         cx.debug_bounds("host-et-destination").is_some(),
         "ET shows its destination"
     );
+    retype(&view, cx, "host-et-destination", TAILNET_NAME);
     view.update(cx, |this, cx| {
-        let Some(field) = this.shell.hosts_sheet.et.field.clone() else {
-            panic!("no destination field");
-        };
-        field.update(cx, |field, _| field.set_text(TAILNET_NAME.into()));
         this.et_save(cx);
         assert!(
             this.shell.hosts_sheet.et.busy,
@@ -258,14 +259,11 @@ fn e2b_et_saves_the_destination_and_ends_the_hosts_et_sessions(cx: &mut TestAppC
         );
     });
     cx.run_until_parked();
-    view.update(cx, |this, cx| {
+    view.update(cx, |this, _| {
         let et = &this.shell.hosts_sheet.et;
         assert_eq!(et.saved, Some(Some(tailnet_name())));
         assert_eq!(et.chosen, Transport::Et);
-        let Some(field) = et.field.clone() else {
-            panic!("no destination field");
-        };
-        assert_eq!(field.read(cx).text(), TAILNET_NAME);
+        assert_eq!(this.field_text(field::HOST_ET), Some(TAILNET_NAME));
     });
 
     // Back to SSH: the destination goes.
@@ -288,11 +286,8 @@ fn e2b_a_refused_name_is_never_written(cx: &mut TestAppContext) {
     view.update(cx, |this, cx| this.et_choose(Transport::Et, cx));
     cx.run_until_parked();
     for typed in ["", "box_1.ts.net", "100.64.0.1/10", "-box.ts.net"] {
+        retype(&view, cx, "host-et-destination", typed);
         view.update(cx, |this, cx| {
-            let Some(field) = this.shell.hosts_sheet.et.field.clone() else {
-                panic!("no destination field");
-            };
-            field.update(cx, |field, _| field.set_text(typed.into()));
             this.et_save(cx);
             assert!(!this.shell.hosts_sheet.et.busy, "{typed:?} started a write");
         });
@@ -450,12 +445,9 @@ fn empty_saves_under_no_limit(cx: &mut TestAppContext, host: &str) -> Result<(),
         this.hosts_open_add(SheetMode::Edit, host, cx);
     });
     sheet.run_until_parked();
-    let read = view.update(sheet, |this, cx| {
+    let read = view.update(sheet, |this, _| {
         let et = &this.shell.hosts_sheet.et;
-        let text = et
-            .field
-            .as_ref()
-            .map(|field| field.read(cx).text().to_owned());
+        let text = this.field_text(field::HOST_ET).map(str::to_owned);
         (et.chosen, et.limit, et.saved.clone(), text)
     });
     let expected = (
@@ -505,12 +497,11 @@ fn optional_clearing_the_destination_is_saved_and_ends_the_hosts_et_sessions(
         &held,
         Arc::new(Guard::new(CLEAR_HOST, (1, 1), revisions.reader())),
     );
+    view.update(cx, |this, _| {
+        assert_eq!(this.field_text(field::HOST_ET), Some(TAILNET_NAME));
+    });
+    retype(&view, cx, "host-et-destination", "");
     view.update(cx, |this, cx| {
-        let Some(field) = this.shell.hosts_sheet.et.field.clone() else {
-            panic!("no destination field");
-        };
-        assert_eq!(field.read(cx).text(), TAILNET_NAME);
-        field.update(cx, |field, _| field.set_text(String::new()));
         this.et_save(cx);
         assert!(
             this.shell.hosts_sheet.et.busy,

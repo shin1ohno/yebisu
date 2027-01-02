@@ -1,5 +1,5 @@
 //! One coordinate system for painting, candidate rectangles and hit testing.
-use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use gpui::{Bounds, LineLayout, Pixels, Point, Size, point, px, size};
 use sheprd_client::protocol::{PaneSurfaceFrame, PaneSurfacePane, SurfaceRect};
 
 use crate::{shell::style::metric, terminal};
@@ -28,6 +28,18 @@ pub(crate) fn across(rects: &[SurfaceRect]) -> (usize, usize) {
         .max()
         .unwrap_or(1);
     (side.max(1), stacked.max(1))
+}
+
+/// The byte of `line` that is drawn nearest to `x`. GPUI takes all of the last
+/// glyph for the end of the text, unless that is one byte long, so a tap on
+/// the left half of the last character put the caret behind it. An open Korean
+/// syllable is always the last character.
+pub(crate) fn nearest_index(line: &LineLayout, x: Pixels) -> usize {
+    let last = line.runs.iter().flat_map(|run| &run.glyphs).next_back();
+    match last {
+        Some(last) if last.position.x < x && x < (last.position.x + line.width) / 2. => last.index,
+        _ => line.closest_index_for_x(x),
+    }
 }
 
 #[derive(Clone, Copy, Default)]

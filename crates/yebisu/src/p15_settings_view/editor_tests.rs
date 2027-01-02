@@ -232,30 +232,11 @@ fn disconnected_save_and_read_uses_the_real_field_and_stays_local(cx: &mut gpui:
     let Some(path) = cx.debug_bounds("host-settings-path") else {
         panic!("path field")
     };
-    eprintln!("entry-field bounds={path:?}");
     cx.simulate_click(path.center(), Default::default());
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |this, _| {
-            eprintln!(
-                "entry-field focus={:?} modal={} page={:?}",
-                this.host_entry_focus
-                    .as_ref()
-                    .map(|focus| focus.is_focused(window)),
-                this.settings_modal,
-                this.settings_page
-            )
-        });
-    });
     cx.simulate_input("/tmp/two  spaces-cfg");
     cx.run_until_parked();
-    view.update(cx, |this, cx| {
-        eprintln!(
-            "field contents={:?}",
-            this.host_entry_field
-                .as_ref()
-                .map(|field| field.read(cx).text().to_owned())
-        );
+    view.update(cx, |this, _| {
         let draft = this.host_entry.draft.as_ref();
         assert_eq!(
             draft.map(|draft| draft.path.as_str()),

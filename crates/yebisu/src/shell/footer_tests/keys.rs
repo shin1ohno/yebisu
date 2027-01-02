@@ -1,5 +1,5 @@
 use super::*;
-use crate::shell::footer::keys::KeyOwner;
+use crate::input_port::Surface;
 use sheprd_client::protocol::ClientPaneInputEvent;
 use sheprd_commands::Command;
 
@@ -10,10 +10,9 @@ fn pane_input(
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,
 ) -> Vec<ClientPaneInputEvent> {
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
-        this.flush_terminal();
+        this.sync_input(None, cx);
     });
     cx.run_until_parked();
     drain(wire, Duration::from_millis(300))
@@ -33,7 +32,7 @@ fn pane_input(
 #[gpui::test]
 fn hosts_sheet_keys_never_reach_terminal(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
-    cx.update(|window, cx| view.update(cx, |this, cx| this.terminal_focus.focus(window, cx)));
+    cx.update(|window, cx| view.update(cx, |this, cx| this.input_port.focus.focus(window, cx)));
     cx.run_until_parked();
     drain(&wire, Duration::from_millis(100));
     // Positive control: with the terminal focused, a letter reaches the shell.
@@ -43,24 +42,17 @@ fn hosts_sheet_keys_never_reach_terminal(cx: &mut TestAppContext) {
         !before.is_empty(),
         "positive control: the letter must reach the shell"
     );
-    view.update(cx, |this, _| {
-        assert_eq!(this.key_owner(), KeyOwner::Terminal)
-    });
+    view.update(cx, |this, _| assert!(this.terminal_has_keys()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.footer_tap(FooterItem::Hosts, window, cx)
         })
     });
     cx.run_until_parked();
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         view.update(cx, |this, _| {
-            assert_eq!(this.key_owner(), KeyOwner::HostsSheet);
-            assert!(!this.terminal_owns_text_input());
-            assert!(
-                !this.terminal_focus.is_focused(window),
-                "terminal kept focus"
-            );
-            assert!(this.focus.is_focused(window), "the sheet has no focus");
+            assert_eq!(this.top_surface(), Some(Surface::Hosts));
+            assert!(!this.terminal_has_keys(), "the terminal kept the keys");
         })
     });
     cx.simulate_keystrokes("l s enter ctrl-c");
@@ -77,19 +69,12 @@ fn hosts_sheet_keys_never_reach_terminal(cx: &mut TestAppContext) {
     });
     // A6 item 3: closing the sheet gives the focus and the keys back to the
     // terminal, without a tap, as closing Settings does.
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.hosts_close(cx);
-            this.return_keys_to_terminal(window, cx);
-        })
-    });
+    view.update(cx, |this, cx| this.hosts_close(cx));
     cx.run_until_parked();
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         view.update(cx, |this, _| {
-            assert_eq!(this.key_owner(), KeyOwner::Terminal);
-            assert!(this.terminal_owns_text_input());
             assert!(!this.input_modal());
-            assert!(this.terminal_focus.is_focused(window), "focus not returned");
+            assert!(this.terminal_has_keys(), "keys not returned");
         })
     });
     cx.simulate_keystrokes("z");
@@ -109,7 +94,7 @@ fn rail_hosts_hands_keys_to_the_sheet(cx: &mut TestAppContext) {
         this.actions.board_hidden = true;
         cx.notify();
     });
-    cx.update(|window, cx| view.update(cx, |this, cx| this.terminal_focus.focus(window, cx)));
+    cx.update(|window, cx| view.update(cx, |this, cx| this.input_port.focus.focus(window, cx)));
     cx.run_until_parked();
     drain(&wire, Duration::from_millis(100));
     cx.simulate_keystrokes("a");
@@ -122,18 +107,13 @@ fn rail_hosts_hands_keys_to_the_sheet(cx: &mut TestAppContext) {
         .unwrap_or_else(|| panic!("the rail's Hosts is not painted"));
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         view.update(cx, |this, _| {
             assert!(
                 this.hosts_sheet_modal(),
                 "the rail's Hosts did not open the sheet"
             );
-            assert_eq!(this.key_owner(), KeyOwner::HostsSheet);
-            assert!(
-                !this.terminal_focus.is_focused(window),
-                "terminal kept focus"
-            );
-            assert!(this.focus.is_focused(window), "the sheet has no focus");
+            assert_eq!(this.top_surface(), Some(Surface::Hosts));
         })
     });
     cx.simulate_keystrokes("l s enter");
@@ -172,52 +152,37 @@ fn hosts_sheet_returns_the_keys_to_an_open_find_bar(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.open_find(window, cx);
-            let field = this.find.as_ref().map(|bar| bar.focus_handle().clone());
-            let field = field.unwrap_or_else(|| panic!("fixture: the find bar opens"));
-            assert!(
-                field.is_focused(window),
-                "fixture: the find field has the keys"
-            );
+            assert_eq!(this.top_surface(), Some(Surface::Find), "fixture");
             this.footer_tap(FooterItem::Hosts, window, cx);
-            assert!(this.focus.is_focused(window), "the sheet has no focus");
+            assert_eq!(this.top_surface(), Some(Surface::Hosts));
             this.hosts_close(cx);
-            this.return_keys_to_terminal(window, cx);
-            assert!(this.find.is_some(), "the find bar stays open");
-            assert!(
-                field.is_focused(window),
-                "closing the sheet must give the keys back to the find field"
+            assert_eq!(
+                this.top_surface(),
+                Some(Surface::Find),
+                "closing the sheet must give the keys back to the find bar"
             );
         })
     });
 }
 
-/// A6 item 2: opening the Hosts sheet over the terminal clears the
-/// terminal's input state as opening Settings does: Select mode and the
-/// handoff stamp end, and no pending focus request takes the keys back.
+/// A6 item 2: opening the Hosts sheet over the terminal ends Select mode and
+/// the handoff stamp with the next frame, as opening Settings does.
 #[gpui::test]
 fn hosts_sheet_open_clears_terminal_input_state(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.handoff.select_mode = true;
-            this.terminal.needs_focus = true;
             this.sync_handoff();
+            this.handoff.select_mode = true;
             assert!(this.handoff.stamp.is_some(), "fixture has a stamp");
             this.footer_tap(FooterItem::Hosts, window, cx);
-            assert!(
-                !this.handoff.select_mode,
-                "Select stayed on under the sheet"
-            );
-            assert!(this.handoff.stamp.is_none(), "handoff kept its stamp");
-            assert!(!this.terminal.needs_focus, "a focus request is pending");
         })
     });
     cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |this, _| {
-            assert!(!this.terminal_focus.is_focused(window));
-        })
+    view.update(cx, |this, _| {
+        assert!(!this.handoff.select_mode, "Select stayed on");
+        assert!(this.handoff.stamp.is_none(), "handoff kept its stamp");
+        assert!(!this.terminal_has_keys());
     });
 }
 
@@ -233,11 +198,12 @@ fn input_modal_covers_settings_and_hosts_sheet(cx: &mut TestAppContext) {
         assert!(!this.input_modal(), "nothing open");
         this.settings_modal = true;
         assert!(this.input_modal(), "Settings");
-        assert_eq!(this.key_owner(), KeyOwner::SettingsSheet);
+        assert_eq!(this.top_surface(), Some(Surface::Settings));
         this.settings_modal = false;
         this.shell.hosts_sheet.open_list();
+        this.shell.hosts_sheet.over_terminal = true;
         assert!(this.input_modal(), "Hosts sheet over a terminal");
-        assert!(!this.terminal_owns_text_input());
+        assert!(!this.terminal_has_keys());
         this.terminal.open = false;
         assert!(!this.input_modal(), "first-run sheet with no terminal");
         this.shell.hosts_sheet.close();

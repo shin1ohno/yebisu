@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/yebisu", "crates/yebisu-bell", "crates/yebisu-bell-core", "crates/yebisu-bell-trial", "crates/yebisu-bell-web", "crates/yebisu-et"]
+members = ["crates/yebisu", "crates/yebisu-bell", "crates/yebisu-bell-core", "crates/yebisu-bell-trial", "crates/yebisu-bell-web", "crates/yebisu-et", "crates/yebisu-input", "crates/yebisu-input-lab"]
 resolver = "2"
 
 [workspace.package]
@@ -11,7 +11,7 @@ version = "0.1.1"
 [workspace.dependencies]
 base64 = "0.23.1"
 gpui = { package = "gpui-pre", version = "=0.3.12" }
-herdr-uikit = { git = "https://github.com/shin1ohno/herdr-uikit", rev = "70a6c3a1835be0871c73339eef5d2b647c1eface" }
+herdr-uikit = { git = "https://github.com/shin1ohno/herdr-uikit", rev = "89756092721fc231a0ff7c98926d7172bcd65e45" }
 "herdr-ssh" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
 "sheprd-apns" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
 "sheprd-core-client" = { "git" = "https://github.com/shin1ohno/herdr-gpui", "rev" = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
@@ -27,6 +27,7 @@ yebisu-mod-renderer = { git = "https://github.com/shin1ohno/yebisu-modhost", rev
 yebisu-mod-wire = { git = "https://github.com/shin1ohno/yebisu-modhost", rev = "eaa462b792a0a493277da78ddab531ed95166957" }
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde_json = "1"
+unicode-segmentation = "1.13"
 unicode-width = "0.2"
 thiserror = "2"
 tracing = "0.1"

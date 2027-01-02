@@ -4,6 +4,7 @@ use sheprd_client::{
     protocol::{endpoint::*, *},
 };
 use std::time::Duration;
+mod barrier;
 mod kind;
 mod resize;
 pub(crate) mod split;
@@ -12,6 +13,7 @@ pub(crate) mod test_end;
 use kind::client_message_kind;
 #[cfg(test)]
 use kind::message_kind;
+use resize::resize_frame;
 pub(crate) const SNAPSHOT: &str = include_str!("../fixtures/endpoint-snapshot-v1.json");
 const WELCOME: &str = include_str!("../fixtures/endpoint-welcome-v1.json");
 pub(crate) fn surface(revision: u64) -> PaneSurfaceFrame {
@@ -251,6 +253,14 @@ fn serve(
             }
             Err(e) => return Err(e.into()),
         };
+        if let Some(id) = barrier::request(&message) {
+            if !fault.starts_with("quiet") {
+                for reply in barrier::answer(id, &mut board_snapshot, &mut serial, size)? {
+                    write_message(&mut server, &reply, MAX_FRAME_SIZE)?;
+                }
+            }
+            continue;
+        }
         sequence += 1;
         // Ingress is evidence even if parsing, the gate or a response fails.
         record(&message, transport, sequence)?;
@@ -481,28 +491,6 @@ fn serve(
             )?;
         }
     }
-}
-/// The frame at `cols` x `rows`, its cells kept where they fit, its cursor on it.
-fn resize_frame(frame: &mut FrameData, cols: u16, rows: u16) {
-    let old = frame.clone();
-    frame.width = cols;
-    frame.height = rows;
-    let blank = CellData {
-        symbol: " ".into(),
-        fg: 0,
-        bg: 0,
-        modifier: 0,
-        skip: false,
-        hyperlink: None,
-    };
-    frame.cells = vec![blank; usize::from(cols) * usize::from(rows)];
-    for y in 0..old.height.min(rows) {
-        for x in 0..old.width.min(cols) {
-            frame.cells[usize::from(y) * usize::from(cols) + usize::from(x)] =
-                old.cells[usize::from(y) * usize::from(old.width) + usize::from(x)].clone();
-        }
-    }
-    resize::keep_cursor(frame);
 }
 pub(crate) fn connect() -> crate::Result<Client> {
     connect_burst(1)

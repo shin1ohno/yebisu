@@ -126,13 +126,15 @@ const CODES: &[&str] = &[
     "route_table_refused",
     "route_unknown",
     // keep-sorted end
-    // A fresh control key press that could not reach the terminal, and why
-    // (`terminal_input::KeyDrop`): never which key.
+    // Something typed that reached no place, and why (`yebisu_input::Why`):
+    // never what it was.
     // keep-sorted start
-    "key_dropped_composing",
-    "key_dropped_held_for_tap",
-    "key_dropped_no_destination",
-    "key_dropped_size_hold",
+    "input_refused_field",
+    "input_refused_field_closed",
+    "input_refused_no_cursor",
+    "input_refused_queue_full",
+    "input_refused_switch_failed",
+    "input_refused_terminal_gone",
     // keep-sorted end
     "panic",
 ];
@@ -214,7 +216,6 @@ fn allowed(value: &str) -> Option<&'static str> {
     CODES
         .iter()
         .chain(UIKIT_CODES)
-        .chain(crate::text_gate::CODES)
         .copied()
         .find(|code| *code == value)
 }

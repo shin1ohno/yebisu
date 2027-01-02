@@ -6,6 +6,7 @@ use crate::shell::hosts_sheet::jump_lines_view::LineError;
 use crate::{
     Error,
     hosts::{SavedHosts, ssh_options::SshOptions},
+    input_port::{tests::support::retype, world::field},
     setup::Reply,
     shell::add_host::{AddHostStep, Notice},
 };
@@ -35,8 +36,8 @@ fn saved_window(cx: &mut TestAppContext, routed: bool) -> (Entity<Smoke>, &mut V
     if routed {
         hosts.ssh_options.insert(T.into(), through(J));
     }
-    view.update(cx, |this, _| {
-        this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())));
+    view.update(cx, |this, cx| {
+        this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())), cx);
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         // Host tests have no device key: each line names its set.
@@ -51,26 +52,14 @@ fn fake_line(set: &PermitSet) -> Result<String, LineError> {
 }
 
 fn field_text(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
-    view.update(cx, |this, cx| {
-        this.shell
-            .hosts_sheet
-            .options
-            .as_ref()
-            .map(|field| field.read(cx).text().to_owned())
+    view.update(cx, |this, _| {
+        this.field_text(field::HOST_OPTIONS).map(str::to_owned)
     })
 }
 
 /// Types `text` into the SSH options field and draws a frame.
 fn type_options(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
-    let field = view.update(cx, |this, _| this.shell.hosts_sheet.options.clone());
-    let Some(field) = field else {
-        panic!("the SSH options field is drawn");
-    };
-    cx.update(|window, cx| {
-        field.update(cx, |field, _| field.set_text(text.to_owned()));
-        window.refresh();
-    });
-    cx.run_until_parked();
+    retype(view, cx, "host-options-field", text);
 }
 
 fn flow(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> crate::shell::add_host::AddHostFlow {
@@ -183,7 +172,7 @@ fn an_options_edit_is_refused_while_a_scan_runs(cx: &mut TestAppContext) {
     assert_eq!(
         field_text(&view, cx).as_deref(),
         Some(""),
-        "the field is put back"
+        "the field took no text"
     );
     assert_eq!(flow(&view, cx).options_text, "");
     assert!(flow(&view, cx).scanning);
@@ -259,7 +248,7 @@ fn a_failed_sign_in_keeps_the_saved_options(cx: &mut TestAppContext) {
     view.update(cx, |this, cx| this.hosts_open_add(SheetMode::Edit, T, cx));
     cx.run_until_parked();
     type_options(&view, cx, "");
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         let Some(session) = this.shell.hosts_sheet.add.as_mut() else {
             panic!("the sheet is open");
         };
@@ -277,7 +266,7 @@ fn a_failed_sign_in_keeps_the_saved_options(cx: &mut TestAppContext) {
         );
         assert!(session.begin_sign_in().is_some());
         this.setup.busy = true;
-        this.apply_setup_result(Err(Error::Ssh("refused".into())));
+        this.apply_setup_result(Err(Error::Ssh("refused".into())), cx);
     });
     cx.run_until_parked();
     view.update(cx, |this, _| {

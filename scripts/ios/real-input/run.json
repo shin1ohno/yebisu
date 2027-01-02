@@ -1,0 +1,7 @@
+{
+  "suite": "scripts/ios/real-input/suites/public.json",
+  "builds": {
+    "new": "HEAD"
+  },
+  "only": ""
+}

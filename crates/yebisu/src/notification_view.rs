@@ -1,6 +1,7 @@
 //! App adapter: consumes each connected effect once, never reconnects from a tap.
 use crate::{
     app::Smoke,
+    kept::Kind,
     notifications::{
         self, Context as TargetContext, Event, Failure, Policy, Route, Validity, Verdict,
     },
@@ -482,6 +483,15 @@ impl Smoke {
         }
     }
     pub(crate) fn open_notification(&mut self, tag: &str, action: bool, cx: &mut Context<Self>) {
+        // A refusal is told already.
+        let _ = self.try_open_notification(tag, action, cx);
+    }
+    fn try_open_notification(
+        &mut self,
+        tag: &str,
+        action: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Failure> {
         let local = chrono::Local::now();
         self.open_notification_at(
             tag,
@@ -489,7 +499,7 @@ impl Smoke {
             Instant::now(),
             (local.hour() * 60 + local.minute()) as u16,
             cx,
-        );
+        )
     }
     fn open_notification_at(
         &mut self,
@@ -498,7 +508,7 @@ impl Smoke {
         now: Instant,
         minute: u16,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Result<(), Failure> {
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         if std::env::var_os("YEBISU_P14_QA").is_some() {
             self.notifications.qa_last_tag = Some(tag.to_owned());
@@ -509,7 +519,7 @@ impl Smoke {
         if self.input_modal() {
             self.notifications.fail(Failure::Busy);
             cx.notify();
-            return;
+            return Err(Failure::Busy);
         }
         let result = (|| {
             if action {
@@ -534,7 +544,16 @@ impl Smoke {
             {
                 return Err(Failure::Disconnected);
             }
-            let mut live = terminal.link.inbox.try_lock().map_err(|_| Failure::Busy)?;
+            let inbox = terminal.link.inbox.clone();
+            let Some(mut live) = self.free_state(&inbox).map_err(|_| Failure::Busy)? else {
+                let tag = tag.to_owned();
+                self.keep(Kind::Moves, move |this, _, cx| {
+                    let opened = this.try_open_notification(&tag, false, cx);
+                    opened.map_err(|why| crate::Error::Ssh(format!("Notifications: {why:?}")))
+                })
+                .map_err(|_| Failure::Busy)?;
+                return Ok(false);
+            };
             target.validate(&live, &terminal.reconnect.target, terminal.link.generation)?;
             let pane = target.pane.as_ref().ok_or(Failure::InvalidTarget)?;
             if terminal.navigating.is_some() {
@@ -558,24 +577,30 @@ impl Smoke {
             };
             live.begin_navigation(Some(navigation.clone()));
             drop(live);
+            let unsent = self.terminal.switch.take_unsent();
             self.select_host_kind(&target.host, target.herdr);
-            self.terminal.input.detach();
+            self.terminal.switch.resume(unsent);
             self.terminal.navigating = Some(navigation);
-            Ok(())
+            self.terminal
+                .switch
+                .ask(crate::input_target::Until::Projection, Instant::now());
+            Ok(true)
         })();
-        if let Err(error) = result {
-            // A transient refusal (reader busy, navigation pending) must not spend
-            // the single-use tag; every other refusal does. A refused tap never
-            // closes the terminal the user is working in.
-            if error == Failure::Busy
-                && let (Some(i), Some(posted)) = (index, posted)
-            {
-                let at = i.min(self.notifications.posted.len());
-                self.notifications.posted.insert(at, posted);
-            }
-            self.notifications.fail(error);
+        // A tap that waits for the reader (`kept.rs`) and a transient refusal
+        // (navigation pending) must not spend the single-use tag; every other
+        // refusal does. A refused tap never closes the terminal the user is
+        // working in.
+        if matches!(result, Ok(false) | Err(Failure::Busy))
+            && let (Some(i), Some(posted)) = (index, posted)
+        {
+            let at = i.min(self.notifications.posted.len());
+            self.notifications.posted.insert(at, posted);
+        }
+        if let Err(error) = &result {
+            self.notifications.fail(error.clone());
         }
         cx.notify();
+        result.map(drop)
     }
     pub(crate) fn render_notification(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let status = self.notifications.visible_status();

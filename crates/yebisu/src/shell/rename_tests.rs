@@ -1,13 +1,16 @@
-//! Rename in place (issue #143): host tests with a recorded field on the
-//! private Herdr 1 peer.
+//! Rename in place (issue #143): host tests on the private Herdr 1 peer.
 //!
 //! Every test that guards a path while the field is up first calls
-//! `opened`: the anchor was drawn, the fake presented exactly once and the
-//! session is `Open` after `Opened`. A regression that never opens fails
-//! there, not at the guarded step. `scripts/ios/rename-mutations.py` removes
-//! each guarded line in turn and requires the named test to fail.
-use super::{FieldDismiss, FieldEvent, FieldRestored, Phase, RenameAnchor, RenameObject};
+//! `opened`: the anchor was drawn, the field lies over it with the cursor
+//! and the session is `Open`. A regression that never opens fails there,
+//! not at the guarded step. `scripts/ios/rename-mutations.py` removes each
+//! guarded line in turn and requires the named test to fail.
+use super::{Phase, RenameAnchor, RenameObject};
 use crate::app::Smoke;
+use crate::input_port::{
+    tests::support::{insert, mark},
+    world::field::RENAME,
+};
 pub(crate) use crate::shell::search::tests::{Receipts, sent, terminal, wait};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, point,
@@ -18,8 +21,8 @@ use std::time::Duration;
 mod confirm;
 #[path = "rename_tests/entry.rs"]
 mod entry;
-#[path = "rename_tests/fake.rs"]
-pub(crate) mod fake;
+#[path = "rename_tests/field.rs"]
+mod field;
 #[path = "rename_tests/herdr2.rs"]
 mod herdr2;
 #[path = "rename_tests/isolation.rs"]
@@ -32,17 +35,6 @@ mod reconnect;
 mod send;
 #[path = "rename_tests/terminal.rs"]
 mod terminal;
-
-pub(crate) use fake::RecordedField;
-
-pub(crate) fn install_fake(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> RecordedField {
-    let fake = RecordedField::default();
-    let presenter = fake.clone();
-    view.update(cx, |this, _| {
-        this.shell.rename.set_presenter(Box::new(presenter));
-    });
-    fake
-}
 
 /// A few frames, each one drawing the window.
 pub(crate) fn draw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
@@ -68,11 +60,6 @@ pub(crate) fn begin(
     draw(view, cx);
 }
 
-pub(crate) fn push(fake: &RecordedField, cx: &mut VisualTestContext, event: FieldEvent) {
-    fake.push(event);
-    cx.run_until_parked();
-}
-
 pub(crate) fn phase(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<Phase> {
     view.read_with(cx, |this, _| {
         this.shell.rename.session.as_ref().map(|s| s.phase)
@@ -83,47 +70,38 @@ pub(crate) fn status(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String
     view.read_with(cx, |this, _| this.terminal.live.status.clone())
 }
 
+/// The text in the field.
+pub(crate) fn typed(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |this, _| this.field_text(RENAME).map(str::to_owned))
+}
+
 /// The precondition of every guarded step: the anchor was drawn, the field
-/// presented once over it, and the session is `Open`.
+/// is drawn over it and has the cursor, and the session is `Open`.
+#[track_caller]
 pub(crate) fn opened(
     view: &Entity<Smoke>,
-    fake: &RecordedField,
     cx: &mut VisualTestContext,
     object: RenameObject,
     anchor: RenameAnchor,
 ) {
-    let before = fake.presents();
     begin(view, cx, object, anchor);
-    assert_eq!(
-        fake.presents(),
-        before + 1,
-        "the field was not presented over {anchor:?} (status {:?})",
-        status(view, cx)
-    );
-    assert_eq!(phase(view, cx), Some(Phase::Presenting));
-    push(fake, cx, FieldEvent::Opened);
     assert_eq!(
         phase(view, cx),
         Some(Phase::Open),
-        "the session is not open"
+        "the field did not open over {anchor:?} (status {:?})",
+        status(view, cx)
     );
+    assert!(cx.debug_bounds("rename-field").is_some(), "it is not drawn");
+    view.read_with(cx, |this, _| {
+        assert!(this.field_has_cursor(RENAME), "it has no cursor");
+    });
 }
 
-/// Closes the field the way the SDK does: the dismissal, then the restore.
-pub(crate) fn close(
-    fake: &RecordedField,
-    cx: &mut VisualTestContext,
-    reason: FieldDismiss,
-    restored: FieldRestored,
-) {
-    push(fake, cx, FieldEvent::Dismissed(reason));
-    push(fake, cx, FieldEvent::InputRestored(restored));
-}
-
-/// Commits `text` and closes, as Return does.
-pub(crate) fn commit(fake: &RecordedField, cx: &mut VisualTestContext, text: &str) {
-    push(fake, cx, FieldEvent::Committed(text.into()));
-    close(fake, cx, FieldDismiss::Committed, FieldRestored::Text);
+/// Types `text` over the name and presses Return.
+pub(crate) fn commit(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_keystrokes("cmd-a backspace");
+    insert(view, cx, text);
+    cx.simulate_keystrokes("enter");
 }
 
 /// The rename requests the peer received since the last call, as

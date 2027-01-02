@@ -90,7 +90,7 @@ fn open_on_a_saved_host_signs_in_at_once(cx: &mut TestAppContext) {
                 .as_ref()
                 .is_some_and(|s| s.signing_in);
             assert!(signing);
-            assert_eq!(this.setup_input.text, HOST);
+            assert_eq!(this.host_text(), HOST);
             // A second tap while the job runs starts nothing new.
             this.hosts_sign_in(cx);
             assert!(this.setup.busy);

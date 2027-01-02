@@ -38,10 +38,6 @@ fn left(cx: &mut TestAppContext) -> Result<Entity<Smoke>, String> {
         this.select_host(HOST);
         this.terminal.open = true;
         this.terminal.live = live;
-        let generation = this.terminal.link.generation;
-        this.terminal
-            .input
-            .sync(&this.terminal.live, generation, None);
         if this.terminal.coherent_frame().is_none() {
             return Err("the fixture shows no frame".to_owned());
         }
@@ -62,18 +58,7 @@ fn drawn(this: &mut Smoke) -> Option<crate::terminal_view::retained::Frame> {
 fn reconnect_takes_no_input(cx: &mut TestAppContext) -> Row {
     let view = left(cx)?;
     view.update(cx, |this, _| {
-        let generation = this.terminal.link.generation;
-        let size = this.terminal.size;
-        this.terminal
-            .input
-            .sync(&this.terminal.live, generation, size);
-        this.terminal.input.fresh_gesture();
-        if this
-            .terminal
-            .input
-            .commit("typed while reconnecting")
-            .is_some()
-        {
+        if this.terminal.destination().is_some() || this.typing_is_live() {
             return Err("input typed while reconnecting found a destination".into());
         }
         let Some((snapshot, surface)) = drawn(this) else {

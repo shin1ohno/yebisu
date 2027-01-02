@@ -189,7 +189,10 @@ fn the_worker_splits_any_pane_past_two_and_sixteen(cx: &mut TestAppContext) {
     });
     rig.send(
         cx,
-        Command::Input(destination, ClientPaneInputEvent::TextCommit("N17".into())),
+        Command::Input(
+            destination.into(),
+            ClientPaneInputEvent::TextCommit("N17".into()),
+        ),
     );
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

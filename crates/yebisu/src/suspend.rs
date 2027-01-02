@@ -44,7 +44,6 @@ impl Smoke {
             if !mutated(Mutant::SuspendKeepsLinks) {
                 terminal.link.pause();
             }
-            terminal.input.detach();
             terminal.live.connected = false;
             terminal.restore_stop_reason();
             if terminal.live.version_mismatch.get().is_none() {
@@ -52,6 +51,7 @@ impl Smoke {
             }
             terminal.reconnect.suspended = true;
             terminal.navigating = None;
+            terminal.switch.disconnected();
             terminal.link.inbox = Arc::new(Mutex::new(terminal.live.clone()));
         }
     }
@@ -72,9 +72,6 @@ impl Smoke {
         if !mutated(Mutant::SuspendKeepsLinks) {
             self.terminal.link.pause();
         }
-        self.terminal
-            .input
-            .sync(&Live::default(), self.terminal.link.generation, None);
         // Only the frame stays on screen while the return dials again: the
         // Live, and with it any input destination, starts over.
         self.terminal.retain_frame(self.board.selection);
@@ -86,6 +83,7 @@ impl Smoke {
         self.terminal.restore_stop_reason();
         self.terminal.link.inbox = Arc::new(Mutex::new(self.terminal.live.clone()));
         self.terminal.size = None;
+        self.terminal.switch.disconnected();
     }
 }
 

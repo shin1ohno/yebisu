@@ -1,4 +1,6 @@
 use super::*;
+use crate::{input_port::tests::support::Desk, mock_peer};
+use gpui::EntityInputHandler as _;
 
 #[gpui::test]
 fn first_run_opens_add_host_sheet_over_empty_frame(cx: &mut TestAppContext) {
@@ -51,6 +53,41 @@ fn first_run_sheet_closes_when_a_terminal_opens(cx: &mut TestAppContext) {
             assert!(this.shell.hosts_sheet.visible());
         });
     });
+}
+
+/// A terminal opens behind the sheet, which goes with the next frame. What is
+/// typed until then is the terminal's: the cursor is drawn there.
+#[gpui::test]
+fn what_is_typed_as_a_terminal_opens_is_not_the_sheets(cx: &mut TestAppContext) {
+    for list in [false, true] {
+        let (view, cx) = window(cx);
+        let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+        let mut desk = Desk::new(view, cx, wire);
+        desk.update(|this, _, _| {
+            this.setup.loaded = true;
+            if list {
+                this.shell.hosts_sheet.auto_opened = true;
+                this.shell.hosts_sheet.open_list();
+            }
+        });
+        desk.frames();
+        desk.update(|this, window, cx| {
+            assert!(!this.terminal_has_keys(), "fixture: the sheet is open");
+            this.select_host("sandbox");
+            assert!(this.shell.hosts_sheet.visible(), "no frame since");
+            this.replace_text_in_range(None, "first", window, cx);
+            assert!(this.typing_waits(), "the sheet took it");
+        });
+        desk.install(client);
+        desk.fit();
+        desk.wait_for_sizes(1, 2);
+        desk.press("a");
+        assert_eq!(desk.received(), ["w1:p1:first", "w1:p1:a"], "list={list}");
+        assert_eq!(desk.update(|this, _, _| this.host_text().to_owned()), "");
+        assert_eq!(desk.notice(), None);
+        desk.view
+            .update(desk.cx, |this, _| this.terminal.link.pause());
+    }
 }
 
 #[test]

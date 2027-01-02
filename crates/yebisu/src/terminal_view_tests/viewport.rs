@@ -53,6 +53,7 @@ fn resize_fits_the_painted_terminal_across_chrome_states(cx: &mut TestAppContext
                 } else {
                     this.close_find(window, cx);
                 }
+                this.sync_handoff();
                 this.handoff.select_mode = edit_bar;
                 cx.notify();
             });

@@ -32,7 +32,6 @@ fn overlay_preserves_terminal_geometry_and_publishes_paint(cx: &mut TestAppConte
     assert!(before.is_some(), "terminal was not painted");
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
             assert!(this.toggle_palette(window, cx).is_ok());
         })
     });

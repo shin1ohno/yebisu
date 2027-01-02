@@ -37,6 +37,8 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+# Where a key or a text goes (docs/input-core.md).
+yebisu-input = { path = "../yebisu-input" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true
@@ -48,17 +50,20 @@ herdr-uikit.workspace = true
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
+# Leads from GPUI's window to its UIKit view: input_port/drain.rs, and the QA
+# layer (qa_ax_layer.rs, `native_view`). GPUI already builds this version.
+raw-window-handle = "0.6.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
-# The QA layer finds the UIWindow of the publishing GPUI window from its
-# UIKit view (qa_ax_layer.rs, `native_view`); GPUI already builds this version.
-raw-window-handle = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", "std"], optional = true }
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+# Its rules judge what the app does with random orders of events
+# (input_port/tests/lab.rs).
+yebisu-input-lab = { path = "../yebisu-input-lab" }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }

@@ -208,6 +208,6 @@ fn hs_3_output_elsewhere_keeps_the_range_and_cancel_drops_it(cx: &mut TestAppCon
     assert_eq!(writes(&view, cx), before, "Cancelled copied");
     view.read_with(cx, |this, _| {
         assert_eq!(this.handoff.hold, None);
-        assert!(!this.handoff.blocks_input(), "input stays blocked");
+        assert!(!this.handoff.is_selecting(), "input stays blocked");
     });
 }

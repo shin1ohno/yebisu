@@ -240,7 +240,7 @@ fn displayed_scope_changes_reject_but_physical_keys_use_current_state() {
             4 => t.live.input_epoch += 1,
             5 => t.live.methods.clear(),
             6 => focused = false,
-            7 => t.input.composition.text = "かな".into(),
+            7 => t.open = false,
             8 => t.live.connected = false,
             _ => t.reconnect.suspended = true,
         }
@@ -268,6 +268,10 @@ fn displayed_scope_changes_reject_but_physical_keys_use_current_state() {
     }
 }
 
+fn candidate(t: &TerminalView, a: &actions::Actions, key: &Keystroke) -> Option<Command> {
+    actions::shortcut_candidate(t, actions::command_priority_masked(t, a), key)
+}
+
 #[test]
 fn recognition_survives_capability_loss_but_preserves_policy_exclusions() {
     let mut t = terminal();
@@ -280,7 +284,7 @@ fn recognition_survives_capability_loss_but_preserves_policy_exclusions() {
             a.terminal_priority = priority;
             let excluded = command_control && priority;
             assert_eq!(
-                actions::shortcut_candidate(&t, &a, &key),
+                candidate(&t, &a, &key),
                 if excluded {
                     None
                 } else {
@@ -295,11 +299,8 @@ fn recognition_survives_capability_loss_but_preserves_policy_exclusions() {
         }
     }
     a.terminal_priority = false;
-    t.input.composition.text = "かな".into();
-    assert_eq!(actions::shortcut_candidate(&t, &a, &key), None);
-    t.input.composition.text.clear();
     t.core_mode = true;
-    assert_eq!(actions::shortcut_candidate(&t, &a, &key), None);
+    assert_eq!(candidate(&t, &a, &key), None);
 }
 
 fn key(held: bool) -> KeyDownEvent {
@@ -330,7 +331,7 @@ fn unavailable_shortcut_adapter_consumes_press_repeat_release_without_wire(
         loop {
             if view.update(cx, |this, cx| {
                 this.poll_terminal(cx);
-                this.terminal.live.surface.is_some()
+                this.typing_is_live()
             }) {
                 break;
             }
@@ -339,7 +340,7 @@ fn unavailable_shortcut_adapter_consumes_press_repeat_release_without_wire(
         }
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
+                this.input_port.focus.focus(window, cx);
                 this.terminal.input.options.command_control = true;
                 this.actions.terminal_priority = priority;
                 this.terminal.live.methods.clear();
@@ -350,19 +351,20 @@ fn unavailable_shortcut_adapter_consumes_press_repeat_release_without_wire(
                     .unwrap_or_else(|e| e.into_inner())
                     .methods
                     .clear();
-                this.terminal_key_down(&key(false), window, cx);
-                if !priority {
-                    assert!(this.actions.consumed.contains(&key(false).keystroke.key));
-                }
-                this.terminal_key_down(&key(true), window, cx);
-                this.terminal_key_up(
+                this.input_key_down(&key(false), window, cx);
+                this.input_key_down(&key(true), window, cx);
+            })
+        });
+        crate::input_port::tests::support::repeat_counts(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.input_key_up(
                     &KeyUpEvent {
                         keystroke: key(false).keystroke,
                     },
                     window,
                     cx,
                 );
-                assert!(this.actions.consumed.is_empty());
                 this.terminal
                     .link
                     .handle
@@ -436,12 +438,9 @@ fn shortcut_candidate_refuses_popup_and_closed_terminal() {
     let mut t = terminal();
     let a = actions::Actions::default();
     let key = shortcut_key(Command::SplitRight);
-    assert_eq!(
-        actions::shortcut_candidate(&t, &a, &key),
-        Some(Command::SplitRight)
-    );
+    assert_eq!(candidate(&t, &a, &key), Some(Command::SplitRight));
     t.open = false;
-    assert_eq!(actions::shortcut_candidate(&t, &a, &key), None, "closed");
+    assert_eq!(candidate(&t, &a, &key), None, "closed");
     t.open = true;
     let surface = Arc::make_mut(t.live.surface.as_mut().unwrap_or_else(|| panic!("surface")));
     surface.popup = Some(Box::new(ClientShellPopupSurface {
@@ -455,7 +454,7 @@ fn shortcut_candidate_refuses_popup_and_closed_terminal() {
         pixel_width: 0,
         pixel_height: 0,
     }));
-    assert_eq!(actions::shortcut_candidate(&t, &a, &key), None, "popup");
+    assert_eq!(candidate(&t, &a, &key), None, "popup");
 }
 
 fn mismatch() -> VersionMismatch {
@@ -544,7 +543,7 @@ fn native_menus_register_no_key_bindings(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal = terminal();
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.install_native_menus(window, cx);
             assert!(!this.native_menus.rows.is_empty(), "menus were not built");
         });
@@ -573,7 +572,7 @@ fn two_native_local_selections_each_execute_once_and_unknown_ids_refuse(cx: &mut
         view.update(cx, |this, cx| {
             this.terminal = terminal();
             this.terminal.live.connected = false;
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.install_native_menus(window, cx);
             let name = catalog_rows(&this.terminal, &this.actions, true)
                 .iter()
@@ -596,9 +595,9 @@ fn two_native_local_selections_each_execute_once_and_unknown_ids_refuse(cx: &mut
                 cx,
             );
             assert!(this.terminal.live.status.contains("unsupported command"));
-            this.focus.focus(window, cx);
+            this.settings_modal = true;
             this.native_command_action(&command, window, cx);
-            assert_eq!(this.actions.board_hidden, before, "wrong focus must refuse");
+            assert_eq!(this.actions.board_hidden, before, "a sheet must refuse");
         })
     });
 }
@@ -640,7 +639,7 @@ fn copy_as_one_line_is_in_the_edit_menu_with_option_command_c(cx: &mut TestAppCo
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal = terminal();
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             for selecting in [false, true] {
                 let frame = this
                     .terminal

@@ -210,8 +210,8 @@ fn option_command_c_copies_as_one_line(cx: &mut TestAppContext) {
     cx.write_to_clipboard(ClipboardItem::new_string("clipboard sentinel".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.sync_handoff();
             assert!(this.handoff.stamp.is_some());
             let surface = this
@@ -243,7 +243,7 @@ fn option_command_c_copies_as_one_line(cx: &mut TestAppContext) {
                 },
             };
             for is_held in [false, true] {
-                this.terminal_key_down(
+                this.input_key_down(
                     &KeyDownEvent {
                         keystroke: keystroke.clone(),
                         is_held,
@@ -253,7 +253,7 @@ fn option_command_c_copies_as_one_line(cx: &mut TestAppContext) {
                     cx,
                 );
             }
-            this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
             assert_eq!(this.handoff.clipboard_writes, 1);
         });
     });

@@ -5,6 +5,7 @@
 //! window, keeps ctrl, alt, esc, tab, the arrow key and ⌘, and moves the
 //! symbols to the top of its … menu. Compact windows draw every key in their
 //! own scrolling row (`band_order`).
+use yebisu_input::Mods;
 
 /// What a key does. Control, Alt and Command latch for the next key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,18 @@ pub(crate) enum Action {
     /// The host's Herdr prefix (its first `[keys].prefix`).
     Prefix,
     Hide,
+}
+
+impl Action {
+    /// The modifier a key latches, if it does.
+    pub(crate) const fn latch(self) -> Option<Mods> {
+        match self {
+            Self::Control => Some(Mods::CONTROL),
+            Self::Alt => Some(Mods::ALT),
+            Self::Command => Some(Mods::COMMAND),
+            Self::Key(_) | Self::Text(_) | Self::Paste | Self::Prefix | Self::Hide => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -23,7 +23,7 @@ T = "shell::rename::tests::"
 CASES = [
     # B-3: Rename is no longer exempt from "Open this space first".
     ("elsewhere-disables-rename", "shell/host_menus.rs",
-     ".partition(|e| e.item == MenuItemId::Space(SpaceMenuItem::Rename));", ".partition(|_| false);",
+     "MenuItemId::Space(SpaceMenuItem::Rename | SpaceMenuItem::Close)", "MenuItemId::Space(SpaceMenuItem::Close)",
      T + "entry::rename_enabled_on_another_space_row"),
     # A pick after its space left the snapshot still runs.
     ("rename-scope-ignores-removal", "shell/host_menus.rs",
@@ -38,8 +38,7 @@ CASES = [
      T + "entry::double_tap_tab_moves_once_then_opens"),
     # Rename Space listed in the Terminal menu too.
     ("rename-space-in-terminal-menu", "native_menus.rs",
-     "row.info.command != Command::Find && row.info.command != Command::RenameWorkspace",
-     "row.info.command != Command::Find", T + "entry::rename_space_only_in_space_menu"),
+     "\n        && row.info.command != Command::RenameWorkspace", "", T + "entry::rename_space_only_in_space_menu"),
     # B-7: an empty tab or space name is sent (Herdr 1; a Herdr 2 one is the
     # document's automatic name, #144 D3, so the guard asks the target).
     ("empty-tab-sent", "shell/rename/send.rs", "if text.is_empty() && !target.allows_empty() {",
@@ -47,9 +46,9 @@ CASES = [
     # B-7: a key name swapped.
     ("tab-key-swapped", "shell/rename.rs", 'serde_json::json!({ "tab_id": id, "label": label })',
      'serde_json::json!({ "tab": id, "label": label })', T + "send::shapes"),
-    # A second commit of one session is sent too.
-    ("second-commit-sent", "shell/rename.rs",
-     ".is_some_and(|s| !std::mem::replace(&mut s.committed, true));", ".is_some_and(|_| true);",
+    # Return keeps the field, so the next one sends the name again.
+    ("commit-keeps-field", "shell/rename/field.rs",
+     "        // the field.\n        self.close_rename(window, cx);", "        // the field.",
      T + "send::one_request_per_commit"),
     # B-7: another request's rejection ends the rename.
     ("reject-any-request", "shell/rename/send.rs", ".filter(|t| Some(t.request.as_str()) == request_id)",
@@ -73,34 +72,24 @@ CASES = [
     # Herdr 2 object is looked up in the document, #144 D3).
     ("removed-target-kept", "shell/rename/slot.rs",
      "Some(s) if !object.exists_in(s) => Some(object.closed_text()),",
-     "Some(s) if false && !object.exists_in(s) => Some(object.closed_text()),", T + "confirm::target_removed_closes"),
+     "Some(s) if false && !object.exists_in(s) => Some(object.closed_text()),", T + "confirm::target_removed_ends_the_field"),
     # Q-R5: an anchor missing for two frames keeps the field.
-    ("anchor-missing-kept", "shell/rename/slot.rs",
-     "            } else {\n                2\n            };",
-     "            } else {\n                200\n            };",
-     T + "confirm::anchor_missing_twice_cancels"),
+    ("anchor-missing-kept", "shell/rename/slot.rs", "let limit = if measuring { 3 } else { 2 };",
+     "let limit = if measuring { 3 } else { 200 };", T + "confirm::anchor_missing_twice_cancels"),
     # B-7: the rename takes navigation's one slot.
     ("rename-in-pending-request", "shell/rename/send.rs", "        live.rename = Some(RenameTicket {\n",
      "        live.pending_request = Some(request.clone());\n        live.rename = Some(RenameTicket {\n",
      T + "isolation::pending_request_untouched"),
-    # AC12: the host's answer drops what the terminal is composing.
-    ("answer-drops-composition", "shell/rename/send.rs",
-     "            Some(Ok(())) => {\n                let newer",
-     "            Some(Ok(())) => {\n                self.terminal.input.detach();\n                let newer",
-     T + "isolation::terminal_input_untouched"),
-    # B-6: the composition is not dropped before the field opens.
-    ("no-detach", "shell/rename.rs",
-     "        self.terminal.input.detach();\n        let revision_at_open",
-     "        let revision_at_open", T + "terminal::detach_before_open"),
-    # B-6: the handle is dropped at the commit, before Dismissed.
-    ("drop-at-commit", "shell/rename.rs", "                    self.send_rename(&target, &text, cx);\n",
-     "                    self.with_rename(|s| s.control = None);\n                    self.send_rename(&target, &text, cx);\n",
-     T + "terminal::order_committed_dismissed_restored"),
-    # #138's gate widened: the rename field no longer blocks a text retirement.
-    ("retirement-ignores-rename", "input_retirement.rs",
-     "        if self.native_field_open() {\n            return;\n        }\n        if self.terminal.input.requires_gesture()",
-     "        if self.search_open() {\n            return;\n        }\n        if self.terminal.input.requires_gesture()",
-     T + "terminal::no_retirement_while_rename_open"),
+    # B-5: the name is not selected, so typing adds to it.
+    ("name-not-selected", "input_port/world.rs", "        id.0 == field::RENAME.0\n", "        id.0 == u16::MAX\n",
+     T + "field::typing_replaces_the_name"),
+    # A tap beside the field leaves it open.
+    ("tap-beside-ignored", "shell/rename/field.rs",
+     ".on_click(cx.listener(|this, _, window, cx| this.close_rename(window, cx)))", "",
+     T + "field::a_tap_beside_the_field_closes_it_and_nothing_else"),
+    # B-7: the field takes a name of any length.
+    ("long-name-kept", "shell/rename/field.rs", "        if count > MAX_CHARS {", "        if count > 10 * MAX_CHARS {",
+     T + "field::a_long_name_is_cut_and_says_so"),
     # AC15, as #144 D3 keeps it: Herdr 2 treated as Herdr 1 (its pane is
     # renamed; D3 renames only the document's spaces and tabs).
     ("herdr2-as-herdr1", "shell/rename.rs",
@@ -128,21 +117,16 @@ CASES = [
     # #270: a new connection of another boot keeps the field.
     ("rebind-ignores-boot", "shell/rename/reconnect.rs",
      "    if shown.boot_id != target.boot || !target.object.exists_in(shown) {",
-     "    if !target.object.exists_in(shown) {", T + "reconnect::boot_change_closes_field"),
+     "    if !target.object.exists_in(shown) {", T + "reconnect::boot_change_ends_field"),
     # #270: a Return while away is sent on the old target.
-    ("commit-while-away-sent", "shell/rename.rs", "reconnect::Bound::Waiting => Some(NOT_CONNECTED),",
-     "reconnect::Bound::Waiting => None,", T + "reconnect::commit_while_away_refused"),
-    # #270: a field that closed under the user lets the next keys reach the shell.
-    ("no-tap-hold", "shell/rename.rs", "                    self.terminal.input.hold_until_tap(reason);\n", "",
-     T + "reconnect::typing_after_close_waits_for_tap"),
-    ("hold-ignored-by-commit", "terminal_input.rs",
-     "if self.cancelled || self.tap_hold.is_some() || self.destination.is_none()",
-     "if self.cancelled || self.destination.is_none()", T + "reconnect::typing_after_target_removed_waits_for_tap"),
-    # #270: a native retirement receipt ends the hold without a tap.
-    ("retirement-ends-hold", "terminal_input.rs",
-     "        if self.cancelled {\n            self.composition = Input::default();\n            self.cancelled = false;",
-     "        self.tap_hold = None;\n        if self.cancelled {\n            self.composition = Input::default();\n            self.cancelled = false;",
-     "terminal_input::tests::tap_hold_ends_only_with_a_gesture"),
+    ("commit-while-away-sent", "shell/rename/field.rs", "Bound::Waiting => Some(NOT_CONNECTED),",
+     "Bound::Waiting => None,", T + "reconnect::commit_while_away_refused"),
+    # #270: a field whose object went closes under the person, so what they
+    # still type for the name reaches the shell.
+    ("end-closes-field", "shell/rename.rs",
+     "Some(session) if session.placed.is_some() => session.phase = Phase::Ended(reason),",
+     "Some(session) if session.placed.is_none() => session.phase = Phase::Ended(reason),",
+     T + "reconnect::typing_after_the_end_follows_the_cursor"),
     # B-7: a name is no longer cut to 160 characters.
     ("no-160-cut", "shell/rename/normalize.rs", "line.trim().chars().take(MAX_CHARS).collect()",
      "line.trim().chars().collect()", T + "normalize::cuts_to_160_characters"),

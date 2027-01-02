@@ -1,8 +1,8 @@
-//! Simulator QA (issue #143): the rename's state in `qa.state.rename`,
-//! yebisu's side and the SDK's field (`native_inline_field_state`), so a
-//! SmokeQA test confirms by state rather than by pixels.
-use super::{Phase, RenameAnchor, RenameObject};
-use crate::app::Smoke;
+//! Simulator QA (issue #143): the rename and its field in
+//! `qa.state.rename`, so a SmokeQA test confirms by state rather than by
+//! pixels.
+use super::{Phase, RenameAnchor, RenameObject, field::field_bounds};
+use crate::{app::Smoke, input_port::world::field::RENAME};
 use serde_json::{Value, json};
 use sheprd_commands::Command;
 
@@ -29,7 +29,6 @@ fn rect(bounds: gpui::Bounds<gpui::Pixels>) -> Value {
     ])
 }
 
-/// yebisu's side of the rename.
 pub(crate) fn snapshot(app: &Smoke) -> Value {
     let rename = &app.shell.rename;
     let session = rename.session.as_ref();
@@ -38,9 +37,8 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
         "open": session.is_some(),
         "phase": session.map(|s| match s.phase {
             Phase::Measuring => "Measuring",
-            Phase::Presenting => "Presenting",
             Phase::Open => "Open",
-            Phase::Restoring => "Restoring",
+            Phase::Ended(_) => "Ended",
         }),
         "anchor": session.map(|s| match s.anchor {
             RenameAnchor::AgentRow => "AgentRow",
@@ -50,10 +48,17 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
             RenameAnchor::TabLabel => "TabLabel",
         }),
         "object": session.map(|s| object(&s.target.object)),
-        // #270: the connection the target is on, and the terminal's hold
-        // after a field that closed under the user.
+        // #270: the connection the target is on, and why nothing can be
+        // sent any more.
         "generation": session.map(|s| s.target.generation),
-        "tap_hold": app.terminal.input.held_until_tap(),
+        "ended": app.rename_ended(),
+        "field": session.map(|s| json!({
+            "cursor": app.field_has_cursor(RENAME),
+            "text": app.field_text(RENAME),
+            "marked": app.field_is_composing(RENAME),
+            "frame": s.placed.map(|p| rect(field_bounds(p.frame))),
+            "hint": s.says(),
+        })),
         "slot": slot.map(|p| rect(p.frame)),
         "pending": rename.pending.as_ref().map(|p| json!({
             "object": object(&p.object),
@@ -95,46 +100,26 @@ fn palette_rows(app: &Smoke) -> Value {
     json!(rows)
 }
 
-/// Publishes yebisu's side with the SDK's field of `window` in `qa.state`,
-/// and records it (`rename-state`) when it changed, for rename-check.py.
+/// Publishes the state in `qa.state`, and records it (`rename-state`) when
+/// it changed, for rename-check.py.
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-pub(crate) fn publish(
-    window: gpui::AnyWindowHandle,
-    mut mine: Value,
-    observation: &crate::observation::Observation,
-) {
-    if let Some(sdk) = herdr_uikit::native_inline_field_state(window) {
-        mine["sdk"] = json!({
-            "phase": sdk.phase,
-            "field_first_responder": sdk.field_first_responder,
-            "gpui_text_first_responder": sdk.gpui_text_first_responder,
-            "gpui_drawing_first_responder": sdk.gpui_drawing_first_responder,
-            "marked": sdk.marked,
-            "primary_language": sdk.primary_language,
-            "text": sdk.text,
-            "frame": [sdk.frame.0, sdk.frame.1, sdk.frame.2, sdk.frame.3],
-            "hidden": sdk.hidden,
-            "hint": sdk.hint,
-            "should_change_while_marked": sdk.should_change_while_marked,
-            "late_drops": sdk.late_drops,
-        });
-    }
+pub(crate) fn publish(state: Value, observation: &crate::observation::Observation) {
     // S7: once the field is open over an agent row, the wire peer adds an
     // agent above it (`YEBISU_RENAME_QA_INSERT`).
-    if mine["phase"] == "Open" && mine["anchor"] == "AgentRow" {
+    if state["phase"] == "Open" && state["anchor"] == "AgentRow" {
         crate::mock_peer::request_agent_insert();
     }
-    crate::qa_ax::report("rename", || mine.clone());
+    crate::qa_ax::report("rename", || state.clone());
     let changed = LAST_RECORD.with_borrow_mut(|last| {
-        let changed = last.as_ref() != Some(&mine);
+        let changed = last.as_ref() != Some(&state);
         if changed {
-            *last = Some(mine.clone());
+            *last = Some(state.clone());
         }
         changed
     });
     if changed {
         let mut record = json!({"kind": "rename-state"});
-        if let (Some(record), Some(fields)) = (record.as_object_mut(), mine.as_object()) {
+        if let (Some(record), Some(fields)) = (record.as_object_mut(), state.as_object()) {
             record.extend(fields.clone());
         }
         observation.record_without_waiting(record);

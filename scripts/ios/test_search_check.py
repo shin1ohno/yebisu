@@ -14,16 +14,12 @@ def text(value, pane='w1:p1'):
 
 
 def state(time, **fields):
-    record = {'kind': 'search-state', 'time': time, 'open': False, 'phase': None, 'filter': ''}
-    sdk = fields.pop('sdk', None)
+    record = {'kind': 'search-state', 'time': time, 'open': False, 'field_cursor': False, 'filter': ''}
     record.update(fields)
-    if sdk is not None:
-        record['sdk'] = sdk
     return record
 
 
-UP = {'field_first_responder': True, 'gpui_text_first_responder': False,
-      'gpui_drawing_first_responder': False, 'presentation_style': 7, 'field_text': ''}
+UP = {'open': True, 'field_cursor': True, 'presentation': 'Popover', 'field_text': ''}
 
 
 class StepTimes(unittest.TestCase):
@@ -42,14 +38,14 @@ class StepEvents(unittest.TestCase):
     def test_each_event_lands_in_the_step_of_the_first_record_carrying_it(self):
         records = [
             state(10.6, events=[[1, 'Opened']]),
-            # Dismissed and InputRestored in one frame: last_event shows only the second.
-            state(11.0, events=[[1, 'Opened'], [2, 'Dismissed(Return)'], [3, 'InputRestored(Text)']],
-                  last_event='InputRestored(Text)'),
-            state(12.5, events=[[2, 'Dismissed(Return)'], [3, 'InputRestored(Text)'], [4, 'Opened']]),
+            # Two in one frame: last_event shows only the second.
+            state(11.0, events=[[1, 'Opened'], [2, 'QueryChanged'], [3, 'Dismissed(Return)']],
+                  last_event='Dismissed(Return)'),
+            state(12.5, events=[[2, 'QueryChanged'], [3, 'Dismissed(Return)'], [4, 'Opened']]),
             state(12.6, events=[['x', 'bad'], [5]]),
         ]
         events = check.step_events(records, [('T-S1', 10.5), ('T-S2', 12.0)])
-        self.assertEqual([e for _, e in events['T-S1']], ['Opened', 'Dismissed(Return)', 'InputRestored(Text)'])
+        self.assertEqual([e for _, e in events['T-S1']], ['Opened', 'QueryChanged', 'Dismissed(Return)'])
         self.assertEqual(events['T-S2'], [(12.5, 'Opened')])
 
 
@@ -71,29 +67,34 @@ class PeerSplit(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
-    def test_up_needs_the_field_and_neither_gpui_view(self):
-        self.assertTrue(check.up(state(1, open=True, phase='Open', sdk=UP)))
-        self.assertFalse(check.up(state(1, open=True, phase='Open', sdk={**UP, 'gpui_text_first_responder': True})))
-        self.assertFalse(check.up(state(1, open=True, phase='Presenting', sdk=UP)))
-        self.assertFalse(check.up(state(1, open=True, phase='Open')))
+    def test_up_needs_the_panel_and_the_cursor(self):
+        self.assertTrue(check.up(state(1, **UP)))
+        self.assertFalse(check.up(state(1, **{**UP, 'field_cursor': False})))
+        self.assertFalse(check.up(state(1, **{**UP, 'open': False})))
+        self.assertFalse(check.up({}))
 
-    def test_popover_and_sheet_styles(self):
-        windows = {'T-S1': [state(1, open=True, phase='Open', sdk=UP)]}
-        compact = {'T-S9': [state(2, open=True, phase='Open', sdk={**UP, 'presentation_style': 1})]}
-        result = check.verdicts(windows, [], {}, compact, '')
+    def test_popover_and_sheet(self):
+        sheet = {**UP, 'presentation': 'Sheet'}
+        result = check.verdicts({'T-S1': [state(1, **UP)]}, [], {}, {'T-S9': [state(2, **sheet)]}, '')
         self.assertTrue(result['T-S1'][0])
         self.assertTrue(result['T-S9'][0])
-        wrong = check.verdicts({'T-S1': [state(1, open=True, phase='Open', sdk={**UP, 'presentation_style': 1})]},
-                               [], {}, {}, '')
+        wrong = check.verdicts({'T-S1': [state(1, **sheet)]}, [], {}, {}, '')
         self.assertFalse(wrong['T-S1'][0])
         self.assertFalse(wrong['T-S9'][0], 'no compact records is a failure, not a pass')
 
     def test_query_step_fails_when_the_peer_received_input(self):
-        windows = {'T-S2': [state(1, open=True, phase='Open', filter='pro', sdk={**UP, 'field_text': 'pro'})]}
+        windows = {'T-S2': [state(1, **{**UP, 'field_text': 'pro'}, filter='pro')]}
         clean = check.verdicts(windows, [], {'T-S3': []}, {}, '')
         leaked = check.verdicts(windows, [('text', 'p', 'w1:p1')], {'T-S3': [('text', 'p', 'w1:p1')]}, {}, '')
         self.assertTrue(clean['T-S2'][0])
         self.assertFalse(leaked['T-S2'][0])
+
+    def test_a_composition_at_open_reaches_the_terminal_once(self):
+        windows, events = {'T-S7': [state(1, **UP)]}, {'T-S7': [(2, 'Dismissed(Cancel)')]}
+        peer, one = [('text', 'v', 'w1:p1')], ('text', 'mark', 'w1:p1')
+        self.assertTrue(check.verdicts(windows, peer, {'T-S7': [one]}, {}, '', events)['T-S7'][0])
+        for wrong in ([], [one, one]):
+            self.assertFalse(check.verdicts(windows, peer, {'T-S7': wrong}, {}, '', events)['T-S7'][0])
 
     def test_marker_must_arrive_exactly_once(self):
         windows = {'T-S3': [state(1, open=False, filter='pro')]}
@@ -109,7 +110,7 @@ class Verdicts(unittest.TestCase):
         self.assertFalse(no_return['T-S3'][0], 'closing must be a Dismissed(Return)')
 
     def test_cancel_and_outside_tap_both_needed_with_the_filter_kept(self):
-        windows = {'T-S4': [state(1, open=True, phase='Open', filter='pro'), state(2, filter='pro')]}
+        windows = {'T-S4': [state(1, **UP, filter='pro'), state(2, filter='pro')]}
         peer = [('text', 'w', 'w1:p1')]
         both = {'T-S4': [(1, 'Dismissed(Cancel)'), (2, 'Dismissed(OutsideTap)')]}
         self.assertTrue(check.verdicts(windows, peer, {'T-S4': []}, {}, '', both)['T-S4'][0])
@@ -120,32 +121,31 @@ class Verdicts(unittest.TestCase):
                          'a tap that cleared the field is not a Cancel that keeps the filter')
 
     def test_paste_step_needs_clear_filter_to_empty_field_and_filter(self):
-        pasted = state(2, open=True, phase='Open', filter='pro searchpasteword',
-                       sdk={**UP, 'field_text': 'pro searchpasteword'})
-        emptied = state(5, open=True, phase='Open', filter='', sdk=UP)
+        pasted = state(2, **{**UP, 'field_text': 'prosearchpasteword'}, filter='prosearchpasteword')
+        emptied = state(5, **UP)
         stdout = 'SEARCH_MARK clear 4\n'
         events = {'T-S5': [(4.5, 'ClearRequested')]}
         self.assertTrue(check.verdicts({'T-S5': [pasted, emptied]}, [], {}, {}, stdout, events)['T-S5'][0])
-        stale_field = state(5, open=True, phase='Open', filter='', sdk={**UP, 'field_text': 'pro searchpasteword'})
+        stale_field = state(5, **{**UP, 'field_text': 'prosearchpasteword'})
         self.assertFalse(check.verdicts({'T-S5': [pasted, stale_field]}, [], {}, {}, stdout, events)['T-S5'][0],
-                         'the filter cleared but the field kept its text (no set_query)')
+                         'the filter cleared but the field kept its text')
         self.assertFalse(check.verdicts({'T-S5': [pasted, emptied]}, [], {}, {}, stdout, {})['T-S5'][0])
 
     def test_background_step_reads_the_state_at_each_mark(self):
         # Records are written on change: the state at a mark is the last record before it.
-        up = state(3, open=True, phase='Open', sdk={**UP, 'phase': 'Presented'})
-        # The iPad hide key ends editing: the field is no longer first responder, the panel stays.
-        hidden = state(6, open=True, phase='Open', sdk={**UP, 'phase': 'Presented', 'field_first_responder': False})
+        up = state(3, **UP)
+        # The hide key only lowers the keyboard: the panel and its cursor stay.
+        hidden = state(6, **UP, keyboard=0)
         stdout = 'SEARCH_MARK foreground 4\nSEARCH_MARK close 8\n'
         peer = [('text', 'u', 'w1:p1')]
         kept = {'T-S8': [(9, 'Dismissed(Cancel)')]}
         self.assertTrue(check.verdicts({'T-S8': [up, hidden]}, peer, {}, {}, stdout, kept)['T-S8'][0])
         lost = {'T-S8': [(6, 'Dismissed(OutsideTap)'), (9, 'Dismissed(Cancel)')]}
         self.assertFalse(check.verdicts({'T-S8': [up, hidden]}, peer, {}, {}, stdout, lost)['T-S8'][0])
-        late = state(5, open=True, phase='Open', sdk={**UP, 'phase': 'Presented'})
+        late = state(5, **UP)
         self.assertFalse(check.verdicts({'T-S8': [late, hidden]}, peer, {}, {}, stdout, kept)['T-S8'][0],
-                         'first responder only after the foreground mark is not "kept"')
-        gone = state(6, open=False, sdk={**UP, 'phase': 'None', 'field_first_responder': False})
+                         'the cursor only after the foreground mark is not "kept"')
+        gone = state(6)
         self.assertFalse(check.verdicts({'T-S8': [up, gone]}, peer, {}, {}, stdout, kept)['T-S8'][0],
                          'the hide key must leave the panel up')
 

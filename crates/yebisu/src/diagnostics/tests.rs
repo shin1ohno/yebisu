@@ -39,9 +39,8 @@ fn privacy(secret: &'static str) -> TestResult {
         || {
             record("startup");
             record("connected");
-            let mut input = crate::input::Input::default();
-            input.replace(None, secret, false, None);
-            assert_eq!(input.text, secret);
+            let typed = yebisu_input::Document::with_text(secret);
+            assert_eq!(typed.text(), secret);
             let mut live = crate::live::Live::default();
             let mut surface = crate::mock_peer::surface(1);
             surface.frame.cells[0].symbol = secret.into();

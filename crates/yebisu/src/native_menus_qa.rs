@@ -170,7 +170,7 @@ impl Smoke {
     /// one rebuild (see `p12_note_menu_rebuild`) happened since the previous
     /// step record; `rebuilds` is the running total.
     fn p12_note_menu_step(&mut self, window: &Window, source: &'static str) {
-        let focused = self.terminal_focus.is_focused(window) && window.is_window_active();
+        let focused = self.terminal_has_keys() && window.is_window_active();
         let availability =
             crate::native_menus::catalog_rows(&self.terminal, &self.actions, focused)
                 .iter()
@@ -212,7 +212,7 @@ impl Smoke {
         // An open Settings sheet or Find bar owns the focus; the modal steps
         // close them through their own paths, which return it.
         if !self.input_modal() && self.find.is_none() {
-            self.terminal_focus.focus(window, cx);
+            self.input_port.focus.focus(window, cx);
         }
     }
     fn p12_prepare(&mut self, case: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,7 +321,7 @@ impl Smoke {
         }
         self.install_native_menus(window, cx);
         self.p12_note_menu_step(window, "prepare");
-        let focused = self.terminal_focus.is_focused(window) && window.is_window_active();
+        let focused = self.terminal_has_keys() && window.is_window_active();
         let menu = crate::native_menus::catalog_rows(&self.terminal, &self.actions, focused);
         self.observation.record(serde_json::json!({"kind":"p12-prepare","case":case,
             "pending":self.terminal.navigating.is_some(),"sidebar":self.actions.board_hidden,
@@ -376,16 +376,16 @@ impl Smoke {
                 Some(&p.pane_id) == s.focused_pane_id.as_ref() && Some(&p.tab_id) == s.focused_tab_id.as_ref()
                 && Some(&p.workspace_id) == s.focused_workspace_id.as_ref())),
             "current_split_enabled":crate::native_menus::catalog_rows(&self.terminal, &self.actions,
-                self.terminal_focus.is_focused(window) && window.is_window_active()).iter()
+                self.terminal_has_keys() && window.is_window_active()).iter()
                 .any(|row| row.info.command == sheprd_commands::Command::SplitRight && row.available),
-            "state":self.p12_state(window),"focused":self.terminal_focus.is_focused(window),"sidebar":self.actions.board_hidden,"palette":self.actions.palette.is_open()}));
+            "state":self.p12_state(window),"focused":self.terminal_has_keys(),"sidebar":self.actions.board_hidden,"palette":self.actions.palette.is_open()}));
         cx.notify();
     }
     pub(crate) fn p12_state(&self, window: &Window) -> serde_json::Value {
         let snapshot = crate::board::snapshot(&self.terminal.live);
         serde_json::json!({
             "original_boot":snapshot.is_some_and(|s| s.boot_id != "p12-other-boot"), "scene_active":window.is_window_active(),
-            "focused":self.terminal_focus.is_focused(window),
+            "focused":self.terminal_has_keys(),
             "pending":self.terminal.navigating.is_some(), "connected":self.terminal.live.connected,
             "inbox_connected":self.terminal.link.inbox.try_lock().ok().map(|s|s.connected),
             "handle_present":self.terminal.link.handle.is_some(),

@@ -14,13 +14,13 @@ impl Smoke {
             // Pinned SDK has no entry/refusal observer. Scheduling is not dispatch.
             this.observation.record(serde_json::json!({"kind":"p11-sdk-observation", "supported":false, "reason":"pinned-sdk-no-refusal-hook"}));
             this.p11_marker("p11-start");
-            this.terminal_focus.focus(window,cx);
+            this.input_port.focus.focus(window, cx);
             this.replace_and_mark_text_in_range(None,"P11_LEAK_MARK",Some(0..1),window,cx);
             this.unmark_text(window,cx);
             this.replace_text_in_range(None,"P11_LEAK_COMMIT",window,cx);
             let key=Keystroke{key:"enter".into(),key_char:None,modifiers:Default::default()};
-            for is_held in [false,true]{this.terminal_key_down(&KeyDownEvent{keystroke:key.clone(),is_held,prefer_character_input:false},window,cx);}
-            this.terminal_key_up(&KeyUpEvent{keystroke:key},window,cx);
+            for is_held in [false,true]{this.input_key_down(&KeyDownEvent{keystroke:key.clone(),is_held,prefer_character_input:false},window,cx);}
+            this.input_key_up(&KeyUpEvent{keystroke:key},window,cx);
             this.start_paste(false,cx);this.copy_selection(cx);
             let action_blocked=this.run_action(sheprd_commands::Command::ToggleSidebar).is_err();
             let scheduled=["copy:","paste:","cut:","selectAll:"].into_iter().all(crate::native_edit_qa::schedule_selector);

@@ -43,9 +43,8 @@ fn label(
 #[gpui::test]
 fn pending_label_at_eight_sites(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = faulty(cx, "rename-silent");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     assert_eq!(
         label(&view, cx, &space("w1")),
@@ -78,9 +77,8 @@ fn pending_label_at_eight_sites(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn pane_chip_takes_the_pending_name(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = faulty(cx, "rename-silent");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, pane("w1:p1"), RenameAnchor::PaneChip);
-    commit(&fake, cx, "agent");
+    opened(&view, cx, pane("w1:p1"), RenameAnchor::PaneChip);
+    commit(&view, cx, "agent");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     view.read_with(cx, |this, _| {
         let chip = this.shell.rename.chip("boot-v1");
@@ -94,12 +92,11 @@ fn pane_chip_takes_the_pending_name(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn success_then_snapshot(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
     let sent_revision = view.read_with(cx, |this, _| {
         snapshot(&this.terminal.live).map_or(0, |s| s.revision)
     });
-    commit(&fake, cx, "ship");
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     wait(&view, cx, "the host's snapshot did not name it", |this| {
         this.shell.rename.pending.is_none()
@@ -117,9 +114,8 @@ fn success_then_snapshot(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn error_restores_and_reports(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = faulty(cx, "rename-error");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     wait(
         &view,
@@ -157,9 +153,8 @@ fn command_rejected(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn timeout_10s(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = faulty(cx, "rename-silent");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     cx.executor().advance_clock(Duration::from_secs(9));
     cx.run_until_parked();
@@ -176,9 +171,8 @@ fn timeout_10s(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn disconnect_clears(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = faulty(cx, "rename-silent");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     view.update(cx, |this, cx| {
         this.terminal.live.connected = false;
@@ -191,9 +185,8 @@ fn disconnect_clears(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn boot_change_clears(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = faulty(cx, "rename-silent");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     assert_eq!(renames(&view, &receipts, cx).len(), 1, "fixture: sent");
     view.update(cx, |this, cx| {
         if let Some(pending) = this.shell.rename.pending.as_mut() {
@@ -208,12 +201,11 @@ fn boot_change_clears(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn status_left_unchanged(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = faulty(cx, "rename-error");
-    let fake = install_fake(&view, cx);
     let left = view.read_with(cx, |this, _| {
         (this.terminal.live.connected, this.chrome_state().connected)
     });
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "ship");
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "ship");
     wait(&view, cx, "the error did not arrive", |this| {
         this.shell.rename.pending.is_none()
     });
@@ -226,13 +218,12 @@ fn status_left_unchanged(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// The target leaves the snapshot while the field is up: it closes with
-/// the object's text.
+/// The target leaves the snapshot while the field is up: the field ends
+/// with the object's text.
 #[gpui::test]
-fn target_removed_closes(cx: &mut gpui::TestAppContext) {
+fn target_removed_ends_the_field(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w2"), RenameAnchor::SpaceRow);
+    opened(&view, cx, space("w2"), RenameAnchor::SpaceRow);
     view.update(cx, |this, cx| {
         let mut shown = snapshot(&this.terminal.live)
             .cloned()
@@ -243,31 +234,33 @@ fn target_removed_closes(cx: &mut gpui::TestAppContext) {
         cx.notify();
     });
     draw(&view, cx);
-    assert_eq!(fake.dismissed(), 1, "the field was not closed");
+    assert_eq!(
+        phase(&view, cx),
+        Some(Phase::Ended("This space was closed.")),
+        "the field does not say so"
+    );
     assert_eq!(status(&view, cx), "This space was closed.");
 }
 
 /// The anchor stops being drawn (the sidebar collapsed): two frames
-/// without it close the field with "Rename cancelled".
+/// without it end the field with "Rename cancelled".
 #[gpui::test]
 fn anchor_missing_twice_cancels(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
     view.update(cx, |this, cx| {
         this.toggle_sidebar();
         cx.notify();
     });
     draw(&view, cx);
-    assert_eq!(fake.dismissed(), 1, "the field stayed without its anchor");
+    assert_eq!(phase(&view, cx), Some(Phase::Ended(CANCELLED)));
     assert_eq!(status(&view, cx), CANCELLED);
 }
 
-/// An anchor never drawn: the rename ends before the SDK is asked.
+/// An anchor never drawn: the rename ends before there is a field.
 #[gpui::test]
 fn never_drawn_unavailable(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     view.update(cx, |this, cx| {
         this.toggle_sidebar();
         cx.notify();
@@ -275,7 +268,7 @@ fn never_drawn_unavailable(cx: &mut gpui::TestAppContext) {
     draw(&view, cx);
     begin(&view, cx, space("w1"), RenameAnchor::SpaceRow);
     draw(&view, cx);
-    assert_eq!(fake.presents(), 0, "presented over an anchor never drawn");
+    assert!(cx.debug_bounds("rename-field").is_none(), "nowhere to be");
     assert_eq!(phase(&view, cx), None);
     assert_eq!(status(&view, cx), UNAVAILABLE_HERE);
 }

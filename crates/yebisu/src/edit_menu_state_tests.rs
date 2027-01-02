@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    edit_menu::{EditMenuTicket, SelectionKey, menu_action_allowed},
+    edit_menu::{EditMenuTicket, Scene, SelectionKey, menu_action_allowed},
     handoff::Selection,
 };
 use std::sync::Arc;
@@ -17,14 +17,14 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 match cause {
-                    0 => this.board.selection += 1,
+                    0 => this.select_host("another"),
                     1 => this.terminal.open = false,
                     2 => this.terminal.reconnect.suspended = true,
                     3 => {
-                        this.terminal_focus.focus(window, cx);
+                        this.input_port.focus.focus(window, cx);
                         assert!(this.toggle_palette(window, cx).is_ok());
                     }
-                    4 => this.focus.focus(window, cx),
+                    4 => this.begin_settings_modal(window, cx),
                     _ => {
                         let frame = this
                             .terminal
@@ -48,14 +48,14 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                 assert!(this.edit_menu.ticket.is_none(), "cause {cause}");
                 assert_eq!(
                     (
-                        this.handoff.clipboard_reads,
+                        this.input_port.pastes.clipboard_reads,
                         this.handoff.clipboard_writes,
-                        this.handoff.workers
+                        this.input_port.pastes.running
                     ),
                     (0, 0, 0),
                     "cause {cause}"
                 );
-                assert!(this.terminal.input.next().is_none());
+                assert!(!this.typing_waits());
             })
         });
         assert_eq!(calls.borrow().dismissed.len(), 1, "cause {cause}");
@@ -112,7 +112,7 @@ fn h11_dismissed_menu_leaves_regular_input_available(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         assert!(this.handoff.selection.is_none());
         assert!(!this.handoff.select_mode);
-        assert!(!this.handoff.preparing);
+        assert_eq!(this.input_port.pastes.running, 0);
     });
 }
 
@@ -136,88 +136,62 @@ fn token_contract_binds_selection_all_destination_fields_and_active_state(cx: &m
             dragging: false,
         };
         let key = SelectionKey::from(&selection);
-        let ticket = EditMenuTicket {
-            token: MenuToken::Recorded(1),
+        let scene = Scene {
+            place: this.input_port.core.place().clone(),
             stamp: this.handoff.stamp.clone(),
-            selection: Some(key.clone()),
+            selection: Some(key),
         };
-        let stamp = this
-            .handoff
-            .stamp
-            .clone()
-            .unwrap_or_else(|| panic!("stamp"));
+        let token = MenuToken::Recorded(1);
+        let ticket = EditMenuTicket {
+            token,
+            scene: scene.clone(),
+        };
+        let allowed =
+            |now: &Scene, action| menu_action_allowed(Some(&ticket), token, now, action, true);
         for action in [EditAction::Copy, EditAction::Paste] {
-            assert!(menu_action_allowed(
+            assert!(allowed(&scene, action));
+            let active = menu_action_allowed(Some(&ticket), token, &scene, action, false);
+            assert!(!active, "inactive");
+            assert!(!menu_action_allowed(None, token, &scene, action, true));
+            let other = MenuToken::Recorded(2);
+            assert!(!menu_action_allowed(
                 Some(&ticket),
-                ticket.token,
-                Some(&stamp),
-                Some(&key),
+                other,
+                &scene,
                 action,
                 true
             ));
-            assert!(!menu_action_allowed(
-                Some(&ticket),
-                ticket.token,
-                Some(&stamp),
-                Some(&key),
-                action,
-                false
-            ));
-            assert!(!menu_action_allowed(
-                None,
-                ticket.token,
-                Some(&stamp),
-                Some(&key),
-                action,
-                true
-            ));
-            assert!(!menu_action_allowed(
-                Some(&ticket),
-                MenuToken::Recorded(2),
-                Some(&stamp),
-                Some(&key),
-                action,
-                true
-            ));
-            assert!(!menu_action_allowed(
-                Some(&ticket),
-                ticket.token,
-                None,
-                Some(&key),
-                action,
-                true
-            ));
-            for field in 0..5 {
-                let mut changed = stamp.clone();
-                match field {
-                    0 => changed.selection += 1,
-                    1 => changed.destination.generation += 1,
-                    2 => changed.destination.epoch += 1,
-                    3 => changed.destination.boot.push('x'),
-                    _ => {
-                        changed.destination.target =
-                            crate::terminal::InputTarget::Pane("other".into())
-                    }
+            // Both are for the terminal the menu was opened over.
+            let elsewhere = Scene {
+                place: yebisu_input::Place::Terminal(yebisu_input::Slot::Expected(7)),
+                ..scene.clone()
+            };
+            assert!(!allowed(&elsewhere, action));
+        }
+        // A frame that is on its way takes the cells away that Copy reads,
+        // and not the terminal that a paste is for.
+        let gap = Scene {
+            stamp: None,
+            ..scene.clone()
+        };
+        assert!(!allowed(&gap, EditAction::Copy));
+        assert!(allowed(&gap, EditAction::Paste));
+        for field in 0..5 {
+            let mut changed = scene.clone();
+            let stamp = changed.stamp.as_mut().unwrap_or_else(|| panic!("stamp"));
+            match field {
+                0 => stamp.selection += 1,
+                1 => stamp.destination.generation += 1,
+                2 => stamp.destination.epoch += 1,
+                3 => stamp.destination.boot.push('x'),
+                _ => {
+                    stamp.destination.target = crate::terminal::InputTarget::Pane("other".into());
                 }
-                assert!(!menu_action_allowed(
-                    Some(&ticket),
-                    ticket.token,
-                    Some(&changed),
-                    Some(&key),
-                    action,
-                    true
-                ));
             }
+            assert!(!allowed(&changed, EditAction::Copy), "field {field}");
         }
         for action in [EditAction::Cut, EditAction::SelectAll] {
-            assert!(!menu_action_allowed(
-                Some(&ticket),
-                ticket.token,
-                Some(&stamp),
-                Some(&key),
-                action,
-                true
-            ));
+            assert!(!allowed(&scene, action));
         }
         for change in 0..3 {
             let mut changed = Selection {
@@ -231,14 +205,11 @@ fn token_contract_binds_selection_all_destination_fields_and_active_state(cx: &m
                 1 => changed.anchor.0 += 1,
                 _ => changed.end.0 += 1,
             }
-            assert!(!menu_action_allowed(
-                Some(&ticket),
-                ticket.token,
-                Some(&stamp),
-                Some(&SelectionKey::from(&changed)),
-                EditAction::Copy,
-                true
-            ));
+            let changed = Scene {
+                selection: Some(SelectionKey::from(&changed)),
+                ..scene.clone()
+            };
+            assert!(!allowed(&changed, EditAction::Copy), "change {change}");
         }
     });
 }
@@ -293,7 +264,7 @@ fn h12_menu_keeps_fresh_defaults_and_saved_selection_settings(cx: &mut TestAppCo
                     window,
                     cx,
                 );
-                assert_eq!(this.handoff.clipboard_reads, 1);
+                assert_eq!(this.input_port.pastes.clipboard_reads, 1);
             })
         });
         settle(&view, cx);

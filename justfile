@@ -89,7 +89,7 @@ ios-p10:
 ios-input-mode:
     python3 scripts/guarded.py python3 scripts/ios/input-mode-check.py
 
-# Sidebar native search: panel, gate, filter, result taps, terminal restore.
+# Sidebar search: panel, field, filter, result taps, the terminal after it.
 ios-search:
     python3 scripts/guarded.py python3 scripts/ios/search-check.py --out target/ios-search --label local
 

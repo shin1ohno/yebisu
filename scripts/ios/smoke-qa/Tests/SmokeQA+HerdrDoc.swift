@@ -106,15 +106,14 @@ extension SmokeQA {
             try qa.hideKeyboard("herdr doc rename launch")
             return (app, qa)
         }
-        /// A double tap on the current space's name opens the native field (as #165's R2b;
+        /// A double tap on the current space's name opens the rename field (as #165's R2b;
         /// a Herdr 2 row has no long-press menu, `sidebar/view.rs`), and the name and Return
         /// commit it. QAAx places the taps from the mark's painted frame.
         func renameCurrentSpace(_ app: XCUIApplication, _ qa: QAAx, to name: String) throws {
             let row = try qa.find(QAIds.sidebarCurrentSpace)
             try qa.coordinate(row, id: QAIds.sidebarCurrentSpace, at: CGVector(dx: 0.5, dy: 0.5))
                 .doubleTap()
-            let field = app.textFields.firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 15), "the rename field opened")
+            try qa.find(QAIds.renameField, timeout: 15)
             app.typeText(name + "\n")
         }
         // S2

@@ -933,7 +933,7 @@ impl TerminalPainter {
         if point.y < origin.y || point.y >= origin.y + cursor.size.height {
             return None;
         }
-        let index = line.closest_index_for_x(point.x - origin.x);
+        let index = crate::input_geometry::nearest_index(&line, point.x - origin.x);
         Some(text[..index].encode_utf16().count())
     }
 

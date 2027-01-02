@@ -72,13 +72,7 @@ impl Action {
 }
 
 impl Smoke {
-    pub(super) fn open_rail_target(
-        &mut self,
-        target: &RailTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.dismiss_virtual_keyboard();
+    pub(super) fn open_rail_target(&mut self, target: &RailTarget, cx: &mut Context<Self>) {
         self.dismiss_rail_menu();
         let result = match target {
             RailTarget::Host(host) => {
@@ -385,7 +379,7 @@ impl Smoke {
             return Err(crate::Error::NativeMenu(reason));
         }
         match action {
-            Action::Open => self.open_rail_target(&item.target, window, cx),
+            Action::Open => self.open_rail_target(&item.target, cx),
             Action::NewTab => {
                 let Some(RailTarget::Space {
                     host,
@@ -452,13 +446,9 @@ impl Smoke {
             return self.run_action(Command::Tab);
         }
         self.navigate_board(&host, Target::Space(workspace.clone()), &boot, generation)?;
-        let started = self
-            .terminal
-            .navigating
-            .as_ref()
-            .ok_or(crate::Error::NativeMenu("no rail navigation"))?
-            .request
-            .clone();
+        // `None` while it waits for the reader (`kept.rs`).
+        let request = |this: &Self| this.terminal.navigating.as_ref().map(|n| n.request.clone());
+        let mut started = request(self);
         let serial = self.shell.rail.menu_generation;
         let timer = cx.background_executor().clone();
         cx.spawn_in(window, async move |entity, cx| {
@@ -476,10 +466,13 @@ impl Smoke {
                     {
                         return false;
                     }
-                    if let Some(navigation) = &terminal.navigating {
-                        return navigation.request == started;
+                    if this.request_waits() {
+                        return true;
                     }
-                    if terminal.live.failed_request.as_ref() != Some(&started)
+                    if let Some(now) = request(this) {
+                        return *started.get_or_insert_with(|| now.clone()) == now;
+                    }
+                    if (started.is_none() || terminal.live.failed_request != started)
                         && focused(this, &workspace)
                     {
                         if let Err(error) = this.run_action(Command::Tab) {

@@ -82,8 +82,27 @@ fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     }
 }
 
-/// The program writes `text` (the mock core echoes it into the pane).
-fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire, text: &str) {
+/// Whether a row of the pane on screen has `text`.
+fn shows(this: &Smoke, text: &str) -> bool {
+    this.terminal.live.surface.as_ref().is_some_and(|surface| {
+        let width = usize::from(surface.frame.width).max(1);
+        surface.frame.cells.chunks(width).any(|row| {
+            let row: String = row.iter().map(|cell| cell.symbol.as_str()).collect();
+            row.contains(text)
+        })
+    })
+}
+
+/// The program writes `text` (the mock core echoes it into the pane), and
+/// `shown` of it is on screen. A frame that is late looks like a pane that has
+/// settled, so a drag could select rows that are still to come.
+fn program_writes(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    wire: &Wire,
+    text: &str,
+    shown: &str,
+) {
     let destination = view.update(cx, |this, _| {
         crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)
             .unwrap_or_else(|| panic!("destination"))
@@ -94,7 +113,7 @@ fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire,
             .as_ref()
             .unwrap_or_else(|| panic!("core session"))
             .send(Command::Input(
-                destination,
+                destination.into(),
                 ClientPaneInputEvent::TextCommit(text.into()),
             ))
             .unwrap_or_else(|e| panic!("command: {e}"));
@@ -107,6 +126,7 @@ fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire,
         assert!(Instant::now() < deadline, "{text:?} not written");
         view.update(cx, |this, cx| this.poll_terminal(cx));
     }
+    pump(view, cx, shown, |this| shows(this, shown));
     settle(view, cx);
 }
 
@@ -124,14 +144,14 @@ fn session<'a>(
         this.select_host(host);
         this.connect_core_using(cx, move |_| Ok(backend));
     });
-    pump(&view, cx, "input ready", |this| this.terminal.input.ready);
+    pump(&view, cx, "input ready", |this| this.terminal.at_size());
     // The same eight lines in one program write: one wire echo and one
     // settle instead of eight (SH1-499). The output after the selection,
     // which these cases test, is still its own write.
     let rows = (0..8)
         .map(|row| format!("row {row} text\r\n"))
         .collect::<String>();
-    program_writes(&view, cx, &wire, &rows);
+    program_writes(&view, cx, &wire, &rows, "row 7 text");
     (view, cx, wire)
 }
 
@@ -236,7 +256,7 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
                         selection.surface_text(surface, true),
                     )
                 });
-                program_writes(&view, cx, &wire, "tick");
+                program_writes(&view, cx, &wire, "tick", "tick");
                 assert!(
                     view.read_with(cx, |this, _| this.handoff.selection.is_some()),
                     "{case}: output on another row ended the selection"
@@ -312,7 +332,7 @@ fn output_over_the_selection_takes_the_edit_bar_away(cx: &mut TestAppContext) {
         drag_select(&view, cx);
         let copy = button(cx, "edit-bar-copy").unwrap_or_else(|| panic!("Copy"));
         // Rewrite row 4 (1-based 5), one of the selected rows.
-        program_writes(&view, cx, &wire, "\x1b[5;1Hrewritten");
+        program_writes(&view, cx, &wire, "\x1b[5;1Hrewritten", "rewritten");
         assert!(
             view.read_with(cx, |this, _| this.handoff.selection.is_none()),
             "{input:?}: the selected text changed but the selection stayed"

@@ -1,16 +1,16 @@
 //! Where the field goes (issue #143 B-5): the element a rename covers
 //! reports its drawn rectangle and the visible area around it every frame
-//! (`slot_canvas`), and `rename_frame_tick` moves the field when it
-//! changed, presents it once the anchor has been drawn, and closes it when
-//! the anchor, the object or the boot went away (Q-R5, B-9). A reconnect to
-//! the same boot keeps it (#270, `reconnect.rs`).
+//! (`slot_canvas`). `rename_frame_tick` opens the field there once the
+//! anchor has been drawn, moves it with the anchor, and ends it when the
+//! anchor, the object or the boot went away (Q-R5, B-9). A reconnect to the
+//! same boot keeps it (#270, `reconnect.rs`).
 use super::{Phase, RenameAnchor, RenameObject, reconnect::Bound};
 use crate::{
     app::Smoke,
     board::snapshot,
     shell::style::{text, weight},
 };
-use gpui::{Bounds, Context, IntoElement, Pixels, Styled, Window, canvas};
+use gpui::{Bounds, Context, FontWeight, IntoElement, Pixels, Styled, Window, canvas};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// The anchor's rectangle and the visible area it was drawn in.
@@ -105,107 +105,80 @@ pub(crate) fn slot_canvas(
     .size_full()
 }
 
-/// The field's text size and weight (UIKit's `UIFontWeight`) for the label
-/// it covers.
-pub(crate) fn font(anchor: RenameAnchor) -> (f32, f32) {
-    let bold = |w: gpui::FontWeight| if w.0 >= weight::SEMIBOLD.0 { 0.4 } else { 0.0 };
+/// The text of a name, for the field over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NameLook {
+    pub(crate) points: f32,
+    pub(crate) weight: FontWeight,
+}
+
+pub(crate) const fn look(anchor: RenameAnchor) -> NameLook {
     let (points, weight) = match anchor {
-        RenameAnchor::SpaceRow | RenameAnchor::AgentRow => (text::NAME, 0.0),
-        RenameAnchor::TabLabel => (text::BASE, 0.0),
-        RenameAnchor::RailHeader => (text::BASE, bold(weight::SEMIBOLD)),
-        RenameAnchor::PaneChip => (text::NAME, bold(weight::BOLD)),
+        RenameAnchor::SpaceRow | RenameAnchor::AgentRow => (text::NAME, FontWeight::NORMAL),
+        RenameAnchor::TabLabel => (text::BASE, FontWeight::NORMAL),
+        RenameAnchor::RailHeader => (text::BASE, weight::SEMIBOLD),
+        RenameAnchor::PaneChip => (text::NAME, weight::BOLD),
     };
-    (f32::from(crate::shell::text_size::drawn(points)), weight)
+    NameLook { points, weight }
 }
 
 /// Room kept between a revealed row's field and the list's edge.
 const REVEAL_MARGIN: f32 = 8.;
 
-/// What the frame tick decided, run after the render that decided it: the
-/// SDK is never called inside a render.
+/// What the frame tick found.
 enum Step {
-    Present(u64, Placed),
-    Move(Placed),
-    Close(&'static str),
-    Unavailable(u64),
+    /// The anchor is there.
+    At(Placed),
+    End(&'static str),
     /// The connection is away: the field stays as it is, and no frame is
     /// asked for (the next connection's update draws one).
     Wait,
-    /// The target moved to a new connection: draw once more, so the anchor
-    /// is drawn from the new snapshot before it is checked.
+    /// Draw once more: the anchor is drawn from this frame on, or the target
+    /// moved to a new connection and the anchor to its snapshot.
     Redraw,
 }
 
 impl Smoke {
     /// Once per drawn frame, before the frame's elements: settle a pending
-    /// name, then follow, present or close the open field.
+    /// name, then open the field, follow its name, or end it.
     pub(crate) fn rename_frame_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.shell.rename.slots.begin_frame();
         self.settle_pending_rename();
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-        super::qa::publish(
-            window.window_handle(),
-            super::qa::snapshot(self),
-            &self.observation,
-        );
-        let Some(step) = self.rename_step(now) else {
-            // The anchor is drawn from this frame on: the next one presents.
-            if self
-                .shell
-                .rename
-                .session
-                .as_ref()
-                .is_some_and(|s| s.phase == Phase::Measuring)
-            {
-                window.request_animation_frame();
-            }
-            return;
-        };
-        match step {
-            Step::Wait => return,
-            Step::Redraw => {
-                window.request_animation_frame();
-                return;
-            }
-            _ => {}
+        super::qa::publish(super::qa::snapshot(self), &self.observation);
+        match self.rename_step(now) {
+            Some(Step::At(placed)) => self.place_rename(placed, window, cx),
+            Some(Step::End(reason)) => self.end_rename(reason),
+            Some(Step::Redraw) => window.request_animation_frame(),
+            Some(Step::Wait) | None => {}
         }
-        cx.defer_in(window, move |this, window, cx| {
-            match step {
-                Step::Present(id, placed) => this.present_rename(id, placed, window, cx),
-                Step::Move(placed) => this.move_rename(placed),
-                Step::Close(reason) => this.dismiss_rename(reason),
-                Step::Unavailable(id) => {
-                    if this.shell.rename.session.as_ref().map(|s| s.id) == Some(id) {
-                        this.dismiss_rename(super::UNAVAILABLE_HERE);
-                    }
-                }
-                Step::Wait | Step::Redraw => {}
-            }
-            cx.notify();
-        });
     }
 
     fn rename_step(&mut self, now: u64) -> Option<Step> {
         let session = self.shell.rename.session.as_ref()?;
-        if session.phase == Phase::Restoring || session.closing {
+        if matches!(session.phase, Phase::Ended(_)) {
             return None;
         }
         // Another selected host: the field's object is not drawn any more.
         if self.terminal.reconnect.target != session.target.host {
-            return Some(Step::Close(super::DISCONNECTED));
+            return Some(Step::End(super::DISCONNECTED));
         }
         match self.rebind_rename() {
             Bound::Current => {}
             Bound::Waiting => {
                 // Nothing is drawn from a paused connection: no frame counts
-                // as one without the anchor.
-                if let Some(session) = self.shell.rename.session.as_mut() {
-                    session.missed = 0;
-                }
-                return Some(Step::Wait);
+                // as one without the anchor. What is drawn is followed.
+                let session = self.shell.rename.session.as_mut()?;
+                session.missed = 0;
+                let slots = &self.shell.rename.slots;
+                let drawn = slots.drawn_before(session.anchor, &session.target.object, now);
+                return Some(match drawn.filter(|_| session.phase == Phase::Open) {
+                    Some(placed) if session.placed != Some(placed) => Step::At(placed),
+                    _ => Step::Wait,
+                });
             }
             Bound::Rebound => return Some(Step::Redraw),
-            Bound::Gone(reason) => return Some(Step::Close(reason)),
+            Bound::Gone(reason) => return Some(Step::End(reason)),
         }
         let session = self.shell.rename.session.as_ref()?;
         let (anchor, object) = (session.anchor, session.target.object.clone());
@@ -221,7 +194,7 @@ impl Smoke {
             Some(_) => None,
         };
         if let Some(reason) = gone {
-            return Some(Step::Close(reason));
+            return Some(Step::End(reason));
         }
         let drawn = self.shell.rename.slots.drawn_before(anchor, &object, now);
         let session = self.shell.rename.session.as_mut()?;
@@ -230,44 +203,30 @@ impl Smoke {
             // The first tick after `begin_rename` comes before any frame drew
             // the anchor (it is drawn only while it is being renamed); after
             // that, two frames in a row without it end the session.
-            let limit = if session.phase == Phase::Measuring {
-                3
-            } else {
-                2
-            };
-            if session.missed >= limit {
-                return Some(if session.phase == Phase::Measuring {
-                    Step::Unavailable(session.id)
-                } else {
-                    Step::Close(super::CANCELLED)
-                });
-            }
-            return None;
+            let measuring = session.phase == Phase::Measuring;
+            let limit = if measuring { 3 } else { 2 };
+            return Some(match (session.missed >= limit, measuring) {
+                (false, _) => Step::Redraw,
+                (true, true) => Step::End(super::UNAVAILABLE_HERE),
+                (true, false) => Step::End(super::CANCELLED),
+            });
         };
         session.missed = 0;
-        match session.phase {
-            Phase::Measuring => Some(Step::Present(session.id, placed)),
-            Phase::Presenting | Phase::Open if session.placed != Some(placed) => {
-                session.placed = Some(placed);
-                Some(Step::Move(placed))
-            }
-            _ => None,
-        }
+        (session.placed != Some(placed)).then_some(Step::At(placed))
     }
 
-    fn move_rename(&mut self, placed: Placed) {
-        self.reveal_rename_row(placed);
-        let Some(control) = self
-            .shell
-            .rename
-            .session
-            .as_ref()
-            .and_then(|s| s.control.as_ref())
-        else {
+    /// The name is drawn at `placed`: the field goes over it.
+    fn place_rename(&mut self, placed: Placed, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.shell.rename.session.as_mut() else {
             return;
         };
-        if let Err(error) = control.set_frame(placed.frame, placed.clip) {
-            tracing::warn!(?error, "rename field not moved");
+        session.placed = Some(placed);
+        let opens = session.phase == Phase::Measuring;
+        session.phase = Phase::Open;
+        self.reveal_rename_row(placed);
+        if opens {
+            // The menu it was picked from put the keyboard away.
+            self.take_keyboard(window, cx);
         }
     }
 
@@ -282,6 +241,10 @@ impl Smoke {
             return;
         };
         let frame = placed.frame;
+        // In a list lower than the row either edge would push the other out.
+        if clip.size.height < frame.size.height + gpui::px(REVEAL_MARGIN) {
+            return;
+        }
         let below = frame.bottom() - clip.bottom();
         let above = clip.top() - frame.top();
         let shift = if below > gpui::px(0.) {

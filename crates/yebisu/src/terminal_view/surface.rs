@@ -179,6 +179,7 @@ impl TerminalView {
         (snapshot, surface): (&ClientShellSnapshot, &PaneSurfaceFrame),
         panes: &[PanePlacement<'_>],
         highlights: &[Highlight],
+        composition: &str,
         font: &Font,
         chip: &crate::shell::rename::labels::ChipRename,
         window: &mut Window,
@@ -315,7 +316,7 @@ impl TerminalView {
                 );
             }
             painter.paint_composition(
-                &self.input.composition.text,
+                composition,
                 geometry.cursor(Some(surface)).origin,
                 area,
                 font,

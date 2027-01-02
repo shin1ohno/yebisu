@@ -44,7 +44,7 @@ pub(crate) fn connected_with<'a>(
         this.terminal.open = true;
     });
     pump(&view, cx, |this| {
-        this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
+        this.switch_is_over() && this.handoff.stamp.is_some()
     });
     view.update(cx, |this, _| {
         let Some(shown) = this.terminal.live.surface.as_ref() else {
@@ -110,7 +110,6 @@ pub(crate) fn ready(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     view.update(cx, |this, _| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
     });
 }
 
@@ -262,11 +261,10 @@ pub(crate) fn why(view: &Entity<Smoke>, cx: &mut VisualTestContext, at: Point<Pi
     cx.update(|window, cx| {
         view.update(cx, |this, _| {
             format!(
-                "select {} stamp {} ready {} hold {} active {} front {} contains {} cell {:?} coherent {} geometry {:?}",
+                "select {} stamp {} ready {} active {} front {} contains {} cell {:?} coherent {} geometry {:?}",
                 this.handoff.select_mode,
                 this.handoff.stamp.is_some(),
-                this.terminal.input.ready,
-                this.terminal.input.holds_size(),
+                this.terminal.at_size(),
                 window.is_window_active(),
                 this.front_layers.covers(at, window),
                 this.terminal.geometry.contains(at),

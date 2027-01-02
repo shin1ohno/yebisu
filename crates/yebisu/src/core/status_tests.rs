@@ -87,7 +87,7 @@ fn a_list_that_never_returns_does_not_delay_input_or_resize() {
     let sent = Instant::now();
     session
         .send(Command::Input(
-            destination,
+            destination.into(),
             ClientPaneInputEvent::Paste("status-poll-input".into()),
         ))
         .unwrap_or_else(|e| panic!("input: {e}"));

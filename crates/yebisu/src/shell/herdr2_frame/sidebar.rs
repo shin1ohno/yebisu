@@ -324,7 +324,7 @@ impl Smoke {
             }
             row.core_id.clone()
         };
-        self.connect_core_target(
+        self.open_core_space(
             crate::core::SessionTarget {
                 host: host.to_owned(),
                 name: session.to_owned(),
@@ -361,6 +361,6 @@ impl Smoke {
             initial_doc_selection,
         };
         self.shell.sidebar.reveal_host(host);
-        self.connect_core_target(target, cx)
+        self.open_core_space(target, cx)
     }
 }

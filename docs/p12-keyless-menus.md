@@ -75,7 +75,7 @@ step's FIFO fence, which must reach the peer before the app is stopped, and
 pass except that one fence (a late delivery outside a pick window included); the
 modal pass's resends and retries are counted in the verdict (`modal_resends`,
 `resends`). This does not drive the sidebar's
-native search panel (a presented UIKit controller that XCTest cannot query).
+search panel (`search-check.py` does).
 Independent review is a controller gate; this worker cannot create reviewers.
 
 ## Owner QA

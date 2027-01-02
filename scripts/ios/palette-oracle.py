@@ -108,8 +108,9 @@ def validate(host, events, records, style="ipad"):
     inactive_after = states["foreground"].get("lifecycle_inactive")
     require(type(inactive_before) is int and type(inactive_after) is int and inactive_after > inactive_before
             and states["foreground"].get("active") is True, "background transition not observed")
+    require(states["foreground"].get("palette", {}).get("open") is True, "the background closed the palette")
     for stage in ("closed", "one-frame", "overflow-run", "overflow-sentinel", "menu-closed", "status-sentinel", "menu-sentinel",
-                  "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
+                  "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "lifecycle-sentinel", "fifo-fence"):
         require(states[stage].get("palette", {}).get("open") is False, f"{stage} left palette open")
     streams = peer_stream(host, records)
     require(not any(query in stream for stream in streams.values()
@@ -136,7 +137,7 @@ def validate_background(events, records):
             and ready.get("palette", {}).get("open") is False
             and ready.get("palette", {}).get("retirement_pending") is False
             and ready.get("lifecycle_inactive", 0) > states["open"].get("lifecycle_inactive", 0),
-            "background retirement or reconnection missing")
+            "close or reconnection after the background missing")
     target = ready.get("input_pane")
     require(isinstance(target, str) and target, "background target missing")
     require(all(states[stage].get("input_pane") == target for stage in ("sent", "fence")), "background target changed")

@@ -24,7 +24,7 @@ the single menu and its placement (HW1, HW6) in
 `crates/yebisu/src/handoff_view/hold_menu_tests.rs` and
 `crates/yebisu/src/shell/edit_bar_tests/place.rs`, the one menu for a long press or a
 secondary click on a selection (HW7) in `crates/yebisu/src/handoff_view/selection_menu_tests.rs`
-and in the simulator's SH1-152 E2, E3c, E3f and E5 cases (`scripts/ios/smoke-qa/Tests/EditMenuQA.swift`), and the HW5 handler in `crates/yebisu/src/shell/hosts_sheet/field_selection_tests.rs`.
+and in the simulator's SH1-152 E2, E3c, E3f and E5 cases (`scripts/ios/smoke-qa/Tests/EditMenuQA.swift`), and the HW5 handler in `crates/yebisu/src/shell/hosts_sheet/fields_tests.rs`.
 Only a device shows whether UIKit sends `setSelectedTextRange:` to these
 fields when no hardware keyboard is attached, and how the bar's place
 compares with the iPadOS menu's on the screen (HW6).

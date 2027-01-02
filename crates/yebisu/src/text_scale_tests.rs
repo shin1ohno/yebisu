@@ -91,11 +91,11 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let deadline = Instant::now() + Duration::from_secs(10);
     while !cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.poll_terminal(cx);
             this.terminal.size = None;
-            this.refresh_terminal_input();
-            this.terminal.input.ready
+            this.sync_input(None, cx);
+            this.typing_is_live()
         })
     }) {
         assert!(Instant::now() < deadline, "terminal input is not ready");
@@ -105,6 +105,11 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let mut all = String::new();
     loop {
         cx.run_until_parked();
+        // The peer never has the size a draw asked for.
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+        });
         match wire {
             Wire::Legacy(messages) => {
                 for message in messages.try_iter() {
@@ -277,23 +282,30 @@ fn a_zoom_key_cancels_a_waiting_prefix(cx: &mut TestAppContext) {
     assert_eq!(received(&view, cx, &wire), "");
 }
 
+/// The key ends the composition, whose text arrives once, and changes the
+/// size, on an iPad as on a Mac. Held down it goes on.
 #[gpui::test]
-fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
-    let (view, cx, wire) = connected(cx, false);
-    received(&view, cx, &wire);
-    view.update(cx, |this, _| {
-        this.terminal.input.composition.text = "か".into();
-        this.terminal.input.composition.marked = Some(0..1);
-    });
-    press(cx, "cmd-=");
-    assert_eq!(shown(&view, cx), 100);
-    view.update(cx, |this, _| {
-        assert_eq!(this.terminal.input.composition.text, "か");
-        this.terminal.input.composition = Default::default();
-    });
-    assert_eq!(received(&view, cx, &wire), "");
-    press(cx, "cmd-=");
-    assert_eq!(shown(&view, cx), 110);
+fn a_zoom_key_ends_a_composition_and_changes_the_size(cx: &mut TestAppContext) {
+    for on_mac in [false, true] {
+        let (view, cx, wire) = connected(cx, false);
+        view.update(cx, |this, _| this.on_mac = on_mac);
+        received(&view, cx, &wire);
+        view.update(cx, |this, cx| this.compose("か", cx));
+        press(cx, "cmd-=");
+        assert_eq!(shown(&view, cx), 110, "on a Mac: {on_mac}");
+        assert_eq!(view.read_with(cx, |this, _| this.composed().len()), 0);
+        assert_eq!(received(&view, cx, &wire), "か", "on a Mac: {on_mac}");
+        cx.update(|window, cx| {
+            let event = gpui::KeyDownEvent {
+                keystroke: Keystroke::parse("cmd-=").unwrap_or_else(|e| panic!("{e}")),
+                is_held: true,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+        });
+        crate::input_port::tests::support::repeat_counts(cx);
+        assert_eq!(shown(&view, cx), 125, "on a Mac: {on_mac}");
+    }
 }
 
 /// The sizes sent to a Herdr 1 peer since the last call.

@@ -234,7 +234,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
     };
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     };
     use std::time::{Duration, Instant};
@@ -255,7 +255,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
     commands
         .send(Queued {
             command: Command::Resize(sheprd_backend::Size::new(90, 40)?),
-            input_epoch: 0,
+            serial: 0,
         })
         .map_err(|_| crate::Error::HistoryObservation("test command channel closed"))?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -288,7 +288,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
         let inbox = Arc::new(Mutex::new(Live::default()));
         let sessions = Arc::new(Mutex::new(SessionLists::default()));
         let removal = Mutex::<Option<Removal>>::new(None);
-        let epoch = AtomicU64::new(0);
+        let refused = Arc::new(crate::input_target::Refusals::default());
         let column = crate::shell::single_pane::Mailbox::detached();
         let ready = AtomicBool::new(false);
         let result = super::super::worker::run(
@@ -296,7 +296,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
             target,
             7,
             (&inbox, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
+            (&stopped, &refused, &column, &ready),
             (receive, None),
             Some(worker_root),
         );
@@ -518,11 +518,7 @@ fn gate_progress_requires_all_panes_intervals_and_twenty_real_returns() -> crate
 #[test]
 fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
     use crate::core::{Command, Queued, SessionLists, SessionTarget, vacate::Removal};
-    use std::sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64},
-        mpsc,
-    };
+    use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc};
     let host = crate::core_mock::Host::default();
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
@@ -539,7 +535,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
     sender
         .send(Queued {
             command: Command::SelectTab("history-run-1-parking".into()),
-            input_epoch: 0,
+            serial: 0,
         })
         .map_err(|_| crate::Error::HistoryObservation("test command failed"))?;
     let target = SessionTarget {
@@ -563,7 +559,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
             timeout_stop.store(true, std::sync::atomic::Ordering::Release);
         }
     });
-    let epoch = AtomicU64::new(0);
+    let refused = Arc::new(crate::input_target::Refusals::default());
     let column = crate::shell::single_pane::Mailbox::detached();
     let ready = AtomicBool::new(false);
     crate::history_device::set_test_active(Some(qa));
@@ -572,7 +568,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
         target,
         7,
         (&live, &sessions, &removal),
-        (&stop, &epoch, &column, &ready),
+        (&stop, &refused, &column, &ready),
         (receiver, None),
         None,
     );
@@ -791,7 +787,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     use sheprd_core_client::frame::{Kind, encode};
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     };
     use std::time::{Duration, Instant};
@@ -813,7 +809,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
     commands
         .send(Queued {
             command: Command::Resize(sheprd_backend::Size::new(300, 40)?),
-            input_epoch: 0,
+            serial: 0,
         })
         .map_err(|_| crate::Error::HistoryObservation("test command failed"))?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -824,7 +820,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
         let live = Arc::new(Mutex::new(crate::live::Live::default()));
         let sessions = Arc::new(Mutex::new(SessionLists::default()));
         let removal = Mutex::<Option<Removal>>::new(None);
-        let epoch = AtomicU64::new(0);
+        let refused = Arc::new(crate::input_target::Refusals::default());
         let column = crate::shell::single_pane::Mailbox::detached();
         let ready = AtomicBool::new(false);
         let target = SessionTarget {
@@ -839,7 +835,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
             target,
             7,
             (&live, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
+            (&stopped, &refused, &column, &ready),
             (receive, None),
             None,
         );
@@ -922,7 +918,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
                 commands
                     .send(Queued {
                         command: Command::SelectTab(parking.clone()),
-                        input_epoch: 0,
+                        serial: 0,
                     })
                     .map_err(|_| crate::Error::HistoryObservation("test away failed"))?;
             }
@@ -953,7 +949,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
                 commands
                     .send(Queued {
                         command: Command::SelectTab(target.clone()),
-                        input_epoch: 0,
+                        serial: 0,
                     })
                     .map_err(|_| crate::Error::HistoryObservation("test return failed"))?;
             }

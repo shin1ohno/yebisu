@@ -267,12 +267,11 @@ impl Badge {
 }
 
 impl Smoke {
-    /// Taps go through PR 40's `input_transition`, like the board's.
     pub(crate) fn sidebar_tap(&mut self, tap: SidebarTap) -> crate::Result<()> {
-        self.input_transition(|this| match tap {
+        match tap {
             SidebarTap::Host(host) => {
-                this.shell.sidebar.reveal_host(&host);
-                this.select_host_inner(&host);
+                self.shell.sidebar.reveal_host(&host);
+                self.select_host(&host);
                 Ok(())
             }
             SidebarTap::Space {
@@ -280,23 +279,17 @@ impl Smoke {
                 id,
                 boot,
                 generation,
-            } => this.navigate_board_inner(&host, Target::Space(id), &boot, generation),
+            } => self.navigate_board(&host, Target::Space(id), &boot, generation),
             SidebarTap::Agent {
                 host,
                 pane,
                 boot,
                 generation,
-            } => this.navigate_board_inner(&host, Target::Agent(pane), &boot, generation),
-        })
+            } => self.navigate_board(&host, Target::Agent(pane), &boot, generation),
+        }
     }
 
-    pub(super) fn tap_row(
-        &mut self,
-        tap: SidebarTap,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.dismiss_virtual_keyboard();
+    pub(super) fn tap_row(&mut self, tap: SidebarTap, cx: &mut Context<Self>) {
         if let Err(e) = self.sidebar_tap(tap) {
             self.terminal.live.status = e.to_string();
         }
@@ -510,8 +503,8 @@ impl Smoke {
                             .child(name),
                     )
                     .child(second_line(host.connection_detail()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.tap_row(tap.clone(), window, cx);
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tap_row(tap.clone(), cx);
                         if matches!(connection, HostLink::Offline(_)) {
                             this.start_host_connection(retry_target.clone(), cx);
                         }
@@ -530,11 +523,11 @@ impl Smoke {
                     .items_center()
                     .justify_center()
                     .child(arrow.draw(color::MUTED))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         match connection {
                             HostLink::Connected => this.shell.sidebar.toggle_host(&target),
                             HostLink::Offline(_) => {
-                                this.tap_row(SidebarTap::Host(target.clone()), window, cx);
+                                this.tap_row(SidebarTap::Host(target.clone()), cx);
                                 this.start_host_connection(target.clone(), cx);
                             }
                             HostLink::Connecting => {}
@@ -677,7 +670,7 @@ impl Smoke {
                     }
                 }),
             )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 // iPadOS treats a Control-click as a secondary click.
                 if let ClickEvent::Mouse(click) = event
                     && crate::edit_menu_gestures::secondary_press(
@@ -690,9 +683,8 @@ impl Smoke {
                     return;
                 }
                 match kind {
-                    HerdrKind::Herdr1 => this.tap_row(tap.clone(), window, cx),
+                    HerdrKind::Herdr1 => this.tap_row(tap.clone(), cx),
                     HerdrKind::Herdr2 => {
-                        window.dismiss_virtual_keyboard();
                         this.tap_core_row(&host, &boot, generation, core_target.clone(), cx);
                     }
                 }
@@ -835,7 +827,7 @@ impl Smoke {
                     }
                 }),
             )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 // iPadOS treats a Control-click as a secondary click.
                 if let ClickEvent::Mouse(click) = event
                     && crate::edit_menu_gestures::secondary_press(
@@ -848,9 +840,8 @@ impl Smoke {
                     return;
                 }
                 match id.kind {
-                    HerdrKind::Herdr1 => this.tap_row(tap.clone(), window, cx),
+                    HerdrKind::Herdr1 => this.tap_row(tap.clone(), cx),
                     HerdrKind::Herdr2 => {
-                        window.dismiss_virtual_keyboard();
                         this.tap_core_row(
                             &id.host,
                             &boot,

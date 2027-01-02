@@ -379,6 +379,44 @@ fn new_tab_runs_terminal_with_labels() {
     assert_eq!(worker.host.doc().sets().len(), 1);
 }
 
+/// The worker is done with these commands before anything of them shows: the
+/// person's switch is answered by the read that has the change.
+#[test]
+fn a_document_command_is_answered_once_it_is_drawn() {
+    let worker = worker(seeded("two-spaces"));
+    let focused = |live: &Live| {
+        live.snapshot
+            .as_ref()
+            .and_then(|s| s.focused_pane_id.clone())
+    };
+    for command in [
+        Command::NewTab,
+        Command::NewDocSpace,
+        Command::CloseDocSpace(B1.into()),
+    ] {
+        let closing = matches!(command, Command::CloseDocSpace(_));
+        if closing {
+            // Draws the space to close.
+            worker.send(Command::SelectDocSpace(Some(B1.into())));
+        }
+        worker.host.doc().hold_sets();
+        let serial = worker
+            .session
+            .request(command)
+            .unwrap_or_else(|e| panic!("request: {e}"));
+        wait_until("the write", || worker.host.doc().waiting_sets() == 1);
+        std::thread::sleep(Duration::from_millis(50));
+        let before = worker.live();
+        assert_eq!(before.core.answered, serial - 1, "nothing shows it yet");
+        worker.host.doc().release_sets();
+        wait_until("the answer", || worker.live().core.answered >= serial);
+        let after = worker.live();
+        assert_ne!(focused(&after), focused(&before));
+        let led = after.core.led.iter().find(|(of, _)| *of == serial);
+        assert_eq!(led.map(|(_, pane)| pane), focused(&after).as_ref());
+    }
+}
+
 #[test]
 fn split_spawns_with_labels() {
     let worker = worker(seeded("two-spaces"));
@@ -445,6 +483,14 @@ fn new_space_and_split_are_refused_where_nothing_can_be_written() {
             .status
             .contains("Can't read the herdr-app layout; New space needs it")
     });
+    let refused = worker
+        .session
+        .request(Command::NewDocSpace)
+        .unwrap_or_else(|e| panic!("request: {e}"));
+    wait_until("the refused switch", || {
+        worker.live().core.answered >= refused
+    });
+    assert!(worker.live().core.led.iter().all(|(of, _)| *of != refused));
     assert!(worker.host.doc().sets().is_empty());
     // A tab whose tree yebisu cannot draw is not split (Design F).
     let worker = self::worker(seeded("tree-mod"));

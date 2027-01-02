@@ -33,11 +33,7 @@ impl SettingsSheet {
             source: source.downgrade(),
         };
         let editor = cx.new(|cx| SettingsWindow::new(draft.clone(), cx));
-        let return_focus = if source.read(cx).terminal.open {
-            source.read(cx).terminal_focus.clone()
-        } else {
-            source.read(cx).focus.clone()
-        };
+        let return_focus = source.read(cx).input_port.focus.clone();
         editor.read(cx).focus.clone().focus(window, cx);
         let mut appear = Toggle::default();
         appear.set(true, Instant::now(), cfg!(test));

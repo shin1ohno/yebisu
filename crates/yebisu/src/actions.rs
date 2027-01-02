@@ -11,17 +11,17 @@ use crate::{
         Command as CoreCommand, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
+    kept::Kind,
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
+use sheprd_client::Method;
 use sheprd_commands::{Command, CommandInfo};
-use std::collections::BTreeSet;
 
 pub(crate) struct Actions {
     pub board_hidden: bool,
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
-    pub consumed: BTreeSet<String>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
@@ -37,15 +37,27 @@ pub(crate) struct KeyStatus {
     host: String,
     generation: u64,
     selection: u64,
+    /// It is about a key or a text that did nothing. That is drawn over
+    /// everything (`input_port::notice`); the rest is for the status line.
+    pub input: bool,
 }
 
 impl KeyStatus {
+    /// What became of something typed.
+    pub(crate) fn of_input(text: String, terminal: &TerminalView, selection: u64) -> Self {
+        Self {
+            input: true,
+            ..Self::new(text, terminal, selection)
+        }
+    }
+
     pub(crate) fn new(text: String, terminal: &TerminalView, selection: u64) -> Self {
         Self {
             text,
             host: terminal.reconnect.target.clone(),
             generation: terminal.link.generation,
             selection,
+            input: false,
         }
     }
 
@@ -61,7 +73,6 @@ impl Default for Actions {
             board_hidden: false,
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
-            consumed: BTreeSet::new(),
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
@@ -168,7 +179,6 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
             .surface
             .as_ref()
             .is_none_or(|s| s.popup.is_none())
-        && terminal.input.composition.text.is_empty()
 }
 pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
     let core = current_core_session(terminal);
@@ -445,23 +455,23 @@ pub(crate) fn shortcut(
     actions: &Actions,
     key: &Keystroke,
 ) -> Option<Command> {
-    shortcut_candidate(terminal, actions, key).filter(|command| {
-        catalog(terminal)
-            .iter()
-            .any(|a| a.info.command == *command && a.available)
-    })
+    shortcut_candidate(terminal, command_priority_masked(terminal, actions), key).filter(
+        |command| {
+            catalog(terminal)
+                .iter()
+                .any(|a| a.info.command == *command && a.available)
+        },
+    )
 }
 // Recognition precedes availability: stale native commands must not fall through
 // into terminal input when their capability disappears. Policy exclusions still
 // belong to the terminal/IME, as before.
 pub(crate) fn shortcut_candidate(
     terminal: &TerminalView,
-    actions: &Actions,
+    masked: bool,
     key: &Keystroke,
 ) -> Option<Command> {
-    if !catalog_context_available(terminal)
-        || (actions.terminal_priority && terminal.input.options.command_control)
-    {
+    if masked || !catalog_context_available(terminal) {
         return None;
     }
     if Keystroke::parse("cmd-/")
@@ -527,10 +537,19 @@ impl Smoke {
         })
     }
 
-    pub(crate) fn run_action(&mut self, command: Command) -> crate::Result<()> {
-        self.input_transition(|this| this.run_action_inner(command))
+    /// The boot, space, tab and pane that are shown.
+    fn focus_seen(&self) -> Option<(String, [Option<String>; 3])> {
+        snapshot(&self.terminal.live).map(|shown| {
+            let focused = [
+                &shown.focused_workspace_id,
+                &shown.focused_tab_id,
+                &shown.focused_pane_id,
+            ];
+            (shown.boot_id.clone(), focused.map(Clone::clone))
+        })
     }
-    fn run_action_inner(&mut self, command: Command) -> crate::Result<()> {
+
+    pub(crate) fn run_action(&mut self, command: Command) -> crate::Result<()> {
         // A new action replaces an earlier key binding's failure.
         self.actions.key_status = None;
         // A sheet over the terminal (Settings or Hosts, A6) blocks actions.
@@ -588,12 +607,23 @@ impl Smoke {
             }
             return Ok(());
         }
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            // A zoom leaves the focus where it is, as below.
+            let kind = match command {
+                Command::Zoom => Kind::Stays,
+                _ => Kind::Moves,
+            };
+            // It is about what the person sees now.
+            let seen = self.focus_seen();
+            return self.keep(kind, move |this, _, _| {
+                if this.focus_seen() != seen {
+                    return Err(crate::Error::Ssh("Focus changed; try again".into()));
+                }
+                this.run_action(command)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host state busy; try again".into()))?;
         if !live.connected
             || live.version_mismatch.get().is_some()
             || terminal.navigating.is_some()
@@ -635,19 +665,25 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
-        let request = handle
-            .request(&current.boot_id, method, params)
-            .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(Navigation {
+        let named = |field: &str| params[field].as_str().map(str::to_owned);
+        let target = match method {
+            Method::PaneFocus => named("pane_id").map(Target::Agent),
+            Method::TabFocus => named("tab_id").map(Target::Tab),
+            _ => None,
+        }
+        .unwrap_or(Target::Command);
+        // A zoom leaves the focus where it is.
+        let moves = method != Method::PaneZoom;
+        let navigation = Navigation {
             boot: current.boot_id.clone(),
             revision: current.revision,
-            target: Target::Command,
-            request: request.clone(),
-        });
-        terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+            target,
+            request: handle
+                .request(&current.boot_id, method, params)
+                .map_err(|e| crate::Error::Ssh(e.to_string()))?,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, moves);
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())

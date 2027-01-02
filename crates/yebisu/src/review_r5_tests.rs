@@ -5,7 +5,10 @@ use crate::{
     mock_peer,
 };
 use gpui::{AppContext, AppLifecyclePhase, TestAppContext};
-use sheprd_client::{ClientEvent, VersionMismatch, protocol::ClientMessage};
+use sheprd_client::{
+    ClientEvent, VersionMismatch,
+    protocol::{ClientMessage, ClientPaneInputEvent},
+};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -64,11 +67,7 @@ fn response_single_poll_key_late_projection_never_sends_to_old_pane(cx: &mut Tes
             board::snapshot(&this.terminal.live).map(|s| s.revision),
             Some(7)
         );
-        this.refresh_terminal_input();
-        this.terminal.input.fresh_gesture();
-        if let Some(key) = this.terminal.input.commit("must not reach p1") {
-            this.send_terminal(key);
-        }
+        this.type_text("for p2", cx);
     });
     release.send(()).unwrap_or_else(|e| panic!("release {e}"));
     loop {
@@ -86,33 +85,28 @@ fn response_single_poll_key_late_projection_never_sends_to_old_pane(cx: &mut Tes
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    view.update(cx, |this, _| {
-        this.refresh_terminal_input();
-        this.terminal.input.fresh_gesture();
-        let key = this
-            .terminal
-            .input
-            .commit("positive p2")
-            .unwrap_or_else(|| panic!("coherent p2 input"));
-        this.send_terminal(key);
+    view.update(cx, |this, cx| {
+        this.type_text("and more", cx);
     });
     let mut saw_request = false;
-    loop {
+    let mut typed = Vec::new();
+    while typed.len() < 2 {
         match receipts.recv_timeout(Duration::from_secs(2)) {
             Ok(ClientMessage::ClientShellEndpointRequest { .. }) => saw_request = true,
-            Ok(ClientMessage::ClientShellPaneInput { pane_id, .. }) => {
+            Ok(ClientMessage::ClientShellPaneInput { pane_id, events }) => {
                 assert_eq!(pane_id, "w2:p2", "late projection leaked input to p1");
-                break;
+                typed.extend(events);
             }
             Ok(_) => {}
             Err(e) => panic!("missing positive peer receipt: {e}"),
         }
     }
     assert!(saw_request);
-    assert!(receipts.recv_timeout(Duration::from_millis(100)).is_err());
-    println!(
-        "R4 D1 negative PASS: Response -> single poll -> key -> late projection; peer received no p1 input, positive p2 input received"
+    assert_eq!(
+        typed,
+        ["for p2", "and more"].map(|text| ClientPaneInputEvent::TextCommit(text.into()))
     );
+    assert!(receipts.recv_timeout(Duration::from_millis(100)).is_err());
 }
 
 #[gpui::test]

@@ -5,35 +5,6 @@ use crate::app::Smoke;
 use gpui::{Context, Window};
 
 impl Smoke {
-    pub(crate) fn install_settings_shortcut(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.settings_shortcut.is_some() {
-            return;
-        }
-        // The terminal may have no focus while disconnected or covered by an overlay.
-        let owner = window.window_handle();
-        let view = cx.entity().downgrade();
-        self.settings_shortcut = Some(cx.intercept_keystrokes(move |event, window, app| {
-            if window.window_handle() != owner
-                || !crate::terminal_controls::is_settings_shortcut(&event.keystroke)
-            {
-                return;
-            }
-            let _ = view.update(app, |this, cx| {
-                // If the terminal owns the key path, its handler opens Settings once.
-                let terminal_receives_key = this.terminal.open
-                    && this.shell.fit.too_small.is_none()
-                    && this.terminal_focus.is_focused(window);
-                if this.actions.herdr_prefix && !terminal_receives_key {
-                    if !this.settings_modal {
-                        this.open_settings_from_shortcut(window, cx);
-                    }
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }
-            });
-        }));
-    }
-
     pub(crate) fn begin_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_modal {
             return;
@@ -41,10 +12,6 @@ impl Smoke {
         self.settings_modal = true;
         self.actions.host_keys.clear_press();
         self.actions.key_status = None;
-        if let Some(core) = &self.terminal.core {
-            core.invalidate_input();
-        }
-        self.settings_focus.focus(window, cx);
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
         }
@@ -79,18 +46,11 @@ impl Smoke {
             .detach();
         }
         self.actions.palette.retire();
-        self.actions.consumed.clear();
-        self.terminal.input.detach();
-        // The sheet takes text input away from the terminal; a late UIKit
-        // commit after it closes stays fenced until a fresh key press
-        // (settings_sheet/tests.rs, sh1_156_tap_tests.rs). A detach alone no
-        // longer invents a discard (SH1-156 D1).
-        self.terminal.input.fence();
         self.handoff.sync(None);
-        self.handoff.cancel();
         self.handoff.select_mode = false;
-        self.terminal.needs_focus = false;
-        window.notify_text_input_changed(&self.terminal_focus);
+        // The sheet has the keys from here on; a composition in the terminal
+        // is committed there now, not with the next key.
+        self.sync_input(Some(window), cx);
         cx.notify();
     }
 
@@ -132,26 +92,10 @@ impl Smoke {
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
         }
-        self.retire_host_entry(cx);
+        self.retire_host_entry();
         self.poll_settings(cx);
         self.settings_modal = false;
-        // Recompute from current live state. No opening-time destination is retained.
-        self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
-            self.terminal_focus.focus(window, cx);
-            // GPUI focus alone did not give the native text responder back:
-            // after Settings closed, keys typed without touching the terminal
-            // were lost until a tap (owner device check of 153c583, R7/R8).
-            // Ask for it as a tap does (handoff_view.rs).
-            self.request_terminal_keyboard(window, "settings-close");
-            // The sheet's fence waits for a fresh key press, which a software
-            // keyboard never sends; native retirement releases it without a
-            // tap (TerminalInput::fence, native_retirement.rs).
-            self.request_text_retirement();
-        } else {
-            self.focus.focus(window, cx);
-        }
-        window.notify_text_input_changed(self.active_focus());
+        self.sync_input(Some(window), cx);
         cx.notify();
     }
 }
@@ -171,9 +115,6 @@ mod qa;
 mod preflight_tests;
 #[cfg(test)]
 mod publication_tests;
-
-#[cfg(test)]
-mod publication_reproducers;
 
 #[cfg(test)]
 #[path = "settings_sheet/tests/wave_one.rs"]

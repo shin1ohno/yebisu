@@ -2,18 +2,21 @@
 //! the host's listening ports as chips, the input error, the host's
 //! forwards, and the footer's Forward.
 use super::{
-    CHIP_HEIGHT, CHIP_HIT_HEIGHT, CLOSE, CLOSE_WIDTH, FOOTER_HEIGHT, HEADER_HEIGHT, LIST_HEADING,
-    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, intro, sheet_top,
-    sheet_width,
+    CHIP_HEIGHT, CHIP_HIT_HEIGHT, CLOSE, CLOSE_WIDTH, FIELD_FONT_SIZE, FIELD_HEIGHT,
+    FIELD_PLACEHOLDER, FIELD_WIDTH, FOOTER_HEIGHT, HEADER_HEIGHT, LIST_HEADING, PORT_LABEL,
+    ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, intro, sheet_top, sheet_width,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     forwards::State,
+    input_port::{InputField, field::Look, world::field},
     qa_ax::ids,
     shell::style::{color, metric, radius, shadow, text, tint, weight},
 };
-use gpui::{AnyElement, Context, MouseButton, Rgba, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, FontFeatures, MouseButton, Rgba, Window, div, prelude::*, px, rgb,
+};
 
 /// A chip's padding and corner (board 42).
 const CHIP_PADDING: f32 = 12.;
@@ -35,7 +38,6 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let host = self.shell.forward_sheet.host.clone()?;
-        let field = self.shell.forward_sheet.field.clone()?;
         let available = window.fully_visible_bounds();
         let viewport = window.viewport_size();
         let keyboard_up = available.size.height + px(metric::TOUCH) < viewport.height;
@@ -86,8 +88,8 @@ impl Smoke {
                             .child(
                                 div()
                                     .relative()
-                                    .w(px(super::field::WIDTH))
-                                    .child(field)
+                                    .w(px(FIELD_WIDTH))
+                                    .child(self.forward_port_field(cx))
                                     .children(crate::qa_ax::mark(ids::FORWARD_FIELD, PORT_LABEL)),
                             ),
                     )
@@ -109,6 +111,31 @@ impl Smoke {
                 .child(panel)
                 .into_any_element(),
         )
+    }
+
+    fn forward_port_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let border = if self.shell.forward_sheet.error.is_some() {
+            color::RED
+        } else {
+            color::RAISED
+        };
+        let look = Look {
+            placeholder: FIELD_PLACEHOLDER,
+            size: FIELD_FONT_SIZE,
+            caret_inset: 12.,
+        };
+        InputField::new(field::PORT, "forward-port-field", look)
+            .render(cx)
+            // Tabular digits: every digit is as wide as the next.
+            .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+            .w(px(FIELD_WIDTH))
+            .h(px(FIELD_HEIGHT))
+            .px(px(metric::INSET))
+            .rounded(px(radius::CONTROL))
+            .border_1()
+            .border_color(rgb(border))
+            .bg(rgb(color::BACKGROUND))
+            .into_any_element()
     }
 
     fn forward_sheet_header(&self, cx: &mut Context<Self>) -> AnyElement {

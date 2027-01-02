@@ -9,7 +9,7 @@ p13 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p13)
 
 FRESH = [{"TextCommit": "P13-fresh"}, {"TextCommit": "P13-fresh"}]
-LABELS = ("old-after-close", "fresh-after-close")
+LABELS = ("after-close",)
 
 
 def barrier(label):
@@ -23,14 +23,13 @@ def commit():
 
 def wire(early):
     """Fresh input after the last barrier when `early`, as on the mini 2026-11-16 turn 1."""
-    head = [barrier("old-before-close"), barrier("old-after-close")]
     if early:
-        return head + [barrier("fresh-after-close"), commit(), commit()]
-    return head + [commit(), commit(), barrier("fresh-after-close")]
+        return [barrier("before-close"), barrier("after-close"), commit(), commit()]
+    return [barrier("before-close"), commit(), commit(), barrier("after-close")]
 
 
 def records(flushed):
-    return [{"kind": "p13-barrier", "label": label, "flushed": flushed, "ready": flushed, "turns": 1} for label in LABELS]
+    return [{"kind": "p13-barrier", "label": label, "flushed": flushed, "turns": 1} for label in LABELS]
 
 
 class P13Barrier(unittest.TestCase):
@@ -39,14 +38,14 @@ class P13Barrier(unittest.TestCase):
         p13.fifo_phases(wire(early=False), FRESH)
 
     def test_barrier_sent_before_flush_is_named(self):
-        with self.assertRaisesRegex(ValueError, "^p13-barrier-before-flush: old-after-close"):
+        with self.assertRaisesRegex(ValueError, "^p13-barrier-before-flush: after-close"):
             p13.barriers(records(False), LABELS, "p13-barrier-before-flush")
 
     def test_missing_or_repeated_barrier_record_is_named(self):
-        with self.assertRaisesRegex(ValueError, "^p13-barrier-before-flush: fresh-after-close"):
-            p13.barriers(records(True)[:1], LABELS, "p13-barrier-before-flush")
-        with self.assertRaisesRegex(ValueError, "^p13-barrier-before-flush: old-after-close"):
-            p13.barriers(records(True) + records(True)[:1], LABELS, "p13-barrier-before-flush")
+        with self.assertRaisesRegex(ValueError, "^p13-barrier-before-flush: after-close"):
+            p13.barriers([], LABELS, "p13-barrier-before-flush")
+        with self.assertRaisesRegex(ValueError, "^p13-barrier-before-flush: after-close"):
+            p13.barriers(records(True) * 2, LABELS, "p13-barrier-before-flush")
 
     def test_early_barrier_fails_the_wire_even_when_recorded_flushed(self):
         # The record is the probe's own claim; the receiving wire decides.

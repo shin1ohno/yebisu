@@ -426,7 +426,7 @@ fn reopen_second_space(cx: &mut TestAppContext, beta_core: bool) {
             .as_ref()
             .unwrap_or_else(|| panic!("core"))
             .send(crate::core::Command::Input(
-                destination,
+                destination.into(),
                 sheprd_backend::ClientPaneInputEvent::TextCommit("offline-marker".into()),
             ))
             .unwrap_or_else(|e| panic!("input: {e}"));
@@ -802,18 +802,19 @@ fn install_offline_fixture(this: &mut Smoke) {
 }
 #[gpui::test]
 fn offline_doc_search_preserves_full_identity_and_rejects_stale_row(cx: &mut TestAppContext) {
-    use crate::shell::search::results::{self, CoreTarget, RowTable, RowTarget};
+    use crate::shell::search::results::{self, CoreTarget, RowTarget};
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    view.update(cx, |this, cx| {
+    view.update_in(cx, |this, window, cx| {
         install_offline_fixture(this);
-        let mut table = RowTable::default();
-        let (_, targets) = results::build(this, "Document", &mut table);
-        let (id, target) = targets.iter().find(|(_, target)| matches!(target, RowTarget::Herdr2 { row: CoreTarget::Space(id), .. } if id == "default\0one")).cloned().unwrap_or_else(|| panic!("document search target"));
-        table.replace(7, targets);
-        assert_eq!(table.lookup(7, id), Some(&target));
-        this.board.hidden_core.get_mut("qa-alpha").unwrap_or_else(|| panic!("alpha")).link.generation += 1;
-        let RowTarget::Herdr2 { host, boot, generation, row } = table.lookup(7, id).cloned().unwrap_or_else(|| panic!("retained search target")) else { panic!("wrong route"); };
-        assert!(this.open_herdr2_row(&host, &boot, generation, row.core(), cx).is_err(), "stale search must be refused");
+        let found = results::build(this, "Document").sections.into_iter().flat_map(|s| s.items);
+        let drawn = found.map(|item| item.target).find(|target| {
+            matches!(target, RowTarget::Herdr2 { row: CoreTarget::Space(id), .. } if id == "default\0one")
+        });
+        let target = drawn.unwrap_or_else(|| panic!("document search target"));
+        this.board.hidden_core.values_mut().for_each(|view| view.link.generation += 1);
+        this.open_sidebar_search(this.search_anchor(gpui::Point::default()), window, cx);
+        this.open_search_row(&target, window, cx);
+        assert!(this.search_open(), "stale search must be refused");
         assert_eq!(this.terminal.reconnect.target, "qa-beta");
     });
 }

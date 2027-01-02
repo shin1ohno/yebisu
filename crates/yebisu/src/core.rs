@@ -2,6 +2,7 @@
 mod attach;
 #[cfg(test)]
 mod attach_tests;
+mod commands;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
@@ -75,8 +76,6 @@ pub(crate) mod paste_test_support;
 #[cfg(any(target_os = "ios", test))]
 mod poll;
 #[cfg(test)]
-pub(crate) mod publication_probe;
-#[cfg(test)]
 mod regression_tests;
 mod running;
 #[cfg(all(test, unix))]
@@ -97,113 +96,29 @@ mod tests;
 mod transport;
 #[cfg(target_os = "ios")]
 pub(crate) use transport::connect;
+#[cfg(all(test, unix))]
+mod typed_tests;
 pub(crate) mod vacate;
 #[cfg(test)]
 mod vacate_tests;
 mod worker;
 
-use crate::{live::Live, terminal_input::Destination};
+use crate::{
+    input_target::{QUEUE, Refusals},
+    live::Live,
+};
+use commands::Queued;
+pub(crate) use commands::{Command, PasteOutcome};
 pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
     STARTED_SINCE as NAMED_CLOSE_STARTED_SINCE, listed_closable,
 };
-use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
-
-pub(crate) enum Command {
-    Input(Destination, ClientPaneInputEvent),
-    /// Wheel input for `pane`, which need not be the focused pane; the
-    /// focused `destination` proves the layout it was aimed at is current.
-    Wheel {
-        destination: Destination,
-        pane: String,
-        event: ClientPaneInputEvent,
-    },
-    PutImage {
-        destination: Destination,
-        ticket: crate::handoff_ticket::PasteTicket,
-        bytes: Vec<u8>,
-        reply: SyncSender<PasteOutcome>,
-    },
-    Resize(Size),
-    Split,
-    SplitInDirection(bool),
-    NewTab,
-    SelectTab(String),
-    CloseTab(String),
-    FocusAddress(String),
-    /// Draws a document space of the `default` session, or the iPad-only
-    /// tabs for `None` (#144 D2, owner answer D2-1).
-    SelectDocSpace(Option<String>),
-    /// Herdr 2's New space: a space in the `default` core's document, never
-    /// another session (#144 decision 10).
-    NewDocSpace,
-    /// Renames a space of the `default` core's document; "" is the
-    /// automatic name (#144 D3, Design E).
-    RenameSpace {
-        id: String,
-        name: String,
-    },
-    /// Close Space (#231): space `id` leaves the `default` core's document
-    /// and its terminals end.
-    CloseDocSpace(String),
-    /// Close Space on the connected `space-<ms>` session (#249): its live
-    /// terminals end, then its server is stopped as an empty space is
-    /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;
-    /// another busy one refuses the close (`named_close.rs`).
-    CloseNamedSpace {
-        asked: Vec<String>,
-    },
-    /// Close Space on a `space-<ms>` row this connection does not serve
-    /// (#249 B): the checked stop ends the terminals `expect.end` names, on
-    /// a thread of the worker's (`named_close::close_listed`).
-    CloseListedSpace {
-        name: String,
-        expect: vacate::Expect,
-    },
-    /// Renames a tab of the `default` core's document; "" is its position.
-    RenameTab {
-        id: String,
-        name: String,
-    },
-    Focus(usize),
-    Orientation,
-    /// Zoom (N panes): the focused pane alone, or the tiled panes back.
-    ToggleZoom,
-    /// Close Pane, after the user confirmed it: terminal `0` ends and its
-    /// neighbours take its room. The last pane closes the tab.
-    ClosePane(String),
-    /// A step of Resize Left/Right/Up/Down on the focused pane.
-    ResizePane(pane_tree::Direction),
-    /// Resize mode's drag: the line after child `index` of the split at
-    /// `path` moves to frame cell `at`.
-    MoveDivider {
-        path: Vec<usize>,
-        index: usize,
-        at: u16,
-    },
-    #[cfg(test)]
-    PauseInput(crate::handoff::PublicationGate),
-    #[cfg(test)]
-    ArmPublicationProbe(Box<publication_probe::AfterCompare>),
-    #[cfg(test)]
-    FinishPublicationProbe(publication_probe::Key, SyncSender<publication_probe::Key>),
-}
-
-pub(super) struct Queued {
-    command: Command,
-    input_epoch: u64,
-}
-
-pub(crate) struct PasteOutcome {
-    pub serial: u64,
-    pub result: Result<crate::handoff_ticket::Queued, String>,
-}
 
 /// The terminal panes and title that C2's tab row can draw for one tab.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -386,7 +301,10 @@ pub(crate) struct Discovery {
 
 pub(crate) struct Session {
     queue: SyncSender<Queued>,
-    input_epoch: Arc<AtomicU64>,
+    /// The last number `request` gave.
+    requests: AtomicU64,
+    /// Input the worker took and could not deliver.
+    pub(crate) refused: Arc<Refusals>,
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
     statuses: status::StatusMailbox,
@@ -532,10 +450,10 @@ impl Session {
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
         let worker_removal = removal.clone();
-        let (queue, receive) = mpsc::sync_channel(256);
+        let (queue, receive) = mpsc::sync_channel(QUEUE);
         let stop = Arc::new(AtomicBool::new(false));
-        let input_epoch = Arc::new(AtomicU64::new(0));
-        let worker_epoch = input_epoch.clone();
+        let refused = Arc::new(Refusals::default());
+        let worker_refused = refused.clone();
         let shared = inbox.clone();
         let finished = Arc::new(AtomicBool::new(false));
         let completed = finished.clone();
@@ -642,7 +560,7 @@ impl Session {
                         target,
                         generation,
                         (&shared, &worker_sessions, &worker_removal),
-                        (&stopped, &worker_epoch, &column, &writes_ready),
+                        (&stopped, &worker_refused, &column, &writes_ready),
                         (receive, doc),
                         root,
                     )
@@ -666,6 +584,7 @@ impl Session {
                     tracing::warn!(%error, "Herdr 2 connection stopped");
                     if let Ok(mut live) = shared.lock() {
                         live.connected = false;
+                        live.core.first_frame = false;
                         live.status = error.to_string();
                         live.dirty = true;
                     }
@@ -674,7 +593,8 @@ impl Session {
             })?;
         Ok(Self {
             queue,
-            input_epoch,
+            requests: AtomicU64::new(0),
+            refused,
             stop,
             statuses,
             host,
@@ -694,15 +614,6 @@ impl Session {
     /// or `None` while it runs or when it stopped without a failure.
     pub(crate) fn ended(&self) -> Option<&'static str> {
         self.finished().then(|| self.ended.get().copied()).flatten()
-    }
-    // Cancels queued consumer commands. Already-published SDK transport writes
-    // require an SDK writer fence and are not claimed cancelled by this epoch.
-    pub fn invalidate_input(&self) {
-        self.input_epoch.fetch_add(1, Ordering::AcqRel);
-    }
-    #[cfg(test)]
-    pub(crate) fn probe_input_epoch(&self) -> u64 {
-        self.input_epoch.load(Ordering::Acquire)
     }
     /// The statuses the poll listed last; `None` before the first list.
     pub(crate) fn statuses(&self) -> Option<Vec<crate::shell::herdr2_frame::CoreStatus>> {
@@ -808,15 +719,6 @@ impl Session {
     ) -> crate::Result<()> {
         record_discovery(&self.sessions, root, host, Some(output))?;
         Ok(())
-    }
-
-    pub fn send(&self, command: Command) -> crate::Result<()> {
-        self.queue
-            .try_send(Queued {
-                command,
-                input_epoch: self.input_epoch.load(Ordering::Acquire),
-            })
-            .map_err(|_| crate::Error::CoreQueue)
     }
 }
 

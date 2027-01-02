@@ -183,18 +183,15 @@ impl Smoke {
 
     /// The same dial as `core_redial` makes for a link that ended, for the
     /// view whose link is still `generation`. A link carried by ET is
-    /// abandoned first: its session is killed, its queued input cancelled,
-    /// and its host's dial is SSH (E3).
+    /// abandoned first: its session is killed, so what waits in it goes
+    /// nowhere, and its host's dial is SSH (E3).
     fn redial_unanswered(&mut self, generation: u64, cx: &mut Context<Self>) {
         if mutated(Mutant::EtLossKept) && crate::et::registry::carried(generation).is_some() {
             return;
         }
-        let lost_et = crate::et::registry::abandon(generation);
+        crate::et::registry::abandon(generation);
         if self.terminal.link.current(generation) {
             if self.terminal.open && self.terminal.core.is_some() {
-                if lost_et && let Some(core) = &self.terminal.core {
-                    core.invalidate_input();
-                }
                 crate::diagnostics::record("grace_redial_unanswered");
                 // The frame stays on screen while the dial runs.
                 self.terminal.retain_frame(self.board.selection);
@@ -219,9 +216,6 @@ impl Smoke {
             // (`open_auto_connected`), and `core_redial` keeps asking for
             // the space when its server cannot be asked (review B1).
             view.core.take().map(|core| {
-                if lost_et {
-                    core.invalidate_input();
-                }
                 let name = core.name().to_owned();
                 view.reconnect.core_session_on_return = Some(name.clone());
                 view.live.connected = false;

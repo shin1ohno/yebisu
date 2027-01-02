@@ -115,7 +115,7 @@ impl Smoke {
                     if mutated(Mutant::GraceRedialsAll) {
                         // As a return after Background: give everything up
                         // here, and the Active below dials it all again.
-                        self.input_transition(Smoke::suspend_links);
+                        self.suspend_links();
                     } else {
                         entered.held = Some(back.reopens_forwards());
                     }
@@ -167,12 +167,10 @@ impl Smoke {
             return;
         }
         crate::diagnostics::record("grace_expired");
-        self.input_transition(|this| {
-            this.notification_lifecycle(AppLifecyclePhase::Background);
-            if !this.terminal.reconnect.suspended {
-                this.suspend_links();
-            }
-        });
+        self.notification_lifecycle(AppLifecyclePhase::Background);
+        if !self.terminal.reconnect.suspended {
+            self.suspend_links();
+        }
         self.forwards_after_grace();
         // Given back only now that every link is given up.
         drop(task);

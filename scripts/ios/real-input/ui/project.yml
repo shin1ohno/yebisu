@@ -1,0 +1,26 @@
+name: RealInput
+options:
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  RealInput:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests
+      # The probe's line server: one JSON line in, one out, on 127.0.0.1.
+      - path: ../../uikit-probe/Shared/LineServer.swift
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.realinput
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  RealInput:
+    build:
+      targets:
+        RealInput: [test]
+    test:
+      targets: [RealInput]

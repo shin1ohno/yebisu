@@ -54,24 +54,18 @@ impl Smoke {
         }
         // A scroll outside an open link card closes it, then scrolls once.
         self.url_card_outside_scroll(cx);
-        if self.find.is_some()
-            || self.find_handoff.paused
-            || self.terminal.input.composition.marked.is_some()
-            || self.input_modal()
+        if !self.terminal_has_keys()
+            || self.composing_at_terminal()
             || self.terminal.navigating.is_some()
-            || self.actions.palette.is_open()
         {
             return;
         }
-        self.refresh_terminal_input();
         self.sync_handoff();
-        if self.handoff.blocks_input()
-            || !self.terminal.input.ready
-            || self.terminal.input.holds_size()
+        if self.handoff.is_selecting() || !self.terminal.at_size() || !self.terminal_send_allowed()
         {
             return;
         }
-        let Some(destination) = self.terminal.input.destination.clone() else {
+        let Some(destination) = self.terminal.destination() else {
             return;
         };
         let Some((_, surface)) = self.terminal.coherent_frame() else {
@@ -159,7 +153,7 @@ impl Smoke {
         };
         for event in events {
             core.send(crate::core::Command::Wheel {
-                destination: destination.clone(),
+                destination: destination.into(),
                 pane: id.clone(),
                 event,
             })?;
@@ -173,10 +167,8 @@ impl Smoke {
     pub(crate) fn compose_started_at_bottom(&mut self, window: &mut Window) {
         let Some(InputTarget::Pane(id)) = self
             .terminal
-            .input
-            .destination
-            .as_ref()
-            .map(|destination| destination.target.clone())
+            .destination()
+            .map(|destination| destination.target)
         else {
             return;
         };
@@ -192,7 +184,7 @@ impl Smoke {
     /// reads neither the mouse nor the alternate screen: a program would read
     /// it as reports or arrow keys. Returns whether a request was made.
     pub(crate) fn scroll_to_bottom(&mut self, pane_id: &str) -> bool {
-        let Some(destination) = self.terminal.input.destination.clone() else {
+        let Some(destination) = self.terminal.destination() else {
             return false;
         };
         let Some(surface) = self.terminal.live.surface.clone() else {
@@ -222,7 +214,7 @@ impl Smoke {
             }
             // The emulator scrolls its own history; one event, any count.
             core.send(crate::core::Command::Wheel {
-                destination: destination.clone(),
+                destination: (&destination).into(),
                 pane: pane_id.to_owned(),
                 event: wheel(offset),
             })

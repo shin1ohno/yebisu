@@ -2630,7 +2630,7 @@ dependencies = [
 [[package]]
 name = "herdr-uikit"
 version = "0.1.0"
-source = "git+https://github.com/shin1ohno/herdr-uikit?rev=70a6c3a1835be0871c73339eef5d2b647c1eface#70a6c3a1835be0871c73339eef5d2b647c1eface"
+source = "git+https://github.com/shin1ohno/herdr-uikit?rev=89756092721fc231a0ff7c98926d7172bcd65e45#89756092721fc231a0ff7c98926d7172bcd65e45"
 dependencies = [
  "anyhow",
  "block2",
@@ -7896,6 +7896,8 @@ dependencies = [
  "tracing",
  "unicode-width",
  "yebisu-et",
+ "yebisu-input",
+ "yebisu-input-lab",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
 ]
@@ -7992,6 +7994,23 @@ dependencies = [
  "prost",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "yebisu-input"
+version = "0.1.1"
+dependencies = [
+ "thiserror 2.0.21",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "yebisu-input-lab"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "yebisu-input",
 ]
 
 [[package]]

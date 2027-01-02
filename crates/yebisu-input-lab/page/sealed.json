@@ -1,0 +1,18 @@
+{
+ "commit": "2a7c9a7",
+ "rows": [
+  {"name": "端末", "all": 148, "new": 148, "old": 112, "new_fast": 148, "old_fast": 55, "new_stall": 148, "old_stall": 111},
+  {"name": "タブ切替", "all": 64, "new": 64, "old": 10, "new_fast": 64, "old_fast": 8, "new_stall": 64, "old_stall": 10},
+  {"name": "切断・背面", "all": 42, "new": 42, "old": 28, "new_fast": 42, "old_fast": 20, "new_stall": 42, "old_stall": 28},
+  {"name": "押しっぱなし", "all": 51, "new": 51, "old": 30, "new_fast": 51, "old_fast": 24, "new_stall": 51, "old_stall": 30},
+  {"name": "貼り付け", "all": 40, "new": 40, "old": 20, "new_fast": 40, "old_fast": 9, "new_stall": 40, "old_stall": 20},
+  {"name": "検索 ⌘F", "all": 50, "new": 50, "old": 30, "new_fast": 50, "old_fast": 15, "new_stall": 50, "old_stall": 30},
+  {"name": "ホスト", "all": 46, "new": 46, "old": 18, "new_fast": 46, "old_fast": 11, "new_stall": 46, "old_stall": 19},
+  {"name": "コマンド画面 ⌘K", "all": 24, "new": 24, "old": 19, "new_fast": 24, "old_fast": 15, "new_stall": 24, "old_stall": 7},
+  {"name": "名前の変更", "all": 31, "new": 31, "old": 26, "new_fast": 31, "old_fast": 16, "new_stall": 31, "old_stall": 18},
+  {"name": "サイドバーの検索", "all": 26, "new": 26, "old": 16, "new_fast": 26, "old_fast": 11, "new_stall": 26, "old_stall": 10},
+  {"name": "設定", "all": 21, "new": 21, "old": 11, "new_fast": 21, "old_fast": 10, "new_stall": 21, "old_stall": 9},
+  {"name": "新しいスペース", "all": 19, "new": 19, "old": 10, "new_fast": 19, "old_fast": 11, "new_stall": 19, "old_stall": 2},
+  {"name": "ポート転送", "all": 16, "new": 16, "old": 11, "new_fast": 16, "old_fast": 10, "new_stall": 16, "old_stall": 11}
+ ]
+}
