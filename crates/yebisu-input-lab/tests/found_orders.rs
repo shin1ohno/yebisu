@@ -127,6 +127,10 @@ const FOUND: &[(Timing, &str)] = &[
         Timing::Queued,
         "switch-tab:B press:quote answer turn switch-tab:A answer-failed turn repeat turn",
     ),
+    (
+        Timing::Pad,
+        "switch-source press:letter turn repeat lift:letter press:prefix press:interrupt",
+    ),
     // Korean with an accent, a job, a menu or a lost connection.
     (
         Timing::Pad,

@@ -147,19 +147,14 @@ impl<M: Machine> Sim<M> {
             Key::Letter | Key::Second if at_terminal && self.is_prefix(char, control) => {
                 self.armed = true;
             }
+            // In a composition it is the input source's.
+            Key::Prefix if !at_terminal || waits || app_marked => {}
             // UIKit may have it all the same (E4, E11).
-            Key::Prefix
-                if at_terminal && !waits && (self.uikit.unsure || self.uikit.dropped || comma) =>
-            {
+            Key::Prefix if self.uikit.unsure || self.uikit.dropped || comma => {
                 self.armed = false;
                 self.maybe_armed = cursor;
             }
-            Key::Prefix => {
-                // In a composition it is the input source's.
-                if at_terminal && !waits && !app_marked {
-                    self.armed = !self.armed;
-                }
-            }
+            Key::Prefix => self.armed = !self.armed,
             // The accent is used up with the key, and the key translation puts
             // it on the next letter all the same (F67, F70).
             Key::AltDead => {
