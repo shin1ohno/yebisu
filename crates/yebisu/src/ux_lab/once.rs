@@ -486,26 +486,6 @@ fn another_command_is_not_shared_between_two_widths_and_the_same_is() {
     }
 }
 
-/// Claude Code cuts a long path in its middle: what it leaves out may be what
-/// tells two folders apart.
-#[test]
-#[ignore = "UX lab"]
-fn a_folder_that_was_cut_is_asked_about_alone() {
-    let of = |folder| One {
-        folder,
-        ..One::asks(vec![runs_in("make seed", "/home/owner/…/services/shop")])
-    };
-    let all = vec![
-        of("/home/owner/work/staging/eu/services/shop"),
-        of("/home/owner/work/production/eu/services/shop"),
-    ];
-    let mut screen = boot(once(), &fleet(all, 0.3), "pro13");
-    assert!(!says(&mut screen, "agents ask this"));
-    assert!(says(&mut screen, "2 waiting"));
-    press(&mut screen, YES, 2.0);
-    assert_eq!(reached(&screen), ["t2 1"]);
-}
-
 /// The second of two is answered on another device and asks the same for
 /// another folder: a tap that was aimed at the old one answers nobody.
 #[test]
@@ -562,24 +542,24 @@ fn two_hosts_of_one_name_are_told_apart() {
     }
 }
 
-/// Where the whole question is shown, its row with the folder is that of one
-/// agent alone.
+/// Claude Code cuts a long path in its middle: what it leaves out may be what
+/// tells two folders apart.
 #[test]
 #[ignore = "UX lab"]
-fn no_form_of_the_card_gives_one_folder_for_all() {
-    for form in [QuestionForm::Whole, QuestionForm::Facts] {
-        let design = Design {
-            question_form: form,
-            ..once()
-        };
-        let all = ["/srv/staging", "/srv/testing"];
-        let all = all.map(|folder| One::asks(vec![runs_in("make seed", folder)]));
-        let mut screen = boot(design, &fleet(all.into(), 0.3), "pro13");
-        shot(&mut screen, &format!("folder-{form:?}"));
-        assert!(says(&mut screen, "2 agents ask this"), "{form:?}");
-        assert!(says(&mut screen, "under /srv"), "{form:?}");
-        assert!(!says(&mut screen, "Runs in"), "{form:?}");
-    }
+fn a_folder_that_was_cut_is_asked_about_alone() {
+    let of = |folder| One {
+        folder,
+        ..One::asks(vec![runs_in("make seed", "/home/owner/…/services/shop")])
+    };
+    let all = vec![
+        of("/home/owner/work/staging/eu/services/shop"),
+        of("/home/owner/work/production/eu/services/shop"),
+    ];
+    let mut screen = boot(once(), &fleet(all, 0.3), "pro13");
+    assert!(!says(&mut screen, "agents ask this"));
+    assert!(says(&mut screen, "2 waiting"));
+    press(&mut screen, YES, 2.0);
+    assert_eq!(reached(&screen), ["t2 1"]);
 }
 
 /// Whoever has its answer and asks again is answered at once, also while the
@@ -619,4 +599,24 @@ fn who_asks_again_does_not_wait_for_the_others_of_the_last_tap() {
     assert_eq!(reached(&screen), ["t2 1", "t2 1"], "the first tap counts");
     screen.hands.wait(Duration::from_secs(15));
     assert_eq!(reached(&screen).len(), 3);
+}
+
+/// Where the whole question is shown, its row with the folder is that of one
+/// agent alone.
+#[test]
+#[ignore = "UX lab"]
+fn no_form_of_the_card_gives_one_folder_for_all() {
+    for form in [QuestionForm::Whole, QuestionForm::Facts] {
+        let design = Design {
+            question_form: form,
+            ..once()
+        };
+        let all = ["/srv/staging", "/srv/testing"];
+        let all = all.map(|folder| One::asks(vec![runs_in("make seed", folder)]));
+        let mut screen = boot(design, &fleet(all.into(), 0.3), "pro13");
+        shot(&mut screen, &format!("folder-{form:?}"));
+        assert!(says(&mut screen, "2 agents ask this"), "{form:?}");
+        assert!(says(&mut screen, "under /srv"), "{form:?}");
+        assert!(!says(&mut screen, "Runs in"), "{form:?}");
+    }
 }

@@ -159,6 +159,14 @@ class ThisProduct(unittest.TestCase):
                 self.assertTrue(any(at.is_relative_to(path) for path in lab.PRODUCT), f'{file}: {at}')
 
 
+    def test_its_labs_tests_of_the_product_stay_out_of_a_build_with_another_lab(self):
+        """One that is not named in `LAB_TESTS` uses what is left out there,
+        and no sealed build passes with this commit as the laboratory."""
+        module = (lab.ROOT / MODULE).read_text(encoding='utf-8')
+        found = re.findall(r'#\[cfg\(not\(ux_lab_plain\)\)\]\s*(?:pub(?:\([^)]*\))? )?mod (\w+);', module)
+        self.assertEqual(sorted(found), sorted(lab.LAB_TESTS))
+
+
 class TrustedLab(Repository):
     def setUp(self):
         super().setUp()

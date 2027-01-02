@@ -49,7 +49,7 @@ LAB_FILES = ('scripts/ux-lab', str(APP / 'src/ux_lab'), str(APP / 'Cargo.toml'),
 PRODUCT = ('crates', 'assets', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'scripts/ios/fixtures')
 #: Its own tests of the product's insides. They run on this checkout, and an
 #: older laboratory must not fail to build because the product changed them.
-LAB_TESTS = ('cards', 'docked', 'facts', 'pane_tests', 'whole')
+LAB_TESTS = ('cards', 'docked', 'facts', 'once', 'pane_tests', 'whole')
 PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', re.M)
 # Test modules the lab does not need: without them the app builds in half the time.
 TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
