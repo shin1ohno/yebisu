@@ -32,6 +32,7 @@ async function open(kind = 'chromium', width = 1376, height = 1032) {
 }
 
 // Starts the app alone in the whole window, as the site does in its frame.
+// `which` is `old`, `new` or the name of a picture of content.js with a design;
 // `probe` runs in the page before the app does.
 async function start(page, url, { which = 'new', job = 'ten', seed = 1, probe } = {}) {
   await page.addInitScript(() => { globalThis.told = []; addEventListener('message', e => { if (e.data?.yebisu) told.push({ at: performance.now(), ...e.data }); }); });
@@ -41,7 +42,8 @@ async function start(page, url, { which = 'new', job = 'ten', seed = 1, probe } 
     const [{ makeFleet }, { CONTENT }] = await Promise.all([import('/fleets.js'), import('/content.js')]);
     const get = name => fetch('/app/' + name).then(r => r.arrayBuffer());
     const files = await Promise.all(CONTENT.files.map(([name]) => get(name)));
-    const { fleet, marks } = makeFleet(job, seed), design = which === 'new' ? CONTENT.challenger.design : null;
+    const { fleet, marks } = makeFleet(job, seed), shot = CONTENT.shots.find(shot => shot.src === `img/${which}.jpg`);
+    const design = which === 'new' ? CONTENT.challenger.design : shot?.design ?? null;
     while (!told.some(m => m.type === 'hello')) await new Promise(done => setTimeout(done, 20));
     const began = performance.now();
     document.querySelector('iframe').contentWindow.postMessage({ yebisuStart: true, design, fleet, fonts: files.slice(1), code: files[0] }, '*');
