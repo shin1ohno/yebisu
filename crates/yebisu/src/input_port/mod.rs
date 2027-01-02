@@ -64,6 +64,9 @@ pub(crate) struct InputPort {
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]
     pub(crate) view: Option<native::View>,
+    /// The command of UIKit's menu that a host test's next presses are.
+    #[cfg(test)]
+    pub(crate) command: Option<crate::edit_menu::EditAction>,
 }
 
 impl InputPort {
@@ -88,6 +91,8 @@ impl InputPort {
             log: None,
             #[cfg(test)]
             view: None,
+            #[cfg(test)]
+            command: None,
         }
     }
 }

@@ -1,6 +1,8 @@
 //! Key down, key up and modifiers, from the window's root.
 use super::wire;
 use crate::app::Smoke;
+#[cfg(any(target_os = "ios", test))]
+use crate::edit_menu::{EditAction, MenuToken};
 use gpui::{Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Window};
 use std::time::Duration;
 use yebisu_input::{Answer, Mods, Stroke};
@@ -34,7 +36,7 @@ impl Smoke {
             let keys = event.keystroke.modifiers;
             self.before_press(!keys.platform && !keys.control, window, cx);
         }
-        if self.native_edit(event, window, cx) {
+        if self.native_edit(window, cx) {
             return;
         }
         let stroke = wire::stroke(&event.keystroke);
@@ -158,27 +160,13 @@ impl Smoke {
     /// Copy, Cut, Paste or Select All from UIKit's own menu or menu bar: the
     /// SDK sends it as a key press. At the terminal it is a command of the
     /// selection; in a field it is the key it looks like.
-    #[cfg(target_os = "ios")]
-    fn native_edit(
-        &mut self,
-        _: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        use crate::edit_menu::{EditAction, MenuToken};
-        use herdr_uikit::NativeEditAction;
-        let Some(action) = herdr_uikit::native_edit_action() else {
+    #[cfg(any(target_os = "ios", test))]
+    fn native_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((action, token)) = self.native_edit_asked() else {
             return false;
         };
-        #[cfg(target_abi = "sim")]
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observe_native_edit(action);
-        let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
-        let action = match action {
-            NativeEditAction::Copy => EditAction::Copy,
-            NativeEditAction::Cut => EditAction::Cut,
-            NativeEditAction::Paste => EditAction::Paste,
-            NativeEditAction::SelectAll => EditAction::SelectAll,
-        };
         if !self.terminal_has_keys() {
             let edited = self.edit_composition(action, window, cx);
             if edited {
@@ -190,13 +178,33 @@ impl Smoke {
         self.native_menu_action(action, token, window, cx);
         true
     }
-    #[cfg(not(target_os = "ios"))]
-    fn native_edit(&mut self, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Self>) -> bool {
+    #[cfg(not(any(target_os = "ios", test)))]
+    fn native_edit(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
         false
     }
 
+    /// The command that the press of this moment stands for, if UIKit made it
+    /// of one.
+    #[cfg(all(target_os = "ios", not(test)))]
+    #[expect(clippy::unused_self, reason = "a test says its own command")]
+    fn native_edit_asked(&self) -> Option<(EditAction, Option<MenuToken>)> {
+        use herdr_uikit::NativeEditAction;
+        let action = match herdr_uikit::native_edit_action()? {
+            NativeEditAction::Copy => EditAction::Copy,
+            NativeEditAction::Cut => EditAction::Cut,
+            NativeEditAction::Paste => EditAction::Paste,
+            NativeEditAction::SelectAll => EditAction::SelectAll,
+        };
+        let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
+        Some((action, token))
+    }
+    #[cfg(test)]
+    fn native_edit_asked(&self) -> Option<(EditAction, Option<MenuToken>)> {
+        self.input_port.command.map(|action| (action, None))
+    }
+
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
-    fn observe_native_edit(&self, action: herdr_uikit::NativeEditAction) {
+    fn observe_native_edit(&self, action: EditAction) {
         let covered = self.top_surface().is_some();
         if std::env::var_os("YEBISU_NATIVE_QA").is_some() {
             self.observation.record(serde_json::json!({
