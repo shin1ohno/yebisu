@@ -65,6 +65,16 @@ fn pager_ignores_vertical_and_cancelled_drags_and_wraps_at_the_edges() {
 
 #[gpui::test]
 fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut TestAppContext) {
+    herdr1_dot_tap(cx, false);
+}
+
+/// The reader applies a publication as the finger lifts.
+#[gpui::test]
+fn herdr1_dot_tap_focuses_once_after_a_busy_reader(cx: &mut TestAppContext) {
+    herdr1_dot_tap(cx, true);
+}
+
+fn herdr1_dot_tap(cx: &mut TestAppContext, busy: bool) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (client, receipts, release) =
         mock_peer::connect_controlled().unwrap_or_else(|error| panic!("peer: {error}"));
@@ -99,9 +109,14 @@ fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut Te
         .unwrap_or_else(|| panic!("other dot"))
         .center();
 
+    let inbox = view.read_with(cx, |this, _| this.terminal.link.inbox.clone());
+    let reader = busy.then(|| inbox.lock().unwrap_or_else(|error| panic!("{error}")));
     touch(cx, TouchPhase::Started, at);
     touch(cx, TouchPhase::Ended, at);
-    assert!(view.read_with(cx, |this, _| this.terminal.navigating.is_some()));
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.navigating.is_some(), !busy);
+        assert_eq!(this.request_waits(), busy);
+    });
     // Deliberately replay the same tap through the pointer click path before
     // the peer can acknowledge the finger gesture and move the focus.
     cx.simulate_click(at, Default::default());
@@ -109,6 +124,8 @@ fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut Te
         view.read_with(cx, |this, _| this.terminal.live.status.clone()),
         status
     );
+    drop(reader);
+    wait_for(&view, cx, |this| !this.request_waits());
 
     let mut requests = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);

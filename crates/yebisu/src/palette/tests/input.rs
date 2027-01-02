@@ -51,7 +51,7 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
             };
             this.activate_palette(window, cx);
             assert!(
-                this.find.is_none() && this.find_open_retry.is_none(),
+                this.find.is_none() && !this.kept.waits(),
                 "busy retry escaped palette"
             );
             assert!(this.actions.palette.is_open(), "busy Find hid the palette");
@@ -68,7 +68,7 @@ fn find_refusal_keeps_field_and_terminal_fifo(cx: &mut TestAppContext) {
             };
             live.methods = methods;
             assert!(this.find.is_none());
-            assert!(this.find_open_retry.is_none());
+            assert!(!this.kept.waits());
             assert!(
                 this.actions.palette.is_open(),
                 "Find refusal hid the input field"

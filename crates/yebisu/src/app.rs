@@ -14,9 +14,8 @@ const P0_TAP_LABEL: &str = "Tap / type";
 
 pub(crate) struct Smoke {
     pub(crate) find: Option<crate::find_view::FindBar>,
-    /// A Find request the busy reader mailbox refused, submitted again from
-    /// the next draw (find_view.rs `open_find`).
-    pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
+    /// What the person asked for while the reader had the state.
+    pub(crate) kept: crate::kept::Kept,
     pub(crate) forwards: crate::forwards::Forwards,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
@@ -182,7 +181,7 @@ impl Smoke {
         .detach();
         Self {
             find: None,
-            find_open_retry: None,
+            kept: crate::kept::Kept::default(),
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
             on_mac,
@@ -294,7 +293,7 @@ impl Render for Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
         self.advance_wave1_fixture(window, cx);
         self.remember_connected_core();
-        self.schedule_find_open_retry(window, cx);
+        self.schedule_kept_acts(window, cx);
         self.reconcile_palette(window, cx);
         // Check the selection against the frame this draw shows before the
         // edit bar is built for it. publish_native_edits checks it again

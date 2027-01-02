@@ -11,6 +11,7 @@ use crate::{
         Command as CoreCommand, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
+    kept::Kind,
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
@@ -536,6 +537,18 @@ impl Smoke {
         })
     }
 
+    /// The boot, space, tab and pane that are shown.
+    fn focus_seen(&self) -> Option<(String, [Option<String>; 3])> {
+        snapshot(&self.terminal.live).map(|shown| {
+            let focused = [
+                &shown.focused_workspace_id,
+                &shown.focused_tab_id,
+                &shown.focused_pane_id,
+            ];
+            (shown.boot_id.clone(), focused.map(Clone::clone))
+        })
+    }
+
     pub(crate) fn run_action(&mut self, command: Command) -> crate::Result<()> {
         // A new action replaces an earlier key binding's failure.
         self.actions.key_status = None;
@@ -594,12 +607,23 @@ impl Smoke {
             }
             return Ok(());
         }
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            // A zoom leaves the focus where it is, as below.
+            let kind = match command {
+                Command::Zoom => Kind::Stays,
+                _ => Kind::Moves,
+            };
+            // It is about what the person sees now.
+            let seen = self.focus_seen();
+            return self.keep(kind, move |this, _, _| {
+                if this.focus_seen() != seen {
+                    return Err(crate::Error::Ssh("Focus changed; try again".into()));
+                }
+                this.run_action(command)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host state busy; try again".into()))?;
         if !live.connected
             || live.version_mismatch.get().is_some()
             || terminal.navigating.is_some()

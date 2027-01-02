@@ -139,6 +139,17 @@ of key listeners, all at the root of the window.
   with the next Return, Escape or tap. So typing meant for a field never
   falls through to a shell.
 - In-app menus take no keys. Only the link card uses Escape.
+- `kept.rs` keeps an act of the person that meets the reader thread while it
+  holds the connection's state (Herdr 1): a shortcut, a tap on a row, a tab, a
+  pane's dot or a notification, a close, a rename or Find. The UI thread never
+  waits for that lock, as the next key and the frame would wait with it. In go
+  the act and its aim (host, connection, selection); if it leads to another
+  terminal it asks for its switch at once, so `dest` is `Expected(n)` and what
+  is typed next waits. Each frame runs it again until the state is free, and
+  its request then answers the same `n`. If its aim changes, its connection
+  ends or 5 s pass, it is refused aloud with that text. This replaces the error
+  "Host state busy", which dropped the act and let the text go to the terminal
+  the person meant to leave, and the retry Find had for itself.
 
 `Effect::Send` goes to the transport, which checks that the target still
 exists. It does not have to be the focused one: the wire names the pane

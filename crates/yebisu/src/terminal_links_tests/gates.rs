@@ -557,7 +557,8 @@ fn t7_inactive_scene(cx: &mut TestAppContext) {
 #[gpui::test]
 fn t7_find(cx: &mut TestAppContext) {
     revoked_by(cx, "find", |this, _| {
-        this.find_open_retry = Some(this.find_open_target());
+        this.keep(crate::kept::Kind::Find, |_, _, _| Ok(()))
+            .unwrap_or_else(|e| panic!("{e}"));
         assert!(this.find_asked());
     });
 }

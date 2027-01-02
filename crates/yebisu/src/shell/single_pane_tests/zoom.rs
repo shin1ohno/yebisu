@@ -62,6 +62,15 @@ fn herdr1_zoom_waits_for_surfaces_selections_and_compositions(cx: &mut TestAppCo
         this.enforce_herdr1(400.0);
     });
     assert!(zoom_requests(&peer).is_empty(), "sent during a resize");
+    // The reader applies a publication. What nobody asked for is not kept:
+    // it would stand in the way of what the person does next.
+    peer.view.update(cx, |this, _| {
+        this.terminal.size = None;
+        let inbox = this.terminal.link.inbox.clone();
+        let _reader = inbox.lock().unwrap_or_else(|e| panic!("reader: {e}"));
+        this.enforce_herdr1(400.0);
+        assert!(!this.request_waits());
+    });
     // The first free frame sends it.
     peer.view.update(cx, |this, _| {
         this.terminal.size = None;

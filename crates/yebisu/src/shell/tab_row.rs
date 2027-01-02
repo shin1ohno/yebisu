@@ -14,6 +14,7 @@ use super::{
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
+    kept::Kind,
     layout::TAB_ROW_HEIGHT,
 };
 use gpui::{AnyElement, Context, MouseButton, Role, deferred, div, prelude::*, px, rgb};
@@ -706,12 +707,20 @@ impl Smoke {
             return Err(crate::Error::Ssh(HOST_UNAVAILABLE.into()));
         }
         self.actions.palette.retire();
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let focused = snapshot(&self.terminal.live).and_then(|s| s.focused_tab_id.as_deref());
+            let kind = if focused == Some(id) {
+                Kind::Moves
+            } else {
+                Kind::Stays
+            };
+            let (host, id, boot) = (host.to_owned(), id.to_owned(), boot.to_owned());
+            return self.keep(kind, move |this, _, _| {
+                this.close_tab_by_id(&host, &id, &boot, generation)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
         let s = snapshot(&live).ok_or_else(|| crate::Error::Ssh("Waiting for snapshot".into()))?;
         if !live.connected
             || live.version_mismatch.get().is_some()

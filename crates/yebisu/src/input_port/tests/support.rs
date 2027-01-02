@@ -24,6 +24,8 @@ pub(crate) struct Desk<'a> {
     pub(crate) wire: Receiver<ClientMessage>,
     /// What came over the wire while this waited for a size.
     early: Vec<String>,
+    /// The methods the peer was asked for.
+    asked: Vec<String>,
     /// How many sizes the peer was asked for, and what its frames count.
     sizes: u64,
     answers: Option<(u64, u64)>,
@@ -125,6 +127,7 @@ impl<'a> Desk<'a> {
             cx,
             wire,
             early: Vec::new(),
+            asked: Vec::new(),
             sizes: 0,
             answers: None,
         }
@@ -456,6 +459,12 @@ impl<'a> Desk<'a> {
         std::mem::take(&mut self.early)
     }
 
+    /// The requests the peer got since the last call, by method.
+    pub(crate) fn requests(&mut self) -> Vec<String> {
+        self.read_wire();
+        std::mem::take(&mut self.asked)
+    }
+
     /// Takes what the peer got so far, and the sizes it was asked for.
     fn read_wire(&mut self) {
         const END: &str = "input-port-end";
@@ -498,6 +507,12 @@ impl<'a> Desk<'a> {
                         .map(|event| format!("{terminal_id}:{}", describe(event))),
                 ),
                 Ok(ClientMessage::ClientShellResize { .. }) => self.sizes += 1,
+                Ok(ClientMessage::ClientShellEndpointRequest { request, .. }) => {
+                    let request: serde_json::Value =
+                        serde_json::from_str(&request).unwrap_or_else(|e| panic!("request: {e}"));
+                    self.asked
+                        .extend(request["method"].as_str().map(str::to_owned));
+                }
                 Ok(ClientMessage::ClipboardImage {
                     target: Image::Pane(id) | Image::Popup(id),
                     ..

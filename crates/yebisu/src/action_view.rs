@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::actions::catalog;
-use crate::{app::Smoke, board::snapshot};
+use crate::{app::Smoke, board::snapshot, kept::Kind};
 #[cfg(any(
     test,
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
@@ -48,12 +48,14 @@ impl Smoke {
         if self.terminal.reconnect.target != host || self.terminal.link.generation != generation {
             return Err(crate::Error::Ssh("Stale tab; tap again".into()));
         }
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let (host, id, boot) = (host.to_owned(), id.to_owned(), boot.to_owned());
+            return self.keep(Kind::Moves, move |this, _, _| {
+                this.focus_tab(&host, &id, &boot, generation)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
         let s = snapshot(&live).ok_or_else(|| crate::Error::Ssh("Waiting for snapshot".into()))?;
         if !live.connected
             || live.surface.as_ref().is_some_and(|s| s.popup.is_some())

@@ -2,6 +2,7 @@
 use crate::{
     app::Smoke,
     input_target::{Switch, Until},
+    kept::Kind,
     live::{Barrier, Live},
     shell::HerdrKind,
     terminal_view::TerminalView,
@@ -424,12 +425,14 @@ impl Smoke {
             return Err(crate::Error::Ssh("Stale board row; tap again".into()));
         }
         self.select_host_kind(host, HerdrKind::Herdr1);
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let (host, boot) = (host.to_owned(), boot.to_owned());
+            return self.keep(Kind::Moves, move |this, _, _| {
+                this.navigate_board(&host, target, &boot, generation)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host state busy; tap again".into()))?;
         if !live.connected || terminal.navigating.is_some() {
             return Err(crate::Error::Ssh(
                 "Host unavailable or navigation pending".into(),
