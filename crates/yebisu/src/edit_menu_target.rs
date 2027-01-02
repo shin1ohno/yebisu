@@ -60,6 +60,9 @@ impl Smoke {
             .native_edit_availability(window)
             .is_some_and(|edits| edits.paste);
         if allowed {
+            // The host may have moved the focus since the last poll.
+            self.refresh_terminal_input();
+            self.sync_handoff();
             self.edit_menu.pressed = self.unfocused_pane_at(at);
             self.paste_from_menu(cx);
         } else {

@@ -210,3 +210,79 @@ fn start_2_an_address_with_unseen_characters_stays_refused(cx: &mut TestAppConte
     );
     assert_eq!(cx.opened_url(), None);
 }
+
+/// Two links that read the same and differ only in an address the card alone
+/// shows are two links: a file's, and one that signs in.
+#[gpui::test]
+fn start_1_the_same_words_with_another_refused_address_are_another_link(cx: &mut TestAppContext) {
+    for (shown, other) in [
+        ("file:///a/README.md", "file:///b/README.md"),
+        ("https://me@good.example/", "https://me@other.example/"),
+    ] {
+        let (view, cx, _wire) = connected(cx);
+        let at = target(&view, cx, "osc8");
+        frame(&view, cx, |surface| {
+            surface.frame.hyperlinks = vec![shown.into(); 8];
+        });
+        super::touch::hold(cx, at);
+        super::touch::lift(cx, at);
+        frame(&view, cx, |_| {});
+        assert!(card(&view, cx).is_some(), "fixture: {shown} has no card");
+        frame(&view, cx, |surface| {
+            surface.frame.hyperlinks = vec![other.into(); 8];
+        });
+        assert!(card(&view, cx).is_none(), "{shown}: the card stayed");
+    }
+}
+
+/// Between a list and its frame a button waits: the card is there after it.
+#[gpui::test]
+fn start_1_a_tap_before_the_frame_leaves_the_card(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    let token = show(&view, cx, "osc8").token;
+    let at = target(&view, cx, "osc8");
+    frame(&view, cx, |surface| surface.projection_revision += 1);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.url_card_open(token, window, cx);
+            this.url_card_copy(token, window, cx);
+            this.url_card_paste(token, window, cx);
+        });
+    });
+    press(cx, at, command());
+    assert_eq!(cx.opened_url(), None);
+    assert_eq!(card(&view, cx).map(|card| card.token), Some(token));
+    frame(&view, cx, |surface| surface.projection_revision -= 1);
+    let open = centre(cx, "url-card-open");
+    finger(cx, open);
+    assert_eq!(cx.opened_url().as_deref(), Some(qa::OSC8));
+}
+
+/// Nobody has read the card that the first tap of a double tap shows.
+#[gpui::test]
+fn start_1_a_double_tap_does_not_open_what_was_not_read(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    cx.simulate_modifiers_change(command());
+    let at = target(&view, cx, "osc8");
+    finger(cx, at);
+    finger(cx, at);
+    assert_eq!(cx.opened_url(), None);
+    assert!(card(&view, cx).is_some(), "the card went");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    finger(cx, at);
+    assert_eq!(cx.opened_url().as_deref(), Some(qa::OSC8));
+}
+
+/// The heading names what the address really opens, or the card has no Open.
+#[gpui::test]
+fn start_2_the_heading_names_the_host_as_it_is_read(cx: &mut TestAppContext) {
+    for (address, host) in [
+        ("https://bank.example@%65vil.example/", Some("evil.example")),
+        ("https://u@b\u{430}nk.example/", Some("xn--bnk-6cd.example")),
+        ("https://u@[bank.example]evil.example/", None),
+    ] {
+        let signs = crate::terminal_links::plain::sign_in(address);
+        assert_eq!(signs.map(|who| who.host).as_deref(), host, "{address}");
+    }
+    let _ = cx;
+}

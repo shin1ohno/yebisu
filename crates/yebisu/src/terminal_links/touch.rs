@@ -125,7 +125,7 @@ impl Card {
 
     /// Who the card's address signs in, and where: one that a pane shows
     /// whole. A mod's stays refused.
-    pub(super) fn signs_in(&self) -> Option<super::plain::SignIn<'_>> {
+    pub(super) fn signs_in(&self) -> Option<super::plain::SignIn> {
         let of_pane = matches!(self.context, ReadFrom::Pane(_));
         let address = self
             .destination
@@ -187,6 +187,9 @@ pub(crate) struct CardContext {
     pub(crate) link: Option<Link>,
     /// What the link is drawn as.
     pub(crate) drawn: String,
+    /// What the host gave as the address of an explicit link. `link` does not
+    /// name one that is refused: two files can both be drawn as `README.md`.
+    pub(crate) literal: Option<String>,
     pub(crate) hyperlink: bool,
 }
 
@@ -273,6 +276,7 @@ impl Smoke {
                 .as_ref()
                 .map(|link| drawn_text(&surface, link))
                 .unwrap_or_default(),
+            literal: explicit_destination(&surface, (column, row)),
             link,
         })
     }
@@ -455,7 +459,7 @@ impl Smoke {
         if !card.held {
             return;
         }
-        if !self.url_card_current(card, Some(window)) {
+        if !self.card_awaits_frame(card, window) && !self.url_card_current(card, Some(window)) {
             self.revoke_url_card(Some(CHANGED));
         } else if let Some(card) = self.terminal.url_actions.card.as_mut() {
             card.held = false;
@@ -484,6 +488,9 @@ impl Smoke {
     /// ticket is consumed before the platform open, so a second tap or a
     /// duplicate callback opens nothing.
     pub(crate) fn url_card_open(&mut self, token: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.url_card_waits(window) {
+            return;
+        }
         let actions = &mut self.terminal.url_actions;
         let ready = actions
             .card
@@ -565,6 +572,9 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Point<Pixels>> {
+        if self.url_card_waits(window) {
+            return None;
+        }
         let actions = &mut self.terminal.url_actions;
         let Some(card) = actions.card.take_if(|card| card.token == token) else {
             actions.stale += 1;
@@ -794,7 +804,7 @@ pub(super) fn pane_identity(
 }
 
 /// The destination of the explicit hyperlink at `cell`, literal.
-fn explicit_destination(surface: &PaneSurfaceFrame, cell: (u16, u16)) -> Option<String> {
+pub(super) fn explicit_destination(surface: &PaneSurfaceFrame, cell: (u16, u16)) -> Option<String> {
     hyperlink(surface, cell).cloned()
 }
 

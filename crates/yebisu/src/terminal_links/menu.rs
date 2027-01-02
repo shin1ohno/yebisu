@@ -96,11 +96,11 @@ pub(crate) fn drawn(target: &str) -> String {
 fn signing_in(who: super::plain::SignIn) -> String {
     /// More would push nothing away, but the card is small.
     const MOST: usize = 60;
-    let host = drawn(who.host);
+    let host = drawn(&who.host);
     if who.user.is_empty() {
         return format!("Opens {host}, with a password");
     }
-    let mut user: String = drawn(who.user).chars().take(MOST).collect();
+    let mut user: String = drawn(&who.user).chars().take(MOST).collect();
     if who.user.chars().count() > MOST {
         user.push('…');
     }
