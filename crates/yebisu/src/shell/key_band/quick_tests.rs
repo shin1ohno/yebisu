@@ -13,10 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) type Replies = Receiver<ClientMessage>;
+pub(in crate::shell) type Replies = Receiver<ClientMessage>;
 
 /// A connected terminal in a window `width` wide, without any keyboard.
-pub(super) fn bare(
+pub(in crate::shell) fn bare(
     cx: &mut TestAppContext,
     width: f32,
 ) -> (Entity<Smoke>, &mut VisualTestContext, Replies) {
@@ -34,11 +34,14 @@ pub(super) fn bare(
     (view, cx, replies)
 }
 
-pub(super) fn bounds(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
+pub(in crate::shell) fn bounds(
+    cx: &mut VisualTestContext,
+    id: &'static str,
+) -> gpui::Bounds<Pixels> {
     cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"))
 }
 
-pub(super) fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(in crate::shell) fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, 7, TouchPhase::Started, at);
     touch(cx, 7, TouchPhase::Ended, at);
     cx.run_until_parked();
@@ -46,7 +49,7 @@ pub(super) fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// The next pane input that arrives. Input that found the connection's queue
 /// full waits for the app's next poll, which nothing else runs here.
-pub(super) fn arrived(
+pub(in crate::shell) fn arrived(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,
@@ -70,7 +73,7 @@ pub(super) fn arrived(
 
 /// Every pane input that has arrived when `esc` arrives after it. Input waits
 /// for a frame of a new size, so that comes first.
-pub(super) fn sent(
+pub(in crate::shell) fn sent(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,

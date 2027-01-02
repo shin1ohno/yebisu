@@ -2,6 +2,7 @@
 
 mod pager;
 mod panels;
+mod status;
 
 pub(in crate::shell) use pager::Pager;
 
@@ -13,17 +14,14 @@ use crate::{
         TERMINAL_MIN_WIDTH, TerminalFit, TooSmall,
     },
     shell::{
-        ChromeState,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
-        status_bar::{compact_quick_room, status_line},
         style::{color, metric, radius, text, weight},
         tab_row::icons::Icon as TabIcon,
     },
 };
 use gpui::{AnyElement, Context, MouseButton, Role, Window, div, prelude::*, px, rgb};
-use yebisu_parity::key_rows;
 
 // Compact.dc.html:23, :25 and :53. The rule is drawn separately.
 const TOP_BAR: f32 = 52.0;
@@ -397,51 +395,6 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn render_compact_status(
-        &mut self,
-        width: f32,
-        withdrawn: &[layout::Region],
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let state = self.chrome_state();
-        self.observe_disconnect(state.connected, cx);
-        let (line, accessibility_label) = self.compact_status_labels(&state);
-        // Issue 1168: Enter and the arrows beside the key row, which has the
-        // keys that a person put on it and may be scrolled away.
-        let row = &self.shell.frame.key_rows;
-        let row = row.entries(key_rows::Surface::Compact, key_rows::Zone::Keys);
-        let room = compact_quick_room(width, state.connected) - self.swipe_chip_room(true);
-        let quick_keys = self.quick_keys_now(room, &row, window);
-        div()
-            .id("shell-compact-status")
-            .aria_label(accessibility_label)
-            .h(px(STATUS_BAR_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(metric::GAP))
-            .px(px(metric::INSET))
-            .bg(rgb(color::SURFACE))
-            .child(dot(if state.connected {
-                color::GREEN
-            } else {
-                color::RED
-            }))
-            .child(div().min_w_0().flex_1().truncate().child(line))
-            .children(self.render_prefix_chip())
-            .children(self.render_swipe_chip(true, cx))
-            .children(self.render_mods_status(withdrawn, cx))
-            .children(state.connected.then(|| self.compose_button(true, cx)))
-            .children(self.render_quick_keys(&quick_keys, cx))
-            .into_any_element()
-    }
-
-    fn compact_status_labels(&self, state: &ChromeState) -> (String, String) {
-        let model = self.current_status_bar_model(state);
-        (status_line(&model), model.accessibility_label)
-    }
-
     /// As in the regular layout, a hardware keyboard has the keys itself, and
     /// a short window needs the row for the terminal.
     fn compact_keys_shown(&self) -> bool {
@@ -558,5 +511,7 @@ fn dot(ink: u32) -> gpui::Div {
         .bg(rgb(ink))
 }
 
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tests;
