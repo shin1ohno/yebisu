@@ -160,7 +160,7 @@ fn a_printed_text_is_selected_as_by_a_pointer(cx: &mut TestAppContext) {
             let selection = selection.unwrap_or_else(|| panic!("nothing is selected"));
             assert!(!selection.dragging);
             let surface = this.terminal.live.surface.clone();
-            selection.surface_text(&surface.unwrap_or_else(|| panic!("no surface")), false)
+            selection.surface_text(&surface.unwrap_or_else(|| panic!("no surface")))
         });
         let copied = copied.unwrap_or_default().replace('\n', "");
         assert_eq!(copied, text);
