@@ -183,3 +183,22 @@ fn review_10764749991_settings_lists_every_gesture(cx: &mut TestAppContext) {
         below = row.bottom();
     }
 }
+
+/// The page is opened for the keys: they stand first, as before the page had
+/// choices and the list of gestures.
+#[gpui::test]
+fn start_8_the_keys_are_the_first_of_the_shortcuts_page(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    cx.update(|window, cx| view.update(cx, |this, cx| this.begin_settings_modal(window, cx)));
+    cx.run_until_parked();
+    press(cx, "settings-page-keyboard");
+    let panel = bounds(cx, "settings-panel");
+    let keys = bounds(cx, "settings-keys");
+    let first = crate::settings_pages::choices::SHORTCUTS[0].id();
+    let choice = bounds(cx, format!("settings-{first}-0").leak());
+    let gesture = bounds(cx, "settings-gesture-0");
+    assert!(keys.top() >= panel.top() && keys.top() < panel.center().y);
+    assert!(keys.bottom() <= choice.top(), "{keys:?} {choice:?}");
+    assert!(choice.bottom() <= gesture.top(), "{choice:?} {gesture:?}");
+}
