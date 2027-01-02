@@ -23,7 +23,7 @@ MUTATIONS = [
      "/* mutation: carry Select mode into a new destination */",
      "sh1_156_generation_change_closes_select_mode_before_new_input"),
     ("discard-fence", "terminal_input.rs",
-     "// A key press cannot acknowledge native composition cancellation.",
+     "// A key press cannot acknowledge native composition cancellation; it\n        // only ends a fence that holds none (`fence`).",
      "self.fresh_gesture();",
      "sh1_156_selection_new_press_resumes_without_discarded_commit"),
     ("reconnect-focus", "terminal_view.rs",
@@ -68,7 +68,7 @@ MUTATIONS = [
      "|| false",
      "sh1_156_retirement_unprepared_cancelled_and_changed_completion_remain_fenced"),
     ("completion-owner", "input_retirement.rs",
-     "&& ticket.owner == self.retirement_owner()", "&& true",
+     "&& ticket.owner == self.retirement_owner(ticket.local_palette())", "&& true",
      "sh1_156_retirement_unprepared_cancelled_and_changed_completion_remain_fenced"),
     ("tap-to-type", "handoff_view.rs",
      "if tap && single && !self.handoff.select_mode {",
@@ -76,6 +76,8 @@ MUTATIONS = [
      "sh1_156_tap_after_discard_lets_letters_reach_the_terminal"),
 ]
 
+# A case that replaces more than one occurrence of its fragment.
+ANCHOR_COUNTS = {"navigation-fence": 4}
 
 FAILURE_REASONS = {
     "prepare-fence": "prepare opened discard fence",
@@ -159,7 +161,7 @@ def main():
     for name, relative, old, new, test in MUTATIONS:
         path = SRC / relative
         original = path.read_text()
-        expected_count = 3 if name == "navigation-fence" else 1
+        expected_count = ANCHOR_COUNTS.get(name, 1)
         if original.count(old) != expected_count:
             sys.exit(f"{name}: unexpected mutation anchor count")
         try:

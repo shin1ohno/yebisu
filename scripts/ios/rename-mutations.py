@@ -23,7 +23,8 @@ T = "shell::rename::tests::"
 CASES = [
     # B-3: Rename is no longer exempt from "Open this space first".
     ("elsewhere-disables-rename", "shell/host_menus.rs",
-     ".partition(|e| e.item == MenuItemId::Space(SpaceMenuItem::Rename));", ".partition(|_| false);",
+     "                    | SpaceMenuItem::Rename\n                    | SpaceMenuItem::Close,\n                ) => e,",
+     "                    | SpaceMenuItem::Close,\n                ) => e,",
      T + "entry::rename_enabled_on_another_space_row"),
     # A pick after its space left the snapshot still runs.
     ("rename-scope-ignores-removal", "shell/host_menus.rs",
@@ -38,8 +39,7 @@ CASES = [
      T + "entry::double_tap_tab_moves_once_then_opens"),
     # Rename Space listed in the Terminal menu too.
     ("rename-space-in-terminal-menu", "native_menus.rs",
-     "row.info.command != Command::Find && row.info.command != Command::RenameWorkspace",
-     "row.info.command != Command::Find", T + "entry::rename_space_only_in_space_menu"),
+     "        && row.info.command != Command::RenameWorkspace\n", "", T + "entry::rename_space_only_in_space_menu"),
     # B-7: an empty tab or space name is sent (Herdr 1; a Herdr 2 one is the
     # document's automatic name, #144 D3, so the guard asks the target).
     ("empty-tab-sent", "shell/rename/send.rs", "if text.is_empty() && !target.allows_empty() {",
@@ -98,8 +98,8 @@ CASES = [
      T + "terminal::order_committed_dismissed_restored"),
     # #138's gate widened: the rename field no longer blocks a text retirement.
     ("retirement-ignores-rename", "input_retirement.rs",
-     "        if self.native_field_open() {\n            return;\n        }\n        if self.terminal.input.requires_gesture()",
-     "        if self.search_open() {\n            return;\n        }\n        if self.terminal.input.requires_gesture()",
+     "        if self.native_field_open() && self.local_palette_retirement().is_none() {\n            return;\n        }\n        if self.terminal.input.requires_gesture()",
+     "        if self.search_open() && self.local_palette_retirement().is_none() {\n            return;\n        }\n        if self.terminal.input.requires_gesture()",
      T + "terminal::no_retirement_while_rename_open"),
     # AC15, as #144 D3 keeps it: Herdr 2 treated as Herdr 1 (its pane is
     # renamed; D3 renames only the document's spaces and tabs).
@@ -136,8 +136,8 @@ CASES = [
     ("no-tap-hold", "shell/rename.rs", "                    self.terminal.input.hold_until_tap(reason);\n", "",
      T + "reconnect::typing_after_close_waits_for_tap"),
     ("hold-ignored-by-commit", "terminal_input.rs",
-     "if self.cancelled || self.tap_hold.is_some() || self.destination.is_none()",
-     "if self.cancelled || self.destination.is_none()", T + "reconnect::typing_after_target_removed_waits_for_tap"),
+     "        if self.cancelled\n            || self.tap_hold.is_some()\n            || self.destination.is_none()",
+     "        if self.cancelled\n            || self.destination.is_none()", T + "reconnect::typing_after_target_removed_waits_for_tap"),
     # #270: a native retirement receipt ends the hold without a tap.
     ("retirement-ends-hold", "terminal_input.rs",
      "        if self.cancelled {\n            self.composition = Input::default();\n            self.cancelled = false;",
