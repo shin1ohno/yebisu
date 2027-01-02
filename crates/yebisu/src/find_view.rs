@@ -4,6 +4,7 @@ use crate::{
     app::Smoke,
     find::{Search, State, adapter},
     input_port::{InputField, field::Look, world::field},
+    kept::Kind,
     live::Live,
     shell::style::text,
 };
@@ -47,15 +48,6 @@ impl FindBar {
     }
 }
 
-/// Where a refused Find request was aimed. The retry runs only while the
-/// host, its link generation and the board selection are unchanged, so a
-/// request never opens search on a destination the owner did not ask for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OpenRetry {
-    host: String,
-    generation: u64,
-    selection: u64,
-}
 pub(crate) fn available(terminal: &crate::terminal_view::TerminalView) -> bool {
     terminal.open
         && !terminal.core_mode
@@ -95,22 +87,31 @@ impl Smoke {
         // An ended bar makes way for a search of the terminal shown now; its
         // query stays in the field.
         self.retire_find();
-        // Every attempt consumes a pending retry; only a busy mailbox re-arms it.
-        self.find_open_retry = None;
-        if !available(&self.terminal) {
+        // Every attempt consumes one that waits; only a busy reader keeps it.
+        self.kept.drop_find();
+        if !available(&self.terminal) || self.request_waits() {
             self.terminal.live.status = State::Unsupported.label().into();
             cx.notify();
             return;
         }
         let inbox = self.terminal.link.inbox.clone();
-        let Ok(live) = inbox.try_lock() else {
-            // The reader thread holds the mailbox while it applies a
-            // publication (link.rs). The UI thread never waits on it: keep
-            // the request and submit it again from the next draw, so a busy
-            // reader cannot drop the owner's Find (#160).
-            self.find_open_retry = Some(self.find_open_target());
-            cx.notify();
-            return;
+        let live = match self.free_state(&inbox) {
+            Ok(Some(live)) => live,
+            busy => {
+                let kept = busy.map(drop).and_then(|()| {
+                    self.keep(Kind::Find, |this, window, cx| {
+                        if this.top_surface().is_none() {
+                            this.open_find(window, cx);
+                        }
+                        Ok(())
+                    })
+                });
+                if let Err(error) = kept {
+                    self.terminal.live.status = error.to_string();
+                }
+                cx.notify();
+                return;
+            }
         };
         if !adapter::capable(&live) {
             return;
@@ -140,7 +141,7 @@ impl Smoke {
     /// From the moment the person asks for the search: what they type next
     /// is for it, also while a busy reader keeps the bar from opening.
     pub(crate) fn find_asked(&self) -> bool {
-        self.find.is_some() || self.find_open_retry.is_some()
+        self.find.is_some() || self.kept.has_find()
     }
 
     /// A key or a text in the search field.
@@ -208,33 +209,9 @@ impl Smoke {
         bar.end();
         true
     }
-    pub(crate) fn find_open_target(&self) -> OpenRetry {
-        OpenRetry {
-            host: self.terminal.reconnect.target.clone(),
-            generation: self.terminal.link.generation,
-            selection: self.board.selection,
-        }
-    }
-    /// Called from every draw: submits a Find the busy mailbox refused once
-    /// the current effects settle (outside `render`), for the same target.
-    pub(crate) fn schedule_find_open_retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(request) = self.find_open_retry.take() else {
-            return;
-        };
-        if self.find.is_some() || request != self.find_open_target() || self.top_surface().is_some()
-        {
-            return;
-        }
-        self.find_open_retry = Some(request.clone());
-        cx.defer_in(window, move |this, window, cx| {
-            if this.find_open_retry.as_ref() == Some(&request) {
-                this.open_find(window, cx);
-            }
-        });
-    }
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Closing also withdraws a Find still waiting for the mailbox.
-        let waited = self.find_open_retry.take().is_some();
+        let waited = self.kept.drop_find();
         if !self.retire_find() && !waited {
             return;
         }

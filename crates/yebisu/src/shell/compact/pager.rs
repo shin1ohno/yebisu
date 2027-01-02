@@ -3,6 +3,7 @@ use crate::{
     app::Smoke,
     board::{Navigation, Target, snapshot},
     core::Command,
+    kept::Kind,
     shell::style::{color, metric, text},
 };
 use gpui::{
@@ -244,6 +245,10 @@ impl Smoke {
         };
         let pane = &shown.panes.ids[index];
         // An overlapping click while the peer acknowledges this focus is a no-op.
+        // So is one while the first waits for the reader (`kept.rs`).
+        if !shown.core && self.request_waits() {
+            return;
+        }
         if !shown.core
             && self.terminal.navigating.as_ref().is_some_and(|navigation| {
                 navigation.boot == shown.boot
@@ -265,8 +270,14 @@ impl Smoke {
 
     fn focus_herdr1_page(&mut self, shown: &Pager, id: &str) -> crate::Result<()> {
         let unavailable = || crate::Error::Ssh("Pane unavailable; try again".into());
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let (shown, id) = (shown.clone(), id.to_owned());
+            return self.keep(Kind::Moves, move |this, _, _| {
+                this.focus_herdr1_page(&shown, &id)
+            });
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal.link.inbox.try_lock().map_err(|_| unavailable())?;
         let current = snapshot(&live).ok_or_else(unavailable)?;
         if !live.connected
             || live.version_mismatch.get().is_some()

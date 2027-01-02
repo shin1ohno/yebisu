@@ -1,5 +1,6 @@
 //! Actual Smoke/Link adapters, never fake OS delivery receipts.
 use super::*;
+use crate::input_port::tests::support::{terminal, texts};
 use gpui::{AppContext, TestAppContext};
 fn target() -> TargetContext {
     TargetContext {
@@ -174,7 +175,9 @@ fn with_reader_lock<T>(
 ) -> T {
     let (locked, wait_locked) = mpsc::channel();
     let (release, wait_release) = mpsc::channel::<()>();
-    std::thread::scope(|scope| {
+    std::thread::scope(move |scope| {
+        // Gone with this closure, so a failure in `during` frees the lock.
+        let release = release;
         scope.spawn(move || {
             let _guard = inbox.lock().unwrap_or_else(|e| e.into_inner());
             let _ = locked.send(());
@@ -296,16 +299,76 @@ fn refused_tap_keeps_the_open_terminal_and_busy_keeps_the_single_use_tag(cx: &mu
         assert!(this.notifications.status.contains("Disconnected"));
         assert!(this.notifications.posted.iter().all(|p| p.tag != "gone"));
         let inbox = this.terminal.link.inbox.clone();
+        let tagged = |this: &Smoke| this.notifications.posted.iter().any(|p| p.tag == "busy");
         with_reader_lock(&inbox, || this.open_notification("busy", false, cx));
         assert!(this.terminal.open);
-        assert!(this.notifications.status.contains("Busy"));
-        assert!(
-            this.notifications.posted.iter().any(|p| p.tag == "busy"),
-            "a transient Busy must not spend the tag"
-        );
+        assert!(this.kept.waits(), "the tap waits for the reader");
+        assert!(tagged(this), "a tap that waits must not spend the tag");
+        with_reader_lock(&inbox, || this.open_notification("busy", false, cx));
+        assert!(this.notifications.status.contains("Busy"), "one at a time");
+        assert!(tagged(this), "a transient Busy must not spend the tag");
+        // The reader hangs, and the tap is over.
+        let later = Instant::now() + Duration::from_secs(60);
+        this.poll_input_transport(later, cx);
+        assert!(!this.kept.waits());
+        assert!(tagged(this), "it can be tapped again");
         this.open_notification("busy", false, cx);
         assert!(this.notifications.posted.iter().all(|p| p.tag != "busy"));
     });
+}
+
+/// The reader applies a publication as the person taps the notification of the
+/// terminal shown, or of one at another host. What is typed next is for the
+/// terminal the tap leads to.
+#[gpui::test]
+fn a_tap_waits_for_a_busy_reader_and_leads_what_is_typed(cx: &mut TestAppContext) {
+    for elsewhere in [false, true] {
+        let mut desk = terminal(cx);
+        let inbox = desk.update(|this, _, _| {
+            let target = TargetContext {
+                host: this.terminal.reconnect.target.clone(),
+                generation: this.terminal.link.generation,
+                boot: "boot-v1".into(),
+                pane: Some("w1:p3".into()),
+                ..target()
+            };
+            this.notifications.posted.push_back(Posted {
+                tag: "done".into(),
+                target,
+                received: Instant::now(),
+            });
+            this.terminal.link.inbox.clone()
+        });
+        let mut left = None;
+        if elsewhere {
+            desk.update(|this, _, _| this.select_host("other-host"));
+            let (client, wire) = desk.next_peer_keeping_the_old();
+            desk.install(client);
+            desk.until("the other host", Smoke::typing_is_live);
+            left = Some(wire);
+        }
+        with_reader_lock(&inbox, || {
+            desk.update(|this, _, cx| this.open_notification("done", false, cx));
+            desk.press("k");
+            desk.frames();
+            let told = desk.update(|this, _, _| this.notifications.status.clone());
+            assert_eq!((told.as_str(), desk.notice()), ("", None));
+            assert!(desk.update(|this, _, _| this.kept.waits()));
+        });
+        desk.until("the terminal", |this| {
+            !this.kept.waits() && this.terminal.navigating.is_none() && !this.typing_waits()
+        });
+        if let Some(wire) = left {
+            let other = std::mem::replace(&mut desk.wire, wire);
+            assert_eq!(texts(&other), [""; 0], "the host that was left");
+        }
+        assert_eq!(desk.requests(), ["pane.focus"], "elsewhere: {elsewhere}");
+        assert_eq!(desk.received(), ["w1:p3:k"], "elsewhere: {elsewhere}");
+        desk.update(|this, _, _| {
+            assert!(this.notifications.posted.is_empty(), "the tag is spent");
+            this.terminal.link.pause();
+        });
+    }
 }
 
 #[gpui::test]

@@ -113,3 +113,48 @@ fn a_lost_connection_ends_its_requests_and_not_a_change_of_host() {
         assert_eq!(switch.answers(), []);
     }
 }
+
+/// A request that waits for the reader (`kept.rs`) is asked for already. What
+/// is typed for it is for the answer of what is sent in the end.
+#[test]
+fn a_request_that_was_not_sent_yet_keeps_its_place() {
+    let (mut switch, id, now) = asked(Until::Sent);
+    let later = now + Duration::from_secs(60);
+    switch.settle(&live(), G, true, later);
+    assert_eq!(switch.asked(), Some(id), "as long as it takes");
+    assert!(!switch.awaits_projection());
+    assert_eq!(switch.ask(Until::Projection, later), id);
+    assert!(switch.awaits_projection() && !switch.projection_expired(later));
+    assert!(switch.projection_expired(later + PROJECTION));
+    switch.end_projection(Some(pane(G, "p2")));
+    assert_eq!(switch.answers(), [(id, pane(G, "p2"))]);
+
+    // It is not sent after all, or its connection is gone.
+    let unsent = switch.ask(Until::Sent, later);
+    switch.end_unsent(id, None);
+    assert_eq!(switch.asked(), Some(unsent), "the end of an older one");
+    switch.end_unsent(unsent, None);
+    assert_eq!((switch.asked(), switch.answers().len()), (None, 1));
+    switch.ask(Until::Sent, later);
+    switch.disconnected();
+    assert_eq!(switch.asked(), None);
+}
+
+/// A tapped notification of another host: its view answers what was asked for
+/// at the one shown. A Herdr 2 command given there meanwhile is one of its own.
+#[test]
+fn a_request_that_waits_goes_on_in_the_view_it_leads_to() {
+    let (mut shown, id, now) = asked(Until::Sent);
+    let command = shown.ask(Until::Command(4), now);
+    assert_eq!(left(&shown), [id, command]);
+    let mut other = Switch::default();
+    let host = other.ask(Until::Frame, now);
+    other.resume(shown.take_unsent());
+    assert_eq!(
+        (left(&shown), left(&other)),
+        (vec![command], vec![host, id])
+    );
+    assert_eq!(other.ask(Until::Projection, now), id);
+    other.end_projection(Some(pane(G, "p2")));
+    assert_eq!(other.answers(), [(id, pane(G, "p2"))]);
+}

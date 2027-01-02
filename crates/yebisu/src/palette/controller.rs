@@ -292,7 +292,7 @@ impl Smoke {
             if self.find.is_none() {
                 // A retry belongs to this still-visible palette, not a later
                 // terminal owner. A fresh activation will recheck the inbox.
-                self.find_open_retry = None;
+                self.kept.drop_find();
                 if let Some(session) = self.actions.palette.session.as_mut() {
                     session.notice = Some("Find: host state unavailable".into());
                 }

@@ -35,6 +35,8 @@ mod observation;
 mod history_device;
 
 #[cfg(any(target_os = "ios", test))]
+mod kept;
+#[cfg(any(target_os = "ios", test))]
 mod link;
 #[cfg(any(target_os = "ios", test))]
 mod live;

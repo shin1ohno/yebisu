@@ -162,7 +162,7 @@ fn exercise(
             start + Duration::from_secs(seconds),
             |r| {
                 callbacks += 1;
-                this.open_notification_at(
+                let _ = this.open_notification_at(
                     &r.tag,
                     r.action_id.is_some(),
                     start + Duration::from_secs(seconds),
@@ -187,7 +187,7 @@ fn exercise(
                 start + Duration::from_secs(seconds + 1),
                 |r| {
                     callbacks += 1;
-                    this.open_notification_at(
+                    let _ = this.open_notification_at(
                         &r.tag,
                         false,
                         start + Duration::from_secs(seconds + 1),

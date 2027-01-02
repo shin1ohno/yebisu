@@ -220,6 +220,7 @@ impl Smoke {
         }
         self.publish_pastes(cx);
         self.forget_refused_pastes();
+        self.expire_kept_acts(now, cx);
         let (board, shown) = (&self.board, &self.terminal);
         let current = |generation| board.terminals(shown).any(|v| v.link.current(generation));
         self.input_port.releases.keep(current);

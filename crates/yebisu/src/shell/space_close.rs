@@ -33,7 +33,7 @@ use super::{
     tab_row::HOST_UNAVAILABLE,
 };
 use crate::shell::text_size::TextPoints as _;
-use crate::{app::Smoke, board::snapshot, core::DocSpace};
+use crate::{app::Smoke, board::snapshot, core::DocSpace, kept::Kind};
 use gpui::{
     AnyElement, Context, Pixels, Point, Role, anchored, deferred, div, prelude::*, px, rgb,
 };
@@ -390,12 +390,19 @@ impl Smoke {
         self.handoff.cancel();
         self.handoff.selection = None;
         self.actions.palette.retire();
+        let inbox = self.terminal.link.inbox.clone();
+        let Some(mut live) = self.free_state(&inbox)? else {
+            let focused =
+                snapshot(&self.terminal.live).and_then(|s| s.focused_workspace_id.as_ref());
+            let kind = if focused == Some(&target.space) {
+                Kind::Moves
+            } else {
+                Kind::Stays
+            };
+            let target = target.clone();
+            return self.keep(kind, move |this, _, _| this.close_workspace(&target));
+        };
         let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
         let shown =
             snapshot(&live).ok_or_else(|| crate::Error::Ssh("Waiting for snapshot".into()))?;
         if !Method::WorkspaceClose.advertised_in(&live.methods) {

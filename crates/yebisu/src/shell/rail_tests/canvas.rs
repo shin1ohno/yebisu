@@ -320,6 +320,17 @@ fn rail_menu_refuses_an_agent_after_the_connection_changes(cx: &mut TestAppConte
 
 #[gpui::test]
 fn rail_new_tab_waits_for_the_drawn_workspace(cx: &mut TestAppContext) {
+    rail_new_tab(cx, false);
+}
+
+/// The reader applies a publication as New tab is tapped: the space is asked
+/// for once that is done, and the tab after it.
+#[gpui::test]
+fn rail_new_tab_waits_for_a_busy_reader(cx: &mut TestAppContext) {
+    rail_new_tab(cx, true);
+}
+
+fn rail_new_tab(cx: &mut TestAppContext, busy: bool) {
     let (view, cx) = show(cx, "alpha");
     let (client, receipts) =
         crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
@@ -342,7 +353,15 @@ fn rail_new_tab_waits_for_the_drawn_workspace(cx: &mut TestAppContext) {
     }
     cx.run_until_parked();
     press_rail_row(cx, "rail-item-3");
+    let inbox = view.read_with(cx, |this, _| this.terminal.link.inbox.clone());
+    let reader = busy.then(|| inbox.lock().unwrap_or_else(|error| panic!("{error}")));
     click_rail_row(cx, "rail-menu-new-tab");
+    if busy {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |this, _| this.request_waits()));
+    }
+    drop(reader);
     let mut commands = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
     while commands.len() < 2 {

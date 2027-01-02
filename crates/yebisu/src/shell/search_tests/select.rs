@@ -274,7 +274,19 @@ fn post_send_failure_does_not_reopen(cx: &mut TestAppContext) {
 /// sidebar tap (no search) lets the next key reach the new pane once.
 #[gpui::test]
 fn control_sidebar_tap_then_key_reaches_the_pane(cx: &mut TestAppContext) {
+    tap_then_key(cx, false);
+}
+
+/// The same while the reader applies a publication, as it happened in CI.
+#[gpui::test]
+fn control_sidebar_tap_with_a_busy_reader_reaches_the_pane(cx: &mut TestAppContext) {
+    tap_then_key(cx, true);
+}
+
+fn tap_then_key(cx: &mut TestAppContext, busy: bool) {
     let (view, receipts, cx) = terminal(cx);
+    let inbox = view.read_with(cx, |this, _| this.terminal.link.inbox.clone());
+    let reader = busy.then(|| inbox.lock().unwrap_or_else(|e| panic!("reader: {e}")));
     view.update(cx, |this, _| {
         let tap = SidebarTap::Space {
             host: "A".into(),
@@ -286,6 +298,7 @@ fn control_sidebar_tap_then_key_reaches_the_pane(cx: &mut TestAppContext) {
             panic!("fixture: the tap navigates: {error}");
         }
     });
+    drop(reader);
     moved_to(&view, cx, "w2:p2");
     typed_once(&view, &receipts, cx, "w2:p2", "x");
 }

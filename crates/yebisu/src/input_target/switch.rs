@@ -25,10 +25,13 @@ pub(crate) enum Until {
     Command(u64),
     /// Another host or space: the first terminal its connection names.
     Frame,
+    /// Herdr 1: nothing yet. The request waits for the reader (`kept.rs`),
+    /// and what answers it is known once it is sent.
+    Sent,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Asked {
+pub(crate) struct Asked {
     id: u64,
     until: Until,
     deadline: Option<Instant>,
@@ -49,18 +52,29 @@ impl Switch {
     /// An older switch keeps its own answer: what was typed for it does not
     /// wait for the newer one.
     pub(crate) fn ask(&mut self, until: Until, now: Instant) -> u64 {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let limit = match until {
             Until::Projection => Some(PROJECTION),
             Until::Command(_) => Some(COMMAND),
             // Bounded by the dial.
-            Until::Frame => None,
+            Until::Frame | Until::Sent => None,
         };
+        let deadline = limit.and_then(|limit| now.checked_add(limit));
+        // What was typed for a request that waited is for its answer.
+        if matches!(until, Until::Projection | Until::Sent)
+            && let Some(unsent) = self
+                .asked
+                .iter_mut()
+                .find(|asked| asked.until == Until::Sent)
+        {
+            (unsent.until, unsent.deadline) = (until, deadline);
+            return unsent.id;
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         self.newest = Some(id);
         self.asked.push(Asked {
             id,
             until,
-            deadline: limit.and_then(|limit| now.checked_add(limit)),
+            deadline,
         });
         id
     }
@@ -92,27 +106,43 @@ impl Switch {
         all.rev().find(|(of, _)| *of == id).map(|(_, to)| to)
     }
 
-    fn projection(&self) -> Option<&Asked> {
-        self.asked
-            .iter()
-            .find(|asked| asked.until == Until::Projection)
+    fn first(&self, until: Until) -> Option<&Asked> {
+        self.asked.iter().find(|asked| asked.until == until)
     }
     /// Whether a Herdr 1 request waits for its projection. A view has one at
     /// a time.
     pub(crate) fn awaits_projection(&self) -> bool {
-        self.projection().is_some()
+        self.first(Until::Projection).is_some()
     }
     /// Whether that request had its time.
     pub(crate) fn projection_expired(&self, now: Instant) -> bool {
-        self.projection().is_some_and(|asked| asked.expired(now))
+        self.first(Until::Projection)
+            .is_some_and(|asked| asked.expired(now))
     }
     /// `shown` is what the request led to; `None`: it did not happen, and
     /// what was typed for it has no terminal.
     pub(crate) fn end_projection(&mut self, shown: Option<Target>) {
-        if let Some(id) = self.projection().map(|asked| asked.id) {
-            self.asked.retain(|asked| asked.id != id);
-            self.answered.extend(shown.map(|target| (id, target)));
+        if let Some(id) = self.first(Until::Projection).map(|asked| asked.id) {
+            self.end(id, shown);
         }
+    }
+    /// The same for request `id`, if it waits still and is not sent after all.
+    pub(crate) fn end_unsent(&mut self, id: u64, shown: Option<Target>) {
+        if self.first(Until::Sent).is_some_and(|asked| asked.id == id) {
+            self.end(id, shown);
+        }
+    }
+    fn end(&mut self, id: u64, shown: Option<Target>) {
+        self.asked.retain(|asked| asked.id != id);
+        self.answered.extend(shown.map(|target| (id, target)));
+    }
+    /// The request that waits leads to another view, which answers it.
+    pub(crate) fn take_unsent(&mut self) -> Option<Asked> {
+        let at = self.asked.iter().position(|a| a.until == Until::Sent)?;
+        Some(self.asked.remove(at))
+    }
+    pub(crate) fn resume(&mut self, unsent: Option<Asked>) {
+        self.asked.extend(unsent);
     }
 
     /// The connection a request was made on is gone. A switch to another
@@ -128,7 +158,7 @@ impl Switch {
         let answered = &mut self.answered;
         self.asked.retain(|asked| {
             let shown = match asked.until {
-                Until::Projection => return true,
+                Until::Projection | Until::Sent => return true,
                 Until::Command(serial) if live.core.answered >= serial => {
                     let led = live.core.led.iter().find(|(of, _)| *of == serial);
                     live.snapshot

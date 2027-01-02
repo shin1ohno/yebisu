@@ -476,9 +476,12 @@ impl Smoke {
         ) else {
             return;
         };
-        let available = crate::actions::catalog(&self.terminal)
-            .iter()
-            .any(|a| a.info.command == Command::Zoom && a.available);
+        // Nobody asked for it, so it does not wait for a busy reader as an act
+        // of the person does (`kept.rs`): the next frame sees anew.
+        let available = matches!(self.free_state(&self.terminal.link.inbox), Ok(Some(_)))
+            && crate::actions::catalog(&self.terminal)
+                .iter()
+                .any(|a| a.info.command == Command::Zoom && a.available);
         if available && self.run_action(Command::Zoom).is_ok() {
             self.shell
                 .single_pane
