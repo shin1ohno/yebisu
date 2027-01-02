@@ -6,6 +6,8 @@ use super::{
     observer::{self, On},
     system,
 };
+#[cfg(not(target_os = "ios"))]
+use yebisu_check::event::Size;
 use yebisu_check::event::{Pointer, Rect, TouchPhase};
 
 /// Its protected files closed, some ten seconds after a lock, or are open again.
@@ -18,10 +20,34 @@ pub(crate) fn wifi(on: bool) {
     system::network::tell(on.then(|| "en0".to_owned()).into_iter());
 }
 
+/// The owner took a picture of the screen.
+pub(crate) fn screenshot() {
+    system::screenshot();
+}
+
+/// iPadOS put an image on the pasteboard, and nothing else.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn copied_an_image() {
+    super::rig::copied(&["com.apple.uikit.image", "public.png"]);
+}
+#[cfg(target_os = "ios")]
+pub(crate) const fn copied_an_image() {}
+
 /// What touches the glass from now on.
 pub(crate) fn touches_with(pointer: Pointer) {
     observer::touched(On::Window, TouchPhase::Began, pointer, (0.0, 0.0));
 }
+
+/// The size of the iPad's screen, in points.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn screen(w: f32, h: f32) {
+    pretend::uikit(Some(Sample {
+        screen: Some(Size { w, h }),
+        ..Sample::default()
+    }));
+}
+#[cfg(target_os = "ios")]
+pub(crate) const fn screen(_: f32, _: f32) {}
 
 /// UIKit's row above its keyboard, with these keys from left to right; `None` takes it
 /// away.

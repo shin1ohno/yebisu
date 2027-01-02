@@ -25,6 +25,8 @@ use yebisu_check::{
 
 thread_local! {
     static PASTEBOARD: Cell<i64> = const { Cell::new(0) };
+    static TYPES: RefCell<Vec<&'static str>> =
+        RefCell::new(vec!["com.example.notes", "public.utf8-plain-text"]);
 }
 
 /// The test platform does not count what is put on its pasteboard.
@@ -38,12 +40,17 @@ pub(crate) fn pasteboard_count() -> Option<i64> {
     Some(PASTEBOARD.get())
 }
 
-/// What UIKit would name for a text another app copied.
+/// What UIKit would name for a text another app copied, or for what [`copied`] says.
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn pasteboard_types() -> Vec<String> {
-    ["com.example.notes", "public.utf8-plain-text"]
-        .map(str::to_owned)
-        .to_vec()
+    TYPES.with_borrow(|types| types.iter().map(|name| (*name).to_owned()).collect())
+}
+
+/// Another app, or iPadOS itself, put something of these types there.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn copied(types: &[&'static str]) {
+    TYPES.replace(types.to_vec());
+    wrote_pasteboard();
 }
 
 /// A connected terminal with a running tape.

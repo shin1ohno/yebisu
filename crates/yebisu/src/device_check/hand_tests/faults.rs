@@ -19,7 +19,7 @@ pub(super) struct Fault {
 // ---- what yebisu could do wrong
 
 /// yebisu sends `event` to the pane that has the focus, asked by nobody.
-fn slip(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
+pub(super) fn slip(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
     ipad.app(|this, _, _| {
         this.refresh_terminal_input();
         if let Some(destination) = this.terminal.input.destination.clone() {
@@ -30,7 +30,7 @@ fn slip(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
 
 /// [`slip`] within a gesture. The record does not know of it, so this waits
 /// until the host has it.
-fn send(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
+pub(super) fn send(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
     ipad.arrive();
     let before = ipad.arrived();
     slip(ipad, event);
@@ -46,7 +46,7 @@ pub(super) fn send_text(ipad: &mut Ipad<'_>, text: &str) {
     send(ipad, ClientPaneInputEvent::TextCommit(text.into()));
 }
 
-fn send_key(ipad: &mut Ipad<'_>, code: ClientKeyCode, kind: ClientKeyKind) {
+pub(super) fn send_key(ipad: &mut Ipad<'_>, code: ClientKeyCode, kind: ClientKeyKind) {
     send(
         ipad,
         ClientPaneInputEvent::Key {
@@ -114,12 +114,13 @@ fn repeat_on(ipad: &mut Ipad<'_>, key: &'static str) {
     }
 }
 
+/// A test for each row, and the list of all rows of a stage.
 macro_rules! faults {
     ($($test:ident: $gesture:literal, [$($at:expr => $bend:expr,)*],
         fails $fails:expr, open $open:expr;)*) => {
-        pub(super) const FAULTS: &[(&str, Fault)] = &[$((
+        pub(super) const FAULTS: &[(&str, $crate::device_check::hand_tests::faults::Fault)] = &[$((
             stringify!($test),
-            Fault {
+            $crate::device_check::hand_tests::faults::Fault {
                 gesture: $gesture,
                 bends: &[$(($at, $bend),)*],
                 fails: &$fails,
@@ -136,6 +137,7 @@ macro_rules! faults {
         )*
     };
 }
+pub(super) use faults;
 
 faults! {
     a_letter_of_a_command_is_doubled: "keys.printf",

@@ -430,24 +430,14 @@ impl Smoke {
         if !event.is_held {
             self.terminal.end_reason();
         }
-        #[cfg(target_os = "ios")]
-        if let Some(action) = herdr_uikit::native_edit_action() {
-            use crate::edit_menu::{EditAction, MenuToken};
-            use herdr_uikit::NativeEditAction;
-            #[cfg(target_abi = "sim")]
+        if let Some((action, token)) = crate::edit_menu::native_edit() {
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
             if std::env::var_os("YEBISU_NATIVE_QA").is_some() {
                 self.observation.record(serde_json::json!({
                     "kind":"native-consumer", "action":format!("{action:?}"), "modal":self.settings_modal
                 }));
             }
-            let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
             if token.is_some() || self.terminal_focus.is_focused(window) {
-                let action = match action {
-                    NativeEditAction::Copy => EditAction::Copy,
-                    NativeEditAction::Cut => EditAction::Cut,
-                    NativeEditAction::Paste => EditAction::Paste,
-                    NativeEditAction::SelectAll => EditAction::SelectAll,
-                };
                 self.native_menu_action(action, token, window, cx);
                 return;
             }
@@ -787,8 +777,7 @@ impl Smoke {
             cx.stop_propagation();
             return;
         }
-        #[cfg(target_os = "ios")]
-        if herdr_uikit::native_edit_action().is_some() {
+        if crate::edit_menu::native_edit().is_some() {
             cx.stop_propagation();
             return;
         }

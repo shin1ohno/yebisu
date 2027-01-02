@@ -23,6 +23,34 @@ pub(crate) enum EditAction {
     SelectAll,
 }
 
+/// UIKit's own Copy, Cut, Paste or Select All that the running key stands for, with the
+/// menu of a long press it was picked from; the menu bar and a chord have none.
+#[cfg(target_os = "ios")]
+pub(crate) fn native_edit() -> Option<(EditAction, Option<MenuToken>)> {
+    use herdr_uikit::NativeEditAction;
+    let action = match herdr_uikit::native_edit_action()? {
+        NativeEditAction::Copy => EditAction::Copy,
+        NativeEditAction::Cut => EditAction::Cut,
+        NativeEditAction::Paste => EditAction::Paste,
+        NativeEditAction::SelectAll => EditAction::SelectAll,
+    };
+    let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
+    Some((action, token))
+}
+/// A test says what UIKit would.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn native_edit() -> Option<(EditAction, Option<MenuToken>)> {
+    #[cfg(test)]
+    return PICKED.get();
+    #[cfg(not(test))]
+    None
+}
+#[cfg(all(test, not(target_os = "ios")))]
+thread_local! {
+    pub(crate) static PICKED: std::cell::Cell<Option<(EditAction, Option<MenuToken>)>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The names the device session records them by.
 #[cfg(any(test, feature = "device-check"))]
 impl MenuToken {

@@ -235,7 +235,7 @@ impl Ipad<'_> {
         });
     }
 
-    fn dispatch(&mut self, event: PlatformInput) -> bool {
+    pub(super) fn dispatch(&mut self, event: PlatformInput) -> bool {
         let done = self
             .cx
             .update(|window, cx| window.dispatch_event(event, cx));

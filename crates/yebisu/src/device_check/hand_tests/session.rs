@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 use yebisu_check::{
-    catalog::{Catalog, Gesture},
+    catalog::{Catalog, Gesture, Need},
     result::{Build, ClaimResult},
     session::Standing,
 };
@@ -85,6 +85,7 @@ fn open<'a>(
         this.setup.loaded = true;
         this.start_device_check_in(sessions, Some(catalog), None, cx);
     });
+    ipad.has_a_key();
     ipad
 }
 
@@ -157,6 +158,9 @@ impl<'a> Hand<'a> {
             doing(ipad) || matches!(card(ipad), Some(Card::Setup(_) | Card::Summary(_)))
         });
         if matches!(card(&mut self.ipad), Some(Card::Setup(_))) {
+            if self.stage_needs(Need::HardwareKeyboard) {
+                self.ipad.attach_keyboard();
+            }
             self.finger_on("device-check-ready");
             self.ipad.settles("the hand's turn", doing);
         }
@@ -166,6 +170,13 @@ impl<'a> Hand<'a> {
         // The card is read before a hand moves.
         self.ipad.wait(700);
         Some(gesture)
+    }
+
+    /// Whether the page on the screen asks the owner for this.
+    fn stage_needs(&mut self, need: Need) -> bool {
+        let gesture = gesture(&mut self.ipad);
+        let stage = gesture.and_then(|gesture| self.catalog.stage(&gesture.stage));
+        stage.is_some_and(|stage| stage.needs.contains(&need))
     }
 
     /// Answers a question of the card with a finger on the choice.
