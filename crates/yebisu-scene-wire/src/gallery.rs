@@ -231,15 +231,18 @@ pub struct GalleryStep {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GalleryStepState {
-    /// Not done yet.
+    /// Not done yet, or taken away since. On the card of content that nobody approved yet
+    /// all steps wait, with what they change of the person's.
     #[default]
     Waiting,
-    /// For this very content: what another version has in the same place does not count.
+    /// For this very content, and it lies there now: what another version has in the same
+    /// place does not count.
     Done,
     /// The entry opens all the same.
     Failed,
-    /// A script that ran wants to change a file of the person. It changes when the
-    /// person approves that.
+    /// The content is approved, and this change to a file of the person is not: a script
+    /// that ran wants it, or something else lies there by now. It changes when the person
+    /// approves that.
     Asks,
     #[serde(other)]
     Unknown,

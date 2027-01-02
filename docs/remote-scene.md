@@ -202,14 +202,35 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   `facts.steps` is ever cut, and a character that would not be seen stands there as `\u{…}`. If they do not fit into one
   message, the answer is `failed` and nothing can be approved. So a client shows all steps of an `approval`, and each of
   these texts to its end. `needs` names them in words, may be shortened, and is not enough to approve.
-- **The card of an update.** An update takes the installed version back first. So a change to a file of the person is
-  shown from that file as it is without the installed version. The `state` of a step is `done` only for this very
-  content: what the installed version has in the same place is another step, and the one on the card is `waiting`. Its
-  `why` says whether the installed version has the same there or something else, and its `difference` ends with how the
-  two differ: the file, the hook, or each file of a folder that is another one, is new or goes. Where that is no text or
-  too long, `why` says that it cannot be shown, and the step is done all the same, because nothing of the person is lost
-  there. One approval is enough. Another question comes only if a script changes one of the person's files in a way that
-  they did not allow before, or if such a file changed since the card.
+- **The state of a step** follows from what lies there now and from what is allowed now. It is `done` only for this very
+  content and only while that lies there; if somebody took it away it is `waiting`, and `install` puts it back without a
+  question. It is `asks` where the content is approved and a change of it to a file of the person is not, for example
+  because they wrote something of their own there since. What an entry has in place is allowed, whatever other entries
+  add or take away below it: it is not asked for again, and comes back after a `stop`. So an `approval` of content that
+  is approved has a step that `asks`, and one of other content has only steps that wait or that the host will not do. In
+  an `approval` a step that is `done` and runs nothing has no `difference`, because a yes changes nothing there;
+  `details` say what it did.
+- **The card says what will be written,** with the names that the mods of the entry get on this host: a hook that runs a
+  file of a mod stands there with the folder that this mod will have. If such a name changes before the answer, the
+  `hash` is another one and the card comes again. An entry keeps its names over updates and while it is stopped.
+- **The card of an update.** An update takes the installed version back. So a change to a file of the person is shown
+  from that file as it is without the installed version, and each step is `waiting`, also where the installed version
+  has the same. Its `why` says whether the installed version has the same there or something else, whatever brought
+  that: a file, a folder, a script or a setting. Its `difference` ends with how the two differ: the file, the hook, or
+  each file of a folder that is another one, is new or goes. Where that is no text or too long, `why` says that it
+  cannot be shown, and the step is done all the same, because nothing of the person is lost there. What the host cannot
+  know, such as what a script will make, it does not say. One approval is enough. Another question comes only if a
+  script changes one of the person's files in a way that they did not allow before, or if such a file changed since the
+  card.
+- **An update is all or nothing.** What can be checked, such as a file that another entry has in the same place, is
+  checked first: `install` is `failed` then, before a card and before any step, and `notes` of `details` say why. The
+  new version is made ready beside the one that runs, which takes the room of both for that time. If the update is
+  refused, fails, is called off or is cut by the end of `serve`, the home folder, the approval and the mods are those of
+  the version before, and the text of `failed` says so. It fails too if its steps could not be taken to their end; a
+  step that ran and failed is told and holds nothing up, as ever. If the version before cannot be brought back, the text
+  of `failed` says that and why, the entry shows as `stopped` in the list, and the first of the `notes` in the facts of
+  `details` and `approval` says it until it runs again. `start` tries it again. A version that was taken out on the way
+  comes in again after the others, so in a file that several entries change its part can have another place than before.
 - **Steps.** Some entries need more than their files: packages, a build, their own install script, a file in the home
   folder, a hook in an agent's settings. Reading finds these. `facts.steps` shows each with the whole text that would
   run, the file that would come or change, or what would come into an agent's settings. What a script does that is run
@@ -229,12 +250,24 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **A step that fails** is told in `notes`, with the end of what it said and where the log is, and its `state` is
   `failed`. The entry opens all the same. `install` tries only the failed ones again.
 - **Files of the person.** What has to lie in the home folder is linked or written there when the entry comes in, and
-  goes with `stop` and `remove`. A file that is there and would change is shown as a `difference` first and kept whole
-  beside the log; it comes back to the last space. If somebody else changed it since, what the entry brought is taken
-  out of it where that can be told; otherwise it stays, and `notes` name it and the copy. What cannot be shown whole as
-  a difference is not changed: a file that is no text, is over 4 MiB or would differ by more than 16,000 bytes, and a
-  link to something that is not there. The step is then `failed` already on the card, and its `outcome` says why. Only
-  what was shown is ever written over: a file that changed in between stays.
+  goes with `stop` and `remove`. A link leads to a file of the entry, so what somebody writes into that goes with it.
+  The files that a shell reads by itself, such as `~/.zshenv`, and the settings and notes of the agents are no links:
+  what others added to one of these stays when the entry goes. A file that is there and would change is shown as a
+  `difference` first and a copy of it is kept; it comes back to the last space. If somebody else changed it since, what
+  the entry brought is taken out of it where that can be told. What cannot be shown whole as a difference is not
+  changed: a file that is no text, is over 4 MiB or would differ by more than 16,000 bytes, and a link to something that
+  is not there. The step is then `failed` already on the card, and its `outcome` says why. Only what was shown is ever
+  written over: a file that changed in between stays.
+- **What cannot be put back is kept for good.** If the person changed such a file so that nobody can tell what the entry
+  did, or took it away, or if it cannot be read or written, the file stays as it is then, or the approved version takes
+  its place. What it was before the entry came lies from then on in the folder `kept` of the entry, in
+  `~/.local/state/yebisu-modhost/setups/<entry>/kept/<name>.<number>`, and `notes` name that place. The host never
+  deletes or changes anything in `kept`, over no `stop`, `stop` without a key, update, restart or `remove`, in whatever
+  order: only the person does, once they have what they want of it. The entry's folder stays for that long also when the
+  entry is gone, and `notes` of `remove` and `details` name `kept` as long as something is in it. The script that runs
+  two status lines, the one that was there and that of the entry (`both-status-lines.sh` in the folder of the entry),
+  goes with the entry where the status line is still the one that the host wrote. Where the person made something else
+  of that line, the script stays in the same way, because their line may run it.
 - **What a script left.** A script works on copies of the agents' settings and notes. If it changed one, the entry is
   installed without that, and `install` then answers `approval` with the difference and the state `asks`. What is added
   is what the script added, to the file as it is then. Other files that it made in its home folder come into the
@@ -251,12 +284,14 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **`facts.yours`** are lines of the documents about what only the person can do, such as an account or a key;
   `facts.left_out` are commands that are no step, each with the reason.
 - **The files of an entry** are listed once, and reading, hashing, comparing and installing go by that list. Links
-  inside a repository are followed, and the files they lead to stand in their place. Links that lead out of it, or
-  nowhere, are taken out when it is fetched. A repository may have 100,000 files and folders and 1 GiB, where an empty
-  one counts as 4 KiB; one entry may look at 60,000 names and bring 1 GiB, however many ways its links make.
-- **Two entries** share a mod folder only if every file in it is the same and no other name had to be written into it. A
-  file beside the mods has one place for all entries: if something else is there, an entry that brings another one is
-  refused, except for pictures, sounds and fonts, where the first one stays.
+  inside a repository are followed, and the files they lead to stand in their place, also in a folder that a step puts
+  somewhere. Links that lead out of it, or nowhere, are taken out when it is fetched. A repository may have 100,000
+  files and folders and 1 GiB, where an empty one counts as 4 KiB; one entry may look at 60,000 names and bring 1 GiB,
+  however many ways its links make.
+- **Two entries** share a mod folder only if every file in it is the same, no other name had to be written into it, and
+  no step of the second one runs a command, which could change it. A file beside the mods has one place for all entries:
+  if something else is there, an entry that brings another one is refused, except for pictures, sounds and fonts, where
+  the first one stays.
 - **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
   Parts that an entry's own files say are in a repository outside the gallery come from there, at the commit its link
   leads to now; `facts.others` and `needs` name both.
@@ -267,8 +302,10 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   writes them anew and would keep and run a changed copy, and the window goes back to a layout of Herdr's. What could
   not be taken back then comes as `progress`, because `all` has no notes, and is in the log.
 - **Before an entry is installed,** while its steps run or it waits for another one, `stop` and `remove` with its key
-  call that off: the step ends, the approval is forgotten, nothing is installed, and the answer is `done` with a note.
-  The `approve` that was under way is `failed`. After a `stop` without a key it is installed, but stopped.
+  call that off: the step ends, nothing is installed, and the answer is `done` with a note. The `approve` that was under
+  way is `failed`. An approval counts from the moment in which everything is in, so what was called off, failed or was
+  cut is asked for again. The same calls off an update, and then `stop` stops the version before. After a `stop` without
+  a key a first installation is installed, but stopped, and an update whose steps were ended by it is `failed`.
 - **What `stop` ends** are all programs below the window or with its mark, and everything below a step or with the mark of
   that. They have ended when the answer comes. On Linux that holds for those that detached themselves, and for those that start themselves
   anew when they are told to end. Not ended are the core and what runs in its terminals; a program that another service
@@ -282,13 +319,15 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   entry has the rights of the person, so one that means to go on can: in a terminal, by a service, by passing itself off
   as one of these, by ending its keeper as said, or by ending `serve` itself. So a client says that no mod of the gallery runs, and not that nothing of it does.
 - **`remove`** undoes everything the installation wrote, and forgets the approval. What the entry's mods saved in the
-  app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
+  app home stays, and `notes` say where. So does what the host keeps of the person's. Terminals they opened are Herdr's
+  and stay too.
 - **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
   a first installation does not. The answer comes over the link that asked, before that link closes.
 - **At every start** `serve` compares what it installed in the app home with what is approved, installed and not
-  stopped, and takes out the rest before the window starts. It does not look whether a mod changed files since, its own
-  or others: an approved mod has the rights of the person, so it could leave code anywhere, and no start could tell that
-  from the person's own work. Removing and installing an entry writes its files anew.
+  stopped, and takes out the rest before the window starts. What was cut on its way in is taken out of the app home and
+  the home folder, and what was installed before comes in again. It does not look whether a mod changed files since, its
+  own or others: an approved mod has the rights of the person, so it could leave code anywhere, and no start could tell
+  that from the person's own work. Removing and installing an entry writes its files anew.
 - `progress` may come any number of times before the last answer. One `install`, `approve` or `start` works at a time
   and others wait, which can take long while an entry is built. `details` have a queue of their own, `open` and `close`
   another one, and `list`, `stop` and `remove` never wait for that. An entry's files are made ready beside the app's, so
@@ -483,9 +522,10 @@ nothing else is different. What it decides:
   has a button "Read On" that scrolls. A name has a line of its own; above 40 letters it is shortened there and stands
   whole in the text. When the app comes back to the screen, or a card that lay above this one goes, the 0.6 s begin anew.
   Other content than approved comes back as a new card that says so.
-- **A second approval,** for what a script wants to change, says that it is another question than the first one and names
-  the steps that wait. First stands what it asks for (`asks`), then what the host still does, last what it has done, each
-  with its state.
+- **A second approval,** for what a script wants to change or for a file that is another one by now, says that it is
+  another question than the first one and names the steps that wait. First stands what it asks for (`asks`), then what
+  the host still does, last what it has done, each with its state. No step with a change to show is called done on a
+  card, and the card of an update does not say that its steps come before the entry first opens.
 - **An address of an entry,** such as the one "Files from" leads to, is opened by no press on the card or the page. The
   press brings up the card for links, which shows the whole address that would be opened, and only its button opens it,
   after the same 0.6 s. The approval card below it is then read anew.
