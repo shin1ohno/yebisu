@@ -28,6 +28,26 @@ fn whole() -> Catalog {
     }
 }
 
+/// UIKit said where the keys of the two signs lie: on 9 and 0.
+fn us_keys(mut tape: Tape) -> Tape {
+    for event in &mut tape.events {
+        let Event::Key {
+            chord,
+            usage,
+            characters,
+            ..
+        } = &mut event.event
+        else {
+            continue;
+        };
+        if let Some(place) = ["(", ")"].iter().position(|sign| sign == chord) {
+            *usage = Some([0x26, 0x27][place]);
+            *characters = Some(chord.clone());
+        }
+    }
+    tape
+}
+
 /// What a correct app and a careful hand leave behind for a gesture.
 fn good(id: &str) -> Tape {
     let start = || tape().window(1032.0, 1376.0, 60).begin().wait(2000);
@@ -39,9 +59,9 @@ fn good(id: &str) -> Tape {
             .presses("backspace")
             .presses("enter")
             .answer("lines", "one_each"),
-        "keys.text" => start()
-            .types("fresh-156; Kilo (maru), ok?")
-            .answer("typed", "each_once"),
+        "keys.text" => {
+            us_keys(start().types("fresh-156; Kilo (maru), ok?")).answer("typed", "each_once")
+        }
         "keys.emoji" => start().commit("🍊", false, true).got_text("🍊"),
         "keys.cat" => ["left", "right", "up", "down", "ctrl-c"]
             .into_iter()

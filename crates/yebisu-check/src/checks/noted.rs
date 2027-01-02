@@ -31,6 +31,9 @@ pub enum What {
     LongestStall,
     /// By the key that the card asked for in the gesture's cycle: the chords that came.
     Rounds,
+    /// The layout of the hardware keyboard, by the keys that typed `(` and `)` after
+    /// `given`: iPadOS has no name for it. Without both it is not written down.
+    Layout,
 }
 
 /// A value that goes into the result: never a bare pass, or a lost first key
@@ -49,6 +52,7 @@ pub(super) fn judge(seen: &Seen<'_>, what: &What, given: &Pattern, unsure: &[Str
         What::Question(question) => state::answered(seen, question).is_some_and(|stamped| {
             matches!(&stamped.event, Event::Answer { choice, .. } if !unsure.contains(choice))
         }),
+        What::Layout => layout(seen, given).is_some() && seen.is_quiet(),
         _ => seen.is_quiet(),
     };
     if complete {
@@ -95,10 +99,38 @@ pub(super) fn value(seen: &Seen<'_>, what: &What, given: &Pattern) -> Value {
             stalls.max().map(|ms| json!(ms))
         }
         What::Rounds => cycle::notes(seen),
+        What::Layout => layout(seen, given),
     };
     found
         .filter(|value| !value.is_null())
         .unwrap_or_else(|| json!("none"))
+}
+
+/// The HID usage of the keys with both signs, and the kind of layout that has them there.
+fn layout(seen: &Seen<'_>, given: &Pattern) -> Option<Value> {
+    let from = seen.first(given)?;
+    let key_of = |sign: &str| {
+        seen.events[from..]
+            .iter()
+            .find_map(|event| match &event.event {
+                Event::Key {
+                    phase: KeyPhase::Down,
+                    origin: Origin::Hardware,
+                    usage,
+                    characters: Some(typed),
+                    ..
+                } if typed == sign => *usage,
+                _ => None,
+            })
+    };
+    let (open, close) = (key_of("(")?, key_of(")")?);
+    // The keys 8, 9 and 0 are 0x25 to 0x27.
+    let kind = match (open, close) {
+        (0x26, 0x27) => "US",
+        (0x25, 0x26) => "Japanese",
+        _ => "another",
+    };
+    Some(json!({"(": open, ")": close, "layout": kind}))
 }
 
 /// While marked text is open only the release of a key shows.
