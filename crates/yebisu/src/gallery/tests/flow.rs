@@ -417,6 +417,65 @@ fn a_lost_link_is_said_and_everything_is_asked_again() -> Outcome {
     Ok(())
 }
 
+/// The link stays open then and nothing dials by itself, so there is a button in every
+/// place of the gallery, as on the card over the window that it covers.
+#[test]
+fn a_window_that_has_stopped_can_be_started_again_from_the_gallery() -> Outcome {
+    let mut app = app();
+    let mut hall = Hall::with_rows(&mut app, 3)?;
+    hall.choose_first()?;
+    let wide = (1_194.0, 834.0);
+    // Beside the list, on a page alone, and in a list alone.
+    for ((width, height), has_page) in [(wide, true), ((375.0, 812.0), true), (wide, false)] {
+        hall.resize(width, height);
+        if !has_page {
+            hall.act(|gallery, window, cx| gallery.change(window, cx, Model::leave_entry))?;
+        }
+        assert!(hall.bounds("gallery-window").is_none());
+        assert!(hall.bounds("gallery-dial").is_none());
+        let text = "Herdr's window ended five times.".to_owned();
+        hall.stage.host.say(&HostControl::Error { text })?;
+        hall.until("the words", |gallery| gallery.line.said.is_some())?;
+        assert!(hall.read(|gallery| gallery.model.is_online())?);
+        hall.stage.cx.run_until_parked();
+        assert!(hall.bounds("gallery-window").is_some(), "{width}");
+        assert!(hall.bounds("gallery-offline").is_none());
+        let button = hall.bounds("gallery-dial").ok_or("no way to try again")?;
+        assert!(button.size.width >= px(44.0) && button.size.height >= px(44.0));
+
+        let before = hall.read(|gallery| gallery.uplink.as_ref().map(Uplink::connection))?;
+        hall.click("gallery-dial")?;
+        let mut host = support::arrival(&hall.stage.hosts)?;
+        host.greet()?;
+        hall.stage.host = host;
+        hall.until("another link", |gallery| {
+            let now = gallery.uplink.as_ref().map(Uplink::connection);
+            now.is_some() && now != before && gallery.line.said.is_none()
+        })?;
+        assert!(hall.bounds("gallery-window").is_none(), "{width}");
+        hall.settle()?;
+    }
+    Ok(())
+}
+
+/// A host can say why it goes. That is one note with one button, not two.
+#[test]
+fn the_last_words_of_a_host_stand_with_the_loss_of_its_link() -> Outcome {
+    let mut app = app();
+    let mut hall = Hall::with_rows(&mut app, 3)?;
+    let text = "Herdr's window ended five times.".to_owned();
+    hall.stage.host.say(&HostControl::Error { text })?;
+    hall.until("the words", |gallery| gallery.line.said.is_some())?;
+    hall.is_down.store(true, Ordering::SeqCst);
+    hall.stage.host.stream.shutdown(std::net::Shutdown::Both)?;
+    hall.until("the loss", |gallery| !gallery.model.is_online())?;
+    assert!(hall.read(|gallery| gallery.line.said.is_some())?);
+    hall.stage.cx.run_until_parked();
+    assert!(hall.bounds("gallery-offline").is_some());
+    assert!(hall.bounds("gallery-window").is_none());
+    Ok(())
+}
+
 #[test]
 fn a_host_without_a_list_says_why_and_is_asked_again() -> Outcome {
     let mut app = app();

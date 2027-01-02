@@ -96,24 +96,25 @@ impl Gallery {
     fn render_line(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shelf = &self.model.shelf;
         let has_rows = shelf.rows().is_some_and(|rows| rows > 0);
+        let is_online = self.model.is_online();
         let mut lines = Vec::new();
-        if let Some(said) = &self.line.said {
-            let words = [format!("The host says: {said}")];
-            let title = "The host's window has stopped.";
-            lines
-                .push(parts::notes("gallery-window", title, words, look.yellow).into_any_element());
+        if has_rows || is_online {
+            lines.extend(self.trouble(look, cx));
         }
-        if has_rows && !self.model.is_online() {
-            lines.push(self.offline(look, cx));
-        } else if has_rows && let Some(why) = shelf.failed() {
-            lines.push(self.failed(why, look, cx));
-        } else if !shelf.stale.is_empty() {
-            let words = [format!(
-                "{} could not get a newer list. This one is of {}.",
-                self.host, shelf.stale
-            )];
-            let title = "An older list";
-            lines.push(parts::notes("gallery-stale", title, words, look.yellow).into_any_element());
+        match shelf.failed() {
+            // Nothing newer can come now.
+            _ if has_rows && !is_online => {}
+            Some(why) if has_rows => lines.push(self.failed(why, look, cx)),
+            _ if !shelf.stale.is_empty() => {
+                let words = [format!(
+                    "{} could not get a newer list. This one is of {}.",
+                    self.host, shelf.stale
+                )];
+                let title = "An older list";
+                let line = parts::notes("gallery-stale", title, words, look.yellow);
+                lines.push(line.into_any_element());
+            }
+            _ => {}
         }
         (!lines.is_empty()).then(|| {
             div()
@@ -128,16 +129,42 @@ impl Gallery {
         })
     }
 
-    pub(super) fn offline(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    /// What is wrong with the link, or with the window behind it.
+    pub(super) fn trouble(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.model.is_online() {
+            return Some(self.offline(look, cx));
+        }
+        // The link stands and the host gave its window up. It starts that again for
+        // the next client only, and nothing here dials by itself.
+        self.line.said.as_ref()?;
+        let title = "The host's window has stopped.";
+        Some(self.try_again("gallery-window", title, true, look, cx))
+    }
+
+    fn offline(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let words = self.line.trouble.clone();
         let words = words.unwrap_or_else(|| format!("Connecting to {}…", self.host).into());
-        let retry = self.line.again.then(|| {
+        self.try_again("gallery-offline", words, self.line.again, look, cx)
+    }
+
+    /// The same words and the same way out as on the card over the window.
+    fn try_again(
+        &self,
+        id: &'static str,
+        title: impl Into<SharedString>,
+        again: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let said = self.line.said.as_ref();
+        let said = said.map(|said| format!("The host says: {said}"));
+        let retry = again.then(|| {
             div().flex().child(
                 parts::button("gallery-dial", "Try Again", Tone::Usual, true, look)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(GalleryEvent::Retry))),
             )
         });
-        parts::notes("gallery-offline", words, [], look.yellow)
+        parts::notes(id, title, said, look.yellow)
             .children(retry)
             .into_any_element()
     }

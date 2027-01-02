@@ -149,9 +149,9 @@ impl Gallery {
                 stars.unwrap_or_default()
             )));
         // The list says it otherwise, and is not on the screen here.
-        let is_cut_off = !place.is_wide && !self.model.is_online();
+        let trouble = (!place.is_wide).then(|| self.trouble(look, cx)).flatten();
         page.child(title)
-            .children(is_cut_off.then(|| self.offline(look, cx)))
+            .children(trouble)
             .child(self.render_acts(entry, look, cx))
             .children(self.render_news(entry, look))
             .children(self.render_about(entry, look, cx))
