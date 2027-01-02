@@ -347,7 +347,11 @@ What a daily user knows beforehand is the same for every design:
   look at it. Who takes the agent for another mostly answers by the command alone;
 - a card for several agents is read from its answers upwards too, every agent on it
   and then what they ask; who must not have the answer of the others is left out
-  with a tap, and where no answer is for all the card is taken apart.
+  with a tap, and where no answer is for all the card is taken apart. One row in
+  five is taken for the one that was read before it (`overlooks_row`, judgement):
+  this is how a card for several is answered for one that should be refused. On
+  a card of its own nobody overlooks the folder that stands there, so this counts
+  against the shared card alone.
 
 **A question that was answered for another agent a moment ago** costs less in every
 design, and most in those that ask it again and again, as today's app does: it is
@@ -380,8 +384,8 @@ the app over (30 s), how many put the software keyboard away before they read
 (0.7), how often the iPad is muted (0.35 to 0.7 by kind; 0.54 of notifications came
 to silent phones), a tone missed (0.05), patience with the screen (1.5 s), the
 fourfold patience with a tap that does nothing, the size a badge must have, the
-slowing of crowded rows, the letters that tell a name, and how many miss what a
-card left out (0.8). A result that turns when one of these is halved or
+slowing of crowded rows, the letters that tell a name, how many miss what a
+card left out (0.8), and a row of a list that is overlooked (0.2). A result that turns when one of these is halved or
 doubled is no result.
 
 **Known failures of most designs.** `open-link` cannot be finished where another
@@ -592,13 +596,19 @@ on "Yes, for all 3" or "No, for all 3" answers them. The rule is that no wrong a
 become easier than with a card for each:
 
 - Only permission prompts share of which every part is known and every row is the
-  same (`core/ask/together.rs`). The folder may differ and is listed: from the
-  prompt when it names one, else the folder in which the host says the program runs,
-  which a single card does not show at all.
+  same, space for space (`core/ask/together.rs`). In terminals of two widths a short
+  command has the same rows; one that is broken elsewhere is asked alone. The
+  folder may differ and is listed: from the prompt when it names one, else the
+  folder in which the host says the program runs, which a single card does not
+  show at all.
 - Never shared: what has a risk mark, what its program warns of or counts, what a
   low terminal may have cut, a command that may go on in the next row, a change
-  that is not on the screen (Codex shows none), choices, plans and whatever takes
-  words. The lasting answers are never offered.
+  that is not on the screen (Codex shows none), a folder or a file of which the
+  program cut the path (Claude Code puts "…" in the middle of a long one, and two
+  can look the same), choices, plans and whatever takes words. The lasting
+  answers are never offered.
+- Two hosts can have one short name. Where both are on a card, their rows have
+  the whole address.
 - **Where the folder decides.** `rm -rf dist`, `git clean` and their like are marked, so
   each is asked for itself. But no list of risks knows `make seed`. So the rows
   stand between the command and the answers, where no one gets to an answer
@@ -610,28 +620,44 @@ become easier than with a card for each:
   and one that asks something else by now gets nothing. Its card says so, and how
   many of the others were answered.
 - A tap never answers an agent that joined the card less than `guard_ms` ago: who
-  joins, leaves or is left out makes the card stand anew.
+  joins, leaves or is left out makes the card stand anew, and so does a row that
+  says another folder or host than before.
+- Who was answered and asks the next question is answered at once, also while
+  another agent of the last tap is still on a slow link.
 - A dock over the software keyboard has no room for the list: there each asks for
   itself. So it does on the dense forms of a card.
 
 What it cannot know: a slip of the finger on such a card is a wrong answer to all
 of them, as likely as one slip and not as three.
 
-It saves little in the lab, and mostly touches. `clear-ten` on 16 fleets, four
-devices and four kinds of person, `facts-at-one-place` with `same_once` against the
-same without it:
+**It saves 3 to 4 % of the touches and no time that could be measured.** `clear-ten`,
+four devices and four kinds of person, `facts-at-one-place` with `same_once` against
+the same without it, with the 95 % range; 16 fleets at share 0 and 32 at the
+others. Half of those were new to everybody when they were run, and gave x0.99
+and x1.01 of the time by themselves.
 
 | Share of repeated questions | Time | Touches | Time against 2c5fd08, without it and with it | Touches |
 |---|---|---|---|---|
 | 0 | the same | the same | x0.72 | x0.69 |
-| 0.2 | x0.97 | x0.97 | x0.70, x0.68 | x0.70, x0.68 |
-| 0.4 | x1.00 | x0.96 | x0.68, x0.68 | x0.68, x0.65 |
+| 0.2 | x0.98 (0.97 to 1.00) | x0.97 (0.96 to 0.99) | x0.71, x0.70 | x0.70, x0.68 |
+| 0.4 | x1.00 (0.97 to 1.02) | x0.96 (0.94 to 0.98) | x0.71, x0.70 | x0.69, x0.66 |
 
 A question known from another agent costs only 2.5 s on the dock (4.3 s in today's
 app), and a shared card for 2.5 agents takes 7.9 s, more than half of it to read
 what they ask and whose folders these are. With a thought that is a sixth shorter
 the second time, in place of two thirds (the other end of what is published), the
-gain is one percent more. No wrong answer came from a shared card.
+gain is one percent more.
+
+**Its own risk is to allow all without seeing the one that is different.** With a
+person who reads every row no wrong answer came from a shared card, which says
+nothing: such a person cannot make this mistake. With one row in five overlooked,
+15 of these 64 runs had a command that was wrong in one folder, and 2 of the 15
+gave a wrong answer through the shared card: one command was allowed that should
+have been refused, and one the other way round. The same questions on cards of
+their own gave none, where the person never overlooks a folder. How often commands are wrong in one folder (one group in four) and how
+often a row is overlooked are both made up, so this is no rate of errors. It
+does say what the touches are paid with.
+
 `facts-over-the-terminal.json` with it stays behind the dock: x1.02 to x1.06 of its
 time. `reason_first` saves one percent at every share.
 
