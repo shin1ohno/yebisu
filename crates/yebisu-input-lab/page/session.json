@@ -1,8 +1,8 @@
 {
  "title": "実機の iPad で 20 分",
- "state": "まだ始められません。1 回目に使う版(a0a1ea4)は CI を通り、いま Simulator の実 UIKit で 82 件の操作を確かめています。通ったら、ここに「始めてください」と入れ方を書きます。",
+ "state": "1 回目を始めてください。最後の版ではありませんが、全画面の移植は済み、CI を通った版です(081e7d0)。Simulator の実 UIKit での 82 件は、前の版(3d4c2cc)で全部通り、この版では GitHub の Mac の空きを待っています。実機で分かった違いを直し、最後の版でもう一度同じ手順をお願いします。",
  "install": [
-  {"text": "Mac mini で iPad をつないでロックを外し、いつもの作業フォルダーとは別のフォルダーに、この版を取り出します。", "command": "cd ~/ManagedProjects/yebisu && git fetch origin claude/bold-franklin-h02sqp && git worktree add --detach ../yebisu-input a0a1ea4"},
+  {"text": "Mac mini で iPad をつないでロックを外し、いつもの作業フォルダーとは別のフォルダーに、この版を取り出します。", "command": "cd ~/ManagedProjects/yebisu && git fetch origin claude/bold-franklin-h02sqp && git worktree add --detach ../yebisu-input 081e7d0"},
   {"text": "ビルドして iPad に入れます。初回は全部をコンパイルします。ディスクの空きが 6 GiB を切ると、途中で止まります。", "command": "cd ~/ManagedProjects/yebisu-input && /Users/shin1ohno/ManagedProjects/cos-ad147c708b1e42fb-1/tools/just ipad"},
   {"text": "いつもの版に戻すときは、元のフォルダーで同じ命令を使います。入れ替わるのはアプリだけで、ホストや設定はどちらの版でもそのまま使えます。", "command": "cd ~/ManagedProjects/yebisu && /Users/shin1ohno/ManagedProjects/cos-ad147c708b1e42fb-1/tools/just ipad"}
  ],
