@@ -238,7 +238,13 @@ impl<'a> Hand<'a> {
         self.reads_card();
         for _ in 0..40 {
             let Some(at) = self.ipad.cx.debug_bounds(control) else {
-                panic!("{control} is not on {:?}", card(&mut self.ipad))
+                // Where the settings leave it no room the card is a pill, which opens it.
+                let pill = self.ipad.cx.debug_bounds("device-check-pill");
+                let pill = pill
+                    .unwrap_or_else(|| panic!("{control} is not on {:?}", card(&mut self.ipad)));
+                self.ipad.touch(pill.center());
+                self.reads_card();
+                continue;
             };
             let card = self.ipad.cx.debug_bounds("device-check-card");
             // The header and the buttons at the end do not scroll.

@@ -2,7 +2,8 @@
 //! the wrong way round. yebisu is right each time, so no claim may fail; what the slip
 //! leaves open the card asks for again.
 use super::{
-    Hand, Player, Results, alone, faults, glass::asked_chord, holds, ipad::Ipad, read_by, shipped,
+    Hand, Player, Results, alone, faults, glass::asked_chord, holds, ipad::Ipad, read_by,
+    session::card, shipped,
 };
 use crate::{
     device_check::view_model::{Card, Turn},
@@ -280,6 +281,14 @@ slips! {
         asks_about_the_key(hand, 4);
         taps_keys(hand, &["escape", "escape", "e", "e"]);
     };
+    /// The input method has the letter then, and no host gets it before Return.
+    the_input_is_japanese: "clip.settings", open ["dc-p11-154/P11-1.22"], |hand| {
+        hand.ipad.keyboard.japanese = true;
+        asks_about_the_key(hand, 3);
+        taps_keys(hand, &["escape", "escape"]);
+        hand.ipad.type_kana("え");
+        hand.ipad.cancel();
+    };
     /// The third one is the terminal's.
     escape_three_times: "clip.settings", open [], |hand| {
         asks_about_the_key(hand, 3);
@@ -375,8 +384,7 @@ fn chords_that_ipados_keeps_are_written_down(cx: &mut TestAppContext) {
         }
         hand.ipad.wait(1500);
         hand.answer("held", "blocked");
-        let card = super::session::card(&mut hand.ipad);
-        let Some(Card::Step(step)) = card else {
+        let Some(Card::Step(step)) = card(&mut hand.ipad) else {
             panic!("no card")
         };
         assert!(matches!(step.turn, Turn::Unsettled(_)), "{step:?}");
@@ -387,6 +395,37 @@ fn chords_that_ipados_keeps_are_written_down(cx: &mut TestAppContext) {
         for note in &claim.notes {
             let found = serde_json::json!({"fn ⌘C": [], "fn ⌘V": [], "fn ⇧⌘V": []});
             assert_eq!(note.value, found);
+        }
+    }
+}
+
+/// The settings leave the card no room, and the hand has two things still to do there.
+#[gpui::test]
+fn the_strip_says_what_comes_next_beside_the_settings(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::the_strip_says_what_comes_next_beside_the_settings"
+    )) {
+        return;
+    }
+    let player = Player {
+        screen: Some((1376., 1032.)),
+        ..Player::default()
+    };
+    let catalog = shipped().select(|gesture| gesture.id == "clip.settings");
+    let mut hand = Hand::begin(catalog, player, cx);
+    hand.turn();
+    hand.ipad.chord("cmd-,", 66);
+    hand.ipad.until(|ipad| ipad.part("settings").is_some());
+    for (next, touches) in [(0, true), (1, false)] {
+        hand.ipad.wait(1000);
+        let Some(Card::Step(step)) = card(&mut hand.ipad) else {
+            panic!("no card")
+        };
+        assert_eq!(step.at, Some(next));
+        assert!(hand.offers("device-check-next"), "{step:?}");
+        if touches {
+            hand.ipad.finger_on_part("settings.key_replace");
         }
     }
 }

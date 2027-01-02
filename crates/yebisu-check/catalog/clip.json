@@ -3,7 +3,8 @@
     "id": "clip", "title": "コピーと貼り付けをキーボードで行う",
     "setup": [
       "外付けキーボードは、つないだままにします。入力は英字です。",
-      "キーと数が大きく出る手順では、数が減ってから次を1回押します。毎回、全部のキーを離します。",
+      "キーと数が大きく出る手順では、数が減ってから次を1回押します。減らなければ、もう1回押します。",
+      "毎回、全部のキーを離します。",
       "貼り付けてよいかを iPadOS が聞いたら、許可します。"
     ],
     "needs": ["hardware_keyboard"]
@@ -301,7 +302,7 @@
     {
       "id": "clip.hold_paste", "title": "長押しのメニューから貼り付ける",
       "keeps": [{ "name": "menus", "what": { "item": "dc-log-p8/p8r2-3.15" } }],
-      "steps": ["端末の文字を長押しし、指を離して Paste を選びます。", "数が減ってから次をします。"],
+      "steps": ["端末の文字を長押しし、指を離して Paste を選びます。", "数が減ったら次を、減らなければもう1回します。"],
       "seconds": 16,
       "prepare": [
         { "do": "open", "host": "h1" },
@@ -1556,13 +1557,15 @@
       ]
     },
     {
-      "id": "clip.settings", "title": "設定をキーボードで閉じる",
+      "id": "clip.settings", "title": "設定をキーボードで閉じる（鍵は替わりません）",
       "steps": [
-        "⌘, を押し、A を3回押して、「Replace device key…」をタップします。",
+        {
+          "say": "⌘, を押し、A を3回押して、「Replace device key…」をタップします。",
+          "done": { "is": "drawn", "part": "settings.key_confirm" }
+        },
         "また A を3回押し、Esc を2回、E を1回、続けて押します。"
       ],
       "text": "aaa", "seconds": 18,
-      "hints": [{ "say": "この手順では、鍵は替わりません。" }],
       "prepare": [
         { "do": "open", "host": "h1" },
         { "do": "report_keys", "host": "h1", "on": true },
@@ -1709,6 +1712,7 @@
           "items": ["dc-p11-154/P11-1.22", "s156/tap-5.1"],
           "say": "設定を閉じてすぐ打った E", "source": "hand",
           "only_if": [
+            { "check": "never", "what": { "is": "marked", "refused_too": true }, "given": { "is": "start" } },
             {
               "check": "never", "what": { "is": "touched" },
               "given": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }

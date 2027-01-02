@@ -412,7 +412,8 @@ more at the end.
   What the first of two gave is judged all the same, and when it had given nothing before
   the second, the round has failed. Without `slip` a second Paste reads as a doubled one.
 - The number on the card goes down when the app is through with the round, `rest_ms`
-  included: the setup page can say "go on when it is lower".
+  included: the setup page can say "go on when it is lower". Behind a slip it stays, so
+  the page also has to say "if not, once more".
 - A mark is one cell. `near` lets so many columns beside it count: a finger needs 1 or
   2, and no `near` is for an item about the very half of a character
   (`"from":{"column":1,"near":1}`). A finger has to rest for half a second before it
