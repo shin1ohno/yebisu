@@ -43,7 +43,6 @@ extension SmokeQA {
                     try hand.skipStage(card)
                     continue
                 }
-                if card.stage != "start" { try hand.attachKeyboard() }
                 if card.stage == "ime" {
                     japanese = hand.switchToJapanese()
                     hand.note("japanese", ["composes": japanese])

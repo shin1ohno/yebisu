@@ -78,6 +78,10 @@ final class DeviceSessionHand {
     private var steps: [[String: Any]] = []
     /// The keys struck since the last step.
     private var struck: [String] = []
+    /// When a key was struck last. Between two keys the Simulator has no hardware keyboard, so about 1.2 s after
+    /// one its software keyboard slides up again and lifts the card: a finger has to wait for that.
+    private var lastKey = Date.distantPast
+    private static let keyboardIsBack: TimeInterval = 2
 
     init(_ app: XCUIApplication, test: SmokeQA) {
         self.app = app
@@ -131,7 +135,8 @@ final class DeviceSessionHand {
 
     /// Presses a control of the card and waits for what it does to the card (nil: no card is left).
     func press(_ id: String, what: String, until: @escaping (SessionCard?) -> Bool) throws {
-        try wait("a card that is read, before \(id)") { $0.read }
+        let quiet = lastKey + Self.keyboardIsBack
+        try wait("a card that is read and lies still, before \(id)") { $0.read && Date() > quiet }
         try qa.press(id, effect: 10, what: what) { until(SessionCard($0)) }
     }
 
@@ -258,6 +263,7 @@ final class DeviceSessionHand {
     /// The Simulator takes its hardware keyboard for attached once a key of it was struck; Shift types nothing.
     func attachKeyboard() throws {
         app.typeKey(XCUIKeyboardKey.shift.rawValue, modifierFlags: [])
+        lastKey = Date()
         _ = try? qa.waitState("the software keyboard is down", timeout: 5) { !$0.keyboardUp }
     }
 
@@ -270,6 +276,7 @@ final class DeviceSessionHand {
     /// One key of the hardware keyboard, down and up. XCUITest has no way to hold one.
     func strike(_ key: String, _ flags: XCUIElement.KeyModifierFlags = [], as name: String) {
         app.typeKey(key, modifierFlags: flags)
+        lastKey = Date()
         struck.append(name)
     }
 
@@ -350,6 +357,7 @@ final class DeviceSessionHand {
             app.typeKey("n", modifierFlags: [])
             let composes = (try? qa.waitState("a typed n is composed", timeout: 3) { !self.marked($0).isEmpty }) != nil
             app.typeText(XCUIKeyboardKey.delete.rawValue)
+            lastKey = Date()
             if composes {
                 _ = try? qa.waitState("the composed n is gone", timeout: 3) { self.marked($0).isEmpty }
                 return true
