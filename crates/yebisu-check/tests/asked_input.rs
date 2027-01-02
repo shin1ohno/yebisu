@@ -117,6 +117,31 @@ fn what_a_round_did_not_ask_for_still_fails() {
     assert_eq!(verdicts(&session), ["fail", "fail"]);
 }
 
+/// The hand goes on as soon as the number is lower, so it stays while the app still
+/// waits for what must not come.
+#[test]
+fn the_number_goes_down_when_the_round_is_over() {
+    let catalog = json!({"id": "c", "stages": [{"id": "s", "title": "s", "setup": []}],
+        "gestures": [{"id": "g", "stage": "s", "title": "g", "steps": ["."], "seconds": 9,
+            "cycle": {"host": "h1", "rest_ms": 300, "keys": [
+                {"press": "up", "gives": [{"input": "<up>"}]}, {"press": "down", "gives": [{"input": "<down>"}]}]},
+            "claims": [{"items": ["i/1"], "say": "x", "source": "hand", "checks": [{"check": "key_cycle"}]}]}]});
+    let catalog = Catalog::parse(&catalog.to_string()).unwrap_or_else(|error| panic!("{error}"));
+    let mut session = Session::new(catalog, 0);
+    let asked = |session: &Session| session.asked_round().map(|asked| (asked.sign, asked.left));
+    polls(&mut session, 100);
+    feed(&mut session, tape().presses("up"));
+    polls(&mut session, 200);
+    assert_eq!(asked(&session), Some(("↑".to_owned(), 2)));
+    polls(&mut session, 200);
+    assert_eq!(asked(&session), Some(("↓".to_owned(), 1)));
+    feed(&mut session, tape().presses("down"));
+    polls(&mut session, 200);
+    assert_eq!(asked(&session), Some(("↓".to_owned(), 1)));
+    polls(&mut session, 200);
+    assert_eq!(asked(&session), None);
+}
+
 /// A picture that was cut or scaled on its way is another one than was copied.
 #[test]
 fn a_pasted_image_has_the_size_that_was_copied() {

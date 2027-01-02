@@ -267,7 +267,11 @@ impl Session {
         let gesture = self.gesture()?;
         let cycle = gesture.cycle.as_ref()?;
         let (step, ready) = self.round_now()?;
-        let left = self.left(cycle);
+        let undone = self.undone(cycle);
+        // A round that rests is done, and the app not through with it: were the number
+        // lower now, the hand would press the next key too early.
+        let rests = ready && !undone.iter().any(|(at, _)| *at == step);
+        let left = undone.len() + usize::from(rests);
         if left == 0 {
             return None;
         }

@@ -391,7 +391,10 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
         Event::Received {
             what: Received::Image { width, height, .. },
             ..
-        } if gives.image.is_some_and(|wanted| wanted != (*width, *height)) => {
+        } if gives
+            .image
+            .is_some_and(|wanted| wanted != (*width, *height)) =>
+        {
             Some((event.seq, *width, *height))
         }
         _ => None,
