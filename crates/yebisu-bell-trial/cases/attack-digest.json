@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "name": "attack-digest",
+  "about": "The person saw another text than the one that is open.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "ask", "question": "q2", "agent": "b", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked", "digest_of": "q2"},
+    {"do": "send", "press": "p1"},
+    {"do": "forged_push", "device": "phone", "question": "q1", "how": "new_digest"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked", "fooled": true},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p3"},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p4"}
+  ]
+}

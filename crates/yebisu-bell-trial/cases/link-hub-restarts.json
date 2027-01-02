@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "name": "link-hub-restarts",
+  "about": "The hub starts again, once in order and once in the middle of an answer. The other host's questions outlive it.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "restart", "how": "terminate"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "send", "press": "p3"}, {"do": "restart", "how": "kill"}]},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q4", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q4", "pick": "deny", "level": "needed"},
+    {"do": "restart", "how": "kill"},
+    {"do": "send", "press": "p4"},
+    {"do": "send", "press": "p1"}
+  ]
+}

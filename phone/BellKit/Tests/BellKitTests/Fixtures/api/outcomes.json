@@ -1,0 +1,49 @@
+[
+  {
+    "result": "applied"
+  },
+  {
+    "result": "lost"
+  },
+  {
+    "result": "unknown"
+  },
+  {
+    "detail": "answered",
+    "result": "closed"
+  },
+  {
+    "detail": "answered_at_terminal",
+    "result": "closed"
+  },
+  {
+    "detail": "expired",
+    "result": "closed"
+  },
+  {
+    "detail": "withdrawn",
+    "result": "closed"
+  },
+  {
+    "detail": "unknown_question",
+    "result": "closed"
+  },
+  {
+    "result": "changed"
+  },
+  {
+    "result": "not_offered"
+  },
+  {
+    "result": "needs_more_trust"
+  },
+  {
+    "result": "unauthorized"
+  },
+  {
+    "result": "malformed"
+  },
+  {
+    "result": "host_unreachable"
+  }
+]

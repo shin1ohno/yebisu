@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "name": "link-host-restarts",
+  "about": "The linked host starts again. Its old questions are over for every device.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "restart_linked", "how": "terminate"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q3", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "cut", "press": "p4", "at": "printed"},
+    {"do": "send", "press": "p4"},
+    {"do": "ask", "question": "q4", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p5", "device": "watch", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "cut", "press": "p5", "at": "committed"},
+    {"do": "send", "press": "p5"},
+    {"do": "ask", "question": "q5", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p6", "device": "phone", "question": "q5", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p6"}
+  ]
+}
