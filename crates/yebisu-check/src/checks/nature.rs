@@ -215,6 +215,7 @@ impl Check {
             Self::KeyCycle { .. } => cycle::explains(seen, index),
             Self::InRound { round, checks } => {
                 cycle::is_unfinished(seen, round, index)
+                    || cycle::is_between(seen, round, index)
                     || cycle::inside(seen, round, index)
                         .is_some_and(|(part, index)| checks.iter().any(|c| c.covers(&part, index)))
             }

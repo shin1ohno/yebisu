@@ -226,10 +226,14 @@ impl Tape {
     }
     /// The card asks for a round of a cycle, or takes it as done.
     pub fn round(self, step: usize, what: &str, over: bool) -> Self {
+        self.round_of(step, what, over, 1)
+    }
+    /// The same with how many are still to do.
+    pub fn round_of(self, step: usize, what: &str, over: bool, left: usize) -> Self {
         self.wait(10).add(Event::Round {
             step,
             what: what.into(),
-            left: 1,
+            left,
             over,
         })
     }

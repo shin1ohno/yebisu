@@ -16,6 +16,8 @@ fn session() -> Session {
     let round = |name: &str, text: &str| {
         json!({"name": name, "say": "Paste",
             "hand": {"is": "key", "chord": "cmd-v", "origin": "menu", "phase": "down"},
+            "slip": {"is": "any_of", "of": [{"is": "menu", "name": "edit_bar", "picked": "Paste"},
+                {"is": "key", "chord": "cmd-v", "origin": "menu", "phase": "down"}]},
             "done": {"is": "pasted", "text": text}})
     };
     let claim = |name: &str, text: &str| {
@@ -136,6 +138,100 @@ fn another_input_than_the_round_asked_for_ends_it() {
     feed(&mut said, chord());
     said.nothing_happened(said.ms() + 200);
     assert_eq!(verdicts(&said), ["fail", "open"]);
+}
+
+fn from_the_bar(tape: Tape, text: &str) -> Tape {
+    let picked = Event::Menu {
+        name: "edit_bar".into(),
+        items: Vec::new(),
+        id: None,
+        ended: None,
+        picked: Some("Paste".into()),
+    };
+    tape.add(picked).got(Received::Paste(text.into()))
+}
+
+/// A finger that trembled gets another menu with a Paste of its own, and an impatient one
+/// picks twice. Neither says anything of yebisu: the round comes again, at once.
+#[test]
+fn a_slip_of_the_hand_brings_the_round_again() {
+    let slips: [(&str, Tape); 3] = [
+        ("another menu", from_the_bar(tape(), "clip-a")),
+        (
+            "twice",
+            pasted(pasted(tape(), "clip-a").wait(200), "clip-a"),
+        ),
+        (
+            "another menu, and then this one",
+            pasted(from_the_bar(tape(), "clip-a").wait(200), "clip-a"),
+        ),
+    ];
+    for (what, slip) in slips {
+        let mut session = session();
+        feed(&mut session, slip);
+        assert_eq!(verdicts(&session), ["open", "open"], "{what}");
+        polls(&mut session, 500);
+        let asked = session.asked_round().map(|asked| (asked.step, asked.left));
+        assert_eq!(asked, Some((0, 2)), "{what}");
+        feed(&mut session, pasted(tape(), "clip-a"));
+        polls(&mut session, 500);
+        feed(&mut session, pasted(tape(), "clip-b"));
+        polls(&mut session, 500);
+        assert_eq!(verdicts(&session), ["pass", "pass"], "{what}");
+    }
+}
+
+/// The hand picks again because the first time gave nothing. Once it comes and no slip is
+/// to blame, that it came late or only then takes nothing back.
+#[test]
+fn a_second_try_hides_no_paste_that_was_lost() {
+    let mut session = session();
+    feed(&mut session, pasted(picks(tape()).wait(1200), "clip-a"));
+    polls(&mut session, 1700);
+    assert_eq!(verdicts(&session), ["fail", "open"]);
+    feed(&mut session, pasted(tape(), "clip-b"));
+    polls(&mut session, 500);
+    assert_eq!(verdicts(&session), ["fail", "pass"]);
+}
+
+/// What a host gets before the slip is nobody's wish.
+#[test]
+fn a_slip_excuses_nothing_that_came_before_it() {
+    let mut session = session();
+    let leak = tape().got_text("x").wait(100);
+    feed(&mut session, from_the_bar(leak, "clip-a"));
+    polls(&mut session, 500);
+    for text in ["clip-a", "clip-b"] {
+        feed(&mut session, pasted(tape(), text));
+        polls(&mut session, 500);
+    }
+    assert_eq!(verdicts(&session), ["fail", "fail"]);
+    // Nor what the first of two picks gave.
+    let mut session = self::session();
+    let doubled = pasted(tape(), "clip-a").got_key("ctrl-v", KeyPhase::Down);
+    feed(&mut session, pasted(doubled.wait(700), "clip-a"));
+    polls(&mut session, 500);
+    assert_eq!(verdicts(&session), ["fail", "open"]);
+}
+
+/// The hand was too quick, or did it once more behind the last round: nobody asked for
+/// that, and nobody is to blame for it.
+#[test]
+fn what_the_hand_does_between_two_rounds_blames_nobody() {
+    let mut session = session();
+    feed(&mut session, pasted(tape(), "clip-a"));
+    // The app is through with the first round, and sets the second one up.
+    while session.asked_round().is_some_and(|asked| asked.ready) {
+        let now = session.ms() + 33;
+        session.turn_cycle(false, now);
+    }
+    feed(&mut session, pasted(tape(), "clip-a"));
+    polls(&mut session, 100);
+    for _ in 0..2 {
+        feed(&mut session, pasted(tape(), "clip-b"));
+        polls(&mut session, 500);
+    }
+    assert_eq!(verdicts(&session), ["pass", "pass"]);
 }
 
 /// The hand goes on as soon as the number is lower, so it stays while the app still

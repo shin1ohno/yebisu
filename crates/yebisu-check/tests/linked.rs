@@ -209,6 +209,28 @@ fn an_attempt_that_shows_nothing_takes_nothing_back() {
     assert_eq!(verdict(&session), Verdict::Pass);
 }
 
+/// The card closes by itself when only such a claim is open: nothing that the hand could
+/// still do settles it now.
+#[test]
+fn a_claim_that_waits_for_an_earlier_gesture_holds_no_card_open() {
+    let mut all = halves();
+    let free = json!({"items": ["i/4"], "say": "free", "source": "hand",
+        "checks": [{"check": "receives", "stream": "b"}]});
+    let claims = all[1]["claims"].as_array_mut();
+    claims.unwrap_or_else(|| panic!("no claims")).push(free);
+    let mut session = Session::new(catalog(all), 0);
+    session.close(Some("今日は時間がない"));
+    feed(&mut session, tape().window(744.0, 1133.0, 40));
+    assert_eq!(session.standing(), Standing::Open);
+    feed(&mut session, tape().types("b"));
+    assert_eq!(session.standing(), Standing::Settled);
+    session.close(None);
+    assert_eq!(unseen(&session), Some(Status::NotObserved));
+    let results = items(session.results());
+    let free = results.iter().find(|item| item.item == "i/4");
+    assert_eq!(free.map(|item| item.status), Some(Status::Pass));
+}
+
 /// The first gesture was skipped, so the second could say nothing. Both are done again from
 /// the last page.
 #[test]

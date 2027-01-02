@@ -16,6 +16,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap};
 
+mod asked;
+use asked::{asked_for, slipped};
+
 /// A repeat that left before the release may still arrive this long after it.
 const IN_FLIGHT_MS: u64 = 250;
 
@@ -517,20 +520,6 @@ fn beside(
     }
 }
 
-/// The same for a motion that the card names.
-fn asked_for(part: &Seen<'_>, now: u64, ask: &Ask) -> (Standing, bool, bool) {
-    let Some(hand) = part.first(&ask.hand) else {
-        return (Standing::Open, false, false);
-    };
-    let done = part.hits(&ask.done).into_iter().find(|done| *done >= hand);
-    let done = done.and_then(|done| part.events.get(done));
-    if done.is_some_and(|done| now >= done.ms + ask.rest_ms) {
-        (Standing::Clean, true, true)
-    } else {
-        (Standing::Open, false, true)
-    }
-}
-
 /// A contact on the terminal by its first and its last cell.
 struct Contact<'a> {
     from: &'a Cell,
@@ -765,11 +754,37 @@ pub(super) fn part<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
 }
 
 pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict {
+    if let Some(wrong) = wrong(seen, name, checks) {
+        return wrong;
+    }
     match done(seen, name) {
         None => given_up(seen, name, checks).unwrap_or(Verdict::Pending),
         Some((part, true)) => super::during::closed(&part, checks),
         Some((part, false)) => Verdict::all(checks.iter().map(|check| check.judge(&part))),
     }
+}
+
+/// What went wrong in a round `name` although it was asked for again or never ended well:
+/// that takes nothing back.
+fn wrong(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Option<Verdict> {
+    let cycle = seen.cycle()?;
+    let rounds = cycle.rounds();
+    let mine = |window: &&Window| rounds.get(window.step).map(Round::name) == Some(name);
+    windows(seen, cycle).iter().filter(mine).find_map(|window| {
+        match (&window.standing, rounds.get(window.step)) {
+            (Standing::Wrong { why, at }, _) => Some(Verdict::fail(why.clone(), at.clone())),
+            // What the hand did right before it did it again.
+            (Standing::Spoiled(_), Some(Round::Do(ask))) => {
+                let part = seen.part(window.from, window.to);
+                let slip = slipped(&part, ask)?;
+                part.first(&ask.hand).filter(|hand| *hand < slip)?;
+                let first = part.part(0, Some(slip));
+                let found = Verdict::all(checks.iter().map(|check| check.judge(&first)));
+                Some(found).filter(|found| matches!(found, Verdict::Fail { .. }))
+            }
+            _ => None,
+        }
+    })
 }
 
 /// The hand did the motion, nothing came of it, and the card went on: what is missing
@@ -851,18 +866,55 @@ fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
 }
 
 /// Whether `index` lies in the round `name`, and that is not over, or ended without what
-/// it waited for. What came in the one is judged later, and what came in the other failed
-/// it: no claim about another round has to fail for that.
+/// it waited for, or behind what the hand did in one that it slipped in. What came in the
+/// first is judged later, what came in the second failed it, and the third is asked for
+/// again: no claim about another round has to fail for that.
 pub(super) fn is_unfinished(seen: &Seen<'_>, name: &str, index: usize) -> bool {
     let Some(cycle) = seen.cycle() else {
         return false;
     };
     let rounds = cycle.rounds();
     windows(seen, cycle).iter().any(|window| {
-        window.standing == Standing::Open
-            && (window.to.is_none() || window.reached)
-            && (window.from..window.to.unwrap_or(usize::MAX)).contains(&index)
-            && rounds.get(window.step).map(Round::name) == Some(name)
+        let round = rounds.get(window.step);
+        let inside = (window.from..window.to.unwrap_or(usize::MAX)).contains(&index);
+        inside
+            && round.map(Round::name) == Some(name)
+            && match (&window.standing, round) {
+                (Standing::Open, _) => window.to.is_none() || window.reached,
+                (Standing::Wrong { .. }, Some(Round::Do(_))) => true,
+                (Standing::Spoiled(_), Some(Round::Do(ask))) => {
+                    let part = seen.part(window.from, window.to);
+                    let acts = [part.first(&ask.hand), slipped(&part, ask)];
+                    let first = acts.into_iter().flatten().min();
+                    first.is_some_and(|first| window.from + first <= index)
+                }
+                _ => false,
+            }
+    })
+}
+
+/// Whether the input at `index` came of what the hand did in the way of the round `name`
+/// while the card asked for nothing: between two rounds, or behind the last one.
+pub(super) fn is_between(seen: &Seen<'_>, name: &str, index: usize) -> bool {
+    let Some(cycle) = seen.cycle() else {
+        return false;
+    };
+    let mut asks = cycle.asks.iter();
+    let slip = asks
+        .find(|ask| ask.name == name)
+        .and_then(|ask| ask.slip.as_ref());
+    let Some(slip) = slip else {
+        return false;
+    };
+    let last = seen.events[..index]
+        .iter()
+        .rposition(|event| matches!(event.event, Event::Round { .. }));
+    let over =
+        last.filter(|last| matches!(seen.events[*last].event, Event::Round { over: true, .. }));
+    over.is_some_and(|over| {
+        seen.hits(slip)
+            .iter()
+            .any(|slip| (over..index).contains(slip))
     })
 }
 

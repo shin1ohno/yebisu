@@ -99,7 +99,7 @@ impl Session {
                 if let Some(round) = rounds.get(step) {
                     turned.acts.extend(round.own_acts().1.iter().cloned());
                 }
-                let left = self.left(cycle);
+                let left = undone(self.open_rounds(cycle, true)).len();
                 let over = self.push_round(step, name.unwrap_or_default(), left, true);
                 turned.events.push(over);
                 let Some(cycle) = self.gesture().and_then(|gesture| gesture.cycle.as_ref()) else {
@@ -145,12 +145,15 @@ impl Session {
     }
 
     /// The rounds that nothing was decided about yet, each with how often the owner said
-    /// that nothing came of it.
-    fn open_rounds(&self, cycle: &Cycle) -> Vec<(usize, usize)> {
+    /// that nothing came of it. `ends`: as they are once the last one is over.
+    fn open_rounds(&self, cycle: &Cycle, ends: bool) -> Vec<(usize, usize)> {
         let Some(gesture) = self.gesture() else {
             return Vec::new();
         };
-        let windows = windows(&self.seen(gesture), cycle);
+        let mut windows = windows(&self.seen(gesture), cycle).into_owned();
+        if let Some(last) = windows.last_mut().filter(|_| ends) {
+            last.to = last.to.or(Some(usize::MAX));
+        }
         let of = |step: usize| windows.iter().filter(move |window| window.step == step);
         let done = |window: &Window| {
             let silent = window.reached && window.standing == Standing::Open;
@@ -165,18 +168,15 @@ impl Session {
             .collect()
     }
 
-    /// Those that the card may still ask for. One that gave nothing comes once more.
     fn undone(&self, cycle: &Cycle) -> Vec<(usize, usize)> {
-        let mut open = self.open_rounds(cycle);
-        open.retain(|(_, nothing)| *nothing < 2);
-        open
+        undone(self.open_rounds(cycle, false))
     }
 
     /// The cycle is over, and the record has nothing of some rounds.
     pub(super) fn has_lost_rounds(&self) -> bool {
         let cycle = self.gesture().and_then(|gesture| gesture.cycle.as_ref());
         cycle.is_some_and(|cycle| {
-            let open = self.open_rounds(cycle);
+            let open = self.open_rounds(cycle, false);
             !open.is_empty() && open.iter().all(|(_, nothing)| *nothing >= 2)
         })
     }
@@ -328,6 +328,12 @@ impl Session {
             _ => None,
         })
     }
+}
+
+/// Those that the card may still ask for. One that gave nothing comes once more.
+fn undone(mut open: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    open.retain(|(_, nothing)| *nothing < 2);
+    open
 }
 
 fn state_of(round: &Round<'_>) -> State {

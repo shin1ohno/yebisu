@@ -282,13 +282,14 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
         }
         (Pattern::Reopened, Event::Reopened) => true,
         (
-            Pattern::Round { what, over },
+            Pattern::Round { what, over, left },
             Event::Round {
                 what: asked,
                 over: done,
+                left: ahead,
                 ..
             },
-        ) => what == asked && over == done,
+        ) => (what == "*" || what == asked) && over == done && fits(left.as_ref(), ahead),
         (
             Pattern::Keyboard {
                 placement,

@@ -469,7 +469,20 @@ impl Session {
         if self.gesture().is_none() {
             return Standing::Finished;
         }
-        match Verdict::all(self.progress().into_iter().map(|claim| claim.verdict)) {
+        // One that an earlier gesture left nothing for cannot be settled now, and must not
+        // keep the card open over the others. Where all do, the gesture was passed over.
+        let mut claims = self
+            .gesture()
+            .into_iter()
+            .flat_map(|gesture| &gesture.claims);
+        let waits: Vec<bool> = claims
+            .by_ref()
+            .map(|claim| self.not_left(claim).is_some())
+            .collect();
+        let every = waits.iter().all(|waits| *waits);
+        let claims = self.progress().into_iter().zip(waits);
+        let claims = claims.filter(|(_, waits)| every || !waits);
+        match Verdict::all(claims.map(|(claim, _)| claim.verdict)) {
             Verdict::Fail { .. } => Standing::Failed,
             Verdict::Pending | Verdict::Undecided { .. } => Standing::Open,
             Verdict::Pass => Standing::Settled,
