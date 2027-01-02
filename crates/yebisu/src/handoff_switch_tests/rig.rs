@@ -417,10 +417,10 @@ impl<'a> Rig<'a> {
         });
     }
 
-    /// Does `act` before the worker of the Herdr 2 host shown goes on, as
-    /// before a slow host's answer.
+    /// Does `act` before the worker of this Herdr 2 host goes on, as before a
+    /// slow host's answer.
     #[track_caller]
-    pub(crate) fn while_the_worker_waits(&mut self, act: impl FnOnce(&mut Self)) {
+    pub(crate) fn while_the_worker_waits(&mut self, host: &str, act: impl FnOnce(&mut Self)) {
         let (entered, arrived) = std::sync::mpsc::sync_channel(1);
         let (release, resume) = std::sync::mpsc::sync_channel(1);
         self.view.update(self.cx, |this, _| {
@@ -428,8 +428,9 @@ impl<'a> Rig<'a> {
                 entered,
                 release: resume,
             };
-            let core = this.terminal.core.as_ref();
-            core.unwrap_or_else(|| panic!("no session"))
+            let view = this.terminal_for(host, HerdrKind::Herdr2);
+            view.and_then(|view| view.core.as_ref())
+                .unwrap_or_else(|| panic!("{host} has no session"))
                 .send(crate::core::Command::PauseInput(gate))
                 .unwrap_or_else(|e| panic!("pause: {e}"));
         });

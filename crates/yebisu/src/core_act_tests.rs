@@ -351,8 +351,11 @@ fn what_follows_a_tap_on_what_is_shown_arrives(cx: &mut TestAppContext) {
         let mut rig = Rig::new(cx, true, &["b", "a"]);
         rig.row = name.into();
         rig.shows("a", "t1");
-        act(&mut rig, tap);
-        everything(&mut rig);
+        let host = rig.connections[connection].host;
+        rig.while_the_worker_waits(host, |rig| {
+            act(rig, tap);
+            everything(rig);
+        });
         rig.until_ready("not ready");
         rig.commit("end");
         let end = "t1 text end";
@@ -387,7 +390,7 @@ fn what_follows_a_tap_on_another_pane_waits_for_it(cx: &mut TestAppContext) {
         let mut rig = Rig::new(cx, true, &["a"]);
         rig.row = name.into();
         rig.shows("a", "t1");
-        rig.while_the_worker_waits(|rig| {
+        rig.while_the_worker_waits("a", |rig| {
             act(rig, tap);
             everything(rig);
         });
