@@ -22,6 +22,8 @@ lint-ios:
 
 test:
     python3 scripts/guarded.py cargo test --locked --workspace
+    # The try-it page's judge is a workspace of its own and follows yebisu-check.
+    python3 scripts/guarded.py cargo check --locked --manifest-path device-check/page/judge/Cargo.toml --target-dir target/page-host
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
 
