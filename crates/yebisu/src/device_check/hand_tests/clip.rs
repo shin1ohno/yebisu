@@ -22,6 +22,34 @@ plays! {
     clip_settings: "clip.settings" => settings,
 }
 
+/// One gesture after the other, as the chains go, on an iPad that lies on its side.
+fn in_landscape(screen: (f32, f32), cx: &mut gpui::TestAppContext) {
+    let ids: Vec<&str> = PLAYS.iter().map(|(id, _)| *id).collect();
+    let player = super::Player {
+        screen: Some(screen),
+        ..super::Player::default()
+    };
+    super::holds(&super::play(&ids, player, cx), &[], &[]);
+}
+
+#[gpui::test]
+fn the_stage_in_landscape(cx: &mut gpui::TestAppContext) {
+    if super::alone(concat!(module_path!(), "::the_stage_in_landscape")) {
+        in_landscape((1376., 1032.), cx);
+    }
+}
+
+/// There the card has the least room beside the settings.
+#[gpui::test]
+fn the_stage_on_a_smaller_ipad_in_landscape(cx: &mut gpui::TestAppContext) {
+    if super::alone(concat!(
+        module_path!(),
+        "::the_stage_on_a_smaller_ipad_in_landscape"
+    )) {
+        in_landscape((1210., 834.), cx);
+    }
+}
+
 fn shows(text: &'static str) -> impl FnMut(&mut Ipad<'_>) -> bool {
     move |ipad| ipad.count_rows(|row| row.contains(text)) > 0
 }
@@ -74,7 +102,10 @@ fn with_fn(hand: &mut Hand<'_>) {
     // iPadOS tells no app that fn is held, so the hand's chords look like the plain ones.
     chords(hand);
     hand.ipad.wait(800);
-    hand.answer("held", "with");
+    // Only once every key was pressed.
+    if hand.is_asked("held") {
+        hand.answer("held", "with");
+    }
 }
 
 fn screenshot(hand: &mut Hand<'_>) {

@@ -64,6 +64,10 @@ fn open<'a>(
     cx.update(|window, _| window.activate_window());
     let mut ipad = Ipad::new(view, cx, player.bends);
     ipad.keyboard.synthetic = player.synthetic;
+    if player.synthetic {
+        // The card goes on for a hand only, so much of what is waited for never comes.
+        ipad.patience = Duration::from_secs(2);
+    }
     ipad.keyboard.confirms = player.confirms;
     ipad.ledger();
     ipad.keyboard.yen = player.own_ways;
@@ -177,6 +181,14 @@ impl<'a> Hand<'a> {
         let gesture = gesture(&mut self.ipad);
         let stage = gesture.and_then(|gesture| self.catalog.stage(&gesture.stage));
         stage.is_some_and(|stage| stage.needs.contains(&need))
+    }
+
+    /// Whether the card asks this now.
+    pub(super) fn is_asked(&mut self, question: &str) -> bool {
+        match card(&mut self.ipad) {
+            Some(Card::Step(step)) => step.questions.iter().any(|asked| asked.id == question),
+            _ => false,
+        }
     }
 
     /// Answers a question of the card with a finger on the choice.
