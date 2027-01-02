@@ -133,10 +133,15 @@ final class DeviceSessionHand {
         return try XCTUnwrap(SessionCard(state), what)
     }
 
+    /// The card was there long enough to be read, and no keyboard is about to lift it.
+    func liesStill(_ when: String) throws {
+        let quiet = lastKey + Self.keyboardIsBack
+        try wait("a card that is read and lies still, \(when)") { $0.read && Date() > quiet }
+    }
+
     /// Presses a control of the card and waits for what it does to the card (nil: no card is left).
     func press(_ id: String, what: String, until: @escaping (SessionCard?) -> Bool) throws {
-        let quiet = lastKey + Self.keyboardIsBack
-        try wait("a card that is read and lies still, before \(id)") { $0.read && Date() > quiet }
+        try liesStill("before \(id)")
         try qa.press(id, effect: 10, what: what) { until(SessionCard($0)) }
     }
 
@@ -204,6 +209,8 @@ final class DeviceSessionHand {
             throw Stuck(description: "\(gesture): no marked choice \(choice) for \(question)")
         }
         let id = DeviceSessionIds.choices[place]
+        // What is in sight now may lie under the keyboard once that is back.
+        try liesStill("before \(id) is moved into sight")
         try reveal(id)
         // The answer may be the last thing a gesture waited for.
         try press(id, what: "\(question) is answered") { $0.map { $0.gesture != gesture || $0.answered(question) } ?? false }
