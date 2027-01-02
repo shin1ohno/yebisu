@@ -17,7 +17,8 @@
 use super::{AgentIdentity, CardOf, Phase, Waiting, facts, verbs, view::control};
 use crate::{
     app::Smoke,
-    core::ask::{Sent, Together},
+    core::ask::{Ask, Sent, Together},
+    hosts::HostName,
     shell::{
         design::{self, Card, Design},
         style::{color, metric, radius, text, tint, weight},
@@ -188,8 +189,12 @@ impl CardOf {
     }
 }
 
+/// Where one agent is: its folder if anything says it, the space it is in,
+/// and its host.
+pub(super) type Place = (Option<String>, String, HostName);
+
 /// Where the agents of a card are: what all have in common is told once.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub(super) struct Places {
     /// "in /home/me/src/shop · studio", or "under /home/me/src".
     pub(super) common: Option<String>,
@@ -214,10 +219,21 @@ fn above<'a>(folders: &[&'a str]) -> &'a str {
 }
 
 impl Places {
-    /// Of agents with their folder, or the space they are in, and their host.
-    pub(super) fn of(agents: &[(Option<String>, String, String)]) -> Self {
-        let hosts: BTreeSet<&str> = agents.iter().map(|(_, _, host)| host.as_str()).collect();
-        let one_host = hosts.len() == 1;
+    /// Of two hosts that are called the same each has its whole address.
+    pub(super) fn of(agents: &[Place]) -> Self {
+        let hosts = || agents.iter().map(|(_, _, host)| host);
+        let one_host = hosts()
+            .zip(hosts().skip(1))
+            .all(|(one, next)| one.destination() == next.destination());
+        let called = |host: &HostName| {
+            let twin = |other: &HostName| {
+                other.display() == host.display() && other.destination() != host.destination()
+            };
+            match hosts().any(twin) {
+                true => host.destination().to_owned(),
+                false => host.display().to_owned(),
+            }
+        };
         let known: Option<Vec<&str>> = agents.iter().map(|(at, _, _)| at.as_deref()).collect();
         let same = known
             .as_ref()
@@ -231,10 +247,7 @@ impl Places {
             Some(_) if !above.is_empty() => Some(format!("under {above}")),
             _ => None,
         };
-        let host = hosts
-            .first()
-            .filter(|_| one_host)
-            .map(|host| (*host).to_owned());
+        let host = hosts().next().filter(|_| one_host).map(called);
         let common: Vec<String> = folder.into_iter().chain(host).collect();
         let rest = agents.iter().map(|(folder, space, host)| {
             let folder = match folder {
@@ -245,8 +258,11 @@ impl Places {
                 Some(folder) => folder.clone(),
                 None => space.clone(),
             };
-            let host = if one_host { "" } else { host };
-            (folder, host.to_owned())
+            let host = match one_host {
+                true => String::new(),
+                false => called(host),
+            };
+            (folder, host)
         });
         Self {
             common: (!common.is_empty()).then(|| common.join(" · ")),
@@ -306,28 +322,36 @@ impl Smoke {
                         ..card.clone()
                     })
                     .collect(),
-                _ => vec![CardOf { with, ..card }],
+                _ => vec![CardOf {
+                    places: self.places(&with),
+                    to: Waiting {
+                        ask: card.to.ask.as_ref().map(Ask::for_several),
+                        ..card.to
+                    },
+                    with,
+                    ..card
+                }],
             });
         cards.collect()
     }
 
-    fn places(&self, card: &CardOf) -> Places {
+    fn places(&self, with: &[Member]) -> Places {
         let of = |to: &Waiting| {
             let ask = to.ask.as_ref();
             let named = ask.and_then(|ask| ask.together.as_ref()?.folder.clone());
             let folder = named.or_else(|| ask?.folder.clone());
             let space = to.line.space.clone().unwrap_or_default();
             let host = self.setup.host_name(&to.line.row.identity.host);
-            (folder, space, host.to_string())
+            (folder, space, host)
         };
-        let agents: Vec<_> = card.all().map(of).collect();
+        let agents: Vec<Place> = with.iter().map(|member| of(&member.to)).collect();
         Places::of(&agents)
     }
 
     /// Where all agents of a shared card are, under its title: there a single
     /// card has its place. It wraps, for no part of a folder is cut off.
     pub(super) fn common_place(&self, card: &CardOf, design: &Design) -> Option<Div> {
-        let words = self.places(card).common.filter(|_| card.is_shared())?;
+        let words = card.places.common.clone()?;
         let line = div().w_full().flex_none();
         Some(line.text_points(facts::small(design)).child(words))
     }
@@ -342,9 +366,8 @@ impl Smoke {
         if !card.is_shared() {
             return None;
         }
-        let places = self.places(card);
         let open = card.phase == Phase::Open;
-        let rows = card.with.iter().zip(places.rest);
+        let rows = card.with.iter().zip(card.places.rest.iter().cloned());
         let rows = rows.map(|(member, (folder, host))| {
             let (to, out) = (&member.to, member.out);
             let name = format!("attention-member-{}", control(&to.line.row.identity));
@@ -411,7 +434,10 @@ impl Smoke {
                                 .font_weight(weight::SEMIBOLD)
                                 .child(folder)
                         }))
-                        .children((!host.is_empty()).then(|| div().child(format!("on {host}"))))
+                        .children(
+                            (!host.is_empty())
+                                .then(|| div().max_w_full().child(format!("on {host}"))),
+                        )
                         .child(
                             div()
                                 .max_w_full()

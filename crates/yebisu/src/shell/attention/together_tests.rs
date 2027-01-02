@@ -101,8 +101,8 @@ fn a_refusal_tells_how_many_of_its_tap_were_answered() {
     assert_eq!(tells(&sharing), "It changed");
 }
 
-fn at(folder: &str, host: &str) -> (Option<String>, String, String) {
-    (Some(folder.into()), "space".into(), host.into())
+fn at(folder: &str, host: &str) -> Place {
+    (Some(folder.into()), "space".into(), HostName::new(host))
 }
 
 fn rest(places: &Places) -> Vec<(&str, &str)> {
@@ -140,8 +140,63 @@ fn what_all_have_in_common_is_told_once_and_the_rest_is_whole() {
 /// A host that does not tell a folder: then the space is what is known.
 #[test]
 fn an_unknown_folder_gives_the_space_and_leaves_the_others_whole() {
-    let unknown = (None, "shop".to_owned(), "mini".to_owned());
+    let unknown = (None, "shop".to_owned(), HostName::new("mini"));
     let places = Places::of(&[at("/src/shop", "mini"), unknown]);
     assert_eq!(places.common.as_deref(), Some("mini"));
     assert_eq!(rest(&places), [("/src/shop", ""), ("shop", "")]);
+}
+
+/// A short name is the first label of an address or what the owner calls a
+/// host: two can have the same.
+#[test]
+fn hosts_of_one_name_have_their_whole_address() {
+    let (test, real) = ("me@db.staging.lan", "me@db.production.lan");
+    let places = Places::of(&[
+        at("/srv/app", test),
+        at("/srv/app", real),
+        at("/srv/app", "mini"),
+    ]);
+    assert_eq!(places.common.as_deref(), Some("in /srv/app"));
+    assert_eq!(rest(&places), [("", test), ("", real), ("", "mini")]);
+    // On one host its short name is enough, as on every other card.
+    let one = Places::of(&[at("/srv/app", test), at("/srv/web", test)]);
+    assert_eq!(one.common.as_deref(), Some("under /srv · db"));
+    assert_eq!(rest(&one), [("app", ""), ("web", "")]);
+    let named = |destination| HostName::with_saved(destination, Some("box"));
+    let of = |destination| (Some("/app".to_owned()), String::new(), named(destination));
+    let saved = Places::of(&[of("me@10.0.0.1"), of("me@10.0.0.2")]);
+    assert_eq!(rest(&saved), [("", "me@10.0.0.1"), ("", "me@10.0.0.2")]);
+}
+
+fn card(folders: [&str; 2], hosts: [&str; 2]) -> CardOf {
+    let member = |pane: &str| Member {
+        to: waiting(pane, "make seed"),
+        out: false,
+    };
+    CardOf {
+        to: waiting("a", "make seed"),
+        phase: Phase::Open,
+        refused: None,
+        with: ["a", "b"].map(member).into(),
+        places: Places::of(&[at(folders[0], hosts[0]), at(folders[1], hosts[1])]),
+    }
+}
+
+/// A tap was aimed at what the rows said: with other words in one of them the
+/// card stands anew, and a long one is read anew.
+#[test]
+fn another_place_in_a_row_is_another_card() {
+    let before = card(["/srv/staging", "/srv/testing"], ["mini", "mini"]);
+    for now in [
+        card(["/srv/staging", "/srv/production"], ["mini", "mini"]),
+        card(["/srv/testing", "/srv/staging"], ["mini", "mini"]),
+        card(["/srv/staging", "/srv/testing"], ["mini", "studio"]),
+    ] {
+        for expanded in [false, true] {
+            assert_ne!(before.print(expanded), now.print(expanded), "{now:?}");
+            assert_ne!(before.words(expanded), now.words(expanded), "{now:?}");
+        }
+    }
+    let same = card(["/srv/staging", "/srv/testing"], ["mini", "mini"]);
+    assert_eq!(before.print(false), same.print(false));
 }

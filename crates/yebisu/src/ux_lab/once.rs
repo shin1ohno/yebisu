@@ -505,3 +505,79 @@ fn a_folder_that_was_cut_is_asked_about_alone() {
     press(&mut screen, YES, 2.0);
     assert_eq!(reached(&screen), ["t2 1"]);
 }
+
+/// The second of two is answered on another device and asks the same for
+/// another folder: a tap that was aimed at the old one answers nobody.
+#[test]
+#[ignore = "UX lab"]
+fn a_tap_never_answers_for_a_folder_that_came_a_moment_ago() {
+    for (status_events, gap) in [(true, 0.0), (true, 0.3), (false, 0.0), (false, 0.3)] {
+        let what = format!("events {status_events}, gap {gap}");
+        let design = Design {
+            status_events,
+            ..once()
+        };
+        let seed = |folder: &str| runs_in("make seed", folder);
+        let all = vec![
+            One::asks(vec![seed("/srv/staging")]),
+            One::asks(vec![seed("/srv/testing"), seed("/srv/production")]),
+        ];
+        let mut screen = boot(design, &fleet(all, gap), "pro13");
+        assert!(says(&mut screen, "2 agents ask this"), "{what}");
+        assert!(says(&mut screen, "testing"), "{what}");
+        let yes = middle(&mut screen, YES);
+        screen.world.type_at("studio", "t3", "1");
+        let start = screen.world.now();
+        while !says(&mut screen, "production") {
+            screen.hands.wait(Duration::from_millis(16));
+            assert!(screen.world.now() < start + 15.0, "{what}: never drawn");
+        }
+        screen.hands.tap(yes, Duration::from_millis(60));
+        screen.hands.wait(Duration::from_secs_f64(2.5));
+        assert_eq!(reached(&screen), ["t3 1"], "{what}: the other device's");
+        press(&mut screen, YES, 2.0);
+        assert_eq!(reached(&screen).len(), 3, "{what}");
+    }
+}
+
+/// The short name of a host is its first label, and two can have the same.
+#[test]
+#[ignore = "UX lab"]
+fn two_hosts_of_one_name_are_told_apart() {
+    let of = |host| One {
+        host,
+        folder: "/srv/app",
+        ..One::asks(vec![run("make seed", None)])
+    };
+    let hosts = ["owner@db.staging.lan", "owner@db.production.lan"];
+    for device in ["pro13", "mini-portrait"] {
+        let all = hosts.map(of).into();
+        let mut screen = boot(once(), &fleet(all, 0.3), device);
+        shot(&mut screen, &format!("hosts-{device}"));
+        assert!(says(&mut screen, "2 agents ask this"), "{device}");
+        assert!(says(&mut screen, "in /srv/app"), "{device}");
+        for host in hosts {
+            assert!(says(&mut screen, host), "{device}: {host}");
+        }
+    }
+}
+
+/// Where the whole question is shown, its row with the folder is that of one
+/// agent alone.
+#[test]
+#[ignore = "UX lab"]
+fn no_form_of_the_card_gives_one_folder_for_all() {
+    for form in [QuestionForm::Whole, QuestionForm::Facts] {
+        let design = Design {
+            question_form: form,
+            ..once()
+        };
+        let all = ["/srv/staging", "/srv/testing"];
+        let all = all.map(|folder| One::asks(vec![runs_in("make seed", folder)]));
+        let mut screen = boot(design, &fleet(all.into(), 0.3), "pro13");
+        shot(&mut screen, &format!("folder-{form:?}"));
+        assert!(says(&mut screen, "2 agents ask this"), "{form:?}");
+        assert!(says(&mut screen, "under /srv"), "{form:?}");
+        assert!(!says(&mut screen, "Runs in"), "{form:?}");
+    }
+}

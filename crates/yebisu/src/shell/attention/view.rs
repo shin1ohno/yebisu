@@ -132,9 +132,10 @@ impl CardOf {
         let mut hasher = DefaultHasher::new();
         expanded.hash(&mut hasher);
         for member in &self.with {
-            let folder = member.to.ask.as_ref().and_then(|ask| ask.folder.as_ref());
-            (control(&member.to.line.row.identity), folder).hash(&mut hasher);
+            control(&member.to.line.row.identity).hash(&mut hasher);
         }
+        // What the rows say of them: that is what an answer depends on.
+        self.places.hash(&mut hasher);
         if let Some(ask) = &self.to.ask {
             match super::facts::of(&self.to) {
                 Some(facts) => facts.hash(&mut hasher),
@@ -457,7 +458,6 @@ impl Smoke {
                 true => (Some(place), None),
                 false => (None, Some(place_line(place).flex_none())),
             };
-            let form = if shared { form.without_place() } else { form };
             return frame
                 .py(px(metric::ROW_GAP))
                 .child(

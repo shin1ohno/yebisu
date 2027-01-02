@@ -189,12 +189,6 @@ impl Form {
         }
     }
 
-    /// Without the folder, which each of several agents tells in a row.
-    pub(super) fn without_place(mut self) -> Self {
-        self.facts.place = None;
-        self
-    }
-
     /// How much of the question this is, as `Ask::shown` counts it.
     pub(super) fn shown(&self) -> Shown {
         let all = self.facts.subject.len() + self.facts.notes.len();

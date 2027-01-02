@@ -138,6 +138,26 @@ impl Ask {
         ask.lines[at].clear();
         Some(ask.written(range.start))
     }
+
+    /// The question of several agents as one card shows it: without the line
+    /// that says where this one of them would do it.
+    pub(crate) fn for_several(&self) -> Self {
+        let mut ask = self.clone();
+        let named = self.together.as_ref().is_some_and(|t| t.folder.is_some());
+        let at = self.parts.get(1).filter(|at| **at < self.lines.len());
+        let Some(at) = at.copied().filter(|_| named) else {
+            return ask;
+        };
+        ask.lines.remove(at);
+        if at < ask.indents.len() {
+            ask.indents.remove(at);
+        }
+        let below = |line: &mut usize| *line -= usize::from(*line > at);
+        ask.gaps.iter_mut().for_each(below);
+        ask.gaps.dedup();
+        ask.input.iter_mut().for_each(below);
+        ask
+    }
 }
 
 #[cfg(test)]

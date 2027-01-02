@@ -74,8 +74,11 @@ struct CardOf {
     phase: Phase,
     /// Why the last answer did not arrive.
     refused: Option<String>,
-    /// All who ask the very same thing, `to` first; empty for one alone.
+    /// All who ask the very same thing; empty for one alone. Then `to` is the
+    /// first of them, and asks without its folder.
     with: Vec<together::Member>,
+    /// Where they are, as their rows say it.
+    places: together::Places,
 }
 
 impl Smoke {
@@ -202,6 +205,7 @@ impl Smoke {
                     phase,
                     refused,
                     with: Vec::new(),
+                    places: together::Places::default(),
                 };
                 Some((rank, card))
             })
@@ -225,6 +229,7 @@ impl Smoke {
                 phase: Phase::Answered(chosen.key.clone()),
                 refused: None,
                 with: Vec::new(),
+                places: together::Places::default(),
             };
             (chosen.rank, card)
         }));

@@ -201,6 +201,26 @@ fn a_space_more_is_another_command_at_any_width() {
     assert!(broken.still(&wide) && !broken.same(&wide));
 }
 
+/// A card for several has a row for the folder of each: what they ask is
+/// shown without that of one of them, and with everything else.
+#[test]
+fn what_several_ask_names_no_folder() {
+    let one = read(&run("cargo test", "/src/a"));
+    let all = one.for_several();
+    let (facts, whole) = (one.facts(), all.facts());
+    let facts = facts.map(|mut facts| {
+        facts.place = None;
+        facts
+    });
+    assert!(facts.is_some() && facts == whole);
+    let (lines, left) = (one.all().lines, all.all().lines);
+    let other = lines.iter().filter(|line| !line.starts_with("Runs in "));
+    assert!(other.eq(&left) && left.len() + 1 == lines.len(), "{left:?}");
+    // A question that names none is left as it is.
+    let edit = read(EDIT);
+    assert_eq!(edit.for_several(), edit);
+}
+
 /// What a program cut out of a path may be what tells two of them apart.
 #[test]
 fn a_path_that_was_cut_is_asked_about_alone() {
