@@ -238,15 +238,27 @@
     {
      "kind": "host-test",
      "name": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
-     "shows": "Garbage and half a real PNG, GIF and WebP (not half a JPEG, which is pasted), by Paste and by Paste image on both kinds of Herdr: the status line's text is the refusal with its reason, nothing is being prepared any more, and the next paste works."
+     "shows": "Garbage and half a real PNG, GIF, WebP and JPEG, by Paste and by Paste image on both kinds of Herdr: the status line's text is the refusal with its reason, nothing is being prepared any more, and the next paste works."
+    },
+    {
+     "kind": "host-test",
+     "name": "handoff::picture::tests::a_picture_cut_off_anywhere_is_never_pasted_with_a_part_missing",
+     "shows": "A JPEG, one with a preview in its metadata and one that comes in several scans, a PNG, a GIF and two kinds of WebP, each cut off after every one of its bytes: prepare() refuses it, or what would be sent is the whole picture. The whole file is accepted."
+    },
+    {
+     "kind": "host-test",
+     "name": "handoff::picture::tests::a_damaged_png_is_never_pasted_with_other_pixels",
+     "shows": "A PNG with any one of its bytes changed: prepare() refuses it, or what would be sent is the whole picture. Damage inside a whole JPEG, GIF or WebP cannot be told (docs/p8-contract.md)."
     }
    ],
    "breaks": [
-    "m05-undecoded-bytes-are-sent"
+    "m05-undecoded-bytes-are-sent",
+    "m05-half-a-jpeg",
+    "m05-webp-without-its-end"
    ],
    "review": {
-    "agree": false,
-    "note": "False in the app for a JPEG that is cut off: its decoder fills the rest with grey (the image crate asks it not to be strict), so half a JPEG is not refused. Put into this test, its rows failed on both kinds of Herdr: the status was \"Paste queued\" on Herdr 1 and the host got a picture. Garbage and half a PNG, GIF or WebP are refused, and the test proves that. Agreed once half a JPEG is refused too or the owner says that a readable part counts as a picture."
+    "agree": true,
+    "note": "Half a JPEG is refused now, by Paste and by Paste image on both kinds of Herdr, with its reason in the painted status line. With the check of its end taken away (m05-half-a-jpeg, run alone) the messages name p8-5.6 for each of the four ways. Malformed is more than cut off, so a PNG with any one byte changed was added: it is refused, or pasted whole. No whole JPEG is refused by mistake as far as tried: a copy of the rule in Python, outside the repository, accepts 210 of them from Pillow, ImageMagick, ffmpeg and unknown programs (progressive, restart markers, CMYK, metadata with end markers in it, two pictures in one file). Left and written down in docs/p8-contract.md: damage inside a whole JPEG, GIF or WebP cannot be told, as these formats have no checksum. Ten runs beside six busy loops passed."
    },
    "break_result": {
     "killed": true
@@ -258,15 +270,16 @@
     {
      "kind": "host-test",
      "name": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
-     "shows": "After each of these refusals, up to the next paste, the host received no picture, no path and not the word typed behind the refused paste."
+     "shows": "After each of these refusals, half a JPEG among them, up to the next paste, the host received no picture, no path and not the word typed behind the refused paste."
     }
    ],
    "breaks": [
-    "m05-undecoded-bytes-are-sent"
+    "m05-undecoded-bytes-are-sent",
+    "m05-half-a-jpeg"
    ],
    "review": {
-    "agree": false,
-    "note": "What the test reads is right: after a refusal no picture, path or held word arrives. But half a JPEG is malformed data as well, it is not refused, and on Herdr 2 its path is typed (see p8-5.6). Agreed together with p8-5.6."
+    "agree": true,
+    "note": "The claim is read at the receiving end: after each refusal, half a JPEG among them, both hosts got nothing up to the next paste, which goes over the same ordered connection. With m05-half-a-jpeg, run alone, the messages name p8-5.8: Herdr 1 got the picture, and Herdr 2 the picture, its path and the word behind it. Ten runs beside six busy loops passed."
    },
    "break_result": {
     "killed": true
@@ -615,9 +628,9 @@
   {
    "id": "m05-half-a-jpeg",
    "real": true,
-   "what_the_user_saw": "Found by the second reader: half a JPEG on the clipboard is not refused. The app pastes it with the missing part grey, on Herdr 2 with its path, and says nothing; half a PNG, GIF or WebP is refused. docs/p8-contract.md wants malformed images refused visibly.",
-   "fix": "none: handoff::prepare decodes with the image crate, which does not let its JPEG decoder be strict. Refusing it needs a check of its own for a JPEG without an end, or the owner's word that the readable part may be pasted.",
-   "test": "none committed: a row \"half a JPEG\" in handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file failed for p8-5.6 and p8-5.8 on both kinds of Herdr."
+   "what_the_user_saw": "Found by the second reader: half a JPEG on the clipboard was not refused. The app pasted it with the missing part grey, on Herdr 2 with its path, and said nothing; half a PNG, GIF or WebP was refused. docs/p8-contract.md wants malformed images refused visibly. Cut at every byte, a lossy WebP had the same fault in its last bytes.",
+   "fix": "fix(paste): refuse a picture that was cut off",
+   "test": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
   }
  ]
 }

@@ -184,6 +184,9 @@ mod handoff_view;
 mod handoff_qa;
 
 #[cfg(test)]
+mod core_act_tests;
+
+#[cfg(test)]
 mod handoff_cjk_tests;
 
 #[cfg(test)]

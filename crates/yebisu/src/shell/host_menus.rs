@@ -516,7 +516,7 @@ impl Smoke {
                 self.connect_terminal(cx);
             }
             MenuItemId::Host(HostMenuItem::Detach) | MenuItemId::Space(SpaceMenuItem::Detach) => {
-                self.detach_core_and_blur(window, cx);
+                self.detach_core_in(window, cx);
             }
             MenuItemId::Host(HostMenuItem::Edit) => {
                 let host = edit_target(shown, &current)

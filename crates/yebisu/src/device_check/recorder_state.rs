@@ -413,7 +413,7 @@ pub(crate) fn snapshot(app: &Smoke, window: &Window) {
     withhold_others(app, &mut facts);
     let opened = native_field_opened(app);
     let selection = app.handoff.selection.as_ref().and_then(|selection| {
-        let text = selection.surface_text(app.terminal.live.surface.as_ref()?, false)?;
+        let text = selection.surface_text(app.terminal.live.surface.as_ref()?)?;
         Some((text, selection.anchor != selection.end))
     });
     with(|state| {

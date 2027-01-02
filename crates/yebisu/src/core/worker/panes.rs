@@ -6,7 +6,7 @@
 //! and screens of `Active` follow that order: every change here moves all
 //! three together. A document tab writes its change as an intent on the
 //! latest `herdr-app` document; its drawn tabs come back from the next read.
-use super::{active::Active, active_layout_mut};
+use super::{active::Active, active_layout_mut, tab_commands};
 use crate::core::{
     doc_tabs::DocTabs,
     ended,
@@ -17,8 +17,8 @@ use crate::core::{
     store::{Saved, Workspace},
 };
 use crate::shell::single_pane::ColumnMetrics;
-use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
-use sheprd_core_client::CoreBackend;
+use sheprd_backend::{Backend as _, Role, Size, Terminal as _, TerminalId};
+use sheprd_core_client::{CoreBackend, CoreTerminal};
 
 /// Why a change of a document layout yebisu cannot edit is refused.
 pub(crate) const PROTECTED: &str = "This tab's herdr-app layout can't be changed on the iPad";
@@ -92,19 +92,18 @@ impl Panes<'_> {
         };
         let info = self.backend.spawn(&spawn)?;
         let mut next = saved.clone();
-        if !next.split(info.id.clone(), axis) {
-            return Ok(Done::Refused("Herdr 2 could not place the new pane".into()));
-        }
+        let terminal = match self.attach_beside(&mut next, &info.id, axis) {
+            Ok(Some(terminal)) => terminal,
+            refused => {
+                tab_commands::discard(self.backend, &info.id);
+                let unplaced = "Herdr 2 could not place the new pane";
+                return refused.map(|_| Done::Refused(unplaced.into()));
+            }
+        };
+        // Only a pane that is drawn enters the document.
         let written = self
             .doc
             .split_written(self.writer, &target, &info.id, axis.vertical());
-        let sizes = screen::sizes(self.size, &next, self.column)?;
-        let initial = sizes
-            .get(next.active)
-            .copied()
-            .flatten()
-            .unwrap_or(self.size);
-        let terminal = self.backend.attach(&info.id, initial, Role::Active)?;
         *saved = next;
         active.terminals.insert(saved.active, terminal);
         active.screens.insert(saved.active, Screen::default());
@@ -118,11 +117,31 @@ impl Panes<'_> {
         })
     }
 
+    /// Puts `id` beside the focused pane of `next` and attaches it at the
+    /// size it gets there. `None`: the tree has no place for it.
+    fn attach_beside(
+        &self,
+        next: &mut Saved,
+        id: &TerminalId,
+        axis: Axis,
+    ) -> crate::Result<Option<CoreTerminal>> {
+        if !next.split(id.clone(), axis) {
+            return Ok(None);
+        }
+        let sizes = screen::sizes(self.size, next, self.column)?;
+        let initial = sizes
+            .get(next.active)
+            .copied()
+            .flatten()
+            .unwrap_or(self.size);
+        Ok(Some(self.backend.attach(id, initial, Role::Active)?))
+    }
+
     /// Whether the layout file still fits with one more pane, of a longer
     /// id than any core gives, beside the focused one.
     fn room_for_one_more(&self, workspace: &Workspace) -> bool {
         let mut trial = self.doc.saved(workspace);
-        let Ok(id) = sheprd_backend::TerminalId::new("x".repeat(64)) else {
+        let Ok(id) = TerminalId::new("x".repeat(64)) else {
             return true;
         };
         if let Some(tab) = trial.tabs.get_mut(trial.active) {
@@ -140,23 +159,23 @@ impl Panes<'_> {
         workspace: &mut Workspace,
         active: &mut Active,
         address: &str,
-    ) -> crate::Result<Option<Done>> {
+    ) -> Option<Done> {
         let Some(saved) = active_layout_mut(workspace) else {
-            return Ok(Some(Done::Nothing));
+            return Some(Done::Nothing);
         };
         let Some(index) = saved.ids.iter().position(|id| id.as_str() == address) else {
-            return Ok(Some(Done::Nothing));
+            return Some(Done::Nothing);
         };
         if saved.protected {
-            return Ok(Some(Done::Refused(PROTECTED.into())));
+            return Some(Done::Refused(PROTECTED.into()));
         }
         if saved.ids.len() == 1 {
-            return Ok(None);
+            return None;
         }
         if let Err(error) = self.backend.kill(&saved.ids[index]) {
-            return Ok(Some(Done::Refused(format!(
+            return Some(Done::Refused(format!(
                 "Could not close Herdr 2 pane: {error}"
-            ))));
+            )));
         }
         let before = saved.ids.get(saved.active).cloned();
         active.terminals.remove(index);
@@ -168,10 +187,12 @@ impl Panes<'_> {
                 active.terminals.get_mut(saved.active),
             )
             && !screen.ended
+            && let Err(error) = terminal.focus(true)
         {
-            terminal.focus(true)?;
+            // The pane is closed all the same; a lost link is told apart.
+            tracing::warn!(%error, "Herdr 2 focus after a close");
         }
-        Ok(Some(Done::Changed))
+        Some(Done::Changed)
     }
 
     /// Zoom: the focused pane alone, or the tree back. A client view state
@@ -188,22 +209,22 @@ impl Panes<'_> {
 
     /// Toggle split direction: the split nearest the focused pane turns (a
     /// lone pane turns its next split's direction).
-    pub(super) fn turn(&self, workspace: &mut Workspace) -> crate::Result<Done> {
+    pub(super) fn turn(&self, workspace: &mut Workspace) -> Done {
         let Some(saved) = active_layout_mut(workspace) else {
-            return Ok(Done::Nothing);
+            return Done::Nothing;
         };
         if saved.protected {
-            return Ok(Done::Refused(PROTECTED.into()));
+            return Done::Refused(PROTECTED.into());
         }
         let Some((path, axis)) = saved.turn() else {
-            return Ok(Done::Changed);
+            return Done::Changed;
         };
         let container = saved
             .tree
             .as_ref()
             .and_then(|tree| tree.split_id(&path))
             .map(str::to_owned);
-        Ok(self.write(container.map(|container| Intent::SetAxis { container, axis })))
+        self.write(container.map(|container| Intent::SetAxis { container, axis }))
     }
 
     /// A Resize step: the focused pane's line on `direction`'s side moves.
@@ -281,30 +302,29 @@ impl Panes<'_> {
 }
 
 /// Close Tab: every pane's terminal ends; a pane whose kill fails stays.
-/// True when the layout changed (the caller saves it).
 pub(super) fn close_tab(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
     (id, size, column): (&str, Size, Option<ColumnMetrics>),
-    error: &mut Option<String>,
-) -> crate::Result<bool> {
+) -> crate::Result<Done> {
     let Some(index) = workspace.tabs.iter().position(|tab| tab.id == id) else {
-        return Ok(false);
+        return Ok(Done::Nothing);
     };
     let was_active = index == workspace.active;
     let saved = &mut workspace.tabs[index].layout;
     let count = saved.ids.len();
     let focused = saved.ids.get(saved.active).cloned();
+    let mut refused = None;
     saved.retain(|pane| match backend.kill(pane) {
         Ok(()) => false,
         Err(failure) => {
-            *error = Some(format!("Could not close Herdr 2 tab: {failure}"));
+            refused = Some(format!("Could not close Herdr 2 tab: {failure}"));
             true
         }
     });
     if saved.ids.len() == count {
-        return Ok(false);
+        return Ok(refused.map_or(Done::Nothing, Done::Refused));
     }
     if saved.ids.is_empty() {
         workspace.tabs.remove(index);
@@ -321,7 +341,9 @@ pub(super) fn close_tab(
             .unwrap_or(0);
     }
     if was_active {
+        // When the host refuses the next tab, the closed one comes back and
+        // shows its last screen, as a tab whose program ended.
         *active = Active::attach(backend, workspace, size, column)?;
     }
-    Ok(true)
+    Ok(refused.map_or(Done::Changed, Done::Partly))
 }

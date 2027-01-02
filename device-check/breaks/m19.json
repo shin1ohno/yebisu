@@ -61,8 +61,8 @@
  {
   "id": "m19-herdr2-refusal-is-dropped",
   "file": "crates/yebisu/src/core/worker.rs",
-  "old": "            inbox.refused = command_error;\n",
-  "new": "",
+  "old": "                live.refused = command_error.or_else(|| inbox.refused.take());\n",
+  "new": "                live.refused = inbox.refused.take();\n",
   "tests": [
    "reason::tests::hosts::what_herdr2_refuses_is_said_by_itself"
   ],
@@ -157,8 +157,8 @@
  {
   "id": "m19-new-route-waits-for-the-next-reconnect",
   "file": "crates/yebisu/src/shell/hosts_sheet.rs",
-  "old": "            HerdrKind::Herdr1 => self.connect_terminal(cx),\n",
-  "new": "            HerdrKind::Herdr1 => {}\n",
+  "old": "        self.open_host(host, kind, cx);\n",
+  "new": "        if kind == HerdrKind::Herdr2 {\n            self.open_host(host, kind, cx);\n        }\n",
   "tests": [
    "shell::hosts_sheet::tests::known_host::connect_after_a_new_route_dials_once_over_it"
   ],

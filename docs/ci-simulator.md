@@ -919,6 +919,9 @@ and temporary directory, the existing Simulator lease, and bounded runs for
 both Herdr 1 and Herdr 2. It must pair real marked controls and `qa.state`
 paint/session/field evidence with the respective peer's received input and
 commands, including a fresh post-close sentinel and no palette-input leak.
+Return goes through `typeText`, because `typeKey` never brings it to the app
+("Guided device session" above). It first runs an available row; the refused
+one then counts only once `qa.state` shows `palette.refused_count` grow by it.
 The separate P12, P9 and P11 local drivers remain required regressions for
 native menus, Herdr 2 input and Settings. Do not infer their result from a green
 host test or a PR check whose Simulator job was skipped.

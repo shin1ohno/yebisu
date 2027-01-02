@@ -234,6 +234,20 @@ impl Host {
                                 )?)?;
                             }
                         }
+                        #[cfg(test)]
+                        for address in
+                            runs.killed(&channels.values().cloned().collect::<Vec<String>>())
+                        {
+                            for (channel, _) in
+                                channels.extract_if(.., |_, attached| *attached == address)
+                            {
+                                server.write_all(&encode(
+                                    channel,
+                                    Kind::Close,
+                                    br#"{"reason":"killed"}"#,
+                                )?)?;
+                            }
+                        }
                         let released = std::mem::take(&mut probe.lock().releases);
                         for (index, receipt) in released {
                             if let Some(request) = pending.remove(&index) {
@@ -671,6 +685,21 @@ impl Host {
             .iter()
             .map(|address| (*address).to_owned())
             .collect();
+    }
+
+    /// The live terminals, in the order they started.
+    pub(crate) fn live(&self) -> Vec<String> {
+        self.terminals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Another client ends `address`, as `hc kill` does: its stream closes
+    /// at every client.
+    pub(crate) fn kill(&self, address: &str) {
+        self.end(address, "killed");
+        self.runs.kill(address);
     }
 
     /// `address` ends for `reason`: no longer live, listed as finished.

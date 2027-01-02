@@ -1,0 +1,70 @@
+{
+ "package": "defects",
+ "records": [],
+ "left_out": [],
+ "defects": [
+  {
+   "id": "herdr2-refusal-ends-the-connection",
+   "real": true,
+   "what_the_user_saw": "On a Herdr 2 host one refused or unanswered act (split, new tab, a tap on a tab, a space or an agent, closing a tab) ended the whole connection: the screen went away, the app dialed again, what was typed meanwhile was lost, and the line said only why the connection had ended. A terminal that was started for a refused split or tab went on running without a tab. A layout file that could not be written ended the connection too, and so did a document change whose new pane was refused.",
+   "fix": "fix(core): let a refused Herdr 2 act end alone",
+   "test": "core_act_tests::an_act_that_the_host_refuses_ends_alone; core_act_tests::an_act_that_the_host_never_answers_ends_alone; core_act_tests::a_closed_tab_stays_when_the_next_one_is_refused; core_act_tests::a_changed_layout_that_is_refused_ends_nothing; core::pane_worker_tests::a_layout_that_cannot_be_saved_ends_no_connection"
+  },
+  {
+   "id": "herdr2-refusal-leaves-something-open",
+   "real": true,
+   "what_the_user_saw": "Found by the second reader of the repair above. A changed layout that the host refused once was not drawn until somebody changed the document again. A new tab or space that could not be queued for the document left its terminal running without a tab. When the last tab of a named space was closed and the host refused the list of its terminals, the whole connection ended.",
+   "fix": "fix(core): finish what a refused Herdr 2 request leaves open",
+   "test": "core_act_tests::a_changed_layout_that_is_refused_ends_nothing; core_act_tests::a_tab_that_cannot_be_written_leaves_no_terminal; core::pane_worker_tests::an_empty_space_that_cannot_be_listed_ends_no_connection"
+  },
+  {
+   "id": "herdr2-split-goes-back-to-the-old-pane",
+   "real": true,
+   "what_the_user_saw": "On a Herdr 2 host with a document: the document is read every five seconds, and a read that came between a split and its entry in the document drew the tab without the new pane. The pane came back a moment later, but the keys stayed with the old one, and what was typed meanwhile was lost or went there. By its timing about one split in twenty met such a read.",
+   "fix": "fix(core): keep a split when the document is read too early",
+   "test": "core_act_tests::a_split_stays_when_the_document_is_read_before_it_has_it"
+  },
+  {
+   "id": "herdr2-shown-space-drops-input",
+   "real": true,
+   "what_the_user_saw": "A tap on the row of the space that a Herdr 2 host shows already, as after a change of the host, drew it anew. What was typed, pasted or composed before that was for the frame before and was lost without a word. The same after a tap on the focused pane or its agent, but not after one on the tab that is shown. After a tap that does move, nothing typed before the new pane is drawn arrives anywhere (s156/d1-3.1); that rule stays, and a lost paste now says so.",
+   "fix": "fix(core): keep what is typed after a tap on the space that is shown",
+   "test": "core_act_tests::what_follows_a_tap_on_what_is_shown_arrives; core_act_tests::what_follows_a_tap_on_another_pane_waits_for_it"
+  },
+  {
+   "id": "hosts-sheet-opens-the-host-under-it",
+   "real": true,
+   "what_the_user_saw": "Open or Connect in the Hosts sheet over a terminal dialed the host on the screen again, which lost its connection for it. The chosen Herdr 1 host was dialed behind it at best; a chosen Herdr 2 host was not dialed at all, but the host on the screen as a Herdr 2. Shown for a saved host, one that is connected already and one whose key was trusted just then, for each mix of Herdr 1 and 2.",
+   "fix": "fix(hosts): open the host that was chosen over a terminal",
+   "test": "shell::hosts_sheet::tests::open_other::the_host_chosen_over_a_terminal_is_the_one_that_opens"
+  },
+  {
+   "id": "held-key-and-a-second-controller",
+   "real": false,
+   "what_the_user_saw": "Not shown. The repair of d01 holds here as well: a press belongs to the pane that took it, whoever moves the focus. On Herdr 1 another client shows another pane, tab or popup; on Herdr 2 it ends the pane, moves it behind another tab or closes the tab. Ctrl-C, Ctrl-D, an arrow and a letter that stay down, with the release late and Control let go first, reach nothing in the pane that appears. What a real keyboard sends is for the hand (dc-r1r2/r2-4.2, r2-4.3).",
+   "fix": "none",
+   "test": "held_press::tests::a_held_key_stays_out_of_the_pane_another_client_uncovers; discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change"
+  },
+  {
+   "id": "one-line-breaks-before-a-wide-character",
+   "real": true,
+   "what_the_user_saw": "Copy as One Line of Japanese text broke the line wherever a wide character had not fitted into the last column, in every other width. On Herdr 2 it also broke a line that had wrapped at a space, and joined one that really ended at the edge, although the terminal marks what it wrapped. Left: a space of the text in the last cell, above a wide character, looks like the blank and is left out; on Herdr 1 a line that ends at the edge is joined with the next, and one that wrapped at a space is not. finger.55 and finger.63 still need the hand.",
+   "fix": "fix(copy): join rows across the blank before a wide character",
+   "test": "handoff_cjk_tests::copy_as_one_line_drops_the_blank_before_a_wide_character; handoff_cjk_tests::only_herdr2_tells_a_line_that_ends_before_the_edge; handoff_cjk_tests::copy_as_one_line_keeps_a_space_at_the_edge_on_herdr2"
+  },
+  {
+   "id": "detach-takes-the-apps-own-keys",
+   "real": true,
+   "what_the_user_saw": "After Detach on a Herdr 2 host Command-B and Command-Shift-P did nothing, and the menus refused Sidebar and the Command palette, until Reconnect. docs/p7-actions.md keeps the local actions available, and with a lost host they work.",
+   "fix": "fix(shortcuts): keep the app's own keys after Detach",
+   "test": "actions::availability_tests::covers::the_apps_own_keys_work_after_detach"
+  },
+  {
+   "id": "palette-return-test-proves-nothing",
+   "real": true,
+   "what_the_user_saw": "Nobody: a fault of the Simulator's test. XCUITest's typeKey never brings Return to the app, so \"unavailable Return is refused\" passed without a Return. It now goes through typeText, runs an available row first, and is seen to arrive by the count of refused choices. The host's own test of the same claim (pal/5.13) was sound.",
+   "fix": "fix(ci): bring Return to the palette in the Simulator",
+   "test": "SmokeQA/testPaletteHerdr1, testPaletteHerdr1Prefix, testPaletteHerdr2, testPaletteHerdr2Prefix (not run here: no Mac); scripts/ios/test_palette_oracle.py"
+  }
+ ]
+}

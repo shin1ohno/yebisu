@@ -18,15 +18,16 @@ def fixture():
     by_stage = {event["stage"]: event["state"] for event in events}
     by_stage["rotation"]["viewport"] = [1366, 1024]
     by_stage["query"]["palette"]["query"] = "palette-query-only"
-    for stage in ("closed", "one-frame", "status-sentinel", "overflow-run", "overflow-sentinel", "menu-closed", "menu-sentinel", "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
+    for stage in ("closed", "one-frame", "status-sentinel", "overflow-run", "overflow-sentinel", "menu-closed", "menu-sentinel", "return-run", "return-sentinel", "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
         by_stage[stage]["palette"] = dict(open=False)
     by_stage["one-frame"]["peer"]["inputs"] = 1
     by_stage["overflow-open"]["palette"].update(session=2, painted_session=2)
     by_stage["overflow-query"]["palette"].update(session=2, painted_session=2, selected_id="toggle_sidebar")
     by_stage["overflow-run"]["palette"].update(last_activation="toggle_sidebar", activation_count=1)
     by_stage["menu-open"]["palette"].update(session=3, painted_session=3)
+    by_stage["return-run"]["palette"].update(last_activation="toggle_sidebar", activation_count=2, refused_count=0)
     by_stage["chord-open"]["palette"].update(session=4, painted_session=4)
-    by_stage["disabled-refused"]["palette"].update(session=4, painted_session=4, selected_id="focus_tab_9", activation_count=1,
+    by_stage["disabled-refused"]["palette"].update(session=4, painted_session=4, selected_id="focus_tab_9", activation_count=2, refused_count=2,
                                                     rows=[dict(id="focus_tab_9", available=False, reason="Tab missing")])
     by_stage["settings-palette"]["palette"].update(session=5, painted_session=5)
     by_stage["lifecycle-open"]["palette"].update(session=6, painted_session=6)
@@ -93,6 +94,15 @@ class PaletteOracleTests(unittest.TestCase):
         records[0]["ClientShellPaneInput"]["pane_id"] = "wrong-pane"
         with self.assertRaisesRegex(ValueError, "wrong pane"):
             oracle.validate("herdr1", events, records)
+
+    def test_a_return_that_never_arrives_is_no_refusal(self):
+        for stage, field, value, says in (("return-run", "activation_count", 1, "Return did not run"),
+                                          ("disabled-refused", "refused_count", 1, "never arrived"),
+                                          ("disabled-refused", "activation_count", 3, "disabled command executed")):
+            events, records = fixture()
+            next(e for e in events if e["stage"] == stage)["state"]["palette"][field] = value
+            with self.assertRaisesRegex(ValueError, says):
+                oracle.validate("herdr1", events, records)
 
     def test_navigation_keys_and_unexpected_bytes_rejected(self):
         for code in ("Down", "Enter", "Esc"):

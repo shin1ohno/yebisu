@@ -111,7 +111,7 @@ fn sh1_156_fresh_core_and_clean_reattach_accept_direct_text(cx: &mut TestAppCont
             received, b"directa\x01\x1b[DEND",
             "D1: wrong ordinary core input"
         );
-        cx.update(|window, cx| view.update(cx, |this, cx| this.detach_core_and_blur(window, cx)));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.detach_core_in(window, cx)));
     }
 }
 

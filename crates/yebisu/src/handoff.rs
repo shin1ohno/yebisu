@@ -1,6 +1,7 @@
 //! Local selection and a bounded asynchronous paste barrier.
 use crate::{
     terminal_input::{Destination, GeneratedInput},
+    terminal_links::wrap::{Area, End},
     terminal_painter::{Highlight, Tint},
 };
 use sheprd_client::{
@@ -11,6 +12,7 @@ use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
+mod picture;
 
 pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
@@ -212,11 +214,15 @@ impl Selection {
         0..self.frame.width
     }
 
-    pub fn surface_text(&self, surface: &PaneSurfaceFrame, join_wrapped: bool) -> Option<String> {
+    /// The selected text with each wrapped line in one piece. `marked`: the
+    /// frame is of a Herdr 2 terminal, which marks the rows it wrapped.
+    pub fn surface_one_line(&self, surface: &PaneSurfaceFrame, marked: bool) -> Option<String> {
+        self.text_as_one_line(self.surface_columns(surface), marked)
+    }
+
+    pub fn surface_text(&self, surface: &PaneSurfaceFrame) -> Option<String> {
         let columns = self.surface_columns(surface);
-        if join_wrapped {
-            self.text_as_one_line(columns)
-        } else if columns == (0..self.frame.width) {
+        if columns == (0..self.frame.width) {
             self.text()
         } else {
             self.text_in(self.spans_in(columns))
@@ -245,13 +251,17 @@ impl Selection {
         }
         Some(text)
     }
-    /// Match the fork's right-edge test. The cell wire format does not carry
-    /// the emulator's wrap flag, so a glyph filling the edge implies wrapping.
-    fn text_as_one_line(&self, columns: Range<u16>) -> Option<String> {
+    /// Herdr 2's terminal marks the rows it wrapped (`marked`). A Herdr 1
+    /// frame has no such mark: there, as in the fork's right-edge test, a
+    /// glyph filling the edge implies wrapping, and so does the blank a wide
+    /// glyph leaves that did not fit.
+    fn text_as_one_line(&self, columns: Range<u16>, marked: bool) -> Option<String> {
         let mut text = String::new();
         let mut previous_filled = false;
         let left = usize::from(columns.start);
         let edge = usize::from(columns.end);
+        let rows = self.anchor.1.min(self.end.1)..self.anchor.1.max(self.end.1).saturating_add(1);
+        let area = Area::new(&self.frame, columns.clone(), rows, marked);
         for (index, (row, selected)) in self.spans_in(columns).into_iter().enumerate() {
             if index > 0 && !previous_filled {
                 text.push('\n');
@@ -261,18 +271,25 @@ impl Selection {
             let cells = self.row(row).get(left..end)?;
             let line_start = text.len();
             previous_filled = false;
+            let goes_on = if end == edge {
+                area.end(row)
+            } else {
+                End::Line
+            };
             for (col, width, cell) in cells::graphemes(cells) {
-                if col + left < start {
+                let last = col + left + width == edge;
+                if col + left < start || (last && goes_on == End::Spacer) {
                     continue;
                 }
                 if text.len().saturating_add(cell.symbol.len()) > TEXT_LIMIT {
                     return None;
                 }
-                previous_filled =
-                    end == edge && col + left + width == edge && !cell.symbol.trim().is_empty();
+                previous_filled = end == edge && last && !cell.symbol.trim().is_empty();
                 text.push_str(&cell.symbol);
             }
-            if end == edge {
+            let guessed = previous_filled && !area.marks(&(row..=row));
+            previous_filled = guessed || goes_on != End::Line;
+            if end == edge && goes_on == End::Line {
                 text.truncate(line_start + text[line_start..].trim_end().len());
             }
         }
@@ -315,6 +332,9 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
         Payload::Image(bytes) => {
             if bytes.len() > IMAGE_LIMIT {
                 return Err(fail("image exceeds 128 MiB"));
+            }
+            if image::guess_format(&bytes).is_ok_and(|kind| !picture::is_whole(&bytes, kind)) {
+                return Err(fail("image decode"));
             }
             let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
                 .with_guessed_format()
@@ -375,7 +395,7 @@ impl PublicationGate {
     pub fn wait(self) -> crate::Result<()> {
         self.entered.send(()).map_err(|_| crate::Error::CoreQueue)?;
         self.release
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .map_err(|_| crate::Error::CoreQueue)
     }
 }

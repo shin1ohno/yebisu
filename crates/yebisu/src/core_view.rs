@@ -41,8 +41,12 @@ impl Smoke {
     }
 
     pub(crate) fn connect_core(&mut self, cx: &mut Context<Self>) {
+        self.connect_core_of(self.core_host(), cx);
+    }
+
+    /// Shows the Herdr 2 of `host` and dials the space it had selected.
+    pub(crate) fn connect_core_of(&mut self, host: String, cx: &mut Context<Self>) {
         self.remember_connected_core();
-        let host = self.core_host();
         let session = self.shell.herdr2.selected_session(&host).to_owned();
         let _ = self.connect_named_core(host, session, None, cx);
     }
@@ -228,14 +232,12 @@ impl Smoke {
         cx.notify();
         Ok(())
     }
-    /// Shared by the Detach control and its real-adapter regression.
-    pub(crate) fn detach_core_and_blur(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The Detach control. The terminal keeps the focus, as with a lost host,
+    /// so that Command-B and the palette's keys go on working; without a pane
+    /// that takes input the keyboard goes by itself.
+    pub(crate) fn detach_core_in(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.detach_core();
-        window.blur(cx);
+        self.terminal_focus.focus(window, cx);
         cx.notify();
     }
     pub(crate) fn detach_core(&mut self) {
@@ -383,7 +385,7 @@ impl Smoke {
                     .id("core-detach")
                     .child(crate::shell::herdr2_frame::panes::DETACH)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.detach_core_and_blur(window, cx);
+                        this.detach_core_in(window, cx);
                     })),
             )
             .into_any_element()

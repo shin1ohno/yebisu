@@ -181,25 +181,25 @@ fn copy_as_one_line_joins_wrapped_rows() {
         dragging: false,
     };
     assert_eq!(
-        selection.surface_text(&surface, true).as_deref(),
+        selection.surface_one_line(&surface, false).as_deref(),
         Some("a日bc\nd")
     );
     let mut selection = selection;
     selection.anchor = (0, 2);
     selection.end = (38, 0);
     assert_eq!(
-        selection.surface_text(&surface, true).as_deref(),
+        selection.surface_one_line(&surface, false).as_deref(),
         Some("a日bc\nd")
     );
     assert!(
         selection
-            .surface_text(&surface, false)
+            .surface_text(&surface)
             .is_some_and(|s| s.starts_with("a日\nbc") && !s.contains('X'))
     );
     selection.anchor = (1, 1);
     selection.end = (4, 1);
     assert_eq!(
-        selection.surface_text(&surface, true).as_deref(),
+        selection.surface_one_line(&surface, false).as_deref(),
         Some("c   ")
     );
 }

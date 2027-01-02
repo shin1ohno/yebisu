@@ -29,7 +29,10 @@ Limits from the reference image_source.rs: 128 MiB encoded acquisition,
 64 Mi pixels decoded, 256 MiB decoder allocation; wire payload limit is
 sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD. Larger supported images
 are resized/recompressed within the wire limit; malformed or excessive images
-are refused visibly. Text acquisition/copy is capped at 2 MiB.
+are refused visibly. A picture that was cut off is malformed: `handoff/picture.rs`
+wants the end that a JPEG or a WebP names, because their decoders fill in what is
+missing and say nothing. Damage inside a whole JPEG, GIF or WebP cannot be told,
+because these formats have no checksum. Text acquisition/copy is capped at 2 MiB.
 
 SurfaceImages enters pending_surface_images and is attached only when a coherent
 surface is committed, following `state/projection.rs:127-129`. Never open a
@@ -182,7 +185,7 @@ terminal_controls.rs). With an open Find bar its field has them again. Otherwise
 the terminal has the focus, also without a host or while a command waits, so that
 Command-B, the palette's keys and the menus act at once. The keyboard follows when
 a pane takes input again, and after UIKit's own search or rename field if one was
-opened meanwhile.
+opened meanwhile. Detach leaves the terminal the focus for the same reason.
 
 A key belongs to the pane that took its press (held_press.rs). When the focus
 moves under it, or when no pane took it (a move, a command or a frame was waited

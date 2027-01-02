@@ -10,6 +10,8 @@ struct State {
     held: bool,
     waiting: usize,
     refused: Option<(&'static str, Value)>,
+    /// Terminals another client ended, whose streams are still open.
+    killed: Vec<String>,
 }
 
 /// Shared by every connection to one mock host, like its documents.
@@ -40,6 +42,27 @@ impl RunHold {
     /// nothing.
     pub(crate) fn refuse(&self, method: &'static str, error: Value) {
         self.lock().refused = Some((method, error));
+    }
+
+    /// The host says no to nothing any more.
+    pub(crate) fn serve(&self) {
+        self.lock().refused = None;
+    }
+
+    /// Another client ended `address`: every stream of it closes.
+    pub(super) fn kill(&self, address: &str) {
+        self.lock().killed.push(address.to_owned());
+    }
+
+    /// The peer's side: the terminals of `attached` whose stream closes now.
+    pub(super) fn killed(&self, attached: &[String]) -> Vec<String> {
+        let mut state = self.lock();
+        let killed = std::mem::take(&mut state.killed);
+        let (ours, others) = killed
+            .into_iter()
+            .partition(|address| attached.contains(address));
+        state.killed = others;
+        ours
     }
 
     /// The peer's side: the error this request is answered with.

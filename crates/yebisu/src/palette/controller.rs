@@ -419,6 +419,7 @@ impl Smoke {
         else {
             return;
         };
+        let refusals = self.actions.palette.refusals.saturating_add(1);
         let Selection::Command(command) = selected else {
             if let Selection::MissingTabs(number) = selected {
                 let rows = self.palette_catalog();
@@ -427,6 +428,7 @@ impl Smoke {
                     .find(|row| row.info.command == Command::TabNumber(number))
                     .and_then(|row| row.reason.as_deref())
                     .map(str::to_owned);
+                self.actions.palette.refusals = refusals;
                 if let Some(session) = self.actions.palette.session.as_mut() {
                     session.notice = reason;
                 }
@@ -438,6 +440,7 @@ impl Smoke {
             return;
         };
         if !row.available {
+            self.actions.palette.refusals = refusals;
             if let Some(session) = self.actions.palette.session.as_mut() {
                 session.notice = Some(format!(
                     "{}: {}",

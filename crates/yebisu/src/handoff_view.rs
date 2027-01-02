@@ -73,7 +73,12 @@ impl Smoke {
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
         if let Some(text) = self.handoff.selection.as_ref().and_then(|selection| {
-            selection.surface_text(self.terminal.live.surface.as_ref()?, join_wrapped)
+            let surface = self.terminal.live.surface.as_ref()?;
+            if join_wrapped {
+                selection.surface_one_line(surface, self.terminal.core_mode)
+            } else {
+                selection.surface_text(surface)
+            }
         }) {
             #[cfg(test)]
             {

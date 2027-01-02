@@ -6,7 +6,7 @@ mod surface;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
-    terminal_painter::TerminalPainter, theme::Theme,
+    shell::HerdrKind, terminal_painter::TerminalPainter, theme::Theme,
 };
 use gpui::{AnyElement, ClipboardItem, Context, div, font, prelude::*, rgb};
 use sheprd_client::{ConnectOptions, ConnectTarget};
@@ -113,23 +113,37 @@ impl TerminalView {
     }
 }
 impl Smoke {
+    /// Dials the host on the screen again, or the one in the setup field
+    /// while no terminal is open.
     pub(crate) fn connect_terminal(&mut self, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.connect_terminal_inner(cx))
+        let (target, kind) = if self.terminal.open {
+            (self.terminal.reconnect.target.clone(), None)
+        } else {
+            (
+                self.setup_input.text.trim().to_owned(),
+                Some(HerdrKind::Herdr1),
+            )
+        };
+        self.input_transition(|this| this.dial_terminal(target, kind, cx));
     }
-    fn connect_terminal_inner(&mut self, cx: &mut Context<Self>) {
+    /// Shows `target`, which the user chose in the Hosts sheet, and dials it,
+    /// whatever host is on the screen: that one is left connected, as by a
+    /// tap on a row of another host.
+    pub(crate) fn open_host(&mut self, target: String, kind: HerdrKind, cx: &mut Context<Self>) {
+        match kind {
+            HerdrKind::Herdr1 => {
+                self.input_transition(|this| this.dial_terminal(target, Some(kind), cx));
+            }
+            HerdrKind::Herdr2 => self.connect_core_of(target, cx),
+        }
+    }
+    fn dial_terminal(&mut self, target: String, kind: Option<HerdrKind>, cx: &mut Context<Self>) {
         if self.setup.busy || self.terminal.reconnect.suspended {
             return;
         }
-        let from_setup = !self.terminal.open;
-        let target = if self.terminal.open {
-            self.terminal.reconnect.target.clone()
-        } else {
-            self.setup_input.text.trim().to_owned()
-        };
-        if from_setup {
-            self.select_host_kind(&target, crate::shell::HerdrKind::Herdr1);
-        } else {
-            self.select_host(&target);
+        match kind {
+            Some(kind) => self.select_host_kind(&target, kind),
+            None => self.select_host(&target),
         }
         self.reset_redials();
         self.start_host_connection(target, cx);

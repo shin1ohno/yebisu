@@ -105,8 +105,12 @@ fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
             half(encoded(&whole, ImageFormat::WebP)),
             "Paste refused: image decode",
         ),
-        // No half JPEG: its decoder fills the rest with grey, and the paste
-        // is not refused.
+        // Its decoder would fill the rest with grey and say nothing.
+        (
+            "half a JPEG",
+            half(encoded(&whole, ImageFormat::Jpeg)),
+            "Paste refused: image decode",
+        ),
     ];
     let files = Files::new();
     let mut report = Report::default();

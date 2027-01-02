@@ -101,7 +101,7 @@ impl<'a> Rig<'a> {
     }
 
     /// `report_all`: its programs ask for every key and every release.
-    fn herdr2_asking(
+    pub(crate) fn herdr2_asking(
         cx: &'a mut TestAppContext,
         document: Option<(&str, &[&str])>,
         width: f32,

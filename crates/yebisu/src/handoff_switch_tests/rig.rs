@@ -93,9 +93,16 @@ pub(crate) struct Connection {
     pub(crate) host: &'static str,
     wire: Wire,
     got: Vec<String>,
+    /// The Herdr 2 host behind it.
+    peer: Option<core_mock::Host>,
 }
 
 impl Connection {
+    pub(crate) fn peer(&self) -> &core_mock::Host {
+        let peer = self.peer.as_ref();
+        peer.unwrap_or_else(|| panic!("{}: not a Herdr 2 host", self.host))
+    }
+
     pub(crate) fn probe(&self) -> &Probe {
         match &self.wire {
             Wire::Two(probe) => probe,
@@ -210,8 +217,9 @@ pub(crate) struct Rig<'a> {
     /// The case that runs and the items it is about, in every failure.
     pub(crate) row: String,
     pub(crate) items: String,
-    /// A Herdr 2 host whose space was clicked, and what it had drawn then.
-    clicked: Option<(&'static str, u64)>,
+    /// Herdr 2 hosts have a herdr-app document; otherwise only the iPad has
+    /// tabs for them.
+    documented: bool,
 }
 
 /// Shown, drawn at the size it asked for, and ready for a paste. Typing may
@@ -234,6 +242,15 @@ impl<'a> Rig<'a> {
 
     /// The same for hosts that are each a Herdr 2 (true) or a Herdr 1.
     pub(crate) fn with(cx: &'a mut TestAppContext, hosts: &[(&'static str, bool)]) -> Self {
+        Self::arranged(cx, hosts, true)
+    }
+
+    /// The same with or without a herdr-app document on the Herdr 2 hosts.
+    pub(crate) fn arranged(
+        cx: &'a mut TestAppContext,
+        hosts: &[(&'static str, bool)],
+        documented: bool,
+    ) -> Self {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
         cx.simulate_resize(size(px(1200.), px(1000.)));
         cx.update(|window, _| window.activate_window());
@@ -247,7 +264,7 @@ impl<'a> Rig<'a> {
             connections: Vec::new(),
             row: String::new(),
             items: String::new(),
-            clicked: None,
+            documented,
         };
         for (host, core) in hosts {
             rig.core = *core;
@@ -258,7 +275,8 @@ impl<'a> Rig<'a> {
 
     fn connect(&mut self, host: &'static str) {
         if self.core {
-            let (backend, probe) = Self::core_host();
+            let documented = self.documented;
+            let (backend, probe, peer) = Self::core_host(documented);
             self.view.update(self.cx, |this, _| {
                 this.select_host_kind(host, HerdrKind::Herdr2);
                 this.terminal.reconnect.begin(host.into());
@@ -278,9 +296,12 @@ impl<'a> Rig<'a> {
                 );
                 this.terminal.core = Some(session.unwrap_or_else(|e| panic!("{host}: {e}")));
             });
-            self.attached(host, Wire::Two(probe));
-            // A document that comes late is drawn anew, as after a click.
+            self.attached(host, Wire::Two(probe), Some(peer));
+            // A document that comes late is drawn anew.
             self.wait("the document is not drawn", |this| {
+                if !documented {
+                    return ready(this) && this.shown_terminal().is_some();
+                }
                 let tabs = this.core_tabs();
                 let panes: Vec<_> = tabs.iter().map(|tab| tab.panes.as_slice()).collect();
                 let [one, two] = panes[..] else {
@@ -296,14 +317,18 @@ impl<'a> Rig<'a> {
                 let generation = this.terminal.link.reset();
                 this.terminal.link.install(generation, Ok(client));
             });
-            self.attached(host, Wire::One(wire));
+            self.attached(host, Wire::One(wire), None);
         }
     }
 
-    fn core_host() -> (sheprd_core_client::CoreBackend, Probe) {
+    fn core_host(documented: bool) -> (sheprd_core_client::CoreBackend, Probe, core_mock::Host) {
         let host = core_mock::Host::default();
-        host.set_live(&["t1", "t2", "t3", "t30"]);
-        host.doc().set_silent(document());
+        if documented {
+            host.set_live(&["t1", "t2", "t3", "t30"]);
+            host.doc().set_silent(document());
+        } else {
+            host.set_live(&[]);
+        }
         let probe = Probe {
             bracketed: true,
             ..Probe::default()
@@ -311,14 +336,15 @@ impl<'a> Rig<'a> {
         let (backend, _) = host
             .with_paste(false, probe.clone())
             .unwrap_or_else(|e| panic!("core peer: {e}"));
-        (backend, probe)
+        (backend, probe, host)
     }
 
-    fn attached(&mut self, host: &'static str, wire: Wire) {
+    fn attached(&mut self, host: &'static str, wire: Wire, peer: Option<core_mock::Host>) {
         self.connections.push(Connection {
             host,
             wire,
             got: Vec::new(),
+            peer,
         });
         self.until_ready(&format!("{host} connects"));
     }
@@ -364,30 +390,16 @@ impl<'a> Rig<'a> {
     /// Waits until the terminal shown is `terminal` of `host` and takes input.
     #[track_caller]
     pub(crate) fn shows(&mut self, host: &str, terminal: &str) {
-        let before = self.clicked.filter(|(clicked, _)| *clicked == host);
         self.wait(&format!("{host} {terminal} is not shown"), |this| {
             this.terminal.reconnect.target == host
                 && ready(this)
                 && this.shown_terminal().as_deref() == Some(terminal)
-                && before.is_none_or(|(_, epoch)| this.terminal.live.input_epoch > epoch)
         });
-        self.clicked = None;
     }
 
     #[track_caller]
     pub(crate) fn click(&mut self, selector: &'static str) {
         self.cx.run_until_parked();
-        // The row of a Herdr 2 space draws that space anew, also when it is
-        // the one the host shows already. Input for the frame before that is
-        // dropped, so `shows` waits for the new one.
-        let row = selector.strip_prefix("sidebar-core-space-");
-        if let Some((host, _)) = row.and_then(|row| row.split_once("-default")) {
-            let epoch = self.view.read_with(self.cx, |this, _| {
-                let view = this.terminal_for(host, HerdrKind::Herdr2)?;
-                Some(view.link.inbox.lock().ok()?.input_epoch)
-            });
-            self.clicked = epoch.map(|epoch| (host, epoch));
-        }
         click(self.cx, selector);
     }
 
@@ -403,6 +415,64 @@ impl<'a> Rig<'a> {
         self.view.update_in(self.cx, |this, window, cx| {
             this.replace_text_in_range(None, text, window, cx);
         });
+    }
+
+    /// Does `act` before the worker of this Herdr 2 host goes on, as before a
+    /// slow host's answer.
+    #[track_caller]
+    pub(crate) fn while_the_worker_waits(&mut self, host: &str, act: impl FnOnce(&mut Self)) {
+        let (entered, arrived) = std::sync::mpsc::sync_channel(1);
+        let (release, resume) = std::sync::mpsc::sync_channel(1);
+        self.view.update(self.cx, |this, _| {
+            let gate = crate::handoff::PublicationGate {
+                entered,
+                release: resume,
+            };
+            let view = this.terminal_for(host, HerdrKind::Herdr2);
+            view.and_then(|view| view.core.as_ref())
+                .unwrap_or_else(|| panic!("{host} has no session"))
+                .send(crate::core::Command::PauseInput(gate))
+                .unwrap_or_else(|e| panic!("pause: {e}"));
+        });
+        arrived
+            .recv_timeout(LONGEST)
+            .unwrap_or_else(|e| panic!("{}: the worker goes on: {e}", self.row));
+        act(self);
+        release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
+    }
+
+    /// Types `text-0` and returns the terminal that got it. A tab that is
+    /// drawn anew just then, for a document that was read again, drops what
+    /// was typed for the frame before; the next number is typed in that case.
+    #[track_caller]
+    pub(crate) fn types(&mut self, connection: usize, text: &str) -> String {
+        let deadline = Instant::now() + LONGEST;
+        for attempt in 0_u32.. {
+            self.until_ready("nothing takes input");
+            let epoch = |rig: &mut Self| {
+                rig.view
+                    .update(rig.cx, |this, _| this.terminal.live.input_epoch)
+            };
+            let typed = epoch(self);
+            let word = format!("{text}-{attempt}");
+            self.commit(&word);
+            let end = format!(" text {word}");
+            while epoch(self) == typed {
+                self.wait("", |_| true);
+                let got = self.connections[connection].received();
+                if let Some(terminal) = got.iter().find_map(|line| line.strip_suffix(&end)) {
+                    return terminal.to_owned();
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{} {}: {word} never came: {got:?}",
+                    self.items,
+                    self.row
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        unreachable!()
     }
 
     pub(crate) fn copy(&mut self, entries: Vec<ClipboardEntry>) {
@@ -528,25 +598,59 @@ impl<'a> Rig<'a> {
         });
     }
 
-    /// Dials the host of `connection` again and returns the terminal shown.
-    pub(crate) fn reconnect(&mut self, connection: usize) -> String {
-        let host = self.connections[connection].host;
-        let wire = if self.core {
-            let (backend, probe) = Self::core_host();
+    /// A new connection for the app's next dial of `host`, whatever is on the
+    /// screen: only the dial over SSH is left out.
+    fn next_dial(&mut self, host: &str, core: bool) -> (Wire, Option<core_mock::Host>) {
+        if core {
+            let (backend, probe, peer) = Self::core_host(self.documented);
             self.view.update(self.cx, |this, _| {
                 this.terminal.core_test_backend = Some(backend);
             });
-            Wire::Two(probe)
+            return (Wire::Two(probe), Some(peer));
+        }
+        let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+        self.view.update(self.cx, |this, _| {
+            let shown = this.terminal.reconnect.target == host && !this.terminal.core_mode;
+            let view = if shown {
+                &mut this.terminal
+            } else {
+                this.board.hidden.entry(host.to_owned()).or_default()
+            };
+            view.test_client = Some(client);
+        });
+        (Wire::One(wire), None)
+    }
+
+    /// Expects `open` to dial `host` and to show it, and nothing else. Returns
+    /// its new connection. Its caller needs the host build's fixture jobs.
+    #[cfg(not(target_os = "ios"))]
+    #[track_caller]
+    pub(crate) fn opens(
+        &mut self,
+        (host, core): (&'static str, bool),
+        open: impl FnOnce(&mut Self),
+    ) -> usize {
+        let (wire, peer) = self.next_dial(host, core);
+        open(self);
+        let kind = if core {
+            HerdrKind::Herdr2
         } else {
-            let (client, wire) =
-                mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-            self.view.update(self.cx, |this, _| {
-                this.terminal.test_client = Some(client);
-            });
-            Wire::One(wire)
+            HerdrKind::Herdr1
         };
+        self.wait("the chosen host is not shown", |this| {
+            this.terminal.reconnect.target == host && this.terminal.herdr_kind() == kind
+        });
+        self.core = core;
+        self.attached(host, wire, peer);
+        self.connections.len() - 1
+    }
+
+    /// Dials the host of `connection` again and returns the terminal shown.
+    pub(crate) fn reconnect(&mut self, connection: usize) -> String {
+        let host = self.connections[connection].host;
+        let (wire, peer) = self.next_dial(host, self.core);
         self.click("shell-status-reconnect");
-        self.attached(host, wire);
+        self.attached(host, wire, peer);
         self.view.read_with(self.cx, |this, _| {
             this.shown_terminal()
                 .unwrap_or_else(|| panic!("no terminal is shown"))
@@ -556,7 +660,7 @@ impl<'a> Rig<'a> {
 
 impl Smoke {
     /// The pane that typing goes to, by the address its host knows.
-    fn shown_terminal(&self) -> Option<String> {
+    pub(crate) fn shown_terminal(&self) -> Option<String> {
         if self.terminal.core_mode {
             let tab = self.core_tabs().into_iter().find(|tab| tab.active)?;
             return tab.panes.get(tab.focused_pane).cloned();
