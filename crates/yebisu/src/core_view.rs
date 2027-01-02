@@ -7,6 +7,10 @@ use crate::{
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 
 fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
+    #[cfg(any(test, feature = "device-check"))]
+    if let Some(name) = crate::device_check::practice::name(host) {
+        return crate::device_check::practice::dial_herdr2(name, session);
+    }
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::offline_doc_qa::enabled() {
         return crate::core_mock::connect_offline_qa(host);
@@ -37,8 +41,12 @@ impl Smoke {
     }
 
     pub(crate) fn connect_core(&mut self, cx: &mut Context<Self>) {
+        self.connect_core_of(self.core_host(), cx);
+    }
+
+    /// Shows the Herdr 2 of `host` and dials the space it had selected.
+    pub(crate) fn connect_core_of(&mut self, host: String, cx: &mut Context<Self>) {
         self.remember_connected_core();
-        let host = self.core_host();
         let session = self.shell.herdr2.selected_session(&host).to_owned();
         let _ = self.connect_named_core(host, session, None, cx);
     }
@@ -96,7 +104,7 @@ impl Smoke {
         )?;
         let result = self.start_named_core(target, cx);
         if let Err(error) = &result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
             cx.notify();
         }
         result
@@ -204,7 +212,7 @@ impl Smoke {
             })
         });
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
             cx.notify();
         }
     }
@@ -224,14 +232,12 @@ impl Smoke {
         cx.notify();
         Ok(())
     }
-    /// Shared by the Detach control and its real-adapter regression.
-    pub(crate) fn detach_core_and_blur(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The Detach control. The terminal keeps the focus, as with a lost host,
+    /// so that Command-B and the palette's keys go on working; without a pane
+    /// that takes input the keyboard goes by itself.
+    pub(crate) fn detach_core_in(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.detach_core();
-        window.blur(cx);
+        self.terminal_focus.focus(window, cx);
         cx.notify();
     }
     pub(crate) fn detach_core(&mut self) {
@@ -280,7 +286,9 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        match crate::handoff_clipboard::read(image_only, cx) {
+        let payload = crate::handoff_clipboard::read(image_only, cx);
+        check_tap!(@pasted(image_only, payload.as_ref().ok()));
+        match payload {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding
                 // and wire publication run in the same FIFO worker as keys.
@@ -291,17 +299,18 @@ impl Smoke {
                 crate::qa_ax::core::count("pasted_texts");
             }
             Ok(payload @ crate::handoff::Payload::Image(_)) => self.start_core_image(payload, cx),
-            Ok(_) => {
-                self.terminal.live.status =
-                    "Herdr 2 paste needs text within the clipboard limit".into()
-            }
-            Err(error) => self.terminal.live.status = crate::core_paste_view::paste_error(error),
+            Ok(_) => self
+                .terminal
+                .refuse("Herdr 2 paste needs text within the clipboard limit"),
+            Err(error) => self
+                .terminal
+                .refuse(crate::core_paste_view::paste_error(error)),
         }
         cx.notify();
     }
     pub(crate) fn core_command(&mut self, command: Command) {
         if let Err(error) = self.try_core_command(command) {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
     }
 
@@ -376,7 +385,7 @@ impl Smoke {
                     .id("core-detach")
                     .child(crate::shell::herdr2_frame::panes::DETACH)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.detach_core_and_blur(window, cx);
+                        this.detach_core_in(window, cx);
                     })),
             )
             .into_any_element()
@@ -398,6 +407,8 @@ impl TerminalView {
             .map(|core| core.retire_for_switch(&target))
             .unwrap_or_default();
         self.navigating = None;
+        #[cfg(any(test, feature = "device-check"))]
+        crate::device_check::recorder::dialed(&target.host);
         let generation = self.link.reset_for_core();
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());
@@ -422,7 +433,7 @@ impl TerminalView {
             }
         };
         #[cfg(not(target_os = "ios"))]
-        let root = None;
+        let root = crate::core::workspace_root();
         let host = target.host.clone();
         let name = target.name.clone();
         self.core = Some(crate::core::Session::start_named(

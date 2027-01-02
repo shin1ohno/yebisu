@@ -128,11 +128,7 @@ fn input_sent_while_the_reader_publishes_stays_ahead_of_a_later_request(cx: &mut
             this.terminal.input.ready,
             "a busy mailbox made input unready"
         );
-        assert!(
-            !this.terminal.live.status.contains("input discarded"),
-            "{}",
-            this.terminal.live.status
-        );
+        assert_eq!(this.terminal.reason(), None, "the input was refused");
     });
     assert_eq!(
         before_barrier(&receipts, "after-typed"),
@@ -162,13 +158,10 @@ fn a_target_change_published_during_contention_still_discards_input(cx: &mut Tes
         });
         barrier(this, &destination.boot, "after-stale");
         drop(publishing);
+        let why = this.terminal.reason().unwrap_or_default();
         assert!(
-            this.terminal
-                .live
-                .status
-                .ends_with("Input target changed; input discarded"),
-            "{}",
-            this.terminal.live.status
+            why.ends_with("Input target changed; input discarded"),
+            "{why}"
         );
     });
     assert_eq!(
@@ -199,7 +192,7 @@ fn paste_during_a_core_publication_is_admitted(cx: &mut TestAppContext) {
             && this.terminal.link.inbox.try_lock().is_ok()
     });
     cx.write_to_clipboard(ClipboardItem::new_string("l14-paste".into()));
-    let (reads, status) = view.update(cx, |this, cx| {
+    let (reads, refused) = view.update(cx, |this, cx| {
         observe_ready_target(this);
         let inbox = this.terminal.link.inbox.clone();
         // The core worker holds the mailbox while it publishes an echo
@@ -210,11 +203,10 @@ fn paste_during_a_core_publication_is_admitted(cx: &mut TestAppContext) {
         drop(publishing);
         (
             this.handoff.clipboard_reads - before,
-            this.terminal.live.status.clone(),
+            this.terminal.reason().map(str::to_owned),
         )
     });
-    assert_eq!(reads, 1, "paste refused during a publication: {status}");
-    assert!(!status.contains("Paste refused"), "{status}");
+    assert_eq!((reads, refused), (1, None), "refused during a publication");
     wait(&view, cx, |_| {
         probe
             .lock()

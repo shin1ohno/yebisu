@@ -41,6 +41,7 @@ pub(crate) mod sidebar_status;
 pub(crate) mod single_pane;
 pub(crate) mod space_close;
 pub(crate) mod status_bar;
+mod status_detail;
 pub(crate) mod style;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;

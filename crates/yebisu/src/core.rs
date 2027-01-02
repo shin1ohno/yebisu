@@ -114,6 +114,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
+pub(crate) use worker::PROTECTED_LAYOUT;
 
 pub(crate) enum Command {
     Input(Destination, ClientPaneInputEvent),
@@ -498,7 +499,12 @@ impl Session {
         discovery: Discovery,
     ) -> crate::Result<Self> {
         let mut doc = herdr_doc_sync::DocPlan::default();
-        if target.initial_doc_selection.is_some() {
+        // A practice host's tabs are its document's, as in the app.
+        #[cfg(test)]
+        let practice = crate::device_check::practice::name(&target.host).is_some();
+        #[cfg(not(test))]
+        let practice = false;
+        if target.initial_doc_selection.is_some() || practice {
             doc.source = herdr_doc_sync::DocSource::Core;
         }
         Self::start_worker(
@@ -550,6 +556,8 @@ impl Session {
         std::thread::Builder::new()
             .name("yebisu-core".into())
             .spawn(move || {
+                #[cfg(any(test, feature = "device-check"))]
+                crate::device_check::recorder::core::worker(generation);
                 // Retires the key copy this thread's dial bound, on a panic too.
                 let authority =
                     crate::host_settings::authority::RetireOnDrop::new(retire_host, generation);
@@ -557,6 +565,8 @@ impl Session {
                 let result = (|| {
                     crate::diagnostics::record("herdr2_connecting");
                     let backend = connect()?;
+                    #[cfg(any(test, feature = "device-check"))]
+                    crate::device_check::recorder::core::worker_greeted(backend.core().hello());
                     dialed = true;
                     // Hello may finish after this connection was retired. Never spawn,
                     // attach or persist a terminal for that obsolete completion.
@@ -623,6 +633,10 @@ impl Session {
                         && std::env::var_os("YEBISU_CORE_QA").is_some();
                     #[cfg(all(target_os = "ios", not(test), not(target_abi = "sim")))]
                     let skip_discovery = skip_discovery || crate::history_device::active().is_some();
+                    // Discovery is SSH, and a practice host has none.
+                    #[cfg(all(target_os = "ios", not(test), feature = "device-check"))]
+                    let skip_discovery = skip_discovery
+                        || crate::device_check::practice::name(&target.host).is_some();
                     #[cfg(all(target_os = "ios", not(test)))]
                     let _discovery = if skip_discovery {
                         None
@@ -667,6 +681,12 @@ impl Session {
                     if let Ok(mut live) = shared.lock() {
                         live.connected = false;
                         live.status = error.to_string();
+                        if ended_with.get() == Some(&crate::core_redial::INCOMPATIBLE) {
+                            // As Herdr 1 says it: the row of a hidden host
+                            // takes its fixed words from this.
+                            live.status = format!("Version mismatch: {error}");
+                            live.refused = Some(live.status.clone());
+                        }
                         live.dirty = true;
                     }
                 }
@@ -900,16 +920,9 @@ pub(crate) fn forget_host_layouts(root: Option<&std::path::Path>, host: &str) ->
     store::forget_host(root, host)
 }
 
-#[cfg(target_os = "ios")]
-pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
-    let root = sheprd_client::local_path::state_dir()?.join("herdr2");
-    #[cfg(target_abi = "sim")]
-    if std::env::var_os("YEBISU_CORE_QA").is_some() {
-        // Keep a mock namespace across reconnects in the same process.
-        return Some(root.join(format!("qa-{}", std::process::id())));
-    }
-    Some(root)
-}
+#[cfg(test)]
+pub(crate) use store::TEST_ROOT;
+pub(crate) use store::workspace_root;
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(

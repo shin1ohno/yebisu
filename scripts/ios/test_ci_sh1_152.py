@@ -36,11 +36,13 @@ class JobTests(unittest.TestCase):
         judged after every check ran (if: always()), and the ledger is kept as evidence."""
         smoke = re.search(r"^  simulator-smoke:\n(.*?)^  check:\n", WORKFLOW, re.S | re.M).group(1)
         layout = re.search(r"^  layout-smoke:\n(.*?)^  [a-z][a-z-]*:\n", WORKFLOW, re.S | re.M).group(1)
+        session = re.search(r"^  device-session:\n(.*?)^  [a-z][a-z-]*:\n", WORKFLOW, re.S | re.M).group(1)
         step = ("      - name: Simulator input resend budget\n        if: always()\n"
                 "        run: python3 scripts/ios/resend_budget.py judge target/sim-resends.jsonl\n")
         for name, job, last_check in (("edit-menu", self.job(), "run: just guarded python3 scripts/ios/ci-sh1-152.py\n"),
                                       ("simulator-smoke", smoke, "run: just guarded python3 scripts/ios/p12-ci.py\n"),
-                                      ("layout-smoke", layout, "run: just guarded python3 scripts/ios/ci-layout-smoke.py\n")):
+                                      ("layout-smoke", layout, "run: just guarded python3 scripts/ios/ci-layout-smoke.py\n"),
+                                      ("device-session", session, "run: just guarded python3 scripts/ios/session-check.py\n")):
             with self.subTest(job=name):
                 self.assertEqual(job.count(step), 1)
                 self.assertLess(job.index(last_check), job.index(step))
@@ -237,6 +239,8 @@ UNRELATED = {
                         "that backgrounds the app sees the links given up as before",
     "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
                    "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
+    "device_check": "outside the checks: the guided device session, compiled only with the device-check feature, which no "
+                    "edit-menu build turns on",
     "error": "crate error type; a break here fails the compile in the check job",
     "et": "outside the checks: the ET transport of Herdr 2, called from core/transport.rs, liveness.rs, suspend.rs and "
           "the Edit host sheet; it dials ET only for a host saved with an ET destination, which no edit-menu check saves",

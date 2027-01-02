@@ -94,6 +94,9 @@ pub(crate) enum SaveStatus {
 }
 
 pub(crate) struct SettingsHost {
+    /// Where the file is, for the device session's checks of it.
+    #[cfg(any(test, feature = "device-check"))]
+    pub root: PathBuf,
     pub keys: key_ops::Owner,
     pub draft: Values,
     pub error: Option<String>,
@@ -116,10 +119,31 @@ pub(crate) struct SettingsHost {
     // Input options and Return (settings_view.rs `sync_input_settings`).
     pub(crate) synced_target: Option<String>,
 }
+/// The device session keeps the owner's values beside its own files, in the
+/// settings file's format, while it changes options (`device_check/acts.rs`).
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn save_copy(root: &std::path::Path, values: &Values) -> Result<()> {
+    store::save(root, values)
+}
+/// Whether [`save_copy`] came to its end. Without a file [`load_copy`] gives
+/// the defaults.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn has_copy(root: &std::path::Path) -> bool {
+    root.join("yebisu-settings.json").is_file()
+}
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn load_copy(root: &std::path::Path) -> Result<Values> {
+    store::load(root)
+}
+
 impl SettingsHost {
     pub fn open(root: PathBuf) -> Result<Self> {
+        #[cfg(any(test, feature = "device-check"))]
+        let copy = root.clone();
         let (sender, receiver) = worker::start(root)?;
         Ok(Self {
+            #[cfg(any(test, feature = "device-check"))]
+            root: copy,
             keys: key_ops::Owner::default(),
             draft: Values::default(),
             error: None,

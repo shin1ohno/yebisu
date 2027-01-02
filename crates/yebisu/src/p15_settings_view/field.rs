@@ -174,13 +174,16 @@ impl PathField {
             (true, "c" | "x") if !range.is_empty() => {
                 let text =
                     &self.input.text[self.input.byte(range.start)..self.input.byte(range.end)];
+                check_tap!(@copying(yebisu_check::event::Field::SettingsFile, text));
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 if key == "x" {
                     self.edit(Some(range), "", false, None, window, cx);
                 }
             }
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text("settings_path", read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, &text, false, None, window, cx);
                 }
             }
@@ -216,6 +219,7 @@ impl PathField {
         window.prevent_default();
     }
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        check_tap!(@form("settings_path", &self.input));
         let focused = self.focus.is_focused(window);
         let placeholder = self.input.text.is_empty() && !focused;
         let (label, ink) = if placeholder {
@@ -292,6 +296,7 @@ impl Render for PathField {
                 crate::qa_ax::ids::SETTINGS_HOST_FILE_PATH,
                 "Settings file path",
             ))
+            .children(check_part!("settings.path", none(), None))
             .on_key_down(cx.listener(Self::key))
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.live(cx) {
@@ -315,7 +320,9 @@ impl Render for PathField {
 
 impl EntityInputHandler for PathField {
     fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.live(cx) && self.focus.is_focused(window)
+        let takes = self.live(cx) && self.focus.is_focused(window);
+        check_tap!(@accepts(yebisu_check::event::Field::SettingsFile, takes));
+        takes
     }
     fn text_for_range(
         &mut self,
@@ -377,7 +384,9 @@ impl EntityInputHandler for PathField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@typing(yebisu_check::event::Field::SettingsFile, text, &self.input));
         self.edit(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -387,7 +396,14 @@ impl EntityInputHandler for PathField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@marking(
+            yebisu_check::event::Field::SettingsFile,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.edit(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
     fn bounds_for_range(
         &mut self,

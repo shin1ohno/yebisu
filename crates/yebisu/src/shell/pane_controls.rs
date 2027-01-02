@@ -210,7 +210,12 @@ impl Smoke {
             return false;
         }
         self.shell.panes.drag = self.divider_at(position);
-        self.shell.panes.drag.is_some()
+        let grabbed = self.shell.panes.drag.is_some();
+        if grabbed {
+            // A finger on a line sends no press that would have ended it.
+            self.terminal.end_reason();
+        }
+        grabbed
     }
 
     pub(crate) fn resize_move(&mut self, position: Point<Pixels>) {
@@ -256,7 +261,7 @@ impl Smoke {
                     self.resize_press(event.start_position);
                 }
                 if let Err(error) = self.resize_release(event.position) {
-                    self.terminal.live.status = error.to_string();
+                    self.terminal.refuse(error);
                 }
             }
             TouchPhase::Cancelled => self.shell.panes.drag = None,
@@ -265,7 +270,7 @@ impl Smoke {
 
     fn step_focused(&mut self, direction: Direction) {
         if let Err(error) = self.try_core_command(CoreCommand::ResizePane(direction)) {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
     }
 
@@ -335,11 +340,16 @@ impl Smoke {
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Err(error) = this.confirm_close_pane() {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     })),
-            );
+            )
+            .children(check_part!(
+                "dialog:close_pane",
+                own(format!("Close pane {}?", ask.number)),
+                None
+            ));
         let layer =
             crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
         deferred(anchored().position(at).snap_to_window().child(layer))
@@ -382,7 +392,7 @@ impl Smoke {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     if let Err(error) = this.resize_release(event.position) {
-                        this.terminal.live.status = error.to_string();
+                        this.terminal.refuse(error);
                     }
                     cx.notify();
                 }),
@@ -457,7 +467,12 @@ impl Smoke {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(bar.bg(rgb(ink)).rounded(px(2.))),
+                            .child(bar.bg(rgb(ink)).rounded(px(2.)))
+                            .children(check_part!(
+                                divider_part(&divider.path, divider.index),
+                                none(),
+                                dragged.is_some()
+                            )),
                     ),
                 ));
             }
@@ -565,6 +580,7 @@ fn button(id: &'static str, label: &'static str, ink: u32) -> gpui::Stateful<gpu
         .px(px(metric::SIDE))
         .text_color(rgb(ink))
         .child(label)
+        .children(check_part!(button_part(id), own(label), None))
 }
 
 #[cfg(test)]

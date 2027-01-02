@@ -33,7 +33,7 @@ fn pump(
         assert!(
             Instant::now() < deadline,
             "{what}: {}",
-            view.read_with(cx, |this, _| this.terminal.live.status.clone())
+            view.read_with(cx, |this, _| this.terminal_status())
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -314,6 +314,7 @@ fn a_finger_drag_in_resize_mode_moves_one_line(cx: &mut TestAppContext) {
             .unwrap_or_else(|e| panic!("resize mode: {e}"));
         cx.notify();
     });
+    view.update(cx, |this, _| this.terminal.refuse("about the act before"));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let end = point(start.x - px(160.), start.y);
@@ -328,6 +329,8 @@ fn a_finger_drag_in_resize_mode_moves_one_line(cx: &mut TestAppContext) {
             position,
         });
     }
+    let reason = view.read_with(cx, |this, _| this.terminal.reason().map(str::to_owned));
+    assert_eq!(reason, None, "the drag is the next act");
     // The second line moved left; the panes and the focus did not change.
     pump(&view, cx, "line moved", |this| {
         second_line(this).is_some_and(|line| line + 5 < at)
@@ -524,5 +527,63 @@ fn resize_and_close_block_secondary_menu_touch_select_and_url_card(cx: &mut Test
             view.read(app).url_card_blocker(Some(window)),
             Some(Blocker::PaneControls)
         );
+    });
+}
+
+/// The taps of a device session on the menu's rows, a pane's among them.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    let files = ["shell/overflow_menu.rs", "shell/pane_controls.rs"];
+    let elsewhere = [("shell/overflow_menu.rs", "@picked(\"overflow\", label)")];
+    prove(&files, &elsewhere, || {
+        let tape = Tape::start();
+        let (view, cx, _wire) = three(cx, "panes-tap");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        tape.take();
+        view.update(cx, |this, cx| {
+            this.shell.frame.overflow_open = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let row = cx.debug_bounds("shell-overflow-item-Pane 3");
+        let row = row.unwrap_or_else(|| panic!("no row of a pane"));
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            let tab = this.core_tabs().into_iter().find(|tab| tab.active);
+            let tab = tab.unwrap_or_else(|| panic!("no tab"));
+            this.ask_close_pane(tab.panes[0].clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // The lines between the panes, in Resize mode.
+        view.update(cx, |this, cx| {
+            this.shell.panes.close = None;
+            let resized = this.run_action(Command::ResizeMode);
+            resized.unwrap_or_else(|e| panic!("resize: {e}"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // The layout's own facts come whenever its worker publishes them.
+        let mut events = leave(cx, &tape);
+        events.retain(|event| {
+            use yebisu_check::event::Event;
+            match event {
+                Event::Menu { .. } => true,
+                Event::Drawn { part, .. } => {
+                    part.starts_with("menu:")
+                        || part.starts_with("dialog:")
+                        || part.starts_with("resize_line:")
+                }
+                _ => false,
+            }
+        });
+        events
     });
 }

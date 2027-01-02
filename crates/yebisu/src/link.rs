@@ -124,6 +124,8 @@ impl Link {
                 let inbox = self.inbox.clone();
                 let drained = self.drained.clone();
                 let notification_active = self.notification_active.clone();
+                #[cfg(any(test, feature = "device-check"))]
+                let heard = self.generation;
                 match std::thread::Builder::new()
                     .name("yebisu-events".into())
                     .spawn(move || {
@@ -134,9 +136,13 @@ impl Link {
                             ) {
                                 notification_active.store(false, Ordering::Release);
                             }
+                            #[cfg(any(test, feature = "device-check"))]
+                            crate::device_check::recorder::core::greeted(heard, &event);
                             if let Ok(mut live) = inbox.lock() {
                                 live.apply(event);
                             }
+                            #[cfg(any(test, feature = "device-check"))]
+                            crate::device_check::recorder::core::heard(heard, 1);
                         }
                         drained.store(true, Ordering::Release);
                         notification_active.store(false, Ordering::Release);
@@ -176,10 +182,12 @@ impl Link {
         let clipboard = std::mem::take(&mut live.clipboard);
         let notifications = std::mem::take(&mut live.notifications.pending);
         let failure = live.notifications.failure.take();
+        let refused = live.refused.take();
         let mut result = live.clone();
         result.notifications.pending = notifications;
         result.notifications.failure = failure;
         result.clipboard = clipboard;
+        result.refused = refused;
         Some(result)
     }
     pub fn current(&self, generation: u64) -> bool {

@@ -337,6 +337,7 @@ impl State {
                 continue;
             }
             changed = true;
+            check_tap!(@notified(result.is_ok()));
             match result {
                 Ok(()) => {
                     self.set_status("Notifications: OS accepted request; display not confirmed")
@@ -482,6 +483,9 @@ impl Smoke {
         }
     }
     pub(crate) fn open_notification(&mut self, tag: &str, action: bool, cx: &mut Context<Self>) {
+        if check_guard!(called(tag)) {
+            return;
+        }
         let local = chrono::Local::now();
         self.open_notification_at(
             tag,
@@ -632,7 +636,7 @@ impl Smoke {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod toast_width_tests;

@@ -39,6 +39,10 @@ must pass: the size, the shape, the changed path, and the ids. If the
 document's outer shape changes in a way this build cannot read, yebisu writes
 nothing (Design D-5).
 
+A change made on the iPad is on the screen before it is in the document. A read
+that was made before every such change was finished is not drawn: it would take
+a new pane away again and give the keys back to the one before.
+
 ## N panes
 
 A tab of terminal blocks in rows and columns, at any depth and with any number

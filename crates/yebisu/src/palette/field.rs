@@ -28,7 +28,10 @@ pub(crate) struct Field {
     pub(super) successor: Option<(WeakEntity<Smoke>, u64)>,
     pub(crate) live: Arc<AtomicBool>,
     pub(crate) native_ready: Arc<AtomicBool>,
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(super) qa: Option<super::qa::PaintRef>,
 }
 impl EventEmitter<Event> for Field {}
@@ -46,7 +49,10 @@ impl Field {
             successor: None,
             live: Arc::new(AtomicBool::new(true)),
             native_ready: Arc::new(AtomicBool::new(true)),
-            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+            #[cfg(any(
+                all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+                test
+            ))]
             qa: None,
         }
     }
@@ -54,6 +60,7 @@ impl Field {
     pub fn retire(&mut self, successor: WeakEntity<Smoke>, frame: u64) {
         self.retired = true;
         self.live.store(false, Ordering::Release);
+        check_tap!(@dropped(yebisu_check::event::Field::Palette, &self.input, "closed"));
         self.input = Input::default();
         self.successor = Some((successor, frame));
     }
@@ -83,7 +90,10 @@ impl Field {
         })
     }
     pub(super) fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        #[cfg(any(
+            all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+            test
+        ))]
         if let Some(qa) = &self.qa {
             let mut paint = qa.borrow_mut();
             paint.query.clone_from(&self.input.text);
@@ -172,14 +182,22 @@ impl Field {
         let start = self.input.byte(self.input.selected.start);
         let end = self.input.byte(self.input.selected.end);
         if start < end {
+            check_tap!(@copying(
+                yebisu_check::event::Field::Palette,
+                &self.input.text[start..end]
+            ));
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.input.text[start..end].to_owned(),
             ));
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let read = cx.read_from_clipboard().and_then(|item| item.text());
+        check_tap!(@pasted_text("palette", read.as_deref()));
+        if let Some(text) = read {
+            check_tap!(@typing(yebisu_check::event::Field::Palette, &text, &self.input));
             self.replace(None, &text, false, None, window, cx);
+            check_tap!(@typed(&self.input));
         }
     }
     pub(crate) fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +262,11 @@ impl Field {
             if !event.is_held {
                 cx.emit(Event::OwnEscape);
                 if let Some(marked) = self.input.marked.clone() {
+                    check_tap!(@dropped(
+                        yebisu_check::event::Field::Palette,
+                        &self.input,
+                        "escape"
+                    ));
                     self.input.replace(Some(marked), "", false, None);
                     self.changed(window, cx);
                 } else {

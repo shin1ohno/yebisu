@@ -16,9 +16,9 @@ This works on Herdr 1 and Herdr 2 panes.
 | An OSC 8 hyperlink with no readable target | Nothing; `Not opened: the link names no web address` |
 | Anything else | The press is an ordinary tap or click |
 
-The reason is the terminal status, which the status bar shows in its
-detail, behind the ▸ after the connection state, where other terminal
-status such as `Paste queued` appears.
+Why nothing opened is drawn by itself above the status bar. `Opening …` only adds to
+what the press did, so it waits behind the ▸ after the connection state, where other
+terminal status such as `Paste queued` appears (docs/terminal.md, "The status line").
 
 Command counts as held only as the keyboard last reported it. A key
 released while another app is in front, as after an open puts Safari there,
@@ -72,7 +72,7 @@ input destination, frame and pane revisions, the pressed cell and point, the
 geometry and the link. Any change (new output, scrolling, a resize or
 rotation, a switch, Find, a sheet, the palette, a
 rename field, a disconnect, the app leaving the front) closes it, and the
-status line says `The screen changed; touch and hold the link again`. This is
+status line says `The screen changed; touch and hold the link again`, by itself. This is
 deliberately strict; busy output can close a card early. A tap elsewhere on
 the terminal only closes the card (neither its press nor its release reaches
 the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
@@ -159,6 +159,12 @@ Differences from the fork:
   On Herdr 2 the spacer carries the wrap mark, which proves the row goes on;
   a blank without it is a real line end. A wide glyph that fills the row
   carries the mark on its second (`skip`) cell, where alacritty puts it.
+  Copy as One Line reads rows the same way (`handoff.rs`): on Herdr 2 the mark
+  alone joins two rows, and a space in a wrapped row's last cell stays. On
+  Herdr 1 a row that is full, or has such a blank, is joined with the next, so
+  a line that really ended there is joined too, and one that wrapped at a space
+  is not. A space of the text in the last cell, above a wide glyph, looks like
+  that blank on both and is left out.
 - The fork opens files and some other schemes on the machine that runs the
   pane. The iPad does not run the pane, so yebisu refuses them.
 

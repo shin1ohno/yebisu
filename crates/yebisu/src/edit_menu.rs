@@ -23,6 +23,58 @@ pub(crate) enum EditAction {
     SelectAll,
 }
 
+/// UIKit's own Copy, Cut, Paste or Select All that the running key stands for, with the
+/// menu of a long press it was picked from; the menu bar and a chord have none.
+#[cfg(target_os = "ios")]
+pub(crate) fn native_edit() -> Option<(EditAction, Option<MenuToken>)> {
+    use herdr_uikit::NativeEditAction;
+    let action = match herdr_uikit::native_edit_action()? {
+        NativeEditAction::Copy => EditAction::Copy,
+        NativeEditAction::Cut => EditAction::Cut,
+        NativeEditAction::Paste => EditAction::Paste,
+        NativeEditAction::SelectAll => EditAction::SelectAll,
+    };
+    let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
+    Some((action, token))
+}
+/// A test says what UIKit would.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn native_edit() -> Option<(EditAction, Option<MenuToken>)> {
+    #[cfg(test)]
+    return PICKED.get();
+    #[cfg(not(test))]
+    None
+}
+#[cfg(all(test, not(target_os = "ios")))]
+thread_local! {
+    pub(crate) static PICKED: std::cell::Cell<Option<(EditAction, Option<MenuToken>)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The names the device session records them by.
+#[cfg(any(test, feature = "device-check"))]
+impl MenuToken {
+    pub(crate) fn number(self) -> u64 {
+        match self {
+            #[cfg(target_os = "ios")]
+            Self::Native(token) => token.value(),
+            #[cfg(test)]
+            Self::Recorded(number) => number,
+        }
+    }
+}
+#[cfg(any(test, feature = "device-check"))]
+impl EditAction {
+    pub(crate) fn entry(self) -> &'static str {
+        match self {
+            Self::Copy => "copy",
+            Self::Cut => "cut",
+            Self::Paste => "paste",
+            Self::SelectAll => "select_all",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Availability {
     pub copy: bool,
@@ -156,6 +208,12 @@ pub(crate) fn menu_action_allowed(
 impl Smoke {
     pub(crate) fn dismiss_edit_menu(&mut self, window: &Window) {
         if let Some(ticket) = self.edit_menu.ticket.take() {
+            check_tap!(@edit_menu_over(
+                self.edit_menu
+                    .presenter
+                    .revoked(window.window_handle(), ticket.token)
+                    .as_deref()
+            ));
             self.edit_menu
                 .presenter
                 .dismiss(window.window_handle(), ticket.token);
@@ -203,6 +261,7 @@ impl Smoke {
             stamp: self.handoff.stamp.clone(),
             selection: self.handoff.selection.as_ref().map(SelectionKey::from),
         });
+        check_tap!(@edit_menu(token.number()));
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.sh1_152_capture(token, window.window_handle(), cx);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -246,6 +305,10 @@ impl Smoke {
         // Every native edit action, with or without a menu (SH1-153 and P8
         // schedule UIKit selectors): a test waits until the one it scheduled ran.
         crate::qa_ax::count("native_actions");
+        check_tap!(@native_edit(action, allowed));
+        if token.is_some() {
+            check_tap!(@picked("edit", action.entry()));
+        }
         if allowed {
             match action {
                 EditAction::Paste => self.start_paste(false, cx),

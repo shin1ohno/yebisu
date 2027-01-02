@@ -12,9 +12,18 @@ pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
     key.key == "," && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
 }
 
+/// The palette's own keys, in either shortcut style.
+fn is_palette_key(key: &Keystroke) -> bool {
+    ["cmd-shift-p", "cmd-/"].iter().any(|shortcut| {
+        Keystroke::parse(shortcut)
+            .is_ok_and(|binding| binding.key == key.key && binding.modifiers == key.modifiers)
+    })
+}
+
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
         let availability = self.native_edit_availability(window);
+        check_tap!(@edits(availability));
         self.edit_menu_check(window);
         self.edit_menu
             .presenter
@@ -97,6 +106,11 @@ impl Smoke {
     /// terminal unfocused after a palette closed during a resize, so the
     /// first keys went nowhere (hosted CI, PR 307 at 2e23a73).
     ///
+    /// Without one (the host is away, or a command is on its way) the
+    /// terminal still gets the focus: Command-B, Command-Shift-P and the OS
+    /// menu act on the focused terminal, and local commands need no host. The
+    /// keyboard follows with the destination (`restore_keys`).
+    ///
     /// A restore that asked for the keyboard also settles one left pending
     /// (`restore_keys`): a palette close otherwise asked again from the next
     /// render as "switch-restore", two requests in one turn. One request is
@@ -109,13 +123,38 @@ impl Smoke {
         reason: &'static str,
     ) {
         self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.destination.is_some() {
+        if self.terminal.open {
             self.terminal_focus.focus(window, cx);
+        }
+        if self.terminal.open && self.terminal.input.destination.is_some() {
             self.request_terminal_keyboard(window, reason);
             self.terminal.restore_keys = false;
             self.request_text_retirement();
         }
         window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// What covered the terminal closed: whoever had the keys before gets
+    /// them back. That is an open Find bar, or the terminal, also while no
+    /// pane takes input (`restore_terminal_keys`), when its keyboard follows
+    /// with the destination.
+    pub(crate) fn give_keys_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+    ) {
+        if let Some(bar) = &self.find {
+            bar.focus_handle().focus(window, cx);
+            window.request_virtual_keyboard();
+        } else if self.terminal.open {
+            self.terminal.restore_keys = true;
+            self.restore_terminal_keys(window, cx, reason);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        window.notify_text_input_changed(self.active_focus());
+        cx.notify();
     }
 
     /// Runs a restore a switch or a finished navigation left pending
@@ -130,7 +169,9 @@ impl Smoke {
             || self.terminal.navigating.is_some()
             || self.find.is_some()
             || self.input_modal()
-            || self.actions.palette.is_open()
+            // The palette, or UIKit's own search or rename field: it would
+            // lose the keyboard under the typing hand.
+            || self.native_field_open()
         {
             return;
         }
@@ -161,15 +202,15 @@ impl Smoke {
         if let Some(reason) = self.find_keyboard_status() {
             return reason.into();
         }
-        if let Some(status) = &self.actions.key_status
-            && status.current(&self.terminal, self.board.selection)
-        {
-            return status.text.clone();
-        }
         // #270: a field that closed under the user holds typing until a tap.
-        if self.terminal.live.connected
-            && let Some(reason) = self.terminal.input.held_until_tap()
+        let held = self.terminal.input.held_until_tap();
+        let held = held.filter(|_| self.terminal.live.connected);
+        if let Some(reason) = self.terminal.reason()
+            && held != Some(reason)
         {
+            return reason.into();
+        }
+        if let Some(reason) = held {
             return format!("{reason} · tap terminal to type");
         }
         if self.terminal.live.connected && self.terminal.input.requires_gesture() {
@@ -219,7 +260,9 @@ impl Smoke {
         }
         self.refresh_terminal_input();
         self.sync_handoff();
+        check_tap!(@sending(&event.event));
         if self.handoff.blocks_input() {
+            check_tap!(@queued(Some("selection")));
             return;
         }
         if self.handoff.preparing {
@@ -236,9 +279,16 @@ impl Smoke {
         "mouse_kind":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { kind, .. } => Some(format!("{kind:?}")), _ => None },
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
         if !self.terminal.input.queue(event) {
-            self.terminal.live.status = "Input refused: disconnected or queue full".into();
+            check_tap!(@queued(Some(if self.terminal.input.holds_size() {
+                "size_hold"
+            } else {
+                "disconnected_or_full"
+            })));
+            self.terminal
+                .refuse("Input refused: disconnected or queue full");
             return;
         }
+        check_tap!(@queued(None));
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
         self.flush_terminal();
@@ -264,7 +314,7 @@ impl Smoke {
                 self.terminal.link.send_verified(target, event)
             };
             if let Err(error) = result {
-                self.terminal.live.status = error.to_string();
+                self.terminal.refuse(error);
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.
                 break;
             }
@@ -295,6 +345,7 @@ impl Smoke {
             "down",
         );
         if self.terminal_focus.is_focused(window) && is_settings_shortcut(&event.keystroke) {
+            check_tap!(@command("settings"));
             if !event.is_held {
                 self.open_settings_from_shortcut(window, cx);
             }
@@ -331,7 +382,7 @@ impl Smoke {
             window.prevent_default();
             return;
         }
-        if self.find_handoff.paused {
+        if self.find_handoff.paused && !self.runs_without_host(&event.keystroke) {
             if self.terminal_focus.is_focused(window) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -361,6 +412,7 @@ impl Smoke {
         }
         if self.actions.palette.retiring.is_some()
             && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())
+            && !self.runs_without_host(&event.keystroke)
         {
             cx.stop_propagation();
             window.prevent_default();
@@ -369,32 +421,23 @@ impl Smoke {
         // An open link card: Escape only closes it; other keys close it
         // and go on as before (option B).
         if self.url_card_key(&event.keystroke.key, cx) {
+            check_tap!(@command("close_link_card"));
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
             window.prevent_default();
             return;
         }
         if !event.is_held {
-            self.actions.key_status = None;
+            self.terminal.end_reason();
         }
-        #[cfg(target_os = "ios")]
-        if let Some(action) = herdr_uikit::native_edit_action() {
-            use crate::edit_menu::{EditAction, MenuToken};
-            use herdr_uikit::NativeEditAction;
-            #[cfg(target_abi = "sim")]
+        if let Some((action, token)) = crate::edit_menu::native_edit() {
+            #[cfg(all(target_os = "ios", target_abi = "sim"))]
             if std::env::var_os("YEBISU_NATIVE_QA").is_some() {
                 self.observation.record(serde_json::json!({
                     "kind":"native-consumer", "action":format!("{action:?}"), "modal":self.settings_modal
                 }));
             }
-            let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
             if token.is_some() || self.terminal_focus.is_focused(window) {
-                let action = match action {
-                    NativeEditAction::Copy => EditAction::Copy,
-                    NativeEditAction::Cut => EditAction::Cut,
-                    NativeEditAction::Paste => EditAction::Paste,
-                    NativeEditAction::SelectAll => EditAction::SelectAll,
-                };
                 self.native_menu_action(action, token, window, cx);
                 return;
             }
@@ -412,11 +455,7 @@ impl Smoke {
             window.prevent_default();
             return;
         }
-        let app_palette_key = ["cmd-shift-p", "cmd-/"].iter().any(|shortcut| {
-            Keystroke::parse(shortcut).is_ok_and(|binding| {
-                binding.key == event.keystroke.key && binding.modifiers == event.keystroke.modifiers
-            })
-        });
+        let app_palette_key = is_palette_key(&event.keystroke);
         if app_palette_key
             && crate::actions::catalog_context_available(&self.terminal)
             && !crate::actions::command_priority_masked(&self.terminal, &self.actions)
@@ -424,12 +463,13 @@ impl Smoke {
             && self.find.is_none()
             && window.is_window_active()
         {
+            check_tap!(@key_command(sheprd_commands::Command::Palette, event.is_held));
             self.actions.consumed.insert(event.keystroke.key.clone());
             if !event.is_held
                 && let Err(error) =
                     self.toggle_palette_from(window, cx, crate::palette::Entry::Keyboard)
             {
-                self.terminal.live.status = error.to_string();
+                self.terminal.refuse(error);
             }
             cx.stop_propagation();
             window.prevent_default();
@@ -449,6 +489,7 @@ impl Smoke {
         );
         let command = match route {
             Route::Consume(None) => {
+                check_tap!(@prefix_key(self.actions.host_keys.armed()));
                 self.actions.consumed.insert(event.keystroke.key.clone());
                 cx.stop_propagation();
                 window.prevent_default();
@@ -477,6 +518,7 @@ impl Smoke {
             && !(self.actions.terminal_priority && self.terminal.input.options.command_control)
         {
             if !event.is_held {
+                check_tap!(@edit_key(&event.keystroke));
                 if event.keystroke.key == "c" {
                     if event.keystroke.modifiers.alt {
                         self.copy_selection_as_one_line(cx);
@@ -503,11 +545,16 @@ impl Smoke {
         }
         self.refresh_terminal_input();
         self.sync_handoff();
-        // An old held key cannot end a new selection.
-        if event.is_held && self.handoff.blocks_input() {
+        // An old held key cannot end a new selection, nor go on in a pane it
+        // was not pressed in: another client, a popup or a switch can move the
+        // focus under it, and a Ctrl-C would interrupt the program there.
+        if event.is_held && (self.handoff.blocks_input() || self.pressed_elsewhere(event)) {
             cx.stop_propagation();
             window.prevent_default();
             return;
+        }
+        if !event.is_held {
+            self.claim_press(&event.keystroke.key);
         }
         let input = self
             .terminal
@@ -527,6 +574,9 @@ impl Smoke {
         if !event.is_held && (input.is_some() || printable) {
             self.handoff.resume_typing();
         }
+        if input.is_none() {
+            check_tap!(@declined(&self.terminal.input));
+        }
         if let Some(input) = input {
             self.send_terminal(input);
             cx.stop_propagation();
@@ -535,6 +585,17 @@ impl Smoke {
             cx.notify();
         }
     }
+    /// Command-Shift-P, Command-/ and Command-B while no terminal can take a
+    /// key. With the host away the text client of a closed palette or Find
+    /// stays unretired until the host is back, and these act on the app alone.
+    fn runs_without_host(&self, key: &Keystroke) -> bool {
+        self.terminal.input.destination.is_none()
+            && (is_palette_key(key)
+                || !self.actions.herdr_prefix
+                    && crate::actions::shortcut_candidate(&self.terminal, &self.actions, key)
+                        == Some(sheprd_commands::Command::ToggleSidebar))
+    }
+
     fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix
             && self.terminal.live.connected
@@ -555,6 +616,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> bool {
         use sheprd_commands::Command;
+        check_tap!(@key_command(command, held));
         match command {
             Command::Keybinds => {
                 if !held
@@ -564,7 +626,7 @@ impl Smoke {
                         self.toggle_palette(window, cx)
                     }
                 {
-                    self.terminal.live.status = error.to_string();
+                    self.terminal.refuse(error);
                 }
                 true
             }
@@ -576,16 +638,13 @@ impl Smoke {
             }
             _ => {
                 if !held {
-                    // A live update replaces the live status at once, so
-                    // the reason stays visible until the next key (L57).
                     let failure = self.run_shortcut(command, herdr, window, cx).err();
-                    self.actions.key_status = failure.map(|error| {
-                        crate::actions::KeyStatus::new(
-                            format!("{}: {error}", command_name(command)),
-                            &self.terminal,
-                            self.board.selection,
-                        )
-                    });
+                    check_tap!(@refused(command, failure.is_some()));
+                    self.terminal.end_reason();
+                    if let Some(error) = failure {
+                        self.terminal
+                            .refuse(format!("{}: {error}", command_name(command)));
+                    }
                 }
                 window.notify_text_input_changed(&self.terminal_focus);
                 cx.notify();
@@ -628,7 +687,7 @@ impl Smoke {
         if !self.terminal_focus.is_focused(window) {
             return false;
         }
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         let prefix_context = self.herdr_prefix_context();
         if prefix_context {
             self.poll_host_keys(cx);
@@ -645,8 +704,13 @@ impl Smoke {
             self.actions.use_server_keybindings,
             &event,
         ) {
-            Route::Consume(None) => true,
+            Route::Consume(None) => {
+                check_tap!(@typed_key(&event.keystroke));
+                check_tap!(@prefix_key(self.actions.host_keys.armed()));
+                true
+            }
             Route::Consume(Some(command)) => {
+                check_tap!(@typed_key(&event.keystroke));
                 self.run_key_command(command, true, false, window, cx);
                 true
             }
@@ -690,23 +754,30 @@ impl Smoke {
             },
             "up",
         );
-        if self.end_closing_press(&event.keystroke.key) {
-            cx.stop_propagation();
-            return;
-        }
+        self.actions.pressed.remove(&event.keystroke.key);
+        let closing = self.end_closing_press(&event.keystroke.key);
         // SH1-156: the SDK refuses a retirement request while a key is held
         // (held-press ledger, herdr-uikit PR 16) and admits it again after the
-        // release, so a release submits the pending request once more.
-        if self.terminal.input.requires_gesture() && !self.input_modal() && self.find.is_none() {
+        // release, so a release submits the pending request once more. That of
+        // the key that closed the palette or a sheet too, or the next key
+        // would be lost; search retires its own field, held key or not.
+        if self.terminal.input.requires_gesture()
+            && !self.input_modal()
+            && self.find.is_none()
+            && !(closing && self.find_handoff.paused)
+        {
             self.request_text_retirement();
+        }
+        if closing {
+            cx.stop_propagation();
+            return;
         }
         if self.input_modal() {
             self.actions.consumed.remove(&event.keystroke.key);
             cx.stop_propagation();
             return;
         }
-        #[cfg(target_os = "ios")]
-        if herdr_uikit::native_edit_action().is_some() {
+        if crate::edit_menu::native_edit().is_some() {
             cx.stop_propagation();
             return;
         }

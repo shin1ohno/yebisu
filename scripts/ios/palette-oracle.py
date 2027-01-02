@@ -3,10 +3,10 @@ import math
 
 STAGES = ("ready", "status-open", "rotation", "query", "closed", "one-frame", "status-sentinel", "overflow-open",
           "overflow-query", "overflow-run", "overflow-sentinel", "menu-open", "menu-closed", "menu-sentinel",
-          "chord-open", "disabled-refused", "outside-closed", "outside-sentinel", "settings-palette", "settings-open", "settings-sentinel",
+          "return-run", "return-sentinel", "chord-open", "disabled-refused", "outside-closed", "outside-sentinel", "settings-palette", "settings-open", "settings-sentinel",
           "lifecycle-open", "foreground", "lifecycle-sentinel", "fifo-fence")
 SENTINELS = ("Q", "palette-status-sentinel", "palette-command-sentinel", "palette-menu-sentinel",
-             "palette-outside-sentinel", "palette-settings-sentinel", "palette-lifecycle-sentinel", "palette-fifo-fence")
+             "palette-return-sentinel", "palette-outside-sentinel", "palette-settings-sentinel", "palette-lifecycle-sentinel", "palette-fifo-fence")
 
 
 def require(condition, message):
@@ -90,10 +90,16 @@ def validate(host, events, records, style="ipad"):
             "palette command was not executed exactly once")
     second = painted(states["menu-open"], host, style)
     require(second["session"] not in (first["session"], overflow["session"]), "native menu reused stale session")
+    by_return = states["return-run"].get("palette", {})
+    refused = by_return.get("refused_count")
+    require(by_return.get("last_activation") == "toggle_sidebar" and by_return.get("activation_count") == 2
+            and type(refused) is int, "Return did not run an available row, so a refused one proves nothing")
     chord = painted(states["chord-open"], host, style)
     disabled = painted(states["disabled-refused"], host, style)
     require(disabled["session"] == chord["session"] and disabled.get("selected_id") == "focus_tab_9"
-            and disabled.get("activation_count") == 1, "disabled command executed or lost selection")
+            and disabled.get("activation_count") == 2, "disabled command executed or lost selection")
+    # One refusal for the tap on the row and one for the Return.
+    require(disabled.get("refused_count") == refused + 2, "the refused tap or Return never arrived")
     rows = disabled.get("rows", [])
     require(any(row.get("id") == "focus_tab_9" and row.get("available") is False
                 and isinstance(row.get("reason"), str) and row["reason"] for row in rows),
@@ -109,7 +115,7 @@ def validate(host, events, records, style="ipad"):
     require(type(inactive_before) is int and type(inactive_after) is int and inactive_after > inactive_before
             and states["foreground"].get("active") is True, "background transition not observed")
     for stage in ("closed", "one-frame", "overflow-run", "overflow-sentinel", "menu-closed", "status-sentinel", "menu-sentinel",
-                  "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
+                  "return-run", "return-sentinel", "outside-closed", "outside-sentinel", "settings-open", "settings-sentinel", "foreground", "lifecycle-sentinel", "fifo-fence"):
         require(states[stage].get("palette", {}).get("open") is False, f"{stage} left palette open")
     streams = peer_stream(host, records)
     require(not any(query in stream for stream in streams.values()
@@ -117,7 +123,7 @@ def validate(host, events, records, style="ipad"):
     matches = [(target, stream) for target, stream in streams.items() if SENTINELS[-1] in stream]
     require(len(matches) == 1, "FIFO fence missing or reached multiple destinations")
     target, stream = matches[0]
-    for stage in ("one-frame", "status-sentinel", "overflow-sentinel", "menu-sentinel", "outside-sentinel", "settings-sentinel", "lifecycle-sentinel", "fifo-fence"):
+    for stage in ("one-frame", "status-sentinel", "overflow-sentinel", "menu-sentinel", "return-sentinel", "outside-sentinel", "settings-sentinel", "lifecycle-sentinel", "fifo-fence"):
         require(states[stage].get("input_pane") == target, f"{stage} reached wrong pane")
     require(all(stream.count(token) == 1 for token in SENTINELS), "sentinel missing or duplicated")
     require([stream.index(token) for token in SENTINELS] == sorted(stream.index(token) for token in SENTINELS),

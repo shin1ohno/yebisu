@@ -25,6 +25,15 @@ Options:
   --out DIR         Directory for the copied log and devicectl's JSON
                     (default: target/ios-device/yebisu)
   --no-launch       Install only
+  --session         Build the guided device session into the app (Cargo feature
+                    device-check, docs/device-session.md) and tell it the
+                    commit of this checkout, for its results
+  --session-results DIR
+                    Copy the sessions recorded on the iPad into DIR and print
+                    one line for each; builds, installs and launches nothing
+  --session-host FILE
+                    Tell the installed session about the prepared host
+                    (scripts/device_check/host.sh) and start yebisu anew
   -h, --help        Show this help
 
 The iPad must be paired with this Mac, have Developer Mode enabled, and be
@@ -44,6 +53,9 @@ app=
 wait_seconds=5
 out=
 launch=true
+session=false
+session_results=
+session_host=
 
 while (($# > 0)); do
   case "$1" in
@@ -79,6 +91,18 @@ while (($# > 0)); do
       launch=false
       shift
       ;;
+    --session)
+      session=true
+      shift
+      ;;
+    --session-results)
+      session_results=${2:?"--session-results needs a directory"}
+      shift 2
+      ;;
+    --session-host)
+      session_host=${2:?"--session-host needs a file"}
+      shift 2
+      ;;
     -h | --help)
       usage
       exit 0
@@ -95,6 +119,10 @@ if [[ ! $wait_seconds =~ ^[0-9]+$ ]]; then
   echo "error: --wait takes whole seconds, not '$wait_seconds'" >&2
   exit 2
 fi
+if [[ $session == true && -n $app ]]; then
+  echo "error: --session changes what is built; it does not go with --app" >&2
+  exit 2
+fi
 if [[ -n $app ]]; then
   if [[ ! -f $app/Info.plist || ! -f $app/embedded.mobileprovision ]]; then
     echo "error: $app is not a signed device bundle (no Info.plist or embedded.mobileprovision)" >&2
@@ -102,7 +130,7 @@ if [[ -n $app ]]; then
   fi
   app=$(cd "$app" && pwd)
   bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
-elif [[ ! $team =~ ^[A-Z0-9]{10}$ ]]; then
+elif [[ -z $session_results && -z $session_host && ! $team =~ ^[A-Z0-9]{10}$ ]]; then
   echo "error: signing for a device needs a team: pass --team TEAM or set HERDR_IOS_TEAM" >&2
   exit 2
 elif [[ -z $bundle_id ]]; then
@@ -144,6 +172,70 @@ if [[ $tunnel == unavailable ]]; then
 fi
 echo "Using $name ($identifier, UDID $udid, $tunnel)" >&2
 
+# The apps on the iPad, for what a session says of the one that yebisu replaces.
+# A list that cannot be read is missing, and no reason to stop.
+list_apps() {
+  xcrun devicectl device info apps --device "$identifier" --json-output "$1" \
+    >/dev/null 2>&1 || rm -f "$1"
+}
+
+if [[ -n $session_results ]]; then
+  # The app writes there: crates/yebisu/src/device_check/runner.rs.
+  if ! xcrun devicectl device copy from --device "$identifier" \
+    --domain-type appDataContainer --domain-identifier "$bundle_id" \
+    --json-output "$work/session.json" --source Documents/device-check \
+    --destination "$work/device-check" >"$work/session.log" 2>&1; then
+    code=$("${devicectl_py[@]}" error-code "$work/session.json" 2>/dev/null || true)
+    if [[ $code == 7000 ]] || grep -q "CoreDeviceError error 7000" "$work/session.log"; then
+      echo "error: no device session is on $name yet; run: just ipad-session" >&2
+    else
+      cat "$work/session.log" >&2
+      echo "error: could not copy the device sessions from $name" >&2
+    fi
+    exit 1
+  fi
+  # Whether the app that yebisu replaces is still there after the session.
+  list_apps "$work/apps.json"
+  python3 -I -B "$root/scripts/ios/device_session.py" collect "$work/device-check" "$session_results" \
+    --log "$root/target/disk.log" --apps "$work/apps.json"
+  exit 0
+fi
+
+if [[ -n $session_host ]]; then
+  # The app reads it at its start: crates/yebisu/src/device_check/prepared.rs. What
+  # devicectl says may name the file, and the file holds an address: it stays here.
+  if ! xcrun devicectl device copy to --device "$identifier" \
+    --domain-type appDataContainer --domain-identifier "$bundle_id" \
+    --source "$session_host" --destination Documents/device-check/host.json \
+    >"$work/host.log" 2>&1; then
+    echo "error: could not give $name the prepared host; is the session's build on it (just ipad-session)?" >&2
+    exit 1
+  fi
+  if ! xcrun devicectl device process launch --device "$identifier" --terminate-existing \
+    "$bundle_id" >"$work/host.log" 2>&1; then
+    echo "error: could not start yebisu on $name; unlock it and open yebisu" >&2
+    exit 1
+  fi
+  echo "$name knows the prepared host."
+  exit 0
+fi
+
+session_args=()
+if [[ $session == true ]]; then
+  # A result names the build it is about, so a build that does not know its
+  # commit, or has changes no commit holds, must be able to say so.
+  YEBISU_COMMIT=$(git -C "$root" rev-parse --verify HEAD) || {
+    echo "error: --session needs the commit of $root" >&2
+    exit 1
+  }
+  if [[ -n $(git -C "$root" status --porcelain) ]]; then
+    YEBISU_COMMIT+=-dirty
+    echo "warning: this checkout has uncommitted changes; the session's results will say so" >&2
+  fi
+  export YEBISU_COMMIT
+  session_args=(--features device-check)
+fi
+
 if [[ -z $app ]]; then
   # Provisioning for this device first: the profile must list it, and a
   # missing App ID or registration fails before the long build.
@@ -153,11 +245,16 @@ if [[ -z $app ]]; then
     exit 1
   }
   app=$(bash "$root/scripts/ios/bundle.sh" --package yebisu --bin yebisu \
-    --no-default-features --target aarch64-apple-ios ${profile_args[@]+"${profile_args[@]}"} \
+    --no-default-features ${session_args[@]+"${session_args[@]}"} \
+    --target aarch64-apple-ios ${profile_args[@]+"${profile_args[@]}"} \
     --bundle-id "$bundle_id" --team "$team" --profile "$profile" | tail -n 1) || {
     echo "error: could not build and sign the bundle for $name" >&2
     exit 1
   }
+fi
+
+if [[ $session == true ]]; then
+  list_apps "$work/apps-before.json"
 fi
 
 # CoreDevice error 3002 is a dropped transfer connection, which a second
@@ -267,6 +364,16 @@ device:     $name ($identifier)
 state:      $state
 log:        $log_state
 EOF
+
+if [[ $session == true ]]; then
+  # What only this Mac knows of the install, for the results of the session.
+  list_apps "$work/apps-after.json"
+  main=$(git -C "$root" ls-remote --heads origin main 2>/dev/null | cut -f 1 || true)
+  python3 -I -B "$root/scripts/ios/device_session.py" install "$root/target/device-check" \
+    --app "$app" --out "$out" --commit "$YEBISU_COMMIT" --device "$identifier" --main "$main" \
+    --devices "$work/devices.json" --before "$work/apps-before.json" --after "$work/apps-after.json" ||
+    echo "warning: the facts of this install were not kept; its items stay open" >&2
+fi
 
 if ((status == 4)); then
   echo "error: the app exited within about ${wait_seconds}s; check the log and" \

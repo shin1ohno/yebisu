@@ -157,6 +157,7 @@ impl Smoke {
             }));
         for entry in menu.entries {
             let item = entry.item;
+            check_tap!(@menu_row("row", item.name()));
             list = list.child(
                 div()
                     .id(gpui::ElementId::Name(
@@ -187,8 +188,9 @@ impl Smoke {
                             .child(why)
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        check_tap!(@picked("row", item.name()));
                         if let Err(e) = this.pick_long_press(item, window, cx) {
-                            this.terminal.live.status = e.to_string();
+                            this.terminal.refuse(e);
                         }
                         cx.notify();
                     }))
@@ -206,6 +208,7 @@ impl Smoke {
         if let PressedRow::Host(host) = &menu.row {
             list = list.children(self.host_menu_forwards(host, cx));
         }
+        let list = list.children(check_part!("menu:row", none(), None));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

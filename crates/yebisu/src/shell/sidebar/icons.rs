@@ -103,5 +103,6 @@ impl Icon {
             .size(px(metric::TOUCH))
             .rounded(px(radius::CONTROL))
             .child(self.draw(ink))
+            .children(check_part!(button_part(id), none(), None))
     }
 }

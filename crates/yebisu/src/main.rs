@@ -1,3 +1,57 @@
+/// Records an event of the guided device session (`device_check`). Without the
+/// `device-check` feature the event expression is not even compiled.
+/// `check_tap!(@name(..))` calls `device_check::recorder::name`, for what the
+/// recorder must first weigh: whose text it is, what became of a key.
+/// For the app's own thread; a practice host records from its thread itself.
+#[cfg(any(target_os = "ios", test))]
+macro_rules! check_tap {
+    (@$tap:ident($($argument:expr),* $(,)?)) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        if crate::device_check::recorder::works(file!(), line!()) {
+            crate::device_check::recorder::$tap($($argument),*);
+        }
+    }};
+    ($event:expr) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        if crate::device_check::tap::running().is_some() {
+            crate::device_check::tap::record(|| $event);
+        }
+    }};
+}
+/// `check_guard!(stays_here())` asks a running session whether yebisu has to leave
+/// something undone (`device_check::guard`). Without the session it is `false`.
+#[cfg(any(target_os = "ios", test))]
+macro_rules! check_guard {
+    ($ask:ident($($argument:expr),* $(,)?)) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        let held = crate::device_check::guard::$ask($($argument),*);
+        #[cfg(not(any(test, feature = "device-check")))]
+        let held = false;
+        held
+    }};
+}
+/// `.children(check_part!("edit_bar", own(label), None))` in an element tells a
+/// running session where the element was painted and what it shows (`drawn` in
+/// docs/device-session.md). The text says whose it is: `own`, `of`, `typed`,
+/// `none` of `device_check::recorder::words`.
+#[cfg(any(target_os = "ios", test))]
+macro_rules! check_part {
+    ($part:expr, $text:expr, $on:expr $(,)?) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        let mark = {
+            #[allow(unused_imports)]
+            use crate::device_check::recorder::words::*;
+            (crate::device_check::recorder::paints()
+                && crate::device_check::recorder::works(file!(), line!()))
+            .then(|| crate::device_check::recorder::part($part, $text, $on))
+        };
+        #[cfg(not(any(test, feature = "device-check")))]
+        let mark = None::<gpui::Empty>;
+        mark
+    }};
+}
+#[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+mod device_check;
 #[cfg(any(target_os = "ios", test))]
 mod diagnostics;
 mod error;
@@ -66,6 +120,8 @@ mod text_gate;
 mod text_scale;
 
 #[cfg(any(target_os = "ios", test))]
+mod held_press;
+#[cfg(any(target_os = "ios", test))]
 mod input_geometry;
 #[cfg(any(target_os = "ios", test))]
 mod input_indicator;
@@ -80,6 +136,8 @@ mod background_grace;
 mod grace;
 #[cfg(any(target_os = "ios", test))]
 mod liveness;
+#[cfg(any(target_os = "ios", test))]
+mod reason;
 #[cfg(any(target_os = "ios", test))]
 mod reconnect;
 #[cfg(any(target_os = "ios", test))]
@@ -126,13 +184,22 @@ mod handoff_view;
 mod handoff_qa;
 
 #[cfg(test)]
+mod core_act_tests;
+
+#[cfg(test)]
 mod handoff_cjk_tests;
 
 #[cfg(test)]
 mod handoff_review_tests;
 
 #[cfg(test)]
+mod handoff_refusal_tests;
+
+#[cfg(test)]
 mod handoff_resume_tests;
+
+#[cfg(test)]
+mod handoff_switch_tests;
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod edit_menu_qa;
@@ -230,6 +297,9 @@ mod discard_connection_tests;
 
 #[cfg(test)]
 mod direct_text_recovery_tests;
+
+#[cfg(test)]
+mod navigation_order_tests;
 
 #[cfg(any(target_os = "ios", test))]
 mod input_retirement;

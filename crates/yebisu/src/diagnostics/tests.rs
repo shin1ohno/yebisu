@@ -292,3 +292,49 @@ fn herdr2_link_codes_reach_the_log() {
     );
     assert_eq!(receiver.try_iter().collect::<Vec<_>>(), codes);
 }
+
+/// The codes are facts of a device session while one runs.
+#[test]
+fn a_session_misses_a_silent_code() {
+    use crate::device_check::{
+        recorder::tours::{prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    prove(&["diagnostics.rs"], &[], || {
+        let tape = Tape::start();
+        let (codes, _log) = sync_channel(QUEUE);
+        let capture = Capture {
+            codes,
+            receipts: false,
+        };
+        tracing::subscriber::with_default(capture, || {
+            record("keyboard_will_hide");
+            record("no such code");
+        });
+        let events = tape.take().into_iter().map(|(_, event)| event);
+        events.collect()
+    });
+}
+
+/// Runs `f` under the app's own subscriber. What it is given takes the codes
+/// that went to the log since the last call.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn captured(f: impl FnOnce(&dyn Fn() -> Vec<&'static str>)) {
+    let (sender, receiver) = sync_channel(QUEUE);
+    let capture = Capture {
+        codes: sender,
+        receipts: false,
+    };
+    tracing::subscriber::with_default(capture, || f(&|| receiver.try_iter().collect()));
+}
+
+/// Writes `code` as the log's writer does, and reads the line back.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn written(code: &'static str) -> String {
+    let dir = Temporary::new().unwrap_or_else(|e| panic!("{e}"));
+    let path = dir.0.join("yebisu.jsonl");
+    let mut writer = Writer::open(&path).unwrap_or_else(|e| panic!("{e}"));
+    writer.line(code).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"))
+}

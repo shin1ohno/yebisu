@@ -16,7 +16,6 @@ mod no_record;
 mod store;
 
 use crate::{
-    actions::KeyStatus,
     app::Smoke,
     shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
 };
@@ -193,6 +192,11 @@ impl Smoke {
     }
 
     fn launch_inputs_ready(&self) -> bool {
+        // A device session says first whether it goes on, with its hosts.
+        #[cfg(any(test, feature = "device-check"))]
+        if self.device_check.deciding() {
+            return false;
+        }
         self.setup.loaded
             && !self.setup.busy
             && self
@@ -411,8 +415,7 @@ impl Smoke {
                     .is_ok()
                     && let Some(text) = notice
                 {
-                    self.actions.key_status =
-                        Some(KeyStatus::new(text, &self.terminal, self.board.selection));
+                    self.terminal.note(&text);
                 }
             }
             Place::Hidden => {

@@ -183,7 +183,7 @@ struct HubSessionTests {
         }
         #expect(Set(reports) == [AnswerReport(.decided(.applied))])
         #expect(Set(tap.state.withLock { $0.answers }).count == 1)
-        #expect(await session.snapshot.inbox.item(item.question)?.standing == .ended(.answered))
+        #expect(await session.settledInbox().item(item.question)?.standing == .ended(.answered))
         #expect(stores.ledger.standing(of: item.question) == .ended(.answered))
         #expect(stores.receipts.waiting == 1)
     }
@@ -197,7 +197,7 @@ struct HubSessionTests {
         let report = try await time.run { await session.answers.answer(press) }
         #expect(report.end == .notSent && report.mayAnswerAgain)
         #expect(time.now - began <= .seconds(16))
-        #expect(await session.snapshot.inbox.item(item.question)?.standing == .open)
+        #expect(await session.settledInbox().item(item.question)?.standing == .open)
         #expect(await session.answers.sendAgain(item.question) == nil)
         tap.state.withLock { $0.failure = nil }
         let second = try await time.run { await session.answers.answer(press) }
@@ -213,7 +213,7 @@ struct HubSessionTests {
         tap.state.withLock { $0.failure = .interrupted }
         let report = try await time.run { await session.answers.answer(press) }
         #expect(report.end == .undecided)
-        #expect(await session.snapshot.inbox.item(item.question)?.standing == .undecided)
+        #expect(await session.settledInbox().item(item.question)?.standing == .undecided)
         #expect(await session.answers.maySendAgain(item.question))
         tap.state.withLock { $0.failure = nil }
         let again = try await time.run { await session.answers.sendAgain(item.question) }

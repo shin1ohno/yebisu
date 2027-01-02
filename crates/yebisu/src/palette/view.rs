@@ -14,11 +14,17 @@ pub(crate) const TOUCH_LINK_HINT: &str = "Touch and hold a link to open it";
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
         if self.actions.herdr_prefix {
+            // With default keys in use, `shortcut_notice` beside it says so.
             let host = self.setup.host_name(&self.terminal.reconnect.target);
-            return if host.display().is_empty() {
-                "Shortcut style: Herdr prefix".into()
-            } else {
+            let server = self.actions.use_server_keybindings;
+            let from_host = self
+                .actions
+                .host_keys
+                .uses_host_config(&self.terminal, server);
+            return if from_host && !host.display().is_empty() {
                 format!("Shortcut style: Herdr prefix · keys from {host}'s Herdr config")
+            } else {
+                "Shortcut style: Herdr prefix".into()
             };
         }
         let command = if self.terminal.input.options.command_control {
@@ -51,15 +57,19 @@ impl Smoke {
         let (left, top, usable_width, usable_height) = self.palette_usable_viewport(window);
         let width = (usable_width - 32.).min(680.);
         let max_height = (usable_height - 32.).min(780.);
+        // The lowest the list gets: one whole row. In a narrow panel its
+        // reason takes three lines, in a wide one a single line. The lines
+        // below the list give way, so no more than that.
+        let least_list = if width < 480. { 108. } else { 64. };
         let rows = self.palette_catalog();
         let query = session.field.read(cx).query().map(str::to_owned);
         let selection = session.selected;
+        // Blocks, not a flex column: that would squeeze a row with a reason to
+        // its least height, and the next row would lie over the reason.
         let mut list = div()
             .id("palette-results")
-            .flex()
-            .flex_col()
             .flex_1()
-            .min_h_0()
+            .min_h(px(least_list))
             .track_scroll(&session.scroll)
             .overflow_y_scroll();
         if let Some(query) = query {
@@ -92,9 +102,12 @@ impl Smoke {
                                 let is_selected = selection == Some(Selection::MissingTabs(number));
                                 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
                                 let paint = session.qa.clone();
+                                let text = format!("Only {count} tabs here");
+                                let selector = format!("palette-missing-tabs-{text}");
                                 list = list.child(
                                     div()
                                         .id("palette-missing-tabs")
+                                        .debug_selector(move || selector)
                                         .relative()
                                         .px_4()
                                         .min_h(px(metric::TOUCH))
@@ -127,10 +140,15 @@ impl Smoke {
                                                 None::<AnyElement>
                                             }
                                         })
-                                        .child(format!("Only {count} tabs here"))
+                                        .child(text.clone())
                                         .children(crate::qa_ax::mark(
                                             crate::qa_ax::ids::PALETTE_MISSING_TABS,
-                                            format!("Only {count} tabs here"),
+                                            text.clone(),
+                                        ))
+                                        .children(check_part!(
+                                            "palette.row:missing_tabs",
+                                            own(text.clone()),
+                                            is_selected
                                         ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(session) =
@@ -138,8 +156,7 @@ impl Smoke {
                                             {
                                                 session.selected =
                                                     Some(Selection::MissingTabs(number));
-                                                session.notice =
-                                                    Some(format!("Only {count} tabs here"));
+                                                session.notice = Some(text.clone());
                                             }
                                             cx.notify();
                                         })),
@@ -195,6 +212,99 @@ impl Smoke {
                     .shortcut_notice(&self.terminal, self.actions.use_server_keybindings)
             })
             .flatten();
+        // In a low window this scrolls by itself, so the row stays whole.
+        let footer = div()
+            .id("palette-footer")
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .debug_selector(|| "palette-footer-keys".into())
+                    .px_4()
+                    .min_h(px(metric::TOUCH))
+                    .text_color(rgb(color::MUTED))
+                    .child(
+                        drawn_text("palette-notice", notice.clone()).children(check_part!(
+                            "palette.notice",
+                            own(notice),
+                            None
+                        )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_x_4()
+                            .child(
+                                drawn_text(
+                                    "palette-counts",
+                                    format!(
+                                        "{available} / {total} commands available on {host_kind}"
+                                    ),
+                                )
+                                .min_w_0(),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .debug_selector(|| "palette-touch-hint".into())
+                                    .child(TOUCH_LINK_HINT)
+                                    .children(check_part!(
+                                        "palette.hint",
+                                        own(TOUCH_LINK_HINT),
+                                        None
+                                    )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "palette-footer-settings".into())
+                    .px_4()
+                    .min_h(px(metric::TOUCH))
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .child(
+                        drawn_text("palette-footer", settings_line.clone())
+                            .min_w_0()
+                            .children(check_part!(
+                                "palette.footer",
+                                of(&self.terminal.reconnect.target, settings_line),
+                                None
+                            )),
+                    )
+                    .children(
+                        key_notice
+                            .map(|text| drawn_text("palette-footer", text.to_owned()).min_w_0()),
+                    )
+                    .child(
+                        div()
+                            .id("palette-settings")
+                            .debug_selector(|| "palette-settings".into())
+                            .relative()
+                            .min_h(px(metric::TOUCH))
+                            .child("Change in Settings › Input")
+                            .children(crate::qa_ax::mark(
+                                crate::qa_ax::ids::PALETTE_SETTINGS,
+                                "Change in Settings › Input",
+                            ))
+                            .children(check_part!(
+                                "palette.settings",
+                                own("Change in Settings › Input"),
+                                None
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.retire_palette_in_window(cx);
+                                this.actions.palette.last_close = Some("settings");
+                                this.settings_page = crate::settings_pages::Page::Input;
+                                this.begin_settings_modal(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+            );
         let panel = div()
             .id("action-palette")
             .debug_selector(|| "action-palette".into())
@@ -236,13 +346,14 @@ impl Smoke {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
+                    .flex_none()
                     .px_4()
                     .min_h(px(metric::TOUCH))
                     .flex()
                     .items_center()
                     .justify_between()
                     .child("Command Palette")
-                    .child(host_kind)
+                    .child(drawn_text("palette-host", host_kind.to_owned()))
                     .child(
                         div()
                             .id("palette-close")
@@ -255,65 +366,16 @@ impl Smoke {
                                 crate::qa_ax::ids::PALETTE_CLOSE,
                                 "Close",
                             ))
+                            .children(check_part!("palette.close", none(), None))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_palette_for(window, cx, "close-button")
                             })),
                     ),
             )
-            .child(field)
+            .child(div().flex_none().child(field))
             .child(list)
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .text_color(rgb(color::MUTED))
-                    .child(notice)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_x_4()
-                            .child(format!(
-                                "{available} / {total} commands available on {host_kind}"
-                            ))
-                            .child(
-                                div()
-                                    .debug_selector(|| "palette-touch-hint".into())
-                                    .child(TOUCH_LINK_HINT),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(settings_line)
-                    .children(key_notice)
-                    .child(
-                        div()
-                            .id("palette-settings")
-                            .debug_selector(|| "palette-settings".into())
-                            .relative()
-                            .min_h(px(metric::TOUCH))
-                            .child("Change in Settings › Input")
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::PALETTE_SETTINGS,
-                                "Change in Settings › Input",
-                            ))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.retire_palette_in_window(cx);
-                                this.actions.palette.last_close = Some("settings");
-                                this.settings_page = crate::settings_pages::Page::Input;
-                                this.begin_settings_modal(window, cx);
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .child(footer)
+            .children(check_part!("palette", own(host_kind), None));
         Some(
             div()
                 .id("palette-backdrop")
@@ -374,11 +436,7 @@ impl Smoke {
             .justify_between()
             .gap_2()
             .when(selected, |row| row.bg(Rgba::from(tint::SELECTED)))
-            .text_color(rgb(if row.available {
-                color::TEXT
-            } else {
-                color::MUTED
-            }))
+            .text_color(rgb(row_color(row.available)))
             .children({
                 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
                 {
@@ -401,26 +459,41 @@ impl Smoke {
             })
             .child(
                 div()
+                    // The rest of the row, or a long reason runs out of it.
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(if row.available {
-                        row.label.clone()
-                    } else {
-                        format!("⊘ {}", row.label)
-                    })
+                    .child(drawn_text(
+                        "palette-label",
+                        if row.available {
+                            row.label.clone()
+                        } else {
+                            format!("⊘ {}", row.label)
+                        },
+                    ))
                     .children(row.reason.as_ref().map(|reason| {
                         div()
                             .debug_selector(move || format!("palette-reason-{name}"))
-                            .child(reason.clone())
+                            .child(drawn_text(
+                                &format!("palette-reason-{name}"),
+                                reason.clone(),
+                            ))
                     })),
             )
             .child(
                 div()
                     .debug_selector(move || format!("palette-keycap-{name}-{key_selector}"))
+                    .max_w(relative(0.5))
                     .when(!row.available, |keycap| keycap.line_through())
                     .child(keys),
             )
             .children(command_mark(command, row.label.clone()))
+            .children(check_part!(
+                format!("palette.row:{name}"),
+                own(row_words(row)),
+                selected
+            ))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(session) = this.actions.palette.session.as_mut() {
                     session.selected = Some(Selection::Command(command));
@@ -430,6 +503,25 @@ impl Smoke {
             }))
             .into_any_element()
     }
+}
+
+/// What a row reads as, for the device session.
+#[cfg(any(test, feature = "device-check"))]
+fn row_words(row: &Action) -> String {
+    let sign = if row.available { "" } else { "⊘ " };
+    let reason = row.reason.as_deref().map(|reason| format!(" · {reason}"));
+    format!("{sign}{}{}", row.label, reason.unwrap_or_default())
+}
+
+/// A text whose debug selector (tests only) is made from the text it draws.
+pub(crate) fn drawn_text(place: &str, text: String) -> Div {
+    let selector = format!("{place}-{text}");
+    div().debug_selector(move || selector).child(text)
+}
+
+/// A row that cannot run is grey, its name, reason and struck-out keys alike.
+fn row_color(available: bool) -> u32 {
+    if available { color::TEXT } else { color::MUTED }
 }
 
 fn command_mark(command: Command, label: String) -> Option<AnyElement> {
@@ -475,3 +567,7 @@ fn command_mark(command: Command, label: String) -> Option<AnyElement> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;

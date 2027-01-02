@@ -10,8 +10,8 @@ use std::ops::Range;
 pub(super) const PLACEHOLDER: &str = "Optional";
 
 pub(super) struct NameField {
-    input: Input,
-    focus: FocusHandle,
+    pub(super) input: Input,
+    pub(super) focus: FocusHandle,
     manual: bool,
     suggested_for: Option<String>,
     edited: bool,
@@ -97,6 +97,7 @@ impl NameField {
                 if !range.is_empty() {
                     let text =
                         &self.input.text[self.input.byte(range.start)..self.input.byte(range.end)];
+                    check_tap!(@copying(yebisu_check::event::Field::HostForm, text));
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                     if key == "x" {
                         self.edit(Some(range), "", false, None, window, cx);
@@ -104,7 +105,9 @@ impl NameField {
                 }
             }
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text("name", read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, &text, false, None, window, cx);
                 }
             }
@@ -178,6 +181,7 @@ impl Render for NameField {
                     move |bounds, _, window, cx| {
                         entity.update(cx, |this, cx| {
                             let active = this.active(window);
+                            check_tap!(@form("name", &this.input));
                             this.painted = FieldPaint::paint(
                                 &this.input,
                                 PLACEHOLDER,
@@ -193,6 +197,7 @@ impl Render for NameField {
                 )
                 .size_full(),
             )
+            .children(check_part!("dialog:add_host.name", none(), None))
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::HOSTS_NAME_FIELD,
                 "Name",
@@ -202,6 +207,7 @@ impl Render for NameField {
 
 impl EntityInputHandler for NameField {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        check_tap!(@accepts(yebisu_check::event::Field::HostForm, self.active(window)));
         self.active(window)
     }
 
@@ -253,7 +259,9 @@ impl EntityInputHandler for NameField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@typing(yebisu_check::event::Field::HostForm, text, &self.input));
         self.edit(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
 
     fn replace_and_mark_text_in_range(
@@ -264,7 +272,14 @@ impl EntityInputHandler for NameField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@marking(
+            yebisu_check::event::Field::HostForm,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.edit(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
 
     fn bounds_for_range(
@@ -274,7 +289,15 @@ impl EntityInputHandler for NameField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.painted.bounds_for_range(&self.input, range)
+        let offered = self.painted.bounds_for_range(&self.input, range.clone());
+        check_tap!(@asked_line(
+            yebisu_check::event::Field::HostForm,
+            &self.input,
+            &range,
+            offered,
+            self.painted.drawn_line()
+        ));
+        offered
     }
 
     fn character_index_for_point(

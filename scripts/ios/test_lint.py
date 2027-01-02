@@ -74,8 +74,8 @@ class LintTests(unittest.TestCase):
         result = self.run_lint()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 2)
-        for call, target in zip(calls, ("aarch64-apple-ios", "aarch64-apple-ios-sim")):
+        self.assertEqual(len(calls), 3)
+        for call, target in zip(calls[:2], ("aarch64-apple-ios", "aarch64-apple-ios-sim")):
             self.assertEqual(call[0], "clippy")
             self.assertIn("--locked", call)
             self.assertIn("--workspace", call)
@@ -85,6 +85,12 @@ class LintTests(unittest.TestCase):
             self.assertIn("--all-targets", call)
             self.assertEqual(call[call.index("--target") + 1], target)
             self.assertEqual(call[-3:], ["--", "-D", "warnings"])
+
+    def test_lints_the_guided_session_as_an_ipad_gets_it(self):
+        self.assertEqual(self.run_lint().returncode, 0)
+        session = self.calls()[-1]
+        self.assertEqual(session, ["clippy", "--locked", "--package", "yebisu", "--features", "device-check",
+                                   "--target", "aarch64-apple-ios", "--", "-D", "warnings"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+{
+  "sessions": [
+    { "id": "hour", "title": "iPad での確認", "for": "ipad", "stages": ["start", "alone", "keys", "clip", "ime", "end"] },
+    { "id": "visit", "title": "準備したホストでの確認", "for": "ipad", "stages": [] },
+    { "id": "mini", "title": "iPad mini での確認", "for": "ipad_mini", "stages": [] },
+    { "id": "mac", "title": "Mac での確認", "for": "mac", "stages": ["alone", "end"] }
+  ]
+}

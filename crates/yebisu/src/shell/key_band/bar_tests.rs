@@ -174,6 +174,8 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
         }
     });
     cx.run_until_parked();
+    // The draw without the palette can ask the host for another size.
+    wait_for_terminal(&view, cx);
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
             assert!(

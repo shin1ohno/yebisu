@@ -40,6 +40,7 @@ impl Field {
     /// `frame` is the owner's render count when search closed.
     pub fn retire(&mut self, successor: WeakEntity<Smoke>, frame: u64) {
         self.retired = true;
+        check_tap!(@dropped(yebisu_check::event::Field::Find, &self.input, "closed"));
         self.input = Input::default();
         self.successor = Some((successor, frame));
     }
@@ -136,14 +137,22 @@ impl Field {
         let start = self.input.byte(self.input.selected.start);
         let end = self.input.byte(self.input.selected.end);
         if start < end {
+            check_tap!(@copying(
+                yebisu_check::event::Field::Find,
+                &self.input.text[start..end]
+            ));
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.input.text[start..end].to_owned(),
             ));
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let read = cx.read_from_clipboard().and_then(|item| item.text());
+        check_tap!(@pasted_text("find", read.as_deref()));
+        if let Some(text) = read {
+            check_tap!(@typing(yebisu_check::event::Field::Find, &text, &self.input));
             self.replace(None, &text, false, None, window, cx);
+            check_tap!(@typed(&self.input));
         }
     }
     pub(crate) fn cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -192,6 +201,7 @@ impl Field {
             if !event.is_held {
                 cx.emit(Event::OwnEscape);
                 if let Some(marked) = self.input.marked.clone() {
+                    check_tap!(@dropped(yebisu_check::event::Field::Find, &self.input, "escape"));
                     self.input.replace(Some(marked), "", false, None);
                     self.changed(window, cx);
                 } else {
@@ -271,6 +281,11 @@ impl Render for Field {
                                 &font("SauceCodePro Nerd Font Mono"),
                                 window,
                             );
+                            check_tap!(@painted(
+                                yebisu_check::event::Field::Find,
+                                this.painter.drawn().as_ref(),
+                                Some(&this.input)
+                            ));
                             if let Some(cursor) = this.cursor() {
                                 let caret = this.painter.composition_bounds(
                                     &this.input.text,
@@ -281,6 +296,7 @@ impl Render for Field {
                                     window,
                                 );
                                 window.paint_quad(fill(caret, rgb(0xd8dee9)));
+                                check_tap!(@caret(yebisu_check::event::Field::Find, &this.input.text, caret, window));
                             }
                             let _ = cx;
                         });
@@ -299,7 +315,9 @@ impl EntityInputHandler for Field {
         if let Some(accepted) = self.forward(cx, |s, cx| s.accepts_text_input(window, cx)) {
             return accepted;
         }
-        !self.retired && self.focus.is_focused(window)
+        let takes = !self.retired && self.focus.is_focused(window);
+        check_tap!(@accepts(yebisu_check::event::Field::Find, takes));
+        takes
     }
     fn text_for_range(
         &mut self,
@@ -380,7 +398,9 @@ impl EntityInputHandler for Field {
         {
             return;
         }
+        check_tap!(@typing(yebisu_check::event::Field::Find, text, &self.input));
         self.replace(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -398,7 +418,14 @@ impl EntityInputHandler for Field {
         {
             return;
         }
+        check_tap!(@marking(
+            yebisu_check::event::Field::Find,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.replace(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
     fn bounds_for_range(
         &mut self,
@@ -412,14 +439,25 @@ impl EntityInputHandler for Field {
         }) {
             return bounds;
         }
-        Some(self.painter.composition_bounds(
+        let area = self.bounds?;
+        let offered = self.painter.composition_bounds(
             &self.input.text,
-            range,
+            range.clone(),
             self.cursor()?,
-            self.bounds?,
+            area,
             &font("SauceCodePro Nerd Font Mono"),
             window,
-        ))
+        );
+        check_tap!(@asked(
+            yebisu_check::event::Field::Find,
+            &self.input,
+            &range,
+            offered,
+            area,
+            self.painter.drawn().as_ref(),
+            false
+        ));
+        Some(offered)
     }
     fn character_index_for_point(
         &mut self,

@@ -7,7 +7,7 @@ the pinned Rust toolchain and the continuously monitored 6 GiB disk guard.
 ## Xcode and iOS SDK
 
 Every macOS job in `ci.yml` (`edit-menu`, `simulator-smoke`, `check-ios`, `check-mac-tests`,
-`layout-smoke`) and the `testflight` job run on the `xcode-27` label, an arm64
+`layout-smoke`, `device-session`) and the `testflight` job run on the `xcode-27` label, an arm64
 macOS 27 image (public preview) with Xcode 27.0, 27.1 and 27.2 (owner decision
 2026-11-26: CI and TestFlight build with the latest iOS SDK, 27.2). The image's
 default is Xcode 27.1, so each job sets
@@ -119,7 +119,8 @@ new entries.
   included, whatever it changes. The `layout-smoke` job is restricted to main.
   The dispatch input `scope` defaults to `all`; `scope=mutations` runs only
   `p12-mutations` (four shards) and `layout-mutations`, every case, to measure
-  them on a branch without the Simulator jobs.
+  them on a branch without the Simulator jobs. `scope=session` runs only
+  `device-session` (see [Guided device session](#guided-device-session)).
 
 For a skipped job, open `changes` in the Actions run. On a PR, its
 `Select jobs by changed paths` log lists the changed files, the selection and
@@ -728,6 +729,63 @@ reads `qa.state.rename`, which only that build publishes, `shell/rename/qa.rs`),
   keyboard's Control-click. The owner's device checks cover them. CI does not run this check; run
   it before a PR that changes the AGENTS row's menu or its inputs.
 
+### Guided device session
+
+`gh workflow run ci.yml --ref <branch> -f scope=session`, or `just ios-session` on a Mac. The job
+`device-session` (`xcode-27`, 40 minutes) runs for this dispatch only. It restores `edit-menu`'s
+cargo cache and saves none. `scripts/ios/session-check.py` builds the app with the feature
+`device-check` and its commit, installs it on a Simulator of its own with a Japanese input source
+beside English, and runs `SmokeQA/testDeviceSession` (`SmokeQA+DeviceSession.swift`,
+`DeviceSessionHand.swift`) through every gesture of the shipped catalog. The run stops itself at the
+job's deadline (`DEVICE_SESSION_DEADLINE`), so a slow host still uploads `device-session-evidence`.
+
+**It proves nothing about a real input method or a real hardware keyboard, and no item of the device
+checks changes its state because of it.** It says whether the session itself works under UIKit.
+
+- **Evidence.** `verdict.txt` (one line a question, then how each claim ended), `session/` (events and
+  results), `steps/` (a picture of each step and `steps.json`), `log/` (diagnostics log, the app's
+  stderr, input receipts), `crash-reports/`, `last.png`, `xctest.stdout`, `result.xcresult`.
+- **The card in `qa.state`.** `check` (`device_check/view_qa.rs`) has the page, the gesture, its
+  attempt and turn, the claims' states, the questions, the card's place, the rows of the practice
+  host drawn beside it, and `seq`, the last event of the record. So every step has a place in the record.
+  The card takes no tap in the half second after it changed; the hand waits for `read` before each press.
+- **The stages of the app alone** take about four and a half minutes of the run, and up to one more where
+  something never comes. `check.alone` tells the hand to wait: it presses nothing until such a gesture has ended
+  by itself. What needs a real iPad fails or stays open here.
+- **What the hand does.** Taps, one key at a time, rotation, Home, and a relaunch in the middle of
+  `keys.ctrl_held`. The time of `keys.emoji` goes to rotation and Home. It says "cannot do this now"
+  where XCUITest has no way: a held key, the emoji picker, and every question about the candidate
+  window. Japanese is composed as in the input mode check (T-IM-S4); when nothing composes, those
+  gestures are closed the same way. Answers come from the rows that were drawn, never from what was typed.
+  XCUITest's `typeKey` brings letters, arrows and Control chords to the app, but not Backspace, Return or
+  Escape (run 53139560115: no press, no text, nothing at the host). Backspace and Return go through
+  `typeText`, as the software keyboard would send them, so their claims about a hardware key stay open or
+  fail here. In a composition that Return confirms the text and arrives as a key too;
+  what a real one does is for the iPad to show.
+  Escape comes neither way (run 53176328731), so the verdict names it and does not count it.
+- **First run** (53139560115, 8b4fcc5): all 14 gestures in order, the card beside what it asks to look
+  at, the text input kept through rotation, Home and a relaunch, 2,430 events without a hole. Nothing
+  composed: the Simulator had started before it was given its Japanese keyboard, so it is now restarted.
+- **Second run** (53176328731, caeecfa9): the new card, and the Simulator's own Japanese input in four
+  gestures, 2,361 questions about the candidates' place. Three of them, about a caret behind the last cell of
+  a row, were judged wrong although yebisu was right; the check now takes the last cell for that place.
+- **Third run** (53194266928, c5cd851c): the stages of the app alone work under UIKit: 24 gestures, 45 of
+  their claims passed, the rest need an iPad or a docked keyboard. It ran out of time in `ime.rotate`. From
+  the first key after those stages on, every key took 7 s: XCTest had miscounted a keyboard animation (class
+  C-anim), and the software keyboard, which comes back a second after each key, was animated each time. The
+  test now replaces such a process once (`fresh-N` steps), and the job has 52 minutes. One key was lost: the
+  first one while the software keyboard was up only took it down, as UIKit does; the hand now strikes Shift
+  first, as it did at each stage.
+- **First whole run** (53225959771, ae8e8722): all gestures of the iPad's session and its last page, 15 of 16
+  questions answered with yes; the last one counted two gestures that only the Mac's session has. In the
+  stage `ime` a composition confirmed by `typeText`'s Return arrived twice, the second time without its first
+  clause, and went on in the next gesture. Whether a Return of a real keyboard does that is for the iPad to
+  show: `ime.sentence` and `ime.rotate` fail if it does.
+- **Reading a failure.** `NOT SHOWN` means that the run did not come that far: read the first `FAIL`,
+  then the step before it in `steps/`. `seq` of that step leads to its place in `events.jsonl`.
+- **Unlike the iPad.** A launch with a `YEBISU_` variable restores no host and holds no link in the
+  background (`launch_restore::qa_launch`), so Home always drops the practice host's link.
+
 ### P12 receipts, retries and negative controls
 
 (2026-11-18: P12 reliability PR; jobs 134018333353, 134059155142 and 134160368350. Updated for
@@ -861,6 +919,9 @@ and temporary directory, the existing Simulator lease, and bounded runs for
 both Herdr 1 and Herdr 2. It must pair real marked controls and `qa.state`
 paint/session/field evidence with the respective peer's received input and
 commands, including a fresh post-close sentinel and no palette-input leak.
+Return goes through `typeText`, because `typeKey` never brings it to the app
+("Guided device session" above). It first runs an available row; the refused
+one then counts only once `qa.state` shows `palette.refused_count` grow by it.
 The separate P12, P9 and P11 local drivers remain required regressions for
 native menus, Herdr 2 input and Settings. Do not infer their result from a green
 host test or a PR check whose Simulator job was skipped.

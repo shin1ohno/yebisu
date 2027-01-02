@@ -92,7 +92,7 @@ pub(crate) struct Smoke {
     pub(crate) shell: crate::shell::ShellState,
     ticks: u64,
     pub(crate) taps: u64,
-    image: Arc<RenderImage>,
+    pub(crate) image: Arc<RenderImage>,
     pub(crate) observation: Observation,
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
@@ -100,6 +100,9 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
+    /// The guided device session (docs/device-session.md).
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) device_check: crate::device_check::runner::DeviceCheck,
     /// `follow_lifecycle`; ends with the view.
     _lifecycle_events: Option<gpui::Subscription>,
 }
@@ -179,6 +182,11 @@ impl Smoke {
                         if this.p12_qa.deadline.is_some() {
                             cx.notify();
                         }
+                        check_tap!(@pulse());
+                        // First, so a practice host is in the list before
+                        // the launch restore below looks for it.
+                        #[cfg(any(test, feature = "device-check"))]
+                        this.poll_device_check(cx);
                         this.poll_settings(cx);
                         this.poll_find(cx);
                         #[cfg(any(target_os = "ios", test))]
@@ -275,6 +283,8 @@ impl Smoke {
             history_qa: None,
             launch: Default::default(),
             redial: Default::default(),
+            #[cfg(any(test, feature = "device-check"))]
+            device_check: Default::default(),
             _lifecycle_events: None,
         }
     }
@@ -307,6 +317,22 @@ impl Smoke {
 
 impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        check_tap!(@frame_begins(self, window, cx));
+        let screen = self.render_app(window, cx);
+        let screen = self.hear_presses(screen, cx).into_any_element();
+        // The recorder hears the touches of the app, not those of the device
+        // session's card, which lies over every sheet.
+        #[cfg(any(test, feature = "device-check"))]
+        let screen = {
+            let screen = crate::device_check::recorder::watch(screen);
+            crate::device_check::view::over(self, screen, window, cx)
+        };
+        screen
+    }
+}
+
+impl Smoke {
+    fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Simulator QA (palette idle probe): renders per second after a palette close.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::animation_qa::count_render();
@@ -334,7 +360,7 @@ impl Render for Smoke {
                         this.dismiss_edit_menu(window);
                         // Before any late callback: a link card never
                         // outlives the scene's activity (option B).
-                        this.revoke_url_card(None);
+                        this.url_card_left_front();
                     }
                 }));
         }
@@ -562,6 +588,9 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
 
 #[cfg(target_os = "ios")]
 pub(crate) fn run() {
+    // First of all: it changes the environment.
+    #[cfg(feature = "device-check")]
+    crate::device_check::recorder::trace::switch_on();
     #[cfg(not(target_abi = "sim"))]
     if let Err(error) = crate::history_device::start_requested(
         std::env::var_os("YEBISU_HISTORY_QA").as_deref(),
@@ -670,6 +699,8 @@ fn open_main_window(cx: &mut App) {
                 return;
             }
             this.start_settings(cx);
+            #[cfg(feature = "device-check")]
+            this.start_device_check(cx);
             this.query_notification_permission();
             this.start_job(crate::setup::Job::Load, cx);
             #[cfg(target_abi = "sim")]

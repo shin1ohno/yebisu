@@ -94,7 +94,8 @@ impl Smoke {
             || height < 252.;
         if invalid {
             if width < 192. || height < 252. {
-                self.terminal.live.status = "Window too small for the command palette".into();
+                self.terminal
+                    .refuse("Window too small for the command palette");
             }
             if window.is_window_active() && !self.input_modal() {
                 self.close_palette(window, cx);
@@ -198,7 +199,8 @@ impl Smoke {
             .iter()
             .any(|row| row.info.command == Command::Palette && row.available)
         {
-            self.terminal.live.status = "Command palette unavailable in this context".into();
+            self.terminal
+                .refuse("Command palette unavailable in this context");
             cx.notify();
             return Err(crate::Error::PaletteUiContext);
         }
@@ -218,7 +220,10 @@ impl Smoke {
         let focus = field.read(cx).focus.clone();
         let live = field.read(cx).live.clone();
         let native_ready = field.read(cx).native_ready.clone();
-        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        #[cfg(any(
+            all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+            test
+        ))]
         let qa = {
             self.actions.palette.next_session = self.actions.palette.next_session.saturating_add(1);
             let qa = std::rc::Rc::new(std::cell::RefCell::new(super::qa::Paint {
@@ -239,14 +244,28 @@ impl Smoke {
                         session.selected = query
                             .as_deref()
                             .and_then(|query| selections(&rows, query).first().copied());
-                        session.scroll.scroll_to_item(0);
+                        let first = query.as_deref().zip(session.selected);
+                        let first = first.and_then(|(query, row)| visual_index(&rows, query, row));
+                        // From the top, and only as far down as the row needs: a
+                        // low list does not hold it below its heading.
+                        session.scroll.set_offset(gpui::Point::default());
+                        session.scroll.scroll_to_item(first.unwrap_or_default());
                         session.notice = None;
                     }
                 }
                 Event::Navigate(backward) => this.navigate_palette(*backward, cx),
-                Event::Activate => this.activate_palette(window, cx),
+                Event::Activate => {
+                    this.activate_palette(window, cx);
+                    if !this.actions.palette.is_open() {
+                        this.keep_closing_press("enter", window);
+                    }
+                }
                 Event::Close(key) => {
+                    if key == "escape" {
+                        this.keep_closing_press(key, window);
+                    }
                     this.actions.consumed.insert(key.clone());
+                    check_tap!(@closing("palette", key));
                     this.close_palette_for(window, cx, "keyboard");
                 }
                 Event::OwnEscape => {
@@ -276,7 +295,10 @@ impl Smoke {
             notice: None,
             retirement_prepared: false,
             retirement_frame: None,
-            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+            #[cfg(any(
+                all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+                test
+            ))]
             qa,
             _subscription: subscription,
         });
@@ -397,6 +419,7 @@ impl Smoke {
         else {
             return;
         };
+        let refusals = self.actions.palette.refusals.saturating_add(1);
         let Selection::Command(command) = selected else {
             if let Selection::MissingTabs(number) = selected {
                 let rows = self.palette_catalog();
@@ -405,6 +428,7 @@ impl Smoke {
                     .find(|row| row.info.command == Command::TabNumber(number))
                     .and_then(|row| row.reason.as_deref())
                     .map(str::to_owned);
+                self.actions.palette.refusals = refusals;
                 if let Some(session) = self.actions.palette.session.as_mut() {
                     session.notice = reason;
                 }
@@ -416,6 +440,7 @@ impl Smoke {
             return;
         };
         if !row.available {
+            self.actions.palette.refusals = refusals;
             if let Some(session) = self.actions.palette.session.as_mut() {
                 session.notice = Some(format!(
                     "{}: {}",
@@ -482,14 +507,17 @@ impl Smoke {
     }
 
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
-        actions::presentation::command_rows(
+        let rows = actions::presentation::command_rows(
             &self.terminal,
             &self.actions,
             UiContext {
                 focused: true,
                 sidebar_forced: self.chrome_state().sidebar_forced,
             },
-        )
+        );
+        #[cfg(test)]
+        let rows = super::tests::watch::with_long_reason(rows, &self.actions.palette);
+        rows
     }
 }
 

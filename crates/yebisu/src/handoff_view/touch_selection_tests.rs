@@ -69,7 +69,10 @@ fn a_finger_drag_selects_rows_forward_and_backward(cx: &mut TestAppContext) {
         // Copy as One Line reads the same selection.
         let one_line = view.read_with(cx, |this, _| {
             let surface = this.terminal.live.surface.as_ref()?;
-            this.handoff.selection.as_ref()?.surface_text(surface, true)
+            this.handoff
+                .selection
+                .as_ref()?
+                .surface_one_line(surface, false)
         });
         view.update(cx, |this, cx| this.copy_selection_as_one_line(cx));
         assert_eq!(clipboard(cx), one_line);

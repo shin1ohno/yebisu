@@ -1,0 +1,268 @@
+[
+ {
+  "id": "m01-card-stays",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "        self.revalidate_url_card(window);\n",
+  "new": "",
+  "tests": [
+   "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card",
+   "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it"
+  ],
+  "items": [
+   "dc-linkhold/D4.1",
+   "dc-linkhold/D4.4",
+   "dc-linkhold/D4.7",
+   "dc-linkhold/D4.10",
+   "dc-linkhold/D4.13",
+   "dc-linkhold/D4.16",
+   "dc-linkhold/D4.19",
+   "dc-linkhold/D4.25",
+   "dc-linkhold/D4.28"
+  ]
+ },
+ {
+  "id": "m01-card-stays-under-a-sheet",
+  "file": "crates/yebisu/src/terminal_links/touch.rs",
+  "old": "        } else if self.input_modal() {\n",
+  "new": "        } else if false {\n",
+  "tests": [
+   "terminal_links::tests::changes::a_change_of_the_screen_closes_the_waiting_card"
+  ],
+  "items": [
+   "dc-linkhold/D4.16"
+  ]
+ },
+ {
+  "id": "m01-closes-silently",
+  "file": "crates/yebisu/src/terminal_links/touch.rs",
+  "old": "            self.revoke_url_card(Some(CHANGED));\n        }\n    }\n\n    /// Herdr's answer",
+  "new": "            self.revoke_url_card(None);\n        }\n    }\n\n    /// Herdr's answer",
+  "tests": [
+   "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+   "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it"
+  ],
+  "items": [
+   "dc-linkhold/D4.2",
+   "dc-linkhold/D4.5",
+   "dc-linkhold/D4.8",
+   "dc-linkhold/D4.11",
+   "dc-linkhold/D4.14",
+   "dc-linkhold/D4.17",
+   "dc-linkhold/D4.20",
+   "dc-linkhold/D4.26",
+   "dc-linkhold/D4.29"
+  ]
+ },
+ {
+  "id": "m01-old-open-opens",
+  "file": "crates/yebisu/src/terminal_links/touch.rs",
+  "old": "        if !self.url_card_current(&card, Some(window)) {\n            crate::qa_ax::count(\"url_card_revoked\");\n",
+  "new": "        if false {\n            crate::qa_ax::count(\"url_card_revoked\");\n",
+  "tests": [
+   "terminal_links::tests::changes::the_old_open_does_nothing_after_a_change",
+   "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it"
+  ],
+  "items": [
+   "dc-linkhold/D4.3",
+   "dc-linkhold/D4.6",
+   "dc-linkhold/D4.9",
+   "dc-linkhold/D4.12",
+   "dc-linkhold/D4.15",
+   "dc-linkhold/D4.18",
+   "dc-linkhold/D4.21",
+   "dc-linkhold/D4.27",
+   "dc-linkhold/D4.30"
+  ]
+ },
+ {
+  "id": "m01-late-answer-fills",
+  "file": "crates/yebisu/src/terminal_links/touch.rs",
+  "old": "        if !current {\n",
+  "new": "        if false {\n",
+  "tests": [
+   "terminal_links::tests::changes::a_late_answer_opens_nothing_on_a_changed_screen"
+  ],
+  "items": [
+   "dc-linkhold/D4.31"
+  ]
+ },
+ {
+  "id": "m01-late-answer-opens",
+  "file": "crates/yebisu/src/terminal_links/resolve.rs",
+  "old": "            (Purpose::CardPreview(token), resolved) => self.url_card_resolved(token, resolved),\n",
+  "new": "            (Purpose::CardPreview(token), resolved) => {\n                if let Ok(resolved) = &resolved {\n                    self.open_web_link(&resolved.url, None, cx);\n                }\n                self.url_card_resolved(token, resolved);\n            }\n",
+  "tests": [
+   "terminal_links::tests::changes::a_late_answer_opens_nothing_on_a_changed_screen"
+  ],
+  "items": [
+   "dc-linkhold/D4.31"
+  ]
+ },
+ {
+  "id": "m01-front-closes-silently",
+  "file": "crates/yebisu/src/app.rs",
+  "old": "this.url_card_left_front();",
+  "new": "this.revoke_url_card(None);",
+  "tests": [
+   "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
+  ],
+  "items": [
+   "dc-linkhold/D4.23"
+  ]
+ },
+ {
+  "id": "m01-return-hides-the-text",
+  "file": "crates/yebisu/src/terminal_links/touch.rs",
+  "old": "        self.terminal.keep_reason_for_the_return();\n",
+  "new": "",
+  "tests": [
+   "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
+  ],
+  "items": [
+   "dc-linkhold/D4.23"
+  ]
+ },
+ {
+  "id": "m01-text-hides-a-failed-dial",
+  "file": "crates/yebisu/src/reason.rs",
+  "old": "                None => self.live.connected,\n",
+  "new": "                None => true,\n",
+  "tests": [
+   "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
+  ],
+  "items": []
+ },
+ {
+  "id": "m01-turn-draws-once",
+  "file": "crates/yebisu/src/terminal_view.rs",
+  "old": "if terminal.url_actions.card.is_some() && !terminal.geometry.same_cells(&before) {",
+  "new": "if terminal.url_actions.card.is_some() && terminal.geometry.same_cells(&before) && false {",
+  "tests": [
+   "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it"
+  ],
+  "items": [
+   "dc-linkhold/D4.28",
+   "dc-linkhold/D4.29"
+  ]
+ },
+ {
+  "id": "m01-buttons-40",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "        .h(px(metric::TOUCH))\n",
+  "new": "        .h(px(40.))\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+   "terminal_links::tests::menu::every_card_button_keeps_its_size_and_place_under_a_long_destination",
+   "terminal_links::tests::menu::every_card_button_is_44_points_in_the_lowest_terminal",
+   "terminal_links::tests::menu::t11_the_card_fits_the_terminal_and_reserves_no_layout"
+  ],
+  "items": [
+   "dc-linkhold/D6.2",
+   "dc-linkhold/D6.5",
+   "dc-linkhold/D6.8",
+   "dc-linkhold/D6.11",
+   "dc-linkhold/D6.14",
+   "dc-linkhold/D6.17"
+  ]
+ },
+ {
+  "id": "m01-card-ignores-a-low-terminal",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "        .min(canvas_height - MARGIN * 2.)\n",
+  "new": "        .max(canvas_height - MARGIN * 200.)\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_is_44_points_in_the_lowest_terminal"
+  ],
+  "items": [
+   "dc-linkhold/D6.2"
+  ]
+ },
+ {
+  "id": "m01-only-the-label-answers",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "        .child(label)\n        .when(enabled, |button| {\n            button.on_click(cx.listener(move |this, _, window, cx| {\n                check_tap!(@picked(\"link_card\", label));\n                match kind {\n                    CardButton::Open => this.url_card_open(token, window, cx),\n                    CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),\n                    CardButton::Cancel => this.url_card_cancel(token, cx),\n                }\n            }))\n        })\n",
+  "new": "        .child(div().id(\"label\").child(label).when(enabled, |button| {\n            button.on_click(cx.listener(move |this, _, window, cx| {\n                check_tap!(@picked(\"link_card\", label));\n                match kind {\n                    CardButton::Open => this.url_card_open(token, window, cx),\n                    CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),\n                    CardButton::Cancel => this.url_card_cancel(token, cx),\n                }\n            }))\n        }))\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_is_44_points_and_answers_exactly_where_it_is_drawn",
+   "terminal_links::tests::menu::every_card_button_keeps_its_size_and_place_under_a_long_destination"
+  ],
+  "items": [
+   "dc-linkhold/D6.12",
+   "dc-linkhold/D6.15",
+   "dc-linkhold/D6.18"
+  ]
+ },
+ {
+  "id": "m01-card-leaves-the-terminal",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "    (x.min(right).max(left), y.min(bottom).max(top))\n",
+  "new": "    (x, y)\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_can_be_reached_and_works"
+  ],
+  "items": [
+   "dc-linkhold/D6.7",
+   "dc-linkhold/D6.10",
+   "dc-linkhold/D6.13"
+  ]
+ },
+ {
+  "id": "m01-buttons-below-the-window",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "                    .snap_to_window()\n                    .child(layer),\n",
+  "new": "                    .snap_to_window()\n                    .child(div().h(px(0.)).mt(px(height)).child(layer)),\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_can_be_reached_and_works"
+  ],
+  "items": [
+   "dc-linkhold/D6.7",
+   "dc-linkhold/D6.10",
+   "dc-linkhold/D6.13"
+  ]
+ },
+ {
+  "id": "m01-copy-paste-missing",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "                    .child(card_button(CardButton::CopyPaste, token, true, cx))\n",
+  "new": "",
+  "tests": [
+   "terminal_links::tests::gates::t3_copy_paste_opens_the_native_menu_at_the_press",
+   "terminal_links::tests::menu::t11_the_card_fits_the_terminal_and_reserves_no_layout"
+  ],
+  "items": [
+   "dc-linkhold/D6.10"
+  ]
+ },
+ {
+  "id": "m01-target-pushes-the-buttons",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": "                    .flex_1()\n                    .min_h_0()\n                    .overflow_y_scroll()\n",
+  "new": "                    .flex_none()\n",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_can_be_reached_and_works"
+  ],
+  "items": [
+   "dc-linkhold/D6.16"
+  ]
+ },
+ {
+  "id": "m01-next-card-starts-scrolled",
+  "file": "crates/yebisu/src/terminal_links/menu.rs",
+  "old": ".id((\"url-card-target\", token))",
+  "new": ".id(\"url-card-target\")",
+  "tests": [
+   "terminal_links::tests::menu::every_card_button_keeps_its_size_and_place_under_a_long_destination"
+  ],
+  "items": []
+ },
+ {
+  "id": "m01-second-tap-selects",
+  "file": "crates/yebisu/src/terminal_view.rs",
+  "old": "if event.click_count > 1 && this.handoff.foreign_press {",
+  "new": "if event.click_count > 1 && false {",
+  "tests": [
+   "terminal_links::tests::menu::a_second_quick_tap_on_open_reaches_nothing_behind"
+  ],
+  "items": []
+ }
+]

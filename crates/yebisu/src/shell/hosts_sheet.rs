@@ -10,6 +10,8 @@ use super::{
     add_host::{AddHostSession, AddHostStep, ScanOutcome, SheetMode},
 };
 use crate::{app::Smoke, setup::Reply};
+#[cfg(any(test, feature = "device-check"))]
+use gpui::App;
 use gpui::{AnyElement, Context, Window};
 use sheprd_client::ssh::HostKeyScan;
 
@@ -88,6 +90,35 @@ pub(crate) struct HostsSheetState {
 }
 
 impl HostsSheetState {
+    /// How the search for devices nearby stands, for the device session.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn nearby_status(&self) -> &'static str {
+        self.nearby.status()
+    }
+
+    /// What the two fields of the form hold, and their focus, for the texts that the
+    /// device session fills in.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn named(&self, cx: &App) -> Option<String> {
+        let name = self.name.as_ref()?;
+        Some(name.read(cx).input.text.clone())
+    }
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn optioned(&self, cx: &App) -> Option<String> {
+        let options = self.options.as_ref()?;
+        Some(options.read(cx).held().to_owned())
+    }
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn name_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        let name = self.name.as_ref()?;
+        Some(name.read(cx).focus.clone())
+    }
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn options_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        let options = self.options.as_ref()?;
+        Some(options.read(cx).focus_handle().clone())
+    }
+
     pub(crate) fn open_list(&mut self) {
         self.list_open = true;
     }
@@ -250,10 +281,9 @@ impl Smoke {
             self.setup_input.set_text(host);
         }
         self.shell.hosts_sheet.close();
-        match kind {
-            HerdrKind::Herdr1 => self.connect_terminal(cx),
-            HerdrKind::Herdr2 => self.connect_core(cx),
-        }
+        // The chosen host, never the one under the sheet.
+        let host = self.setup_input.text.trim().to_owned();
+        self.open_host(host, kind, cx);
     }
 }
 

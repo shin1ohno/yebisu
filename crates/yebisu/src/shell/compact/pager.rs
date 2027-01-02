@@ -150,6 +150,8 @@ impl Pager {
         let pager = self;
         let focused = pager.panes.focused;
         let count = pager.panes.ids.len();
+        #[cfg(any(test, feature = "device-check"))]
+        let shown_page = pager.panes.label(focused);
         let owner = cx.weak_entity();
         let mut row = drag_target(
             div()
@@ -224,7 +226,8 @@ impl Pager {
                 Some(Page::At(index)),
             ));
         }
-        row.into_any_element()
+        row.children(check_part!("pager", own(shown_page), None))
+            .into_any_element()
     }
 }
 
@@ -252,13 +255,15 @@ impl Smoke {
         {
             return;
         }
+        // A swipe sends no press that would have ended it.
+        self.terminal.end_reason();
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {
             self.input_transition(|this| this.focus_herdr1_page(shown, pane))
         };
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
         cx.notify();
     }

@@ -583,7 +583,7 @@ class DispatchScopeTests(unittest.TestCase):
 
     def test_the_input_defaults_to_every_job(self):
         self.assertIn("  workflow_dispatch:\n    inputs:\n", WORKFLOW)
-        self.assertIn("        type: choice\n        options: [all, mutations]\n        default: all\n", WORKFLOW)
+        self.assertIn("        type: choice\n        options: [all, mutations, session]\n        default: all\n", WORKFLOW)
         self.assertIn("          SCOPE: ${{ inputs.scope }}\n", WORKFLOW)
 
     def test_a_dispatch_without_the_input_runs_every_job(self):
@@ -599,9 +599,39 @@ class DispatchScopeTests(unittest.TestCase):
                          {job: job in MUTATION_JOBS for job in JOBS})
         self.assertEqual((outputs["p12-cases"], outputs["p12-shards"], outputs["layout-cases"]), ("", "[1,2,3,4]", ""))
 
-    def test_the_nightly_run_ignores_the_input(self):
+    def test_scope_session_leaves_every_other_job_out(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(decisions_with_scope("schedule", tmp, "mutations"), dict.fromkeys(JOBS, True))
+            outputs, log = filter_outputs("workflow_dispatch", ["crates/yebisu/src/app.rs"], tmp, scope="session")
+        self.assertEqual({job: outputs[job] for job in JOBS}, dict.fromkeys(JOBS, "false"))
+        # GitHub reads the matrix of a job that it skips too.
+        self.assertEqual((outputs["p12-cases"], outputs["p12-shards"], outputs["layout-cases"]), ("", "[1]", ""))
+        self.assertEqual(log.count("not in this dispatch's scope (session)"), len(JOBS))
+
+    def test_only_a_dispatch_reads_the_scope(self):
+        for scope in ("mutations", "session"):
+            with self.subTest(scope=scope), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(decisions_with_scope("schedule", tmp, scope), dict.fromkeys(JOBS, True))
+            for event in ("push", "pull_request"):
+                with self.subTest(scope=scope, event=event):
+                    with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+                        self.assertEqual(filter_outputs(event, ["docs/ci-simulator.md"], one, scope=scope),
+                                         filter_outputs(event, ["docs/ci-simulator.md"], two))
+
+    def test_the_session_job_runs_for_its_scope_only_and_ends_before_its_limit(self):
+        job = re.search(r"^  device-session:\n(.*?)^  [a-z][a-z-]*:\n", WORKFLOW, re.S | re.M).group(1)
+        # `inputs` is empty for every other event, so no push, pull request or nightly run has this job.
+        self.assertTrue(job.startswith("    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'session'\n"
+                                       "    runs-on: xcode-27\n    timeout-minutes: 52\n"), job[:200])
+        self.assertNotIn("needs:", job)
+        self.assertNotRegex(WORKFLOW, r"needs: .*device-session", "no other job waits for it")
+        minutes = re.search(r'run: echo "DEVICE_SESSION_DEADLINE=\$\(\( \$\(date \+%s\) \+ (\d+) \* 60 \)\)" >> "\$GITHUB_ENV"', job)
+        # Four minutes remain for the upload of the evidence.
+        self.assertLessEqual(int(minutes.group(1)), 52 - 4)
+        for text in ("        run: just guarded python3 scripts/ios/session-check.py\n", "          name: device-session-evidence\n",
+                     "            target/ios-device-session/\n"):
+            self.assertEqual(job.count(text), 1, text)
+        for text in ("continue-on-error", "secrets.", "contents: write"):
+            self.assertNotIn(text, job)
 
 
 def decisions_with_scope(event, tmp, scope):

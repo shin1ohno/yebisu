@@ -508,11 +508,16 @@ impl Smoke {
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Err(error) = this.confirm_space_close() {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     })),
-            );
+            )
+            .children(check_part!(
+                "dialog:space_close",
+                of(&confirm.target.host, confirm.question.title()),
+                None
+            ));
         Some(
             deferred(anchored().position(confirm.at).snap_to_window().child(card))
                 .with_priority(1)

@@ -145,11 +145,11 @@ fn rail_hosts_hands_keys_to_the_sheet(cx: &mut TestAppContext) {
     );
 }
 
-/// Review 87cd7745778341a0 S1: with the find bar open, the Hosts sheet takes
-/// the keys while it is open and gives them back to the find field, not to
-/// the app's root focus, when it closes.
+/// Review 87cd7745778341a0 S1: with the find bar open, the Hosts sheet and
+/// Settings take the keys while they are open and give them back to the find
+/// field, not to the app's root focus, when they close.
 #[gpui::test]
-fn hosts_sheet_returns_the_keys_to_an_open_find_bar(cx: &mut TestAppContext) {
+fn a_sheet_returns_the_keys_to_an_open_find_bar(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     cx.simulate_resize(size(px(1200.), px(1000.)));
     // A peer that offers find (find/peer.rs), as the find bar tests use.
@@ -186,6 +186,14 @@ fn hosts_sheet_returns_the_keys_to_an_open_find_bar(cx: &mut TestAppContext) {
             assert!(
                 field.is_focused(window),
                 "closing the sheet must give the keys back to the find field"
+            );
+            this.begin_settings_modal(window, cx);
+            assert!(!field.is_focused(window), "Settings has no focus");
+            this.end_settings_modal(window, cx);
+            assert!(this.find.is_some(), "the find bar stays open");
+            assert!(
+                field.is_focused(window),
+                "closing Settings must give the keys back to the find field"
             );
         })
     });

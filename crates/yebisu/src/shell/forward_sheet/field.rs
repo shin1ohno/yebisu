@@ -109,7 +109,9 @@ impl PortField {
             (false, "escape") => cx.emit(PortEvent::Close),
             (true, "a") => self.input.selected = 0..self.input.text.len(),
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text("port", read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, text.trim(), window, cx);
                 }
             }
@@ -138,6 +140,7 @@ impl PortField {
     }
 
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        check_tap!(@form("port", &self.input));
         let focused = self.focus.is_focused(window);
         let placeholder = self.input.text.is_empty();
         let (label, ink) = if placeholder {
@@ -243,6 +246,10 @@ impl Render for PortField {
 
 impl EntityInputHandler for PortField {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        check_tap!(@accepts(
+            yebisu_check::event::Field::HostForm,
+            self.focus.is_focused(window)
+        ));
         self.focus.is_focused(window)
     }
 

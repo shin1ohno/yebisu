@@ -128,7 +128,7 @@ impl PaintDiagnostics {
 }
 
 pub(crate) struct TerminalPainter {
-    font_size: f32,
+    pub(crate) font_size: f32,
     cell_height: f32,
     theme: Theme,
     config: Option<Font>,
@@ -138,6 +138,9 @@ pub(crate) struct TerminalPainter {
     cell_width: Option<f32>,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
+    /// The composition as it was painted last, for the device session.
+    #[cfg(any(test, feature = "device-check"))]
+    drawn: std::cell::RefCell<Option<crate::device_check::recorder::Drawn>>,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -156,6 +159,8 @@ impl Default for TerminalPainter {
             cell_width: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
+            #[cfg(any(test, feature = "device-check"))]
+            drawn: std::cell::RefCell::default(),
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
@@ -390,6 +395,7 @@ impl TerminalPainter {
                     let Some(data) = frame.cells.get(index) else {
                         continue;
                     };
+                    check_tap!(@underlined(*row, column, origin, (cell_width, self.cell_height), window));
                     // The same snapped corners as the dashes this line replaces.
                     let top =
                         f32::from(*row) * self.cell_height + underline_offset(self.cell_height);
@@ -591,6 +597,7 @@ impl TerminalPainter {
                         continue;
                     }
                     let (top, bottom) = (f32::from(*row), f32::from(*row) + 1.);
+                    check_tap!(@tinted(*row, start..end, *tint, origin, (cell_width, self.cell_height), window));
                     window.paint_quad(fill(
                         grid_rect(
                             window,
@@ -700,10 +707,9 @@ impl TerminalPainter {
                             size(px(cell_width), px(self.cell_height)),
                         ),
                     };
-                    window.paint_quad(fill(
-                        Bounds::new(position + offset, dimensions),
-                        rgba((self.theme.cursor << 8) | 0x80),
-                    ));
+                    let caret = Bounds::new(position + offset, dimensions);
+                    window.paint_quad(fill(caret, rgba((self.theme.cursor << 8) | 0x80)));
+                    check_tap!(@caret(yebisu_check::event::Field::Terminal, "", caret, window));
                 }
                 // A scrollbar paints with the cells at its top, so one paint owns it.
                 for bar in panes
@@ -888,6 +894,8 @@ impl TerminalPainter {
         font: &Font,
         window: &mut Window,
     ) {
+        #[cfg(any(test, feature = "device-check"))]
+        self.drawn.take();
         if text.is_empty() {
             return;
         }
@@ -908,11 +916,29 @@ impl TerminalPainter {
                     ),
                     color,
                 ));
-                if paint_glyphs(&line, origin, px(self.cell_height), color, window).is_err() {
+                let painted = paint_glyphs(&line, origin, px(self.cell_height), color, window);
+                if painted.is_err() {
                     tracing::warn!(category = "glyph_paint", "IME composition paint failed");
                 }
+                #[cfg(any(test, feature = "device-check"))]
+                self.drawn.replace(painted.is_ok().then(|| {
+                    let height = px(self.cell_height);
+                    crate::device_check::recorder::Drawn::line(
+                        text,
+                        &line,
+                        origin,
+                        height,
+                        Some(grid),
+                    )
+                }));
             });
         });
+    }
+
+    /// The composition as it was painted last; none after an empty one.
+    #[cfg(any(test, feature = "device-check"))]
+    pub fn drawn(&self) -> std::cell::Ref<'_, Option<crate::device_check::recorder::Drawn>> {
+        self.drawn.borrow()
     }
 
     /// Hit testing uses the same shaped line and clamped origin as painting.

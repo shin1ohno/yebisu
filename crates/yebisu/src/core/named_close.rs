@@ -211,6 +211,9 @@ pub(super) fn spawn_close_listed(
                     .clone();
                 if let Ok(mut live) = inbox.lock() {
                     if let Some(notice) = notice {
+                        if result.is_err() {
+                            live.refused = Some(notice.clone());
+                        }
                         live.status = notice;
                     }
                     live.dirty = true;

@@ -27,8 +27,20 @@ fn blank(cell: &CellData) -> bool {
     !cell.skip && shown(cell).chars().all(char::is_whitespace)
 }
 
+/// How a row's text goes on below when its rows are read as one line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// Nothing says that it does.
+    Line,
+    /// The terminal wrapped it, and its last cell is its own, also a space.
+    Wrapped,
+    /// The next row begins with a wide glyph that did not fit into the last
+    /// cell. The blank the terminal left there is no space of the text.
+    Spacer,
+}
+
 /// The cells of one pane in its frame, which a link never leaves.
-pub(super) struct Area<'a> {
+pub(crate) struct Area<'a> {
     frame: &'a FrameData,
     columns: Range<u16>,
     rows: Range<u16>,
@@ -45,7 +57,7 @@ pub(super) struct Lines {
 }
 
 impl<'a> Area<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         frame: &'a FrameData,
         columns: Range<u16>,
         rows: Range<u16>,
@@ -78,7 +90,7 @@ impl<'a> Area<'a> {
     }
 
     /// Whether every row of `rows` carries marks to be trusted.
-    pub(super) fn marks(&self, rows: &RangeInclusive<u16>) -> bool {
+    pub(crate) fn marks(&self, rows: &RangeInclusive<u16>) -> bool {
         rows.clone().all(|row| self.marked_row(row))
     }
 
@@ -116,18 +128,25 @@ impl<'a> Area<'a> {
     /// marks it matters only on a row the emulator wrapped, as `continues`
     /// alone says whether a row goes on.
     fn spacer(&self, row: u16) -> bool {
-        let Some(cells) = self.cells(row) else {
-            return false;
-        };
-        let [.., before, last] = cells else {
-            return false;
-        };
-        let wide_below = row
-            .checked_add(1)
-            .and_then(|below| self.cells(below))
+        // The second half of a wide glyph can be a blank on the wire.
+        let text = self.cells(row).is_some_and(|cells| {
+            let end = &cells[cells.len().saturating_sub(3)..];
+            let Some(before) = end.len().checked_sub(2) else {
+                return false;
+            };
+            !blank(&end[before]) || continuations(end)[before]
+        });
+        text && self.blank_above_wide(row)
+    }
+
+    /// Whether `row` ends in a blank of its own and the row below starts with
+    /// a wide glyph.
+    fn blank_above_wide(&self, row: u16) -> bool {
+        let below = row.checked_add(1).and_then(|below| self.cells(below));
+        let wide = below
             .and_then(<[CellData]>::first)
             .is_some_and(|cell| shown(cell).width() > 1);
-        blank(last) && !blank(before) && wide_below
+        wide && !self.fills(row)
     }
 
     /// Whether the text of row `above` may go on in the row below it. With
@@ -143,6 +162,23 @@ impl<'a> Area<'a> {
         above
             .checked_add(1)
             .is_some_and(|below| (self.fills(above) || self.spacer(above)) && self.starts(below))
+    }
+
+    /// How `row` ends for a copy of its text. Without marks the blank before
+    /// a wide glyph is a guess, as for an address, and a space that fell into
+    /// the last cell cannot be told from the end of a line. Neither terminal
+    /// tells that blank from a space the text has there; most are blanks.
+    pub(crate) fn end(&self, row: u16) -> End {
+        let marked = self.marked_row(row);
+        if !self.continues(row) {
+            End::Line
+        } else if self.spacer(row) || (marked && self.blank_above_wide(row)) {
+            End::Spacer
+        } else if marked {
+            End::Wrapped
+        } else {
+            End::Line
+        }
     }
 
     /// Whether text reaching the end of row `last` certainly ends there. With

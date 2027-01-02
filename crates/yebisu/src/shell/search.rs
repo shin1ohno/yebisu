@@ -170,6 +170,11 @@ pub(crate) trait SearchControl {
     fn update(&self, results: SearchResults) -> Result<u64, PresentError>;
     fn dismiss_selected(&self, id: u64) -> Result<(), PresentError>;
     fn set_query(&self, query: &str) -> Result<(), PresentError>;
+    /// Closes the panel, which only the device session asks for.
+    #[cfg(any(test, feature = "device-check"))]
+    fn dismiss(&self) -> Result<(), PresentError> {
+        Err(PresentError::Ended)
+    }
 }
 
 /// The session's events; ends after `InputRestored`.
@@ -301,7 +306,7 @@ impl Smoke {
             return;
         }
         if self.find.is_some() {
-            self.terminal.live.status = "Close Find first".into();
+            self.terminal.refuse("Close Find first");
             cx.notify();
             return;
         }
@@ -337,7 +342,7 @@ impl Smoke {
         let (control, mut events) = match presented {
             Ok(session) => session,
             Err(error) => {
-                self.terminal.live.status = error.reason().into();
+                self.terminal.refuse(error.reason());
                 cx.notify();
                 return;
             }
@@ -413,7 +418,8 @@ impl Smoke {
                     session.control = None;
                     session.phase = Phase::Restoring;
                 });
-                self.terminal.live.status = format!("Search could not open ({reason:?})");
+                self.terminal
+                    .refuse(format!("Search could not open ({reason:?})"));
             }
             SearchEvent::QueryChanged(query) => {
                 self.set_sidebar_filter(&query);
@@ -428,6 +434,7 @@ impl Smoke {
             }
             SearchEvent::Selected { id, revision } => self.open_search_row(revision, id, cx),
             SearchEvent::Dismissed(reason) => {
+                check_tap!(@search_closed(reason));
                 if reason == DismissReason::Escape {
                     self.clear_sidebar_filter();
                 }
@@ -441,9 +448,7 @@ impl Smoke {
                     return;
                 };
                 if restored == Restored::Text {
-                    self.terminal
-                        .input
-                        .release_after_native_search(session.revision_at_open);
+                    self.release_after_native_field(session.revision_at_open);
                 }
                 self.refresh_terminal_input();
                 window.notify_text_input_changed(&self.terminal_focus);
@@ -456,6 +461,15 @@ impl Smoke {
         if let Some(session) = self.shell.search.session.as_mut() {
             change(session);
         }
+    }
+
+    /// Closes the search panel for the device session. `false` when none is open.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn dismiss_search(&self) -> Result<bool, PresentError> {
+        let Some(control) = self.search_control() else {
+            return Ok(false);
+        };
+        control.dismiss().map(|()| true)
     }
 
     fn search_control(&self) -> Option<&dyn SearchControl> {
@@ -602,6 +616,10 @@ mod native {
         }
         fn set_query(&self, query: &str) -> Result<(), PresentError> {
             self.0.set_query(query).map_err(error)
+        }
+        #[cfg(feature = "device-check")]
+        fn dismiss(&self) -> Result<(), PresentError> {
+            self.0.dismiss().map_err(error)
         }
     }
 

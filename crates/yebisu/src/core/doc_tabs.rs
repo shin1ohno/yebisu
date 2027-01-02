@@ -30,6 +30,7 @@ pub(crate) const NOT_IN_DOCUMENT: &str = "It is no longer in the herdr-app layou
 /// Why a split is refused: the tree is not one yebisu draws (Design F).
 const NOT_SPLITTABLE: &str = "This tab's herdr-app layout can't be split on the iPad";
 
+#[derive(Clone)]
 enum Taken {
     Readable {
         view: View,
@@ -41,7 +42,7 @@ enum Taken {
 }
 
 /// What the worker last took from the document.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DocTabs {
     /// `None` before the first answer (and after failed reads only): the
     /// session then draws as if there were no document.
@@ -180,6 +181,12 @@ impl DocTabs {
         }
     }
 
+    /// Takes what became of the intents from a read that is not drawn.
+    pub(super) fn hear(&mut self, stats: WriteStats) -> Option<String> {
+        self.stats = stats;
+        self.notice()
+    }
+
     /// The notice of an intent that was not saved, once per intent.
     pub(super) fn notice(&mut self) -> Option<String> {
         if self.stats.finished == self.told {
@@ -207,12 +214,13 @@ impl DocTabs {
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         let (tab, pane) = (id("tb")?, id("p")?);
         let terminal = run(backend, &space, &tab)?;
-        writer.send(Intent::NewTab {
+        let intent = Intent::NewTab {
             space: space.clone(),
             tab_id: tab.clone(),
             pane_id: pane,
-            terminal: terminal.address,
-        })?;
+            terminal: terminal.address.clone(),
+        };
+        place(backend, writer, intent, &terminal.address)?;
         workspace.doc_view.tabs.insert(space, tab);
         Ok(())
     }
@@ -230,13 +238,14 @@ impl DocTabs {
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
         let terminal = run(backend, &space, &tab)?;
-        writer.send(Intent::NewSpace {
+        let intent = Intent::NewSpace {
             space_id: space.clone(),
             folder: terminal.cwd,
             tab_id: tab.clone(),
             pane_id: pane,
-            terminal: terminal.address,
-        })?;
+            terminal: terminal.address.clone(),
+        };
+        place(backend, writer, intent, &terminal.address)?;
         workspace.doc_view.tabs.insert(space.clone(), tab);
         self.pending = Some(space);
         Ok(())
@@ -779,6 +788,21 @@ fn run(
         labels: labels(space, tab),
         ..Run::default()
     })?)
+}
+
+/// Queues the intent that gives a new terminal its tab. One that cannot be
+/// queued ends the terminal again: no tab holds it, so nobody would find it.
+fn place(
+    backend: &CoreBackend,
+    writer: &DocWriter,
+    intent: Intent,
+    terminal: &str,
+) -> crate::Result<()> {
+    writer.send(intent).inspect_err(|_| {
+        if let Err(error) = backend.core().kill(terminal) {
+            tracing::warn!(%error, "End a Herdr 2 terminal without a tab");
+        }
+    })
 }
 
 /// The drawn tab's id and panes, to tell whether it must attach again.

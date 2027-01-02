@@ -76,7 +76,8 @@ fn sh1_151_each_strip_button_survives_reopen(cx: &mut TestAppContext) {
 fn sh1_151_legacy_file_defaults_without_error(cx: &mut TestAppContext) {
     let root = directory("selection-legacy");
     fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
-    fs::write(root.join("yebisu-settings.json"), br#"{"version":1,"language":"en-US","compact":true,"terminal_priority":true,"board_hidden":true}"#).unwrap_or_else(|e| panic!("{e}"));
+    // Without what came later, and with an option that is gone.
+    fs::write(root.join("yebisu-settings.json"), br#"{"version":1,"language":"en-US","compact":true,"terminal_priority":true,"board_hidden":true,"keep_highlight_on_key":true}"#).unwrap_or_else(|e| panic!("{e}"));
     let view = open(&root, cx);
     view.update(cx, |this, cx| {
         settle(this, cx);

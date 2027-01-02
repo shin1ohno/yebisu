@@ -20,6 +20,12 @@ extension SmokeQA {
         }
     }
 
+    /// Return as the software keyboard sends it. XCUITest's `typeKey` never brings Return to the app
+    /// (docs/ci-simulator.md, "Guided device session"), so a refused one proved nothing.
+    private func typeReturn(_ app: XCUIApplication) {
+        app.typeText(XCUIKeyboardKey.return.rawValue)
+    }
+
     private func paletteScenario(core: Bool, prefix: Bool) throws {
         continueAfterFailure = false
         let host = core ? "herdr2" : "herdr1"
@@ -79,7 +85,7 @@ extension SmokeQA {
         }
         XCTAssertEqual(typed.peerInputs, peerBefore, "palette query reached terminal peer")
         app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        typeReturn(app)
         app.typeKey("a", modifierFlags: .command)
         app.typeKey("c", modifierFlags: .command)
         app.typeKey("x", modifierFlags: .command)
@@ -146,6 +152,28 @@ extension SmokeQA {
             $0.peerInputs > commandDelivered.peerInputs
         }
         events.append(["stage": "menu-sentinel", "state": menuDelivered.raw])
+        // A Return without effect says something only once one had an effect, in the same field.
+        app.typeKey("p", modifierFlags: [.command, .shift])
+        try qa.waitState("palette painted for Return", timeout: 20) { self.paintedPalette($0, host: host, style: style) }
+        app.typeText("Toggle Sidebar")
+        try qa.waitState("sidebar command is selected for Return", timeout: 20) {
+            self.palette($0)["selected_id"] as? String == "toggle_sidebar" && self.paintedPalette($0, host: host, style: style)
+        }
+        typeReturn(app)
+        let returned = try qa.waitState("Return runs an available row", timeout: 20) {
+            let value = self.palette($0)
+            return value["open"] as? Bool == false && value["last_activation"] as? String == "toggle_sidebar"
+                && value["activation_count"] as? Int == 2
+        }
+        events.append(["stage": "return-run", "state": returned.raw])
+        try qa.waitState("terminal retirement settled after Return", timeout: 20) {
+            self.palette($0)["retirement_pending"] as? Bool == false
+        }
+        app.typeText("palette-return-sentinel")
+        let returnDelivered = try qa.waitState("terminal receives input after Return", timeout: 20) {
+            $0.peerInputs > menuDelivered.peerInputs
+        }
+        events.append(["stage": "return-sentinel", "state": returnDelivered.raw])
         app.typeKey("p", modifierFlags: [.command, .shift])
         let chord = try qa.waitState("keyboard chord painted palette", timeout: 20) {
             self.paintedPalette($0, host: host, style: style)
@@ -160,14 +188,16 @@ extension SmokeQA {
                 && value["selected_id"] as? String == "focus_tab_9"
                 && self.paintedPalette($0, host: host, style: style)
         }
-        try qa.press(QAIds.paletteRowTab9, what: "unavailable row stays in palette") {
-            self.palette($0)["open"] as? Bool == true && self.palette($0)["activation_count"] as? Int == 1
+        // The app counts each choice it refuses, so the tap and the Return are both seen to arrive.
+        let before = palette(returned)["refused_count"] as? Int ?? 0
+        let refused = { (state: QAState, count: Int) in
+            self.palette(state)["open"] as? Bool == true && self.palette(state)["activation_count"] as? Int == 2
+                && self.palette(state)["refused_count"] as? Int == before + count
         }
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        let disabled = try qa.waitState("unavailable Return is refused", timeout: 20) {
-            self.palette($0)["open"] as? Bool == true && self.palette($0)["activation_count"] as? Int == 1
-        }
-        XCTAssertEqual(disabled.peerInputs, menuDelivered.peerInputs, "unavailable command leaked to peer")
+        try qa.press(QAIds.paletteRowTab9, what: "unavailable row stays in palette") { refused($0, 1) }
+        typeReturn(app)
+        let disabled = try qa.waitState("unavailable Return is refused", timeout: 20) { refused($0, 2) }
+        XCTAssertEqual(disabled.peerInputs, returnDelivered.peerInputs, "unavailable command leaked to peer")
         events.append(["stage": "disabled-refused", "state": disabled.raw])
         let outside = try qa.press(QAIds.paletteBackdrop, at: CGVector(dx: 0.02, dy: 0.5), what: "outside press closes palette") {
             self.palette($0)["open"] as? Bool == false
@@ -178,7 +208,7 @@ extension SmokeQA {
         }
         app.typeText("palette-outside-sentinel")
         let outsideDelivered = try qa.waitState("terminal receives input after outside press", timeout: 20) {
-            $0.peerInputs > menuDelivered.peerInputs
+            $0.peerInputs > returnDelivered.peerInputs
         }
         events.append(["stage": "outside-sentinel", "state": outsideDelivered.raw])
         app.typeKey("p", modifierFlags: [.command, .shift])

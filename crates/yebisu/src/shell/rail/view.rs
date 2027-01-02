@@ -375,6 +375,18 @@ fn badge(text: &str, span: (f32, f32), color: u32, metrics: &RailMetrics) -> Any
         .into_any_element()
 }
 
+/// The address of a row's host, and what it stands for there.
+#[cfg(any(test, feature = "device-check"))]
+fn row_of(target: &super::RailTarget) -> (&str, String) {
+    match target {
+        super::RailTarget::Host(host) => (host, String::new()),
+        super::RailTarget::Space {
+            host, workspace_id, ..
+        } => (host, workspace_id.clone()),
+        super::RailTarget::Agent { id, .. } => (&id.host, format!("agent/{}", id.pane)),
+    }
+}
+
 fn rail_item(
     index: usize,
     item: &RailItem,
@@ -473,6 +485,11 @@ fn rail_item(
                 ))
             },
         )
+        .children(check_part!(
+            hosts_part("row", row_of(&item.target).0, &row_of(&item.target).1),
+            of(row_of(&item.target).0, item.name.clone()),
+            item.current
+        ))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.open_rail_target(&target, window, cx);
             cx.notify();

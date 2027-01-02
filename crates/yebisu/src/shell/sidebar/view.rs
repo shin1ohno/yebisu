@@ -298,7 +298,7 @@ impl Smoke {
     ) {
         window.dismiss_virtual_keyboard();
         if let Err(e) = self.sidebar_tap(tap) {
-            self.terminal.live.status = e.to_string();
+            self.terminal.refuse(e);
         }
         cx.notify();
     }
@@ -477,6 +477,8 @@ impl Smoke {
         let retry_target = target.clone();
         let row_id = format!("sidebar-host-{target}");
         let chevron_id = format!("sidebar-chevron-{target}");
+        let detail = host.connection_detail();
+        let detail_id = format!("{row_id}-{detail}");
         let qa = host_mark(&target, host.name.display());
         div()
             .id(gpui::ElementId::Name(row_id.clone().into()))
@@ -509,7 +511,7 @@ impl Smoke {
                             .font_weight(weight::BOLD)
                             .child(name),
                     )
-                    .child(second_line(host.connection_detail()))
+                    .child(second_line(detail).debug_selector(move || detail_id))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.tap_row(tap.clone(), window, cx);
                         if matches!(connection, HostLink::Offline(_)) {
@@ -544,6 +546,14 @@ impl Smoke {
             )
             .child(long_press_layer(press, cx))
             .children(qa)
+            .children(check_part!(
+                hosts_part("row", host.name.destination(), ""),
+                of(
+                    host.name.destination(),
+                    format!("{} · {}", host.name, host.connection_detail())
+                ),
+                None
+            ))
             .into_any_element()
     }
 
@@ -666,6 +676,14 @@ impl Smoke {
             // Herdr 1 and Herdr 2 rows open the same menu (#231): a long
             // press, a secondary click or a Control-click.
             .child(long_press_layer(press.clone(), cx))
+            .children(check_part!(
+                hosts_part("row", &host, &space.id),
+                of(
+                    &host,
+                    format!("{} · {} · {}", space.name, space.tab_count(), space.detail)
+                ),
+                space.current
+            ))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
@@ -811,6 +829,19 @@ impl Smoke {
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
             // press, a secondary click or a Control-click.
             .child(agent_press_layer(press.clone(), cx))
+            .children(check_part!(
+                hosts_part("row", &id.host, &format!("agent/{}", id.pane)),
+                of(
+                    &id.host,
+                    format!(
+                        "{} · {} · {}",
+                        line.shown,
+                        status.label(),
+                        line.place(&host_name)
+                    )
+                ),
+                pinned
+            ))
             .when(current_agent, |row| {
                 row.children(crate::qa_ax::mark(
                     crate::qa_ax::ids::SIDEBAR_CURRENT_AGENT,
@@ -873,7 +904,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         if let Err(error) = self.open_herdr2_row(host, boot, generation, target, cx) {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
         cx.notify();
     }

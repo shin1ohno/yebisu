@@ -76,7 +76,8 @@ impl Smoke {
                                 }
                             })),
                     )
-                    .children(self.render_sidebar_footer(cx)),
+                    .children(self.render_sidebar_footer(cx))
+                    .children(check_part!("sidebar", own("full"), None)),
             )
             .into_any_element()
     }
@@ -153,7 +154,7 @@ impl Smoke {
                             return;
                         };
                         if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         this.shell.single_pane.compact.panel = None;
                         window.dismiss_virtual_keyboard();

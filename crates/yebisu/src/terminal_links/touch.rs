@@ -364,7 +364,7 @@ impl Smoke {
         };
         if !self.url_card_current(&card, Some(window)) {
             crate::qa_ax::count("url_card_revoked");
-            self.link_status(CHANGED.into());
+            self.terminal.refuse(CHANGED);
             self.url_card_receipt("revoked");
             cx.notify();
             return;
@@ -404,7 +404,7 @@ impl Smoke {
             return;
         };
         if !self.url_card_current(&card, Some(window)) {
-            self.link_status(CHANGED.into());
+            self.terminal.refuse(CHANGED);
             self.url_card_receipt("revoked");
             cx.notify();
             return;
@@ -443,9 +443,19 @@ impl Smoke {
         }
         crate::qa_ax::count("url_card_revoked");
         if let Some(reason) = reason {
-            self.link_status(reason.into());
+            self.terminal.refuse(reason);
         }
         self.url_card_receipt("revoked");
+    }
+
+    /// The scene lost its activity: a waiting card goes and says so, on the
+    /// return too (docs/terminal-links.md, "Touch and hold").
+    pub(crate) fn url_card_left_front(&mut self) {
+        if self.terminal.url_actions.card.is_none() {
+            return;
+        }
+        self.revoke_url_card(Some(CHANGED));
+        self.terminal.keep_reason_for_the_return();
     }
 
     /// Every draw: a card whose context changed, or that something now

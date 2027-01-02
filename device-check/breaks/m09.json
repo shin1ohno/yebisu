@@ -1,0 +1,565 @@
+[
+ {
+  "id": "m09-old-revision-is-shown",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "snapshot.revision == surface.projection_revision",
+  "new": "snapshot.revision + 1 == surface.projection_revision",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there"
+  ],
+  "items": [
+   "dc-r5r6/r5-2.1"
+  ]
+ },
+ {
+  "id": "m09-answer-ends-a-move",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "    if confirmed\n        || command_ack\n",
+  "new": "    if confirmed\n        || answered\n        || command_ack\n",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there",
+   "review_r5_tests::response_single_poll_key_late_projection_never_sends_to_old_pane"
+  ],
+  "items": [
+   "dc-r5r6/r5-2.2",
+   "dc-r5r6/r5-2.5"
+  ]
+ },
+ {
+  "id": "m09-early-text-is-kept",
+  "file": "crates/yebisu/src/terminal_input.rs",
+  "old": "        if self.cancelled\n            || self.tap_hold.is_some()\n            || self.destination.is_none()\n            || text.is_empty()\n        {\n            return None;\n        }\n        self.generated(ClientPaneInputEvent::TextCommit(text.into()))\n",
+  "new": "        thread_local!(static KEPT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });\n        if self.destination.is_none() {\n            KEPT.with_borrow_mut(|kept| kept.push_str(text));\n        }\n        if self.cancelled\n            || self.tap_hold.is_some()\n            || self.destination.is_none()\n            || text.is_empty()\n        {\n            return None;\n        }\n        let text = KEPT.with_borrow_mut(std::mem::take) + text;\n        self.generated(ClientPaneInputEvent::TextCommit(text))\n",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there",
+   "navigation_order_tests::a_command_answered_before_its_frame_sends_nothing_to_the_old_pane",
+   "direct_text_recovery_tests::sh1_156_clean_barrier_drops_pending_text_and_resumes_fresh_text"
+  ],
+  "items": [
+   "dc-r5r6/r5-2.3",
+   "dc-r5r6/r5-2.6",
+   "s156/d1-3.1",
+   "s156/hw-5.1"
+  ]
+ },
+ {
+  "id": "m09-text-goes-twice",
+  "file": "crates/yebisu/src/input.rs",
+  "old": "                    if !latched {\n                        self.send_terminal(event);",
+  "new": "                    if !latched {\n                        self.send_terminal(event.clone());\n                        self.send_terminal(event);",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there",
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r5r6/r5-2.4",
+   "dc-r5r6/r5-2.7"
+  ]
+ },
+ {
+  "id": "m09-answer-is-not-seen",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "self.completed_request = Some(request_id);",
+  "new": "let _ = request_id;",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there",
+   "review_r5_tests::response_single_poll_key_late_projection_never_sends_to_old_pane"
+  ],
+  "items": [
+   "dc-r5r6/r5-2.8"
+  ]
+ },
+ {
+  "id": "m09-short-stay-is-forgotten",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "                self.receive_snapshot(snapshot);\n                self.observe_navigation();\n",
+  "new": "                self.receive_snapshot(snapshot);\n",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there",
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.1",
+   "dc-r5r6/r5-3.2",
+   "dc-r3r4/r4-2.3"
+  ]
+ },
+ {
+  "id": "m09-no-op-answer-is-ignored",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "s.revision >= revision && (answered || (revision > nav.revision && !command))",
+  "new": "s.revision >= revision && revision > nav.revision && (answered || !command)",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.3"
+  ]
+ },
+ {
+  "id": "m09-refusal-keeps-the-pause",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        || terminal.live.failed_request.as_ref() == Some(&nav.request)\n",
+  "new": "",
+  "tests": [
+   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.5"
+  ]
+ },
+ {
+  "id": "m09-later-focus-is-ignored",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "        self.boot = Some(snapshot.boot_id.clone());\n",
+  "new": "        if self.observed_navigation.is_some() {\n            return;\n        }\n        self.boot = Some(snapshot.boot_id.clone());\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r3r4/r4-2.2"
+  ]
+ },
+ {
+  "id": "m09-merged-focus-never-ends",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "            && (nav.matches(s)\n                || (self.completed_request.as_ref() == Some(&nav.request)\n                    && s.boot_id == nav.boot\n                    && s.revision > nav.revision))\n",
+  "new": "            && nav.matches(s)\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r3r4/r4-2.3"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-frame-before-the-answer-never-ends",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "                        self.observe_answered_navigation();\n",
+  "new": "",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r3r4/r4-2.3"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-lost-target-blocks-the-next-move",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        if s.boot_id != boot || terminal.link.generation != generation {\n",
+  "new": "        if s.boot_id != boot\n            || terminal.link.generation != generation\n            || live.navigation.as_ref().is_some_and(|nav| !nav.matches(s))\n        {\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r3r4/r4-2.4"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-older-frame-of-the-old-pane-ends-a-move",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "        if shown != self.left_pane.as_ref() {\n",
+  "new": "        if shown.is_some() {\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-command-ends-with-its-answer",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        if moves {\n            Self::Leaves(pane.clone())\n        } else {\n            Self::Command\n        }\n",
+  "new": "        let _ = moves;\n        Self::Command\n",
+  "tests": [
+   "navigation_order_tests::a_command_answered_before_its_frame_sends_nothing_to_the_old_pane"
+  ],
+  "items": [],
+  "defect": "d03"
+ },
+ {
+  "id": "m09-arrow-at-the-edge-waits",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "            Method::PaneFocusDirection => surface.is_some_and(|surface| {\n                pane_beside(&surface.panes, pane, params[\"direction\"].as_str())\n            }),\n",
+  "new": "            Method::PaneFocusDirection => surface.is_some(),\n",
+  "tests": [
+   "navigation_order_tests::a_command_answered_before_its_frame_sends_nothing_to_the_old_pane"
+  ],
+  "items": [],
+  "defect": "d03"
+ },
+ {
+  "id": "m09-repeat-goes-on-elsewhere",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "if event.is_held && (self.handoff.blocks_input() || self.pressed_elsewhere(event)) {",
+  "new": "if event.is_held && self.handoff.blocks_input() {",
+  "tests": [
+   "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change",
+   "discard_recovery_tests::a_held_key_does_not_follow_a_host_switch",
+   "held_press::tests::a_held_key_stays_out_of_the_pane_another_client_uncovers"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-press-without-a-pane-is-unknown",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "            None => true,\n",
+  "new": "            None => false,\n",
+  "tests": [
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane",
+   "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-press-under-a-sheet-is-not-heard",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "                    this.actions.pressed.insert(key, press);\n",
+  "new": "                    let _ = press;\n                    this.actions.pressed.remove(&key);\n",
+  "tests": [
+   "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-held-letter-is-typed-on",
+  "file": "crates/yebisu/src/input.rs",
+  "old": "            if self.typed_on_elsewhere(text, window) {\n",
+  "new": "            if self.typed_on_elsewhere(text, window) && text.is_empty() {\n",
+  "tests": [
+   "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane",
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane",
+   "held_press::tests::a_held_key_stays_out_of_the_pane_another_client_uncovers"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-lost-release-eats-a-letter",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "            && oldest_hold(window.window_handle()).is_some()\n",
+  "new": "            && (oldest_hold(window.window_handle()).is_some() || !text.is_empty())\n",
+  "tests": [
+   "discard_recovery_tests::a_held_letter_is_not_typed_on_in_the_next_pane"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-sheet-gives-the-keys-to-nobody",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        } else if self.terminal.open {\n            self.terminal.restore_keys = true;\n",
+  "new": "        } else if self.terminal.open && self.terminal.live.connected {\n            self.terminal.restore_keys = true;\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-sheet-without-a-host-drops-the-keyboard",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            self.terminal.restore_keys = true;\n            self.restore_terminal_keys(window, cx, reason);\n",
+  "new": "            self.restore_terminal_keys(window, cx, reason);\n",
+  "tests": [
+   "actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_the_host_was_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-closed-find-holds-the-apps-keys",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if self.find_handoff.paused && !self.runs_without_host(&event.keystroke) {\n",
+  "new": "        if self.find_handoff.paused {\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-search-leaves-the-palette-deaf",
+  "file": "crates/yebisu/src/input_retirement.rs",
+  "old": "        if self.terminal.input.release_after_native_search(revision) {\n            self.retirement.reason = None;\n",
+  "new": "        if self.terminal.input.release_after_native_search(revision) {\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-host-takes-the-keyboard-from-the-search",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            || self.native_field_open()\n",
+  "new": "            || self.actions.palette.is_open()\n",
+  "tests": [
+   "actions::availability_tests::covers::a_search_keeps_the_keyboard_when_the_host_is_back"
+  ],
+  "items": [],
+  "defect": "d05"
+ },
+ {
+  "id": "m09-pending-size-counts-as-sent",
+  "file": "crates/yebisu/src/terminal_view.rs",
+  "old": "                        let resized = terminal.size != Some(options);\n                        // A step of the app zoom sends one size, once the last step settled.\n                        if terminal.size.is_none() || !this.text_scale.holds_resize() {\n                            terminal.resize_if_ready(options);\n                        }\n                        if let Some((snapshot, surface)) = shown.as_ref()\n                            && terminal.size == Some(options)\n",
+  "new": "                        thread_local!(static COUNTED: std::cell::Cell<Option<ConnectOptions>> = const { std::cell::Cell::new(None) });\n                        if terminal.navigating.is_some() && terminal.size.is_some() {\n                            COUNTED.set(Some(options));\n                        }\n                        let counted = COUNTED.get() == Some(options);\n                        let resized = terminal.size != Some(options);\n                        // A step of the app zoom sends one size, once the last step settled.\n                        if !counted && (terminal.size.is_none() || !this.text_scale.holds_resize()) {\n                            terminal.resize_if_ready(options);\n                        }\n                        if let Some((snapshot, surface)) = shown.as_ref()\n                            && !counted\n                            && terminal.size == Some(options)\n",
+  "tests": [
+   "actions::tests::the_size_follows_a_command_that_was_answered_after_a_turn"
+  ],
+  "items": [
+   "dc-p7/7.3"
+  ]
+ },
+ {
+  "id": "m09-old-reader-keeps-the-mailbox",
+  "file": "crates/yebisu/src/link.rs",
+  "old": "        self.inbox = Arc::new(Mutex::new(live));\n        self.drained",
+  "new": "        *self.inbox.lock().unwrap_or_else(|e| e.into_inner()) = live;\n        self.drained",
+  "tests": [
+   "board::tests::a_late_reply_never_changes_the_host_on_screen"
+  ],
+  "items": [
+   "dc-p7/7.5"
+  ]
+ },
+ {
+  "id": "m09-switch-swaps-the-links",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        let mut previous = std::mem::replace(&mut self.terminal, next);\n",
+  "new": "        let mut previous = std::mem::replace(&mut self.terminal, next);\n        std::mem::swap(&mut self.terminal.link, &mut previous.link);\n",
+  "tests": [
+   "board::tests::a_late_reply_never_changes_the_host_on_screen"
+  ],
+  "items": [
+   "dc-p7/7.6"
+  ]
+ },
+ {
+  "id": "m09-inactive-ends-hidden-sessions",
+  "file": "crates/yebisu/src/reconnect.rs",
+  "old": "            AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {\n",
+  "new": "            AppLifecyclePhase::Inactive | AppLifecyclePhase::Foreground => {\n                self.suspend_hidden();\n",
+  "tests": [
+   "board::tests::hidden_core::sh1_155_inactive_keeps_a_hidden_herdr2_session"
+  ],
+  "items": [
+   "dc-menu-inactive/155-6.11",
+   "dc-menu-inactive/155-6.12"
+  ]
+ },
+ {
+  "id": "m09-fresh-key-keeps-select",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            self.handoff.resume_typing();\n",
+  "new": "",
+  "tests": [
+   "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
+  ],
+  "items": [
+   "s156/hw-7.1",
+   "s156/hw-7.3"
+  ]
+ },
+ {
+  "id": "m09-only-control-keys-resume",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if !event.is_held && (input.is_some() || printable) {\n",
+  "new": "        if !event.is_held && modifiers.control && (input.is_some() || printable) {\n",
+  "tests": [
+   "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
+  ],
+  "items": [
+   "s156/hw-7.2",
+   "s156/hw-7.4",
+   "s156/hw-7.6"
+  ]
+ },
+ {
+  "id": "m09-fresh-key-keeps-the-range",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "        self.passive_highlight = false;\n        self.selection = None;\n    }\n",
+  "new": "        self.passive_highlight = false;\n    }\n",
+  "tests": [
+   "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
+  ],
+  "items": [
+   "s156/hw-7.5",
+   "s156/hw-7.13",
+   "s156/hw-7.15"
+  ]
+ },
+ {
+  "id": "m09-key-leaves-the-old-picture",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            window.notify_text_input_changed(&self.terminal_focus);\n            cx.notify();\n        }\n    }\n    /// Command-Shift-P, Command-/ and Command-B while no",
+  "new": "            window.notify_text_input_changed(&self.terminal_focus);\n        }\n    }\n    /// Command-Shift-P, Command-/ and Command-B while no",
+  "tests": [
+   "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
+  ],
+  "items": [
+   "s156/hw-7.13",
+   "s156/hw-7.15"
+  ]
+ },
+ {
+  "id": "m09-repeat-ends-the-selection",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if event.is_held && (self.handoff.blocks_input() || self.pressed_elsewhere(event)) {\n",
+  "new": "        self.handoff.resume_typing();\n        if event.is_held && self.pressed_elsewhere(event) {\n",
+  "tests": [
+   "discard_recovery_tests::sh1_156_repeats_of_a_held_key_keep_the_selection"
+  ],
+  "items": [
+   "s156/hw-7.17"
+  ]
+ },
+ {
+  "id": "m09-copy-ends-the-selection",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "cx.write_to_clipboard(ClipboardItem::new_string(text));",
+  "new": "cx.write_to_clipboard(ClipboardItem::new_string(text));\n            self.handoff.resume_typing();",
+  "tests": [
+   "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
+  ],
+  "items": [
+   "s156/hw-7.18"
+  ]
+ },
+ {
+  "id": "m09-select-survives-a-change",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "            self.select_mode = false; // A selection belongs to one destination.\n",
+  "new": "",
+  "tests": [
+   "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_change",
+   "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_detach"
+  ],
+  "items": [
+   "s156/hw-7.19",
+   "s156/hw-7.20",
+   "s156/hw-7.21",
+   "s156/hw-7.22"
+  ]
+ },
+ {
+  "id": "m09-range-survives-a-change",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "            self.cancel();\n            self.selection = None;\n            self.select_mode",
+  "new": "            self.cancel();\n            self.select_mode",
+  "tests": [
+   "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_change"
+  ],
+  "items": [
+   "s156/hw-7.19"
+  ]
+ },
+ {
+  "id": "m09-cancelled-paste-goes-to-the-new-pane",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "            } else {\n                drop(upload);\n                Err(crate::Error::Ssh(\"Paste cancelled: target changed\".into()))\n            };\n",
+  "new": "            } else {\n                drop(upload);\n                if let Ok(crate::handoff::Prepared::Text(text)) = prepared {\n                    let _ = weak.update(cx, |this, _| {\n                        this.refresh_terminal_input();\n                        if let Some(destination) = this.terminal.input.destination.clone() {\n                            this.send_terminal(GeneratedInput {\n                                destination,\n                                event: sheprd_client::protocol::ClientPaneInputEvent::Paste(text),\n                            });\n                        }\n                    });\n                }\n                Err(crate::Error::Ssh(\"Paste cancelled: target changed\".into()))\n            };\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_a_paste_and_its_held_key_do_not_follow_a_switch"
+  ],
+  "items": [
+   "s156/hw-10.4"
+  ]
+ },
+ {
+  "id": "m09-held-key-goes-to-the-new-pane",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if self.handoff.preparing {\n            self.hold_for_paste(event);\n            return;\n        }\n",
+  "new": "        thread_local!(static LATE: std::cell::RefCell<Option<sheprd_client::protocol::ClientPaneInputEvent>> = const { std::cell::RefCell::new(None) });\n        if self.handoff.preparing {\n            LATE.replace(Some(event.event.clone()));\n            self.hold_for_paste(event);\n            return;\n        }\n        if let Some(late) = LATE.take() {\n            let destination = event.destination.clone();\n            self.terminal.input.queue(GeneratedInput { destination, event: late });\n        }\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_a_paste_and_its_held_key_do_not_follow_a_switch"
+  ],
+  "items": [
+   "s156/hw-10.5"
+  ]
+ },
+ {
+  "id": "m09-key-cancels-the-paste",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "    pub fn resume_typing(&mut self) {\n",
+  "new": "    pub fn resume_typing(&mut self) {\n        self.cancel();\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_terminal_key_keeps_existing_paste_fifo"
+  ],
+  "items": [
+   "s156/hw-10.1"
+  ]
+ },
+ {
+  "id": "m09-key-behind-a-paste-is-lost",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "self.hold_for_paste(event);",
+  "new": "let _ = event;",
+  "tests": [
+   "discard_connection_tests::sh1_156_terminal_key_keeps_existing_paste_fifo"
+  ],
+  "items": [
+   "s156/hw-10.2"
+  ]
+ },
+ {
+  "id": "m09-key-overtakes-the-paste",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "                            p.publish(upload)\n                                .map_err(|e| crate::Error::Ssh(e.to_string()))\n                        })\n                    })\n                    .await\n            } else {\n                drop(upload);\n                Err(crate::Error::Ssh(\"Paste cancelled: target changed\".into()))\n            };\n            let _ = weak.update(cx, |this, cx| {\n                this.observation.record(serde_json::json!({\"kind\":\"p8-paste-result\",\"serial\":serial,\"current\":this.handoff.serial==serial,\"result\":result.as_ref().map(|_|\"queued\").map_err(|e|e.to_string())}));\n                this.handoff.workers = this.handoff.workers.saturating_sub(1);\n                // Cancelled workers also release the slot used by native edit availability.\n                cx.notify();\n                this.sync_handoff();\n                if this.handoff.serial != serial {\n                    return;\n                }\n                this.handoff.preparing = false;\n                this.handoff.refused_tail = false;\n                match result {\n                    Ok(()) => {\n                        this.terminal.live.status = \"Paste queued\".into();\n                        let held = std::mem::take(&mut this.handoff.held);\n                        for event in held {\n                            this.send_terminal(event);\n                        }\n",
+  "new": "                            match p {\n                                crate::handoff::Prepared::Text(text) => {\n                                    drop(upload);\n                                    Ok(Some(text))\n                                }\n                                image => image\n                                    .publish(upload)\n                                    .map(|()| None)\n                                    .map_err(|e| crate::Error::Ssh(e.to_string())),\n                            }\n                        })\n                    })\n                    .await\n            } else {\n                drop(upload);\n                Err(crate::Error::Ssh(\"Paste cancelled: target changed\".into()))\n            };\n            let _ = weak.update(cx, |this, cx| {\n                this.observation.record(serde_json::json!({\"kind\":\"p8-paste-result\",\"serial\":serial,\"current\":this.handoff.serial==serial,\"result\":result.as_ref().map(|_|\"queued\").map_err(|e|e.to_string())}));\n                this.handoff.workers = this.handoff.workers.saturating_sub(1);\n                // Cancelled workers also release the slot used by native edit availability.\n                cx.notify();\n                this.sync_handoff();\n                if this.handoff.serial != serial {\n                    return;\n                }\n                this.handoff.preparing = false;\n                this.handoff.refused_tail = false;\n                match result {\n                    Ok(late) => {\n                        this.terminal.live.status = \"Paste queued\".into();\n                        let held = std::mem::take(&mut this.handoff.held);\n                        for event in held {\n                            this.send_terminal(event);\n                        }\n                        if let Some((text, destination)) =\n                            late.zip(this.terminal.input.destination.clone())\n                        {\n                            this.send_terminal(GeneratedInput {\n                                destination,\n                                event: sheprd_client::protocol::ClientPaneInputEvent::Paste(text),\n                            });\n                        }\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_terminal_key_keeps_existing_paste_fifo"
+  ],
+  "items": [
+   "s156/hw-10.3"
+  ]
+ },
+ {
+  "id": "m09-detach-keeps-the-connection",
+  "file": "crates/yebisu/src/core_view.rs",
+  "old": "        self.terminal.core.take();\n        self.terminal.link.reset();\n",
+  "new": "        self.terminal.link.reset();\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_core_detach_reattach_uses_new_destination_without_tap"
+  ],
+  "items": [
+   "s156/mx-3.4"
+  ]
+ },
+ {
+  "id": "m09-report-all-never-ends",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "                    self.keyboard_report_all = enabled\n",
+  "new": "                    self.keyboard_report_all |= enabled\n",
+  "tests": [
+   "direct_text_recovery_tests::sh1_156_no_release_is_sent_after_report_all_ends"
+  ],
+  "items": [
+   "s156/hw-7.30"
+  ]
+ },
+ {
+  "id": "m09-core-input-is-kept-for-later",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "                Command::Input(destination, event) => {\n                    let Some(saved) = active_layout(&workspace) else {\n                        continue;\n                    };\n                    let current = screen::publish(\n                        &active.screens,\n                        saved,\n                        size,\n                        generation,\n                        revision,\n                        epoch,\n                        column.latest(),\n                    );\n                    if queued_epoch == input_epoch.load(Ordering::Acquire)\n                        && !active.screens[saved.active].ended\n                        && crate::terminal_input::destination(&current, generation).as_ref()\n                            == Some(&destination)\n                    {\n                        #[cfg(test)]\n                        if let Some(probe) = publication_probe.take() {\n                            // Intentionally AFTER the successful comparison. This only\n                            // observes the existing race; it adds no cancellation check.\n                            probe.hold(&destination, &event, queued_epoch)?;\n                        }\n                        active.terminals[saved.active].input(&event)?;\n                    } else if queued_epoch == input_epoch.load(Ordering::Acquire)\n",
+  "new": "                Command::Input(destination, event) => {\n                    thread_local!(static LATE: std::cell::RefCell<Vec<ClientPaneInputEvent>> = const { std::cell::RefCell::new(Vec::new()) });\n                    let Some(saved) = active_layout(&workspace) else {\n                        continue;\n                    };\n                    let current = screen::publish(\n                        &active.screens,\n                        saved,\n                        size,\n                        generation,\n                        revision,\n                        epoch,\n                        column.latest(),\n                    );\n                    if queued_epoch == input_epoch.load(Ordering::Acquire)\n                        && !active.screens[saved.active].ended\n                        && crate::terminal_input::destination(&current, generation).as_ref()\n                            == Some(&destination)\n                    {\n                        #[cfg(test)]\n                        if let Some(probe) = publication_probe.take() {\n                            // Intentionally AFTER the successful comparison. This only\n                            // observes the existing race; it adds no cancellation check.\n                            probe.hold(&destination, &event, queued_epoch)?;\n                        }\n                        for late in LATE.take() {\n                            active.terminals[saved.active].input(&late)?;\n                        }\n                        active.terminals[saved.active].input(&event)?;\n                    } else if LATE.with_borrow_mut(|late| late.push(event.clone())) == ()\n                        && queued_epoch == input_epoch.load(Ordering::Acquire)\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch",
+   "discard_connection_tests::sh1_156_input_behind_a_waiting_core_command_arrives_nowhere"
+  ],
+  "items": [
+   "s156/d1-3.1",
+   "s156/hw-5.1",
+   "s156/hw-10.4",
+   "s156/hw-10.5"
+  ]
+ }
+]

@@ -29,15 +29,21 @@ type Socket = Arc<Mutex<Option<UnixStream>>>;
 /// The peers the current test thread started, shut down when it ends.
 struct Started(RefCell<Vec<Socket>>);
 
-impl Drop for Started {
-    fn drop(&mut self) {
-        for socket in self.0.get_mut().drain(..) {
+impl Started {
+    fn shut_down(&self) {
+        for socket in self.0.borrow_mut().drain(..) {
             if let Ok(mut socket) = socket.lock()
                 && let Some(peer) = socket.take()
             {
                 let _ = peer.shutdown(Shutdown::Both);
             }
         }
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        self.shut_down();
     }
 }
 
@@ -59,6 +65,17 @@ impl Drop for Peer {
     }
 }
 
+/// The host of the peer this test started last goes away: its end of the link
+/// closes, which the client reads as it reads a lost host.
+pub(crate) fn hang_up_newest() {
+    STARTED.with(|started| {
+        let started = started.0.borrow();
+        let socket = started.last().and_then(|socket| socket.lock().ok());
+        let ended = socket.and_then(|socket| socket.as_ref()?.shutdown(Shutdown::Both).ok());
+        assert!(ended.is_some(), "no peer of this test runs");
+    });
+}
+
 /// Shuts PEER (the peer's end of the socket) down when the current thread
 /// ends, if it is a libtest test thread (named after a test path) and the peer
 /// thread still runs; a peer started on any other thread ends as before. The
@@ -76,4 +93,10 @@ pub(crate) fn close_at_test_end(peer: &UnixStream) -> Peer {
     let socket: Socket = Arc::new(Mutex::new(Some(copy)));
     let registered = STARTED.try_with(|started| started.0.borrow_mut().push(socket.clone()));
     Peer(registered.is_ok().then_some(socket))
+}
+
+/// Shuts down every peer this test started, now: each host is gone, as when
+/// the iPad loses its network, and each client sees its transport end.
+pub(crate) fn hang_up() {
+    let _ = STARTED.try_with(Started::shut_down);
 }

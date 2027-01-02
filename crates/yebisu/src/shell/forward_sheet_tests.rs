@@ -244,3 +244,103 @@ fn another_sheet_or_unsaved_host_opens_nothing(cx: &mut TestAppContext) {
         })
     });
 }
+
+/// The tap of a device session in the port field.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_in_the_port(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    let files = [
+        "shell/forward_sheet.rs",
+        "shell/forward_sheet/field.rs",
+        "shell/forward_sheet/view.rs",
+        "shell/sidebar/forward_row.rs",
+    ];
+    // One port for every run: it is on the row, and in the address.
+    let port = free_port();
+    prove(&files, &[], || {
+        let (view, cx) = sheet_window(cx, b"");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("80".into()));
+        let tape = Tape::start();
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-v");
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.close_forward_sheet(window, cx);
+                let remote = port.try_into().unwrap_or_else(|e| panic!("port: {e}"));
+                let started = this.forwards.start(HOST, remote);
+                started.unwrap_or_else(|e| panic!("forward: {e}"));
+            });
+        });
+        // The row comes when its worker listens, and its facts with it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !view.update(cx, |this, cx| {
+            this.poll_forwards(cx);
+            this.open_forward(HOST, port, cx)
+        }) {
+            assert!(Instant::now() < deadline, "no forward");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.update(cx, |this, cx| {
+            use crate::shell::sidebar::long_press::PressedRow;
+            let row = PressedRow::Forward {
+                host: HOST.into(),
+                remote: port,
+            };
+            this.terminal.open = true;
+            this.sidebar_long_press(row, gpui::point(gpui::px(60.), gpui::px(200.)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let mut events = leave(cx, &tape);
+        view.update(cx, |this, _| this.forwards.stop(HOST, port));
+        events.retain(|event| {
+            use yebisu_check::event::Event;
+            !matches!(event, Event::Screen { key, .. } if !key.starts_with("form."))
+        });
+        events
+    });
+}
+
+/// In a gesture with `stay_here` the page of a forward is recorded and not opened, as
+/// every other address, and the record says which of the two it was.
+#[gpui::test]
+fn a_session_can_keep_the_page_of_a_forward_to_itself(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        guard,
+        tap::{Tape, tests::turn},
+    };
+    use yebisu_check::event::Event;
+    let _turn = turn();
+    let port = free_port();
+    let (view, cx) = sheet_window(cx, b"");
+    let tape = Tape::start();
+    view.update(cx, |this, _| {
+        let remote = port.try_into().unwrap_or_else(|e| panic!("port: {e}"));
+        let started = this.forwards.start(HOST, remote);
+        started.unwrap_or_else(|e| panic!("forward: {e}"));
+    });
+    for stays in [true, false] {
+        let kept = stays.then(guard::tests::stay_here);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !view.update(cx, |this, cx| {
+            this.poll_forwards(cx);
+            this.open_forward(HOST, port, cx)
+        }) {
+            assert!(Instant::now() < deadline, "no forward");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let told = tape.take().into_iter().find_map(|(_, event)| match event {
+            Event::Opened { accepted, .. } => Some(accepted),
+            _ => None,
+        });
+        assert_eq!(told, Some(stays.then_some(false)));
+        assert_eq!(cx.opened_url().is_none(), stays);
+        drop(kept);
+    }
+    view.update(cx, |this, _| this.forwards.stop(HOST, port));
+}

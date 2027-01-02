@@ -660,13 +660,18 @@ fn a_chord_failure_reason_ends_with_typing_actions_and_reconnects(cx: &mut TestA
     });
     gone(&view, cx, "a setting change");
 
-    // Only the host name changes here; a real switch also dials a new link.
     fail_chord(&view, cx, "another host");
     let host = view.update(cx, |this, _| {
-        std::mem::replace(&mut this.terminal.reconnect.target, "host-b".into())
+        let host = this.terminal.reconnect.target.clone();
+        this.select_host("host-b");
+        host
     });
     gone(&view, cx, "another host");
-    view.update(cx, |this, _| this.terminal.reconnect.target = host);
+    view.update(cx, |this, _| this.select_host(&host));
+    gone(&view, cx, "the way back from another host");
+    wait_until(&view, cx, "host a takes no input", |this| {
+        this.terminal.input.ready
+    });
 
     // Last: a new connection pauses text input until the next gesture.
     fail_chord(&view, cx, "a new connection");

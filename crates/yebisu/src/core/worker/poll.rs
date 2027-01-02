@@ -25,7 +25,10 @@ pub(super) fn drain(active: &mut Active, pass: &mut usize, epoch: &mut u64) -> c
         } else {
             Duration::ZERO
         };
-        for update in terminal.next(wait)? {
+        let updates = terminal.next(wait)?;
+        #[cfg(any(test, feature = "device-check"))]
+        crate::device_check::recorder::core::worker_heard(updates.len());
+        for update in updates {
             if matches!(update, SurfaceUpdate::Ended(_)) {
                 *epoch += 1;
             }

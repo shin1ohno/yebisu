@@ -142,6 +142,7 @@ impl Smoke {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .role(Role::MenuItem)
                 .aria_label(label)
                 .flex()
@@ -151,6 +152,8 @@ impl Smoke {
                 .px(px(metric::SIDE))
                 .child(label)
         };
+        check_tap!(@menu_row("tab", "rename"));
+        check_tap!(@menu_row("tab", "close"));
         let close = menu.clone();
         let list = div()
             .id("shell-tab-menu")
@@ -185,9 +188,10 @@ impl Smoke {
                             .child(why)
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        check_tap!(@picked("tab", "rename"));
                         this.shell.rename.tab_menu = None;
                         match reason {
-                            Some(why) => this.terminal.live.status = why.into(),
+                            Some(why) => this.terminal.refuse(why),
                             None => this.begin_rename(target.clone(), RenameAnchor::TabLabel),
                         }
                         cx.notify();
@@ -200,6 +204,7 @@ impl Smoke {
                         "Close tab",
                     ))
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        check_tap!(@picked("tab", "close"));
                         this.shell.rename.tab_menu = None;
                         let result = if close.core {
                             this.core_tab_action(&close.host, close.generation, &close.id, true)
@@ -212,12 +217,13 @@ impl Smoke {
                             )
                         };
                         if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         window.dismiss_virtual_keyboard();
                         cx.notify();
                     })),
-            );
+            )
+            .children(check_part!("menu:tab", none(), None));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

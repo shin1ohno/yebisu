@@ -33,6 +33,15 @@ impl FieldKind {
         }
     }
 
+    /// Its name in the record of a device session.
+    #[cfg(any(test, feature = "device-check"))]
+    const fn form(self) -> &'static str {
+        match self {
+            Self::SshOptions => "ssh_options",
+            Self::EtDestination => "et_destination",
+        }
+    }
+
     const fn placeholder(self) -> &'static str {
         match self {
             Self::SshOptions => PLACEHOLDER,
@@ -70,6 +79,15 @@ pub(super) struct OptionsField {
 }
 
 impl OptionsField {
+    #[cfg(any(test, feature = "device-check"))]
+    pub(super) fn held(&self) -> &str {
+        &self.input.text
+    }
+    #[cfg(any(test, feature = "device-check"))]
+    pub(super) fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     pub(super) fn new(text: String, cx: &mut Context<Self>) -> Self {
         Self::of(FieldKind::SshOptions, text, cx)
     }
@@ -141,6 +159,7 @@ impl OptionsField {
                 if !range.is_empty() {
                     let text =
                         &self.input.text[self.input.byte(range.start)..self.input.byte(range.end)];
+                    check_tap!(@copying(yebisu_check::event::Field::HostForm, text));
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                     if key == "x" {
                         self.edit(Some(range), "", false, None, window, cx);
@@ -148,7 +167,9 @@ impl OptionsField {
                 }
             }
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text(self.kind.form(), read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, &text, false, None, window, cx);
                 }
             }
@@ -223,6 +244,7 @@ impl Render for OptionsField {
                     move |bounds, _, window, cx| {
                         entity.update(cx, |this, cx| {
                             let active = this.active(window);
+                            check_tap!(@form(kind.form(), &this.input));
                             this.painted = FieldPaint::paint(
                                 &this.input,
                                 kind.placeholder(),
@@ -238,12 +260,18 @@ impl Render for OptionsField {
                 )
                 .size_full(),
             )
+            .children(check_part!(
+                format!("dialog:add_host.{}", kind.form()),
+                none(),
+                None
+            ))
             .children(kind.qa_mark())
     }
 }
 
 impl EntityInputHandler for OptionsField {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        check_tap!(@accepts(yebisu_check::event::Field::HostForm, self.active(window)));
         self.active(window)
     }
 
@@ -295,7 +323,9 @@ impl EntityInputHandler for OptionsField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@typing(yebisu_check::event::Field::HostForm, text, &self.input));
         self.edit(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
 
     fn replace_and_mark_text_in_range(
@@ -306,7 +336,14 @@ impl EntityInputHandler for OptionsField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(@marking(
+            yebisu_check::event::Field::HostForm,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.edit(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
 
     fn bounds_for_range(
@@ -316,7 +353,15 @@ impl EntityInputHandler for OptionsField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.painted.bounds_for_range(&self.input, range)
+        let offered = self.painted.bounds_for_range(&self.input, range.clone());
+        check_tap!(@asked_line(
+            yebisu_check::event::Field::HostForm,
+            &self.input,
+            &range,
+            offered,
+            self.painted.drawn_line()
+        ));
+        offered
     }
 
     fn character_index_for_point(

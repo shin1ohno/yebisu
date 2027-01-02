@@ -1,6 +1,9 @@
-//! Simulator-gated evidence of the actual painted palette.
+//! Simulator-gated evidence of the actual painted palette. A device session
+//! records the palette's state from here too, without the painted bounds.
 use crate::app::Smoke;
-use gpui::{Bounds, Pixels, Window};
+use gpui::Window;
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+use gpui::{Bounds, Pixels};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
 
@@ -17,6 +20,7 @@ pub(crate) struct Paint {
     pub marked_len: usize,
 }
 
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
     [
         f32::from(bounds.origin.x),
@@ -27,13 +31,34 @@ pub(super) fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
 }
 
 impl Smoke {
+    /// The rows in the order they are listed, by the names of their commands.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn palette_listed(&self, query: Option<&str>) -> Vec<&'static str> {
+        use super::model::{BrowseRow, browse, rank_matches};
+        let rows = self.palette_catalog();
+        let Some(query) = query else {
+            return Vec::new();
+        };
+        if query.trim().is_empty() {
+            let listed = browse(&rows).into_iter();
+            return listed
+                .map(|(_, row)| match row {
+                    BrowseRow::Command(index) => rows[index].info.name,
+                    BrowseRow::MissingTabs { .. } => "missing_tabs",
+                })
+                .collect();
+        }
+        let found = rank_matches(&rows, query).into_iter();
+        found.map(|index| rows[index].info.name).collect()
+    }
+
     pub(crate) fn palette_qa(&self, window: &Window) -> Value {
         let Some(session) = &self.actions.palette.session else {
             #[cfg(target_os = "ios")]
             let native_status = self.native_retirement_status();
             #[cfg(not(target_os = "ios"))]
             let native_status: Option<&str> = None;
-            return json!({"open": false, "retirement_pending": self.actions.palette.retiring.is_some(), "restore_pending": self.terminal.restore_keys, "retirement_reason": self.retirement.reason, "native_retirement": native_status, "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations});
+            return json!({"open": false, "retirement_pending": self.actions.palette.retiring.is_some(), "restore_pending": self.terminal.restore_keys, "retirement_reason": self.retirement.reason, "native_retirement": native_status, "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations, "refused_count": self.actions.palette.refusals});
         };
         let paint = session.qa.borrow();
         let rows = self.palette_catalog();
@@ -56,7 +81,7 @@ impl Smoke {
             "entry": format!("{:?}", session.entry), "shortcut_style": if self.actions.herdr_prefix { "herdr-prefix" } else { "ipad" }, "query": paint.query, "marked_len": paint.marked_len, "selected_id": selected, "matching": matching,
             "rows": rows.iter().filter(|row| row.info.command != sheprd_commands::Command::Palette).map(|row| json!({"id":row.info.name,"available":row.available,"reason":row.reason,"keys":crate::actions::presentation::shortcut_labels(&self.terminal, &self.actions, row)})).collect::<Vec<_>>(),
             "available": available, "total": total, "field_focused": session.focus.is_focused(window),
-            "retirement_pending": self.actions.palette.retiring.is_some(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations})
+            "retirement_pending": self.actions.palette.retiring.is_some(), "last_close": self.actions.palette.last_close, "last_activation": self.actions.palette.last_activation, "activation_count": self.actions.palette.activations, "refused_count": self.actions.palette.refusals})
     }
 }
 

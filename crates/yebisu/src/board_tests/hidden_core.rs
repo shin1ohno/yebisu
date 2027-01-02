@@ -309,3 +309,148 @@ fn hidden_core_receives_saved_input_settings(cx: &mut TestAppContext) {
     });
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
+
+/// dc-menu-inactive/155-6.11 and 6.12: a Herdr 2 host is connected behind the
+/// shown one while the app is only inactive (the app switcher, a notification).
+/// Its session goes on: same worker, same channel, and it is drawn again.
+#[gpui::test]
+fn sh1_155_inactive_keeps_a_hidden_herdr2_session(cx: &mut TestAppContext) {
+    for automatic in [true, false] {
+        let what = format!("dc-menu-inactive/155-6.11 6.12, Return automatic={automatic}");
+        let (away, shown) = (
+            crate::core_mock::Host::default(),
+            crate::core_mock::Host::default(),
+        );
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+        cx.update(|window, _| window.activate_window());
+        let (mut wires, mut terminals) = (Vec::new(), Vec::new());
+        for (name, peer) in [(HOST, &away), ("front", &shown)] {
+            let (backend, wire) = peer.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+            view.update(cx, |app, cx| {
+                app.terminal.core_test_backend = Some(backend);
+                app.connect_named_core(name.into(), SESSION.into(), None, cx)
+                    .unwrap_or_else(|e| panic!("{e}"));
+                app.terminal.reconnect.automatic = automatic;
+            });
+            wait_for(cx, "a core never connected", |cx| {
+                view.update(cx, |app, cx| {
+                    app.poll_terminal(cx);
+                    app.refresh_terminal_input();
+                    app.terminal.input.ready
+                })
+            });
+            wires.push(wire);
+            terminals.push(view.read_with(cx, |app, _| {
+                crate::board::snapshot(&app.terminal.live)
+                    .and_then(|s| s.focused_pane_id.clone())
+                    .unwrap_or_default()
+            }));
+        }
+        let (spare, _spare_wire) = away.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+        let (send, records) = std::sync::mpsc::sync_channel(4096);
+        let identity = |app: &Smoke| {
+            let terminal = app
+                .terminal_for(HOST, HerdrKind::Herdr2)
+                .unwrap_or_else(|| panic!("the hidden view is gone"));
+            let worker = terminal.core.as_ref();
+            (
+                worker
+                    .unwrap_or_else(|| panic!("the hidden session ended"))
+                    .finished
+                    .clone(),
+                terminal.link.inbox.clone(),
+                terminal.link.generation,
+            )
+        };
+        let before = view.update(cx, |app, cx| {
+            let hidden = app.board.hidden_core.get_mut(HOST);
+            hidden
+                .unwrap_or_else(|| panic!("no hidden view"))
+                .core_test_backend = Some(spare);
+            let before = identity(app);
+            app.observation = crate::observation::Observation::injected(send);
+            app.lifecycle(AppLifecyclePhase::Inactive, cx);
+            before
+        });
+        away.history()
+            .deliver_fixture(&terminals[0], b"while-away ");
+        view.update(cx, |app, cx| app.lifecycle(AppLifecyclePhase::Active, cx));
+        cx.run_until_parked();
+        let row = "sidebar-host-paired";
+        let at = cx.debug_bounds(row).unwrap_or_else(|| panic!("no {row}"));
+        cx.simulate_click(at.center(), gpui::Modifiers::none());
+        let drawn = |app: &Smoke, text: &str| {
+            let surface = app.terminal.live.surface.as_ref();
+            surface.is_some_and(|surface| {
+                let cells = surface.frame.cells.iter();
+                cells
+                    .map(|c| c.symbol.as_str())
+                    .collect::<String>()
+                    .contains(text)
+            })
+        };
+        wait_for(
+            cx,
+            "155-6.12: output of the inactive time is not drawn",
+            |cx| {
+                view.update(cx, |app, cx| {
+                    app.poll_terminal(cx);
+                    app.refresh_terminal_input();
+                    app.terminal.reconnect.target == HOST
+                        && app.terminal.input.ready
+                        && drawn(app, "while-away")
+                })
+            },
+        );
+        cx.run_until_parked();
+        view.update_in(cx, |app, window, cx| {
+            let now = identity(app);
+            assert!(Arc::ptr_eq(&before.0, &now.0), "{what}: another worker");
+            assert!(Arc::ptr_eq(&before.1, &now.1), "{what}: another mailbox");
+            assert_eq!(before.2, now.2, "{what}: another connection");
+            assert!(app.terminal.core_test_backend.is_some(), "{what}: dialed");
+            gpui::EntityInputHandler::replace_text_in_range(app, None, "token", window, cx);
+        });
+        away.history()
+            .deliver_fixture(&terminals[0], b" after-return ");
+        wait_for(cx, "155-6.12: the session does not paint any more", |cx| {
+            view.update(cx, |app, cx| {
+                app.poll_terminal(cx);
+                drawn(app, "after-return")
+            })
+        });
+        wait_for(cx, "155-6.11: the text did not arrive", |cx| {
+            view.update(cx, |app, cx| {
+                app.poll_terminal(cx);
+                drawn(app, "token")
+            })
+        });
+        // The last of it is in the window too, drawn because the poll asked.
+        cx.run_until_parked();
+        let newest = view.read_with(cx, |app, _| {
+            let surface = app.terminal.live.surface.as_ref();
+            surface.map(|surface| surface.surface_revision)
+        });
+        let painted = records
+            .try_iter()
+            .filter(|r| r["kind"] == "terminal")
+            .last();
+        let painted = painted.unwrap_or_else(|| panic!("{what}: no terminal was painted"));
+        assert_eq!(
+            (painted["host"].as_str(), painted["surface"].as_u64()),
+            (Some(HOST), newest),
+            "{what}: the painted host and its surface"
+        );
+        let received = wires.iter().map(|wire| wire.try_iter().collect::<Vec<_>>());
+        assert_eq!(
+            received.collect::<Vec<_>>(),
+            [vec![(1, b"token".to_vec())], vec![]],
+            "{what}: once, on the channel of before, and nothing at the other host"
+        );
+        view.update(cx, |app, _| {
+            app.terminal.core.take();
+            app.board.hidden_core.clear();
+        });
+    }
+}

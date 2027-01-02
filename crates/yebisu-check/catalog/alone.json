@@ -1,0 +1,1953 @@
+{
+ "stage": {
+  "id": "alone",
+  "title": "アプリだけで確かめること",
+  "setup": []
+ },
+ "gestures": [
+  {
+   "id": "alone.launch",
+   "title": "起動とログの記録",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "kept:launch"
+    },
+    {
+     "do": "auto",
+     "name": "kept:version"
+    },
+    {
+     "do": "auto",
+     "name": "kept:fork"
+    },
+    {
+     "do": "auto",
+     "name": "fork_pin"
+    },
+    {
+     "do": "auto",
+     "name": "profile"
+    },
+    {
+     "do": "auto",
+     "name": "log_pid"
+    },
+    {
+     "do": "auto",
+     "name": "log_startup"
+    },
+    {
+     "do": "auto",
+     "name": "log_window"
+    },
+    {
+     "do": "auto",
+     "name": "log_times"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-p0p1/p1.15"
+     ],
+     "say": "この起動の記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kept:launch"
+      }
+     ]
+    },
+    {
+     "items": [
+      "pal/record.12"
+     ],
+     "say": "アプリの版と番号",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kept:version"
+      }
+     ]
+    },
+    {
+     "items": [
+      "scroll/row-3.1"
+     ],
+     "say": "使っている Herdr 側のコミット",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kept:fork"
+      },
+      {
+       "check": "auto",
+       "name": "fork_pin"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p0p1/p0-setup.5"
+     ],
+     "say": "入っているプロファイルの対象と期限",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "profile"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/log-2.5"
+     ],
+     "say": "ログにあるプロセス番号",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kept:launch"
+      },
+      {
+       "check": "auto",
+       "name": "log_pid"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/log-3.1"
+     ],
+     "say": "ログのこの起動の行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "log_pid"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/log-3.2"
+     ],
+     "say": "ログの起動の行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "log_startup"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/log-3.3"
+     ],
+     "say": "ログのウインドウの行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "log_window"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/log-3.4"
+     ],
+     "say": "ログの時刻",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "log_times"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.quiet",
+   "title": "開いたばかりの端末の表示",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 20,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "quiet:h1,h2,h1b"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "act": {
+      "do": "open",
+      "host": "h1"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 5000,
+     "act": {
+      "do": "open",
+      "host": "h2"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 10000,
+     "act": {
+      "do": "run",
+      "command": "open_from_sheet:h1b"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 14500,
+     "act": {
+      "do": "run",
+      "command": "focus_terminal"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "s156/hw-9.6"
+     ],
+     "say": "新しい接続の注意書き",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "quiet:h1,h2,h1b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.memory",
+   "title": "メモリの測り方",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 3,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "memory_metric"
+    },
+    {
+     "do": "auto",
+     "name": "memory_tool"
+    },
+    {
+     "do": "auto",
+     "name": "cell_size"
+    },
+    {
+     "do": "auto",
+     "name": "row_size"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "scroll/row-5.1"
+     ],
+     "say": "メモリの量の名前",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "memory_metric"
+      }
+     ]
+    },
+    {
+     "items": [
+      "scroll/row-5.2"
+     ],
+     "say": "測る道具の名前",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "memory_tool"
+      }
+     ]
+    },
+    {
+     "items": [
+      "scroll/row-6.1"
+     ],
+     "say": "セルの大きさ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "cell_size"
+      }
+     ]
+    },
+    {
+     "items": [
+      "scroll/row-6.2"
+     ],
+     "say": "行の大きさ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "row_size"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.first_start",
+   "title": "設定ファイルがない状態",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 4,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "set",
+     "option": "all",
+     "value": "default"
+    },
+    {
+     "do": "auto",
+     "name": "fresh_settings"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-cjk-sel/151-2.1"
+     ],
+     "say": "設定ファイルのない起動",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "fresh_settings"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.key",
+   "title": "この iPad の鍵",
+   "steps": [
+    "何もせずに待ちます。公開鍵がクリップボードに入ります。"
+   ],
+   "seconds": 12,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "key_line"
+    },
+    {
+     "do": "auto",
+     "name": "key_copied"
+    },
+    {
+     "do": "auto",
+     "name": "key_comment"
+    },
+    {
+     "do": "auto",
+     "name": "key_enclave"
+    },
+    {
+     "do": "auto",
+     "name": "key_group"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "act": {
+      "do": "run",
+      "command": "add_host"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-p2/3.2",
+      "dc-p3/2.1"
+     ],
+     "say": "公開鍵の表示",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "seen",
+       "what": {
+        "is": "drawn",
+        "part": "device_key",
+        "text": "the whole line"
+       },
+       "times": {
+        "at_least": 1
+       }
+      },
+      {
+       "check": "auto",
+       "name": "key_line"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p2/3.3",
+      "dc-p3/2.2"
+     ],
+     "say": "コピーされる行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_copied"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p2/3.4"
+     ],
+     "say": "行の終わりの名前",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_comment"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p2/3.6"
+     ],
+     "say": "鍵の置き場所",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_enclave"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.h1",
+   "title": "練習用の Herdr 1",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+frame=h1+receives=h1"
+    },
+    {
+     "do": "auto",
+     "name": "hosts_file"
+    },
+    {
+     "do": "auto",
+     "name": "host_hello:h1"
+    },
+    {
+     "do": "auto",
+     "name": "host_search:h1"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-menu-inactive/153-prep.5"
+     ],
+     "say": "練習用ホストの表示",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+frame=h1+receives=h1"
+      },
+      {
+       "check": "auto",
+       "name": "hosts_file"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r3r4/r3-4.1",
+      "dc-offline-finger/finger.52"
+     ],
+     "say": "練習用ホストの受信の記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+frame=h1+receives=h1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p13/1.4"
+     ],
+     "say": "Herdr 1 の版とプロトコル",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "host_hello:h1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p13/1.5"
+     ],
+     "say": "検索の呼び出しへの対応",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "host_search:h1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.h2",
+   "title": "練習用の Herdr 2",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h2"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h2+frame=h2+receives=h2"
+    },
+    {
+     "do": "auto",
+     "name": "hosts_file"
+    },
+    {
+     "do": "auto",
+     "name": "host_hello:h2"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "pal/record.10"
+     ],
+     "say": "練習用ホストの表示",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h2+frame=h2+receives=h2"
+      },
+      {
+       "check": "auto",
+       "name": "hosts_file"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-offline-finger/finger.60"
+     ],
+     "say": "練習用の端末の表示",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h2+frame=h2+receives=h2"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-offline-finger/OD1.10"
+     ],
+     "say": "1台目の Herdr 2 の版",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "host_hello:h2"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.four",
+   "title": "4つの練習用ホスト",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 10,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1b"
+    },
+    {
+     "do": "open",
+     "host": "h2b"
+    },
+    {
+     "do": "open",
+     "host": "h2"
+    },
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+link=h2+link=h1b+link=h2b+frame=h1"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+link=h2"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+link=h1b+row=h1+row=h1b"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+frame=h1+link=h1b"
+    },
+    {
+     "do": "auto",
+     "name": "host_hello:h2b"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "grace/1.1"
+     ],
+     "say": "4つのホストの接続",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+link=h2+link=h1b+link=h2b+frame=h1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "mac/min-1.1"
+     ],
+     "for": ["mac"],
+     "say": "2つのホストの接続",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+link=h2"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p5p6/p6-2.1"
+     ],
+     "say": "2つのホストの行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+link=h1b+row=h1+row=h1b"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p5p6/p6-2.5"
+     ],
+     "say": "片方の端末の表示",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+frame=h1+link=h1b"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-offline-finger/OD2.8"
+     ],
+     "say": "2台目の Herdr 2 の版",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "host_hello:h2b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.prefix_h1",
+   "title": "Herdr 1 の設定のプレフィックス",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "set",
+     "option": "shortcut_style",
+     "value": "herdr-prefix"
+    },
+    {
+     "do": "open",
+     "host": "h1",
+     "prefix": "ctrl-a"
+    },
+    {
+     "do": "auto",
+     "name": "host_prefix:h1=ctrl-a"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "pal/record.6"
+     ],
+     "say": "Herdr 1 のプレフィックス",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "host_prefix:h1=ctrl-a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.prefix_h2",
+   "title": "Herdr 2 の設定のプレフィックス",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "set",
+     "option": "shortcut_style",
+     "value": "herdr-prefix"
+    },
+    {
+     "do": "open",
+     "host": "h2",
+     "prefix": "ctrl-a"
+    },
+    {
+     "do": "auto",
+     "name": "host_prefix:h2=ctrl-a"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "pal/record.6"
+     ],
+     "say": "Herdr 2 のプレフィックス",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "host_prefix:h2=ctrl-a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.cat_h1",
+   "title": "Herdr 1 で cat を待たせる",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 5,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "shell",
+     "host": "h1",
+     "line": "cat"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+frame=h1+did=h1:shell cat"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "s156/hw-1.1",
+      "s156/mx-pre.9"
+     ],
+     "say": "cat の起動",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+frame=h1+did=h1:shell cat"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.cat_h2",
+   "title": "Herdr 2 で cat を待たせる",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 5,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h2"
+    },
+    {
+     "do": "shell",
+     "host": "h2",
+     "line": "cat"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h2+frame=h2+did=h2:shell cat"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "s156/hw-3.1",
+      "s156/mx-pre.9"
+     ],
+     "say": "cat の起動",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h2+frame=h2+did=h2:shell cat"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.other_hand",
+   "title": "別の操作元によるペインの切り替え",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "arrange",
+     "host": "h1",
+     "spaces": 3
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+frame=h1+mark=h1/p1+did=h1:focus_pane p2+mark=h1/p2+did=h1:focus_pane p3+mark=h1/p3"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 500,
+     "act": {
+      "do": "focus_pane",
+      "host": "h1",
+      "pane": "p2"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 2000,
+     "act": {
+      "do": "focus_pane",
+      "host": "h1",
+      "pane": "p3"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-r3r4/r4-2.1"
+     ],
+     "say": "3つのペインと別の操作元",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+frame=h1+mark=h1/p1+did=h1:focus_pane p2+mark=h1/p2+did=h1:focus_pane p3+mark=h1/p3"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.tabs",
+   "title": "名前の違う3つのタブ",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "arrange",
+     "host": "h1",
+     "tabs": 3
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+tabs=h1:3+mark=h1/t1+mark=h1/t2+mark=h1/t3"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 500,
+     "act": {
+      "do": "run",
+      "command": "next_tab"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 2000,
+     "act": {
+      "do": "run",
+      "command": "next_tab"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-r5r6/r6-2.3"
+     ],
+     "say": "3つのタブとその中身",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+tabs=h1:3+mark=h1/t1+mark=h1/t2+mark=h1/t3"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.agent",
+   "title": "動いているエージェント",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h1+did=h1:agent p1 working+agent=h1:p1:working"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 300,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "working"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "mac/min-1.3"
+     ],
+     "for": ["mac"],
+     "say": "働いているエージェントの表示",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h1+did=h1:agent p1 working+agent=h1:p1:working"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.options",
+   "title": "設定の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 6,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "set",
+     "option": "return_policy",
+     "value": "automatic"
+    },
+    {
+     "do": "set",
+     "option": "terminal_priority",
+     "value": false
+    },
+    {
+     "do": "set",
+     "option": "shortcut_style",
+     "value": "ipad"
+    },
+    {
+     "do": "set",
+     "option": "notification_delivery",
+     "value": "system"
+    },
+    {
+     "do": "open",
+     "host": "h1b"
+    },
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "option:return_policy=automatic"
+    },
+    {
+     "do": "auto",
+     "name": "return_automatic"
+    },
+    {
+     "do": "auto",
+     "name": "option:terminal_priority=false"
+    },
+    {
+     "do": "auto",
+     "name": "option:shortcut_style=ipad"
+    },
+    {
+     "do": "auto",
+     "name": "option:notification_delivery=system"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-r5r6/r5-4.1"
+     ],
+     "say": "戻ったときの再接続の設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "option:return_policy=automatic"
+      },
+      {
+       "check": "auto",
+       "name": "return_automatic"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r5r6/r6-2.2"
+     ],
+     "say": "ショートカットの優先の設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "option:terminal_priority=false"
+      },
+      {
+       "check": "auto",
+       "name": "option:shortcut_style=ipad"
+      }
+     ]
+    },
+    {
+     "items": [
+      "mac/min-1.2"
+     ],
+     "for": ["mac"],
+     "say": "通知の届け先の設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "option:notification_delivery=system"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.reports",
+   "title": "キー報告の切り替え",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 12,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "shell",
+     "host": "h1",
+     "line": "keys"
+    },
+    {
+     "do": "auto",
+     "name": "reports_follow:h1"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 200,
+     "act": {
+      "do": "report_keys",
+      "host": "h1",
+      "on": true
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 1000,
+     "act": {
+      "do": "run",
+      "command": "key:up"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 2000,
+     "act": {
+      "do": "report_keys",
+      "host": "h1",
+      "on": false
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 3000,
+     "act": {
+      "do": "run",
+      "command": "key:up"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 4000,
+     "act": {
+      "do": "report_keys",
+      "host": "h1",
+      "on": true
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 5000,
+     "act": {
+      "do": "run",
+      "command": "key:up"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-r5r6/r6-4.1"
+     ],
+     "say": "キー報告の入と切",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "reports_follow:h1"
+      },
+      {
+       "check": "receives",
+       "at": "h1/p1",
+       "releases": true,
+       "stream": "<up><up:up><up><up><up:up>"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.returns",
+   "title": "Return のバイトを待つ端末",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h2"
+    },
+    {
+     "do": "shell",
+     "host": "h2",
+     "line": "returns"
+    },
+    {
+     "do": "auto",
+     "name": "arranged:link=h2+frame=h2+did=h2:shell returns"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 1000,
+     "act": {
+      "do": "run",
+      "command": "key:ctrl-enter"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-panes-enter/enter-1.1"
+     ],
+     "for": ["mac"],
+     "say": "キーを待つコマンド",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "arranged:link=h2+frame=h2+did=h2:shell returns"
+      },
+      {
+       "check": "receives",
+       "at": "h2/p1",
+       "stream": "<ctrl-enter>"
+      },
+      {
+       "check": "seen",
+       "what": {
+        "is": "received",
+        "at": "h2/p1",
+        "bytes": "1b5b31333b3575"
+       },
+       "times": {
+        "exactly": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.widths",
+   "title": "日本語の幅（標準）",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "set",
+     "option": "compact",
+     "value": false
+    },
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "print",
+     "host": "h1",
+     "text": "日本語 ABC\r\n日本語 かな カナ 漢字"
+    },
+    {
+     "do": "auto",
+     "name": "cell_widths"
+    },
+    {
+     "do": "auto",
+     "name": "painted_row:日本語 ABC"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-p3/4.1"
+     ],
+     "say": "日本語の文字の幅",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "cell_widths"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/p8-1.1"
+     ],
+     "say": "印字した行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "painted_row:日本語 ABC"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.widths_compact",
+   "title": "日本語の幅（コンパクト）",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "set",
+     "option": "compact",
+     "value": true
+    },
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "print",
+     "host": "h1",
+     "text": "日本語 ABC\r\n日本語 かな カナ 漢字"
+    },
+    {
+     "do": "auto",
+     "name": "cell_widths"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-p3/4.1"
+     ],
+     "say": "日本語の文字の幅",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "cell_widths"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.row_two",
+   "title": "ペイン2つのときのキーの行",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "arrange",
+     "host": "h1",
+     "panes": 2
+    },
+    {
+     "do": "auto",
+     "name": "key_row:on_keyboard"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:pager"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-keys/K3.1"
+     ],
+     "say": "キーボードの上のキーの行",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:on_keyboard"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/K3.2"
+     ],
+     "say": "ペイン切り替えの帯の位置",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:pager"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.row_one",
+   "title": "ペイン1つのときのキーの行",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:no_gap"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:status"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:mini_on_keyboard"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:mini_widths"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:mini_apart"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:mini_whole"
+    },
+    {
+     "do": "auto",
+     "name": "key_row:mini_ctrl"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-keys/K8.1"
+     ],
+     "say": "ステータスバーとキーの間",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:no_gap"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/K8.2"
+     ],
+     "say": "ステータスバーの位置",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:status"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/LD1.1"
+     ],
+     "say": "iPad mini のキーの数と位置",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:mini_on_keyboard"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/LD1.2"
+     ],
+     "say": "iPad mini のキーの幅",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:mini_widths"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/LD1.3"
+     ],
+     "say": "iPad mini のキーの重なり",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:mini_apart"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/LD1.4"
+     ],
+     "say": "iPad mini のキーの欠け",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:mini_whole"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-keys/LD1.5"
+     ],
+     "say": "ctrl と ^ の表記",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_row:mini_ctrl"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.board",
+   "title": "一覧に出るまでの時間（表示中のホスト）",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 12,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "auto",
+     "name": "delays:h1/p1=10"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 500,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "working"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 1200,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "blocked"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 1900,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "done"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 2600,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "idle"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 3300,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "working"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 4000,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "blocked"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 4700,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "done"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 5400,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "idle"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 6100,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "working"
+     }
+    },
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 6800,
+     "act": {
+      "do": "agent",
+      "host": "h1",
+      "pane": "p1",
+      "state": "blocked"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-p5p6/p6-3.5"
+     ],
+     "say": "表示中のホストの遅れ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "delays:h1/p1=10"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "alone.image",
+   "title": "大きな画像の貼り付け",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 40,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "open",
+     "host": "h1"
+    },
+    {
+     "do": "copy_image",
+     "width": 2600,
+     "height": 2600,
+     "noise": true
+    },
+    {
+     "do": "auto",
+     "name": "image_read:2600x2600"
+    },
+    {
+     "do": "auto",
+     "name": "image_sent:2600x2600"
+    }
+   ],
+   "cues": [
+    {
+     "when": {
+      "is": "start"
+     },
+     "after_ms": 500,
+     "act": {
+      "do": "run",
+      "command": "paste_image"
+     }
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-log-p8/p8-5.1"
+     ],
+     "say": "クリップボードの画像の大きさ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "image_read:2600x2600"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/p8-5.2"
+     ],
+     "say": "届いた画像の数",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "receives",
+       "at": "h1/p1",
+       "stream": "<image>"
+      },
+      {
+       "check": "seen",
+       "what": {
+        "is": "image_pasted"
+       },
+       "times": {
+        "at_least": 1
+       }
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/p8-5.3"
+     ],
+     "say": "貼り付けている間の画面の動き",
+     "source": "auto",
+     "only_if": [
+      {
+       "check": "seen",
+       "what": {
+        "is": "image_pasted"
+       },
+       "times": {
+        "at_least": 1
+       }
+      }
+     ],
+     "checks": [
+      {
+       "check": "no_stall",
+       "ms": 250,
+       "given": {
+        "is": "start"
+       }
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/p8-5.5"
+     ],
+     "say": "届いた画像の大きさ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "image_sent:2600x2600"
+      }
+     ]
+    }
+   ],
+   "settle_ms": 55000
+  }
+ ]
+}

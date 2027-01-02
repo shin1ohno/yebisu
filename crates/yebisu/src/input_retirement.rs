@@ -143,6 +143,7 @@ impl Smoke {
         self.retirement.pending = Some(ticket.clone());
         self.retirement.prepared = None;
         self.retirement.reason = Some("Text input paused · retiring previous composition");
+        check_tap!(@client_asked(serial, retired));
         Some(ticket)
     }
 
@@ -170,6 +171,7 @@ impl Smoke {
             self.refuse_text_retirement(ticket, "Text input paused · retirement owner changed");
             return false;
         }
+        check_tap!(@client_replaced(ticket.serial, self.retirement.serial));
         self.retirement.pending = None;
         self.retirement.prepared = None;
         if ticket.local_palette() {
@@ -190,6 +192,15 @@ impl Smoke {
             self.retirement.reason = None;
         }
         accepted
+    }
+
+    /// UIKit's own field (search, rename) closed and gave the text view first
+    /// responder back: what an acknowledged retirement ends ends here too.
+    /// With the host away none else comes, and the palette waited for it.
+    pub(crate) fn release_after_native_field(&mut self, revision: u64) {
+        if self.terminal.input.release_after_native_search(revision) {
+            self.retirement.reason = None;
+        }
     }
 
     /// Historical controlled boundary used only by host adapter fixtures.
@@ -216,6 +227,7 @@ impl Smoke {
 
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(crate) fn refuse_text_retirement(&mut self, ticket: &Ticket, reason: &'static str) {
+        check_tap!(@client_kept(ticket.serial));
         if self.retirement.serial == ticket.serial {
             self.retirement.pending = None;
             self.retirement.prepared = None;

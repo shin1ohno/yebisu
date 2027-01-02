@@ -120,6 +120,7 @@ pub(crate) fn render_key_row(
         .child(group(app, keys::band_order().take(BAR_KEYS), cx))
         .child(middle.unwrap_or_else(|| div().flex_1().min_w_0()))
         .child(group(app, keys::band_order().skip(BAR_KEYS), cx))
+        .children(check_part!("key_row", none(), None))
         .into_any_element()
 }
 
@@ -191,7 +192,12 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
             action == Action::Hide,
             |button| button.child(hide_icon()),
             |button| button.child(key.label),
-        );
+        )
+        .children(check_part!(
+            format!("key_row:{}", key.name),
+            own(key.label),
+            pressed
+        ));
     let face = if action == Action::Control {
         face.relative()
             .children(crate::qa_ax::mark(crate::qa_ax::ids::KEY_BAND_CTRL, "ctrl"))
@@ -421,11 +427,13 @@ impl Smoke {
         } else {
             Modifiers::default()
         };
+        check_tap!(@latched(latch.control || latch.alt));
         if latch.platform {
             // ⌘ and the letter act as a hardware ⌘ chord would. A commit no
             // single key types spends the latch and types nothing.
             self.shell.frame.key_band.clear();
             if let Some(keystroke) = typed_keystroke(text, latch) {
+                check_tap!(@commit_became_key());
                 self.dispatch_chord(keystroke, window, cx);
             }
             return true;
@@ -457,6 +465,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         window.defer(cx, move |window, cx| {
+            check_tap!(@latched(true));
             window.dispatch_keystroke(keystroke, cx);
         });
     }
@@ -473,7 +482,7 @@ impl Smoke {
             return;
         }
         // Any band key ends an earlier key binding's failure reason (L57).
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         if action == Action::Hide {
             self.shell.frame.key_band.clear();
             let dismiss = Window::dismiss_virtual_keyboard;
@@ -517,6 +526,10 @@ impl Smoke {
                     if app.terminal.input.composition.marked.is_none()
                         && let Some(input) = app.terminal.input.commit(text)
                     {
+                        check_tap!(@band_key(
+                            crate::device_check::recorder::whose(app),
+                            &stroke(text, Modifiers::default()).keystroke
+                        ));
                         app.handoff.resume_typing();
                         if !app.route_typed(&input, true, window, cx) {
                             let events = apply_latch(
@@ -543,6 +556,7 @@ impl Smoke {
                         cx.notify();
                         return;
                     }
+                    check_tap!(@band_key(crate::device_check::recorder::whose(app), &keystroke));
                     let routed =
                         (modifiers.control || modifiers.alt || app.actions.host_keys.armed())
                             && app.route_generated_key(keystroke, window, cx);
@@ -556,6 +570,7 @@ impl Smoke {
                         app.handoff.resume_typing();
                         app.send_terminal(press);
                         if let Some(release) = app.terminal.input.key_up(key) {
+                            check_tap!(@released(&stroke(key, modifiers).keystroke));
                             app.send_terminal(release);
                         }
                     }

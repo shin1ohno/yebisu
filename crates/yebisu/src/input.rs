@@ -96,6 +96,12 @@ impl Smoke {
 #[cfg(any(target_os = "ios", test))]
 impl EntityInputHandler for Smoke {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        // Under a page of the device session nothing is typed, so no keyboard
+        // comes up for it.
+        #[cfg(any(test, feature = "device-check"))]
+        if self.device_check.covers() {
+            return false;
+        }
         let terminal_owns = self.terminal_owns_text_input();
         let find = self.find.is_some() || self.find_handoff.paused;
         let focused = self.active_focus().is_focused(window);
@@ -124,6 +130,7 @@ impl EntityInputHandler for Smoke {
             sheet_ready: self.smoke_mode || !self.setup.busy,
         });
         self.text_gate.note(gate);
+        check_tap!(@gate(crate::device_check::recorder::whose(self), gate));
         gate.takes_text()
     }
 
@@ -175,6 +182,7 @@ impl EntityInputHandler for Smoke {
         }
         self.input_transition(|this| {
             if this.terminal_owns_text_input() {
+                check_tap!(@because("unmarked"));
                 this.terminal.input.discard();
             } else {
                 this.active_input_mut().marked = None;
@@ -190,56 +198,9 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_modal || !self.active_focus().is_focused(window) {
-            return;
-        }
-        if self.terminal_owns_text_input() {
-            if self.find.is_some() || self.find_handoff.paused {
-                return;
-            }
-            if self.handoff.blocks_input() {
-                return;
-            }
-            // Typing ends an earlier key binding's failure reason (L57).
-            self.actions.key_status = None;
-            self.refresh_terminal_input();
-            let composing = self.terminal.input.composition.marked.is_some();
-            if let Some(event) = self.terminal.input.replace(range, text) {
-                let latched = !composing && self.key_band_can_apply(window);
-                // A Herdr prefix can take the commit as a key.
-                if composing || !self.route_typed(&event, latched, window, cx) {
-                    if !latched {
-                        self.send_terminal(event);
-                    } else {
-                        let events = crate::shell::key_band::apply_latch(
-                            &mut self.shell.frame.key_band,
-                            event,
-                            self.terminal.input.report_all,
-                        );
-                        for event in events.into_iter().flatten() {
-                            self.send_terminal(event);
-                        }
-                    }
-                }
-            } else if !text.is_empty() {
-                self.terminal.input.report_drop(&self.observation);
-            }
-            window.notify_text_input_changed(self.active_focus());
-            cx.notify();
-            return;
-        }
-        if !self.smoke_mode && self.setup.busy {
-            return;
-        }
-        self.active_input_mut().replace(range, text, false, None);
-        if !self.smoke_mode {
-            self.setup.pending = None;
-            self.setup.fingerprints.clear();
-        }
-        eprintln!("yebisu input committed chars={}", text.chars().count());
-        self.observation.record(serde_json::json!({"kind":"input", "input":self.active_input().text, "marked":self.active_input().marked}));
-        window.notify_text_input_changed(self.active_focus());
-        cx.notify();
+        check_tap!(@typing(crate::device_check::recorder::whose(self), text, self.active_input()));
+        self.commit_text(range, text, window, cx);
+        check_tap!(@typed(self.active_input()));
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -249,48 +210,14 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_modal {
-            return;
-        }
-        if !self.active_focus().is_focused(window) {
-            if self.terminal_owns_text_input() {
-                self.terminal.input.reject_mark(text);
-                cx.notify();
-            }
-            return;
-        }
-        if self.terminal_owns_text_input() {
-            if self.find.is_some() || self.find_handoff.paused {
-                return;
-            }
-            if self.handoff.blocks_input() {
-                self.terminal.input.reject_mark(text);
-                cx.notify();
-                return;
-            }
-            self.actions.key_status = None;
-            self.refresh_terminal_input();
-            let starting = self.terminal.input.composition.marked.is_none();
-            self.terminal.input.mark(text, selected);
-            if starting && self.terminal.input.composition.marked.is_some() {
-                self.compose_started_at_bottom(window);
-            }
-            window.notify_text_input_changed(self.active_focus());
-            cx.notify();
-            return;
-        }
-        if !self.smoke_mode && self.setup.busy {
-            return;
-        }
-        self.active_input_mut().replace(range, text, true, selected);
-        if !self.smoke_mode {
-            self.setup.pending = None;
-            self.setup.fingerprints.clear();
-        }
-        eprintln!("yebisu input marked chars={}", text.chars().count());
-        self.observation.record(serde_json::json!({"kind":"input", "input":self.active_input().text, "marked":self.active_input().marked}));
-        window.notify_text_input_changed(self.active_focus());
-        cx.notify();
+        check_tap!(@marking(
+            crate::device_check::recorder::whose(self),
+            text,
+            selected.as_ref(),
+            self.active_input()
+        ));
+        self.mark_text(range, text, selected, window, cx);
+        check_tap!(@marked(self.active_input()));
     }
     fn bounds_for_range(
         &mut self,
@@ -303,26 +230,43 @@ impl EntityInputHandler for Smoke {
             return None;
         }
         if !self.terminal_owns_text_input() {
-            return self
-                .host_field()?
-                .bounds_for_range(&self.setup_input, range);
+            let field = self.host_field()?;
+            let offered = field.bounds_for_range(&self.setup_input, range.clone());
+            check_tap!(@asked_line(
+                crate::device_check::recorder::whose(self),
+                &self.setup_input,
+                &range,
+                offered,
+                field.drawn_line()
+            ));
+            return offered;
         }
         self.refresh_terminal_input();
         self.terminal.input.destination.as_ref()?;
         let t = &self.terminal;
-        let range = if t.input.options.caret_anchor {
-            range.start..range.start
-        } else {
-            range
-        };
-        Some(t.painter.composition_bounds(
+        let area = t.geometry.area(t.live.surface.as_deref());
+        let offered = t.painter.composition_bounds(
             &t.input.composition.text,
-            range,
+            if t.input.options.caret_anchor {
+                range.start..range.start
+            } else {
+                range.clone()
+            },
             t.geometry.cursor(t.live.surface.as_deref()),
-            t.geometry.area(t.live.surface.as_deref()),
+            area,
             &gpui::font(t.font.family.clone()),
             window,
-        ))
+        );
+        check_tap!(@asked(
+            crate::device_check::recorder::whose(self),
+            &t.input.composition,
+            &range,
+            offered,
+            area,
+            t.painter.drawn().as_ref(),
+            t.input.options.caret_anchor
+        ));
+        Some(offered)
     }
     fn character_index_for_point(
         &mut self,
@@ -372,6 +316,124 @@ impl EntityInputHandler for Smoke {
         self.active_input_mut().selected = self.active_input().text[..start].encode_utf16().count()
             ..self.active_input().text[..end].encode_utf16().count();
         window.notify_text_selection_changed(self.active_focus());
+        cx.notify();
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Smoke {
+    /// `replace_text_in_range` without the session's taps around it.
+    fn commit_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_modal || !self.active_focus().is_focused(window) {
+            return;
+        }
+        if self.terminal_owns_text_input() {
+            if self.find.is_some() || self.find_handoff.paused {
+                return;
+            }
+            if self.handoff.blocks_input() {
+                return;
+            }
+            // Typing ends an earlier key binding's failure reason (L57).
+            self.terminal.end_reason();
+            self.refresh_terminal_input();
+            if self.typed_on_elsewhere(text, window) {
+                return;
+            }
+            let composing = self.terminal.input.composition.marked.is_some();
+            if let Some(event) = self.terminal.input.replace(range, text) {
+                let latched = !composing && self.key_band_can_apply(window);
+                // A Herdr prefix can take the commit as a key.
+                if composing || !self.route_typed(&event, latched, window, cx) {
+                    if !latched {
+                        self.send_terminal(event);
+                    } else {
+                        let events = crate::shell::key_band::apply_latch(
+                            &mut self.shell.frame.key_band,
+                            event,
+                            self.terminal.input.report_all,
+                        );
+                        for event in events.into_iter().flatten() {
+                            self.send_terminal(event);
+                        }
+                    }
+                }
+            } else if !text.is_empty() {
+                self.terminal.input.report_drop(&self.observation);
+            }
+            window.notify_text_input_changed(self.active_focus());
+            cx.notify();
+            return;
+        }
+        if !self.smoke_mode && self.setup.busy {
+            return;
+        }
+        self.active_input_mut().replace(range, text, false, None);
+        if !self.smoke_mode {
+            self.setup.pending = None;
+            self.setup.fingerprints.clear();
+        }
+        eprintln!("yebisu input committed chars={}", text.chars().count());
+        self.observation.record(serde_json::json!({"kind":"input", "input":self.active_input().text, "marked":self.active_input().marked}));
+        window.notify_text_input_changed(self.active_focus());
+        cx.notify();
+    }
+    /// `replace_and_mark_text_in_range` without the session's taps around it.
+    fn mark_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_modal {
+            return;
+        }
+        if !self.active_focus().is_focused(window) {
+            if self.terminal_owns_text_input() {
+                self.terminal.input.reject_mark(text);
+                cx.notify();
+            }
+            return;
+        }
+        if self.terminal_owns_text_input() {
+            if self.find.is_some() || self.find_handoff.paused {
+                return;
+            }
+            if self.handoff.blocks_input() {
+                self.terminal.input.reject_mark(text);
+                cx.notify();
+                return;
+            }
+            self.terminal.end_reason();
+            self.refresh_terminal_input();
+            let starting = self.terminal.input.composition.marked.is_none();
+            self.terminal.input.mark(text, selected);
+            if starting && self.terminal.input.composition.marked.is_some() {
+                self.compose_started_at_bottom(window);
+            }
+            window.notify_text_input_changed(self.active_focus());
+            cx.notify();
+            return;
+        }
+        if !self.smoke_mode && self.setup.busy {
+            return;
+        }
+        self.active_input_mut().replace(range, text, true, selected);
+        if !self.smoke_mode {
+            self.setup.pending = None;
+            self.setup.fingerprints.clear();
+        }
+        eprintln!("yebisu input marked chars={}", text.chars().count());
+        self.observation.record(serde_json::json!({"kind":"input", "input":self.active_input().text, "marked":self.active_input().marked}));
+        window.notify_text_input_changed(self.active_focus());
         cx.notify();
     }
 }

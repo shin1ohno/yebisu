@@ -25,7 +25,10 @@ pub(crate) struct BarSync {
     row_timer: Option<gpui::Task<()>>,
     /// The last layout changes, oldest first, with the placement, the
     /// docked inset and the window height that chose them (qa.state).
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     changes: std::collections::VecDeque<String>,
     #[cfg(target_os = "ios")]
     reader: Option<gpui::Task<()>>,
@@ -34,11 +37,22 @@ pub(crate) struct BarSync {
 impl Smoke {
     /// The keys' surface for a window of `size` with keyboard insets `ime`.
     pub(in crate::shell) fn key_surface(&self, size: Size, ime: &Edges<Pixels>) -> Surface {
+        self.surface_beside(self.native_field_open(), size, ime)
+    }
+
+    /// The same for the layout. The palette takes the keys, but it lies over
+    /// the terminal and must not change its size: the keyboard below it is
+    /// the same one.
+    pub(in crate::shell) fn laid_out_surface(&self, size: Size, ime: &Edges<Pixels>) -> Surface {
+        self.surface_beside(self.search_open() || self.rename_open(), size, ime)
+    }
+
+    fn surface_beside(&self, field: bool, size: Size, ime: &Edges<Pixels>) -> Surface {
         bar::surface(
             self.shell.fit.keyboard_placement,
             crate::shell::fit::software_keyboard_docked(size, ime, self.text_scale.in_force),
             self.hardware_keyboard_attached(),
-            self.native_field_open(),
+            field,
         )
     }
 
@@ -120,7 +134,10 @@ impl Smoke {
                 .ok();
             }));
         }
-        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        #[cfg(any(
+            all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+            test
+        ))]
         if layout != self.shell.frame.key_bar.layout {
             let change = format!(
                 "{:?}/{}/{}->{:?}",
@@ -177,7 +194,10 @@ impl Smoke {
     /// marked), the text input's language, the presses the row and the bar
     /// delivered, and whether the terminal has an input destination and
     /// focus (a press needs both).
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(crate) fn qa_key_bar_field(&self, window: &Window) -> serde_json::Value {
         let surface = match self.key_surface_now(window) {
             Surface::None => "none",

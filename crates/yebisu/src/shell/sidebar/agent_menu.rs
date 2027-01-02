@@ -113,7 +113,10 @@ impl Smoke {
     }
 
     /// `qa.state`'s `agent_menu`: the open menu's row and items, or null.
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(crate) fn qa_agent_menu_field(&self) -> serde_json::Value {
         let Some(menu) = &self.shell.sidebar.agent_menu else {
             return serde_json::Value::Null;
@@ -165,6 +168,7 @@ impl Smoke {
                 this.shell.sidebar.agent_menu = None;
                 cx.notify();
             }))
+            .children(check_part!("menu:agent", none(), None))
     }
 
     fn open_button() -> gpui::Stateful<gpui::Div> {
@@ -185,11 +189,12 @@ impl Smoke {
                 let tap = tap.clone();
                 list = list.child(Self::open_button().on_click(cx.listener(
                     move |this, _, window, cx| {
+                        check_tap!(@picked("agent", AgentMenuItem::Open.name()));
                         this.shell.sidebar.agent_menu = None;
                         crate::qa_ax::count("agent_menu_open");
                         window.dismiss_virtual_keyboard();
                         if let Err(error) = this.open_core_agent(&tap, cx) {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     },
@@ -229,6 +234,7 @@ impl Smoke {
                     let tap = tap.clone();
                     list.child(Self::open_button().on_click(cx.listener(
                         move |this, _, window, cx| {
+                            check_tap!(@picked("agent", AgentMenuItem::Open.name()));
                             this.shell.sidebar.agent_menu = None;
                             crate::qa_ax::count("agent_menu_open");
                             this.tap_row(tap.clone(), window, cx);
@@ -252,11 +258,12 @@ impl Smoke {
                             "Pin agent",
                         ))
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            check_tap!(@picked("agent", item.name()));
                             this.shell.sidebar.agent_menu = None;
                             if let Err(error) =
                                 this.toggle_sidebar_agent_pin(id.clone(), &boot, generation, cx)
                             {
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                             cx.notify();
                         })),
@@ -276,14 +283,14 @@ impl Smoke {
                                 "Rename agent",
                             ))
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                check_tap!(@picked("agent", AgentMenuItem::Rename.name()));
                                 this.shell.sidebar.agent_menu = None;
                                 match rename.clone() {
                                     Some(target) => {
                                         this.begin_rename(target, RenameAnchor::AgentRow)
                                     }
                                     None => {
-                                        this.terminal.live.status =
-                                            crate::shell::rename::NOT_CONNECTED.into();
+                                        this.terminal.refuse(crate::shell::rename::NOT_CONNECTED);
                                     }
                                 }
                                 cx.notify();

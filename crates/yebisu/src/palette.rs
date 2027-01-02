@@ -3,10 +3,14 @@ mod field;
 mod field_input;
 mod field_view;
 mod model;
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 pub(crate) mod qa;
 mod retirement;
 mod view;
+pub(crate) use view::drawn_text;
 
 use gpui::{Entity, FocusHandle, ScrollHandle, Subscription};
 use std::sync::{
@@ -54,7 +58,10 @@ pub(crate) struct PaletteSession {
     pub notice: Option<String>,
     pub retirement_prepared: bool,
     pub retirement_frame: Option<u64>,
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub qa: qa::PaintRef,
     pub _subscription: Subscription,
 }
@@ -78,7 +85,16 @@ pub(crate) struct PaletteState {
     pub last_close: Option<&'static str>,
     pub last_activation: Option<&'static str>,
     pub activations: u64,
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    /// The times a row that cannot run was chosen.
+    pub refusals: u64,
+    /// Tests give the row of this command this reason: one that the host
+    /// could send and no reason of today is as long as.
+    #[cfg(test)]
+    pub long_reason: Option<(&'static str, String)>,
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub next_session: u64,
 }
 

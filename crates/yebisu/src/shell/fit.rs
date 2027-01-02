@@ -320,6 +320,7 @@ impl Smoke {
                         ))),
                 )
                 .children(self.too_small_zoom_reset(cx))
+                .children(check_part!("too_small", own(TOO_SMALL_TITLE), None))
                 .child(
                     canvas(
                         |_, _, _| (),
@@ -360,7 +361,7 @@ impl Smoke {
         })
     }
 
-    pub(super) fn hardware_keyboard_attached(&self) -> bool {
+    pub(crate) fn hardware_keyboard_attached(&self) -> bool {
         #[cfg(test)]
         {
             self.shell.fit.hardware_keyboard_attached

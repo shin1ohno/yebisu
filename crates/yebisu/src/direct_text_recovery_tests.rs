@@ -1,6 +1,11 @@
 //! SH1-156 D1: ordinary text is not a discarded composition.
 //! Call the real key and text adapters without a tap or fresh_gesture reset.
-use crate::{app::Smoke, discard_recovery_tests::*, mock_peer};
+use crate::{
+    app::Smoke,
+    discard_recovery_tests::*,
+    mock_peer,
+    navigation_order_tests::peer::{Say, bench},
+};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
 use std::time::Duration;
@@ -106,7 +111,7 @@ fn sh1_156_fresh_core_and_clean_reattach_accept_direct_text(cx: &mut TestAppCont
             received, b"directa\x01\x1b[DEND",
             "D1: wrong ordinary core input"
         );
-        cx.update(|window, cx| view.update(cx, |this, cx| this.detach_core_and_blur(window, cx)));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.detach_core_in(window, cx)));
     }
 }
 
@@ -372,12 +377,8 @@ fn sh1_156_send_failure_drops_key_but_preserves_real_discard(cx: &mut TestAppCon
                 // Reach the real send_verified failure with a coherent inbox but no writer.
                 let handle = this.terminal.link.handle.take();
                 key(this, "ctrl-a", false, window, cx);
-                assert!(
-                    this.terminal
-                        .live
-                        .status
-                        .contains("Disconnected; input discarded")
-                );
+                let why = this.terminal.reason().unwrap_or_default();
+                assert!(why.contains("Disconnected; input discarded"), "{why}");
                 assert_eq!(
                     this.terminal.input.requires_gesture(),
                     marked,
@@ -411,4 +412,95 @@ fn sh1_156_send_failure_drops_key_but_preserves_real_discard(cx: &mut TestAppCon
         );
         view.update(cx, |this, _| this.terminal.link.pause());
     }
+}
+
+/// s156/hw-7.30: the program ends report-all; a key let go after that is not
+/// reported, not even one that was pressed before it.
+#[gpui::test]
+fn sh1_156_no_release_is_sent_after_report_all_ends(cx: &mut TestAppContext) {
+    let mut bench = bench(cx, &[]);
+    bench.say(&[Say::ReportAll(true)]);
+    bench.poll();
+    bench.key_down("left", false);
+    bench.key_up("left");
+    bench.key_down("right", false);
+    bench.say(&[Say::ReportAll(false)]);
+    bench.poll();
+    bench.key_up("right");
+    bench.key_down("left", false);
+    bench.key_up("left");
+    assert_eq!(
+        bench.received(),
+        [
+            "w1:p1 Press Left/0",
+            "w1:p1 Release Left/0",
+            "w1:p1 Press Right/0",
+            "w1:p1 Press Left/0",
+        ],
+        "s156/hw-7.30: a release was reported with report-all off"
+    );
+}
+
+/// The same on Herdr 2, where the mode is read from the program's own output.
+#[gpui::test]
+fn sh1_156_no_release_is_sent_after_report_all_ends_on_herdr2(cx: &mut TestAppContext) {
+    let host = crate::core_mock::Host::default();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (backend, wire) = host.recorded(true).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let mode = |on: bool| {
+        move |this: &Smoke| has_destination(this) && this.terminal.live.keyboard_report_all == on
+    };
+    wait_frame(&view, cx, mode(true));
+    let pane = cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            key(this, "left", false, window, cx);
+            release(this, "left", window, cx);
+            key(this, "right", false, window, cx);
+            let snapshot = crate::board::snapshot(&this.terminal.live);
+            snapshot.and_then(|s| s.focused_pane_id.clone())
+        })
+    });
+    let pane = pane.unwrap_or_else(|| panic!("no pane"));
+    let mut received = Vec::new();
+    let mut read_to = |end: &[u8]| {
+        while !received.ends_with(end) {
+            let (_, bytes) = wire
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|e| panic!("wire: {e}"));
+            received.extend(bytes);
+        }
+        String::from_utf8_lossy(&received).into_owned()
+    };
+    // The worker writes a key in the mode it finds when it comes to the key,
+    // so the mode must not end before these are out.
+    assert_eq!(
+        read_to(b"\x1b[C"),
+        "\u{1b}[D\u{1b}[1;1:3D\u{1b}[C",
+        "s156/hw-7.30 on Herdr 2: no release was reported with report-all on"
+    );
+    host.history().deliver_fixture(&pane, b"\x1b[<u");
+    wait_frame(&view, cx, mode(false));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            release(this, "right", window, cx);
+            key(this, "left", false, window, cx);
+            release(this, "left", window, cx);
+            this.replace_text_in_range(None, "END", window, cx);
+        })
+    });
+    assert_eq!(
+        read_to(b"END"),
+        // Left, its release, Right; the mode ends; Left.
+        "\u{1b}[D\u{1b}[1;1:3D\u{1b}[C\u{1b}[DEND",
+        "s156/hw-7.30 on Herdr 2: a release was reported with report-all off"
+    );
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
 }

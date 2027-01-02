@@ -7,6 +7,12 @@ use sheprd_client::protocol::{
 };
 use unicode_width::UnicodeWidthChar;
 
+#[path = "terminal_links_tests/changes.rs"]
+mod changes;
+#[path = "terminal_links_tests/changes_peer.rs"]
+pub(crate) mod changes_peer;
+#[path = "terminal_links_tests/changes_scene.rs"]
+pub(crate) mod changes_scene;
 #[path = "terminal_links_tests/core_open.rs"]
 mod core_open;
 #[path = "terminal_links_tests/gates.rs"]
@@ -20,9 +26,9 @@ mod menu;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
 #[path = "terminal_links_tests/tap.rs"]
-mod tap;
+pub(crate) mod tap;
 #[path = "terminal_links_tests/touch.rs"]
-mod touch;
+pub(crate) mod touch;
 #[path = "terminal_links_tests/touch_select.rs"]
 mod touch_select;
 

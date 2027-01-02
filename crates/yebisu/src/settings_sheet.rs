@@ -24,6 +24,7 @@ impl Smoke {
                     && this.shell.fit.too_small.is_none()
                     && this.terminal_focus.is_focused(window);
                 if this.actions.herdr_prefix && !terminal_receives_key {
+                    check_tap!(@command("settings"));
                     if !this.settings_modal {
                         this.open_settings_from_shortcut(window, cx);
                     }
@@ -40,7 +41,7 @@ impl Smoke {
         }
         self.settings_modal = true;
         self.actions.host_keys.clear_press();
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         if let Some(core) = &self.terminal.core {
             core.invalidate_input();
         }
@@ -94,6 +95,26 @@ impl Smoke {
         cx.notify();
     }
 
+    /// Shows `page`, as a tap on its section does.
+    pub(crate) fn show_settings_page(
+        &mut self,
+        page: crate::settings_pages::Page,
+        cx: &mut Context<Self>,
+    ) {
+        self.key_ticket = None;
+        if let Some(host) = &mut self.settings {
+            host.keys.view_open();
+        }
+        self.settings_page = page;
+        self.read_key_on_page_open(cx);
+        if page == crate::settings_pages::Page::Appearance {
+            self.open_host_entry(cx);
+        } else {
+            self.retire_host_entry(cx);
+        }
+        cx.notify();
+    }
+
     /// The page with the iPad's SSH public key reads it when it opens, as
     /// Add host does (shell/hosts_sheet/actions.rs): on the device-key
     /// worker, never this thread, with the page's usual failure line. The
@@ -135,24 +156,13 @@ impl Smoke {
         self.retire_host_entry(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
-        // Recompute from current live state. No opening-time destination is retained.
-        self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
-            self.terminal_focus.focus(window, cx);
-            // GPUI focus alone did not give the native text responder back:
-            // after Settings closed, keys typed without touching the terminal
-            // were lost until a tap (owner device check of 153c583, R7/R8).
-            // Ask for it as a tap does (handoff_view.rs).
-            self.request_terminal_keyboard(window, "settings-close");
-            // The sheet's fence waits for a fresh key press, which a software
-            // keyboard never sends; native retirement releases it without a
-            // tap (TerminalInput::fence, native_retirement.rs).
-            self.request_text_retirement();
-        } else {
-            self.focus.focus(window, cx);
-        }
-        window.notify_text_input_changed(self.active_focus());
-        cx.notify();
+        // GPUI focus alone did not give the native text responder back: after
+        // Settings closed, keys typed without touching the terminal were lost
+        // until a tap (owner device check of 153c583, R7/R8). This asks for it
+        // as a tap does. The sheet's fence waits for a fresh key press, which a
+        // software keyboard never sends; native retirement releases it without
+        // a tap (TerminalInput::fence, native_retirement.rs).
+        self.give_keys_back(window, cx, "settings-close");
     }
 }
 

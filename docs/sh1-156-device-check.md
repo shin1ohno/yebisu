@@ -59,11 +59,11 @@ never put the password in a command or send it to a worker.
    of physical UIKit callbacks.
 
 7. Repeat Select with no range, Select with a range, and ordinary drag selection.
-   Test **Typing: Clear highlight** and **Typing: Keep highlight** from the handoff
-   strip. After a fresh Ctrl-A/Left press, Select must be off; only Keep retains
-   a copyable highlight. Held repeats and Command-C must not exit selection.
-   Change pane/host, reconnect and Detach: neither variant may retain an old
-   selection gate. Verify report-all press/release once, then report-all off.
+   Typing always clears the highlight; no option keeps it (owner, 2027-01-01).
+   After a fresh Ctrl-A/Left press, Select must be off and no copyable highlight
+   is left. Held repeats and Command-C must not exit selection.
+   Change pane/host, reconnect and Detach: no old selection gate may remain.
+   Verify report-all press/release once, then report-all off.
 8. Distinguish semantic keys (Ctrl-A, Left) from printable hardware text in English
    and Japanese layouts. Record GPUI focus, native first responder, select mode,
    cancellation state, connection generation and peer receipt when tracing is
@@ -119,7 +119,7 @@ its standalone probe does not certify yebisu's physical keyboard behavior.
    failure or wrapper selector injection as physical B1/B2 evidence.
 3. Repeat reconnect and Herdr 2 Detach/reattach with new English printable text,
    Japanese composition and identical old/new text, without a terminal tap.
-   Keep both highlight variants and report-all modes. Record no replay/reorder.
+   Repeat with report-all on and off; typing always clears the highlight (owner, 2027-01-01). Record no replay/reorder.
 4. At the native responder transfer, exercise queued old commit/new mark and
    changed/blurred focus. A selector sent to a retained old object cannot prove
    UIKit's destination choice for already queued OS events. Mark B2 unverified
@@ -136,7 +136,7 @@ IME and Herdr protocol. Use an already authorized disposable terminal running
 1. With hardware keyboard attached, type `fresh-156` once. Start Japanese marked
    text `旧変換😀`, select terminal text, then type `select-156` without tapping.
    Confirm the first key and entire new string arrive once and `旧変換😀` never
-   arrives. Repeat with the runtime Typing Clear/Keep highlight alternatives.
+   arrives. The highlight is gone then: typing always clears it (owner, 2027-01-01).
 2. While Japanese text is marked, press Reconnect, wait for the displayed current
    terminal, and type `reconnect-156` without tapping. Repeat with identical old
    and new composition text. Confirm only the new composition reaches the peer.
@@ -166,7 +166,7 @@ IME and Herdr protocol. Use an already authorized disposable terminal running
 ### SH1-156 evidence record for each physical sequence
 
 Before each sequence, clear the disposable receiver transcript and record the
-exact commit, keyboard/IME, protocol, Typing Clear/Keep highlight and report-all
+exact commit, keyboard/IME, protocol and report-all
 settings. Keep the terminal visible after the discard/reconnect/reattach; do not
 tap it, toggle input mode, or restart the app before entering the new marker.
 

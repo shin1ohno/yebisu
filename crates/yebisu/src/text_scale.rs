@@ -185,7 +185,10 @@ impl TextScaleState {
     }
 
     /// The percentage of the frame being drawn (Simulator QA).
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(crate) fn percent_in_force(&self) -> f32 {
         (self.in_force * self.shown().text_factor() * 100.0).round()
     }
@@ -290,6 +293,7 @@ impl Smoke {
         if self.terminal_claims_command_keys(window) {
             return;
         }
+        check_tap!(@command("zoom"));
         cx.stop_propagation();
         window.prevent_default();
         self.actions.host_keys.clear_press();

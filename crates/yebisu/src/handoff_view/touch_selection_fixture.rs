@@ -199,10 +199,7 @@ pub(crate) fn owned(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
 pub(crate) fn selected(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
     view.read_with(cx, |this, _| {
         let surface = this.terminal.live.surface.as_ref()?;
-        this.handoff
-            .selection
-            .as_ref()?
-            .surface_text(surface, false)
+        this.handoff.selection.as_ref()?.surface_text(surface)
     })
 }
 

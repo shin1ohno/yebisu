@@ -57,6 +57,12 @@ impl Mailbox {
     pub(crate) fn purpose(&self) -> Option<Purpose> {
         self.ticket.as_ref().map(|ticket| ticket.purpose)
     }
+
+    /// Whether an answer waits for the next poll.
+    #[cfg(test)]
+    pub(crate) fn answered(&self) -> bool {
+        self.answer.is_some()
+    }
 }
 
 #[derive(Clone)]

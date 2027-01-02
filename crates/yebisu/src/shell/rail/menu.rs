@@ -125,7 +125,7 @@ impl Smoke {
             },
         };
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
     }
 
@@ -185,6 +185,7 @@ impl Smoke {
             .bg(rgb(color::RAISED))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .occlude()
+            .children(check_part!("menu:rail", none(), None))
             .child(
                 div()
                     .flex()
@@ -207,6 +208,7 @@ impl Smoke {
             .children(actions.map(|action| {
                 let reason = self.rail_action_unavailable(action, &menu);
                 let label = action.label(&menu.item);
+                check_tap!(@menu_row("rail", action.name().trim_start_matches("rail-menu-")));
                 div()
                     .id(action.name())
                     .debug_selector(move || action.name().to_owned())
@@ -240,8 +242,9 @@ impl Smoke {
                     })
                     .when(reason.is_none() && !renaming, |row| {
                         row.on_click(cx.listener(move |this, _, window, cx| {
+                            check_tap!(@picked("rail", action.name().trim_start_matches("rail-menu-")));
                             if let Err(error) = this.pick_rail_action(action, window, cx) {
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                             cx.notify();
                         }))
@@ -483,7 +486,7 @@ impl Smoke {
                         && focused(this, &workspace)
                     {
                         if let Err(error) = this.run_action(Command::Tab) {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         cx.notify();
                     }

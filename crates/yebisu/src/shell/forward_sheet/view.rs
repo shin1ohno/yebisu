@@ -95,7 +95,8 @@ impl Smoke {
                     .children(self.forward_error())
                     .children(self.forward_rows(&host, cx)),
             )
-            .child(self.forward_sheet_footer(cx));
+            .child(self.forward_sheet_footer(cx))
+            .children(check_part!("forward_sheet", of(&host, name), None));
         Some(
             div()
                 .id("forward-overlay")
@@ -144,7 +145,8 @@ impl Smoke {
                     .on_click(
                         cx.listener(|this, _, window, cx| this.close_forward_sheet(window, cx)),
                     )
-                    .children(crate::qa_ax::mark(ids::FORWARD_CLOSE, CLOSE)),
+                    .children(crate::qa_ax::mark(ids::FORWARD_CLOSE, CLOSE))
+                    .children(check_part!("forward_sheet.close", own(CLOSE), None)),
             )
             .into_any_element()
     }

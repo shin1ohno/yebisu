@@ -132,6 +132,16 @@ impl HostKeys {
         (key, detail)
     }
 
+    /// Whether the prefix or a chord in use comes from the host's config.
+    pub(crate) fn uses_host_config(&self, terminal: &TerminalView, server: bool) -> bool {
+        self.current(terminal)
+            && self
+                .result
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(|profile| profile.fallback.is_none() || server && profile.own_chords)
+    }
+
     pub(crate) fn shortcut_notice(
         &self,
         terminal: &TerminalView,
@@ -143,19 +153,47 @@ impl HostKeys {
         match self.result.as_ref().filter(|_| self.current(terminal)) {
             None => Some("Reading host keybindings · Using default keys"),
             Some(Err(_)) => Some("Host keybindings unavailable · Using default keys"),
+            Some(Ok(_)) if !self.uses_host_config(terminal, server) => Some("Using default keys"),
             Some(Ok(profile)) if profile.fallback.is_some() => Some("Using default prefix ctrl+b"),
             Some(Ok(_)) if !server => Some("Using default chords"),
             Some(Ok(_)) => None,
         }
     }
 
+    /// The config of this terminal's host was read, whatever came of it.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn is_read(&self, terminal: &TerminalView) -> bool {
+        self.current(terminal) && self.result.is_some()
+    }
+
+    /// Reads the config at the next poll as after a new connection: a practice
+    /// host gets another one without a new daemon.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn read_again(&mut self) {
+        if let Some(pending) = &self.pending {
+            pending.cancel();
+        }
+        self.connection = None;
+        self.result = None;
+        self.clear_press();
+    }
+
     #[cfg(test)]
     pub(crate) fn set_test_config(&mut self, terminal: &TerminalView, config: &str) {
+        self.set_test_read(terminal, Some(Some(config)));
+    }
+
+    /// The host's config while it is read (`None`), when it cannot be read
+    /// (`Some(None)`) or with this text.
+    #[cfg(test)]
+    pub(crate) fn set_test_read(&mut self, terminal: &TerminalView, read: Option<Option<&str>>) {
         self.connection = Some(Connection {
             inbox: Arc::downgrade(&terminal.link.inbox),
             target: terminal.reconnect.target.clone(),
         });
-        self.result = Some(Profile::from_file(Ok(config.as_bytes())));
+        self.result = read.map(|config| {
+            Profile::from_file(config.map(str::as_bytes).ok_or(Fallback::ReadFailed))
+        });
     }
 
     pub(crate) fn labels(
@@ -318,9 +356,25 @@ fn start(target: String, cx: &mut Context<Smoke>) -> Pending {
     }
 }
 
+/// The config of a practice host, which has no SSH to read it over.
+#[cfg(any(test, feature = "device-check"))]
+fn practice(target: &str) -> Option<Result<Profile, Fallback>> {
+    use crate::device_check::practice;
+    let config = practice::config(practice::name(target)?);
+    Some(Profile::from_file(match &config {
+        Ok(Some(config)) => Ok(config.as_bytes()),
+        Ok(None) => Err(Fallback::MissingFile),
+        Err(_) => Err(Fallback::ReadFailed),
+    }))
+}
+
 #[cfg(target_os = "ios")]
 fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
     use sheprd_client::{Error, ssh};
+    #[cfg(any(test, feature = "device-check"))]
+    if let Some(profile) = practice(target) {
+        return profile;
+    }
     #[cfg(target_abi = "sim")]
     if std::env::var_os("YEBISU_TERMINAL_QA").is_some()
         || std::env::var_os("YEBISU_CORE_QA").is_some()
@@ -349,7 +403,12 @@ fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
 }
 
 #[cfg(not(target_os = "ios"))]
-fn read(_: &str, _: &AtomicBool) -> Result<Profile, Fallback> {
+fn read(target: &str, _: &AtomicBool) -> Result<Profile, Fallback> {
+    #[cfg(test)]
+    if let Some(profile) = practice(target) {
+        return profile;
+    }
+    let _ = target;
     Err(Fallback::Unavailable)
 }
 

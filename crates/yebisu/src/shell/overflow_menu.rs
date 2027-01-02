@@ -338,7 +338,8 @@ impl Smoke {
                         .bg(rgb(color::RAISED))
                         .text_color(rgb(color::TEXT))
                         .children(rows)
-                        .child(self.shell.indicators.overflow_menu.thumb()),
+                        .child(self.shell.indicators.overflow_menu.thumb())
+                        .children(check_part!("menu:overflow", none(), None)),
                 )
                 .into_any_element(),
         )
@@ -412,7 +413,7 @@ impl Smoke {
             }
             OverflowItem::CloseTab => self.run_action(Command::CloseTab),
             OverflowItem::Detach => {
-                self.detach_core_and_blur(window, cx);
+                self.detach_core_in(window, cx);
                 Ok(())
             }
             OverflowItem::NewTab => self.run_action(Command::Tab),
@@ -435,7 +436,7 @@ impl Smoke {
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
         };
         if let Err(e) = result {
-            self.terminal.live.status = e.to_string();
+            self.terminal.refuse(e);
         }
     }
 
@@ -444,6 +445,8 @@ impl Smoke {
         if !self.terminal.live.connected && self.terminal.live.version_mismatch.get().is_none() {
             self.shell.shortcuts.status_detail_open = None;
             self.connect_terminal(cx);
+        } else {
+            self.terminal.restore_stop_reason();
         }
     }
 }
@@ -482,6 +485,7 @@ fn pane_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let label = format!("Pane {}{}", index + 1, if focused { " ·" } else { "" });
+    check_tap!(@menu_row("overflow", &label));
     div()
         .id(("shell-overflow-item", position))
         .debug_selector(move || format!("shell-overflow-item-Pane {}", index + 1))
@@ -506,6 +510,7 @@ fn pane_row(
         .when(enabled, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.frame.overflow_open = false;
+                check_tap!(@picked("overflow", &format!("Pane {}", index + 1)));
                 this.core_command(crate::core::Command::Focus(index));
                 cx.notify();
             }))
@@ -539,6 +544,7 @@ fn overflow_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let item = entry.item;
+    check_tap!(@menu_row("overflow", label));
     // Split down has its own id; every other row its item's.
     let qa_mark = if command == Some(Command::SplitDown) {
         crate::qa_ax::mark(crate::qa_ax::ids::MENU_SPLIT_DOWN, label)
@@ -590,6 +596,7 @@ fn overflow_row(
         .when(entry.enabled, |row| {
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.shell.frame.overflow_open = false;
+                check_tap!(@picked("overflow", label));
                 this.run_overflow_item(item, command, window, cx);
                 cx.notify();
             }))

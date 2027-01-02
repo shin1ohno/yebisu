@@ -453,6 +453,14 @@ fn settings_footer_summarizes_both_shortcut_styles(cx: &mut TestAppContext) {
         this.terminal.reconnect.target = "user@pro-dev.home.local".into();
         assert_eq!(
             this.shortcuts_settings_line(),
+            "Shortcut style: Herdr prefix"
+        );
+        this.terminal.live.connected = true;
+        this.actions
+            .host_keys
+            .set_test_config(&this.terminal, "[keys]\nprefix = 'ctrl+a'");
+        assert_eq!(
+            this.shortcuts_settings_line(),
             "Shortcut style: Herdr prefix · keys from pro-dev's Herdr config"
         );
     });

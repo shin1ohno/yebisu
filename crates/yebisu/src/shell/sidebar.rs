@@ -56,7 +56,7 @@ pub(crate) struct SidebarState {
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
-    agent_menu: Option<agent_menu::AgentMenu>,
+    pub(crate) agent_menu: Option<agent_menu::AgentMenu>,
 }
 
 #[derive(Debug, Default)]
@@ -94,7 +94,7 @@ impl SidebarState {
         }
     }
 
-    pub(super) fn reveal_host(&mut self, host: &str) {
+    pub(crate) fn reveal_host(&mut self, host: &str) {
         self.collapsed_hosts.remove(host);
     }
 
@@ -111,6 +111,12 @@ impl SidebarState {
         if let Ok(mut pins) = self.pins.try_borrow_mut() {
             pins.forget_host(host);
         }
+    }
+
+    /// Closes the menu or the question of a row.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn close_menus(&mut self) {
+        (self.long_press, self.agent_menu, self.close_confirm) = (None, None, None);
     }
 
     pub(super) fn notice_selected_host(&mut self, host: &str) {

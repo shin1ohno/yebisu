@@ -15,46 +15,20 @@ use crate::{
 };
 use gpui::Keystroke;
 use sheprd_commands::{Command, CommandInfo};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Actions {
     pub board_hidden: bool,
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
+    /// The keys that are down, by their GPUI name.
+    pub pressed: BTreeMap<String, crate::held_press::Press>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
-    /// Why the last key binding's command did not run. Kept apart from the
-    /// live status, which each live update replaces (L57).
-    pub key_status: Option<KeyStatus>,
 }
 
-/// A key binding's failure reason, for the terminal it happened on: another
-/// host, a new connection or another board selection never shows it.
-pub(crate) struct KeyStatus {
-    pub text: String,
-    host: String,
-    generation: u64,
-    selection: u64,
-}
-
-impl KeyStatus {
-    pub(crate) fn new(text: String, terminal: &TerminalView, selection: u64) -> Self {
-        Self {
-            text,
-            host: terminal.reconnect.target.clone(),
-            generation: terminal.link.generation,
-            selection,
-        }
-    }
-
-    pub(crate) fn current(&self, terminal: &TerminalView, selection: u64) -> bool {
-        self.host == terminal.reconnect.target
-            && self.generation == terminal.link.generation
-            && self.selection == selection
-    }
-}
 impl Default for Actions {
     fn default() -> Self {
         Self {
@@ -62,10 +36,10 @@ impl Default for Actions {
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
+            pressed: BTreeMap::new(),
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
-            key_status: None,
         }
     }
 }
@@ -160,9 +134,10 @@ fn local(command: Command) -> bool {
 }
 // Shared command context, independent of whether a command needs an RPC.
 // Focus/scene and keyboard priority remain entry-point policy, not transport state.
+/// Whether the terminal's own commands may run at all. A host is not asked
+/// for: with none, lost or detached, the local ones still act.
 pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
     terminal.open
-        && (!terminal.core_mode || terminal.core.is_some())
         && terminal
             .live
             .surface
@@ -184,7 +159,7 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: info.default_shortcuts(),
+                shortcuts: shortcuts(terminal, info),
                 available,
                 reason,
                 unavailable_reason,
@@ -192,19 +167,36 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
         })
         .collect()
 }
+#[cfg(not(test))]
+fn shortcuts(_: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
+    info.default_shortcuts()
+}
+/// The keys follow the system of the build, so a test on Linux has to ask for
+/// the iPad's.
+#[cfg(test)]
+fn shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
+    if terminal.ipad_keys {
+        info.base_shortcuts()
+    } else {
+        info.default_shortcuts()
+    }
+}
 /// Terminal priority over Command-held control: no iPad ⌘ shortcut or OS menu
 /// row runs then (the keys belong to the terminal).
 pub(crate) fn command_priority_masked(terminal: &TerminalView, state: &Actions) -> bool {
     state.terminal_priority && terminal.input.options.command_control
 }
 
+/// The rows terminal priority takes. Without the terminal's focus nothing runs
+/// either; `presentation::apply_context` then names the focus instead.
 fn mask_catalog(terminal: &TerminalView, masked: bool) -> Vec<Action> {
+    let reason = availability::UnavailableReason::TerminalPriority;
     let mut rows = catalog(terminal);
     for row in &mut rows {
         if masked && row.available {
             row.available = false;
-            row.reason = Some("Command unavailable in this context".into());
-            row.unavailable_reason = Some(availability::UnavailableReason::Context);
+            row.reason = Some(reason.to_string());
+            row.unavailable_reason = Some(reason.clone());
         }
     }
     rows
@@ -301,7 +293,7 @@ fn core_action(
         SplitRight | SplitDown => {
             let tab = current.ok_or(R::MissingTarget)?;
             if tab.protected {
-                return Err(R::Unsupported);
+                return Err(R::ProtectedLayout);
             }
             Ok(CoreCommand::SplitInDirection(command == SplitDown))
         }
@@ -335,19 +327,14 @@ fn core_action(
         ClosePane => {
             let tab = current.ok_or(R::MissingTarget)?;
             if tab.protected {
-                return Err(R::Unsupported);
+                return Err(R::ProtectedLayout);
             }
             let pane = tab.panes.get(tab.focused_pane).ok_or(R::MissingTarget)?;
             Ok(CoreCommand::ClosePane(pane.clone()))
         }
         ResizeLeft | ResizeRight | ResizeUp | ResizeDown => {
             let tab = current.ok_or(R::MissingTarget)?;
-            if tab.panes.len() < 2 {
-                return Err(R::NeedTwoPanes);
-            }
-            if tab.protected || tab.zoomed {
-                return Err(R::Unsupported);
-            }
+            resizable_tab(tab)?;
             let direction = direction(command).ok_or(R::Unsupported)?;
             if !resizable(tab, direction) {
                 return Err(R::WrongOrientation);
@@ -395,11 +382,20 @@ pub(crate) fn resize_mode_check(
         .iter()
         .find(|tab| tab.active)
         .ok_or(R::MissingTarget)?;
+    resizable_tab(tab)
+}
+
+/// Whether the tab's lines can move at all.
+fn resizable_tab(tab: &TabInfo) -> Result<(), availability::UnavailableReason> {
+    use availability::UnavailableReason as R;
     if tab.panes.len() < 2 {
         return Err(R::NeedTwoPanes);
     }
-    if tab.protected || tab.zoomed {
-        return Err(R::Unsupported);
+    if tab.protected {
+        return Err(R::ProtectedLayout);
+    }
+    if tab.zoomed {
+        return Err(R::Zoomed);
     }
     Ok(())
 }
@@ -532,7 +528,7 @@ impl Smoke {
     }
     fn run_action_inner(&mut self, command: Command) -> crate::Result<()> {
         // A new action replaces an earlier key binding's failure.
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         // A sheet over the terminal (Settings or Hosts, A6) blocks actions.
         if self.input_modal() || self.new_space_open() {
             return Err(crate::Error::Settings(
@@ -635,19 +631,18 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+        let target = Target::of_command(method, &params, current, live.surface.as_deref());
         let request = handle
             .request(&current.boot_id, method, params)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
         terminal.navigating = Some(Navigation {
             boot: current.boot_id.clone(),
             revision: current.revision,
-            target: Target::Command,
-            request: request.clone(),
+            target,
+            request,
         });
         terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+        live.begin_navigation(terminal.navigating.clone());
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())
@@ -660,7 +655,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "actions/availability_tests.rs"]
-mod availability_tests;
+pub(crate) mod availability_tests;
 
 #[cfg(test)]
 #[path = "action_panes_tests.rs"]

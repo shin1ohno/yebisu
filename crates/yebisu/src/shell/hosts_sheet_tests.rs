@@ -16,6 +16,13 @@ mod footer;
 #[cfg(not(target_os = "ios"))]
 #[path = "hosts_sheet_tests/job_focus.rs"]
 mod job_focus;
+// The fixture jobs are built for host tests only.
+#[cfg(not(target_os = "ios"))]
+#[path = "hosts_sheet_tests/known_host.rs"]
+mod known_host;
+#[cfg(not(target_os = "ios"))]
+#[path = "hosts_sheet_tests/open_other.rs"]
+mod open_other;
 #[path = "hosts_sheet_tests/scan.rs"]
 mod scan;
 #[path = "hosts_sheet_tests/ssh_options.rs"]

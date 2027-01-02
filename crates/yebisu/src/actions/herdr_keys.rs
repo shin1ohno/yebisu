@@ -88,6 +88,8 @@ struct Binding {
 struct Profile {
     prefixes: Vec<(Keystroke, String)>,
     bindings: Vec<Binding>,
+    /// The file sets a chord itself; the others are Herdr's defaults.
+    own_chords: bool,
     fallback: Option<Fallback>,
 }
 
@@ -132,9 +134,11 @@ impl Profile {
         };
         let mut configured = Vec::new();
         let mut defaults = Vec::new();
+        let mut own_chords = false;
         for &(name, command, default) in BINDINGS {
             let value = keys.and_then(|table| table.get(name));
             if let Some(chords) = entries(value) {
+                own_chords = true;
                 configured.extend(
                     chords
                         .into_iter()
@@ -147,7 +151,10 @@ impl Profile {
         }
         let tabs = keys.and_then(|table| table.get("switch_tab"));
         let (tab_chords, bindings) = match entries(tabs) {
-            Some(chords) => (chords, &mut configured),
+            Some(chords) => {
+                own_chords = true;
+                (chords, &mut configured)
+            }
             None => (vec!["prefix+1..9"], &mut defaults),
         };
         for chord in tab_chords.into_iter().take(MAX_BINDINGS_PER_ACTION) {
@@ -167,6 +174,7 @@ impl Profile {
         Self {
             prefixes,
             bindings: configured,
+            own_chords,
             fallback,
         }
     }

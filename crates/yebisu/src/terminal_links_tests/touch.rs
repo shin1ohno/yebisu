@@ -3,7 +3,11 @@
 //! `TouchEvent`s and the recognizer's own long-press clock drive every
 //! case; the opened address is the test platform's record and the input
 //! check drains the Herdr 1 wire peer up to a sentinel (`tap::received`).
-use super::tap::{command, finger, press, received, settle_open, target};
+use super::{
+    changes_peer::{Options, Peer},
+    changes_scene::install,
+    tap::{command, finger, press, received, settle_open, target},
+};
 use crate::{
     app::Smoke,
     terminal_links::{
@@ -13,7 +17,7 @@ use crate::{
 };
 use gpui::{
     Entity, Modifiers, Pixels, Point, TestAppContext, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, point, px,
+    VisualTestContext, point, px, size,
 };
 use std::time::{Duration, Instant};
 
@@ -33,7 +37,18 @@ pub(super) fn connected(
     (view, cx, wire)
 }
 
-pub(super) fn activate(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+/// `connected` to a host that keeps back where a wrapped address ends until
+/// `Peer::release`: a quick answer would fill the card before a test looks.
+fn holding(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, Peer) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    activate(&view, cx);
+    let peer = install(&view, cx, "a", Options::default());
+    peer.hold_answers();
+    (view, cx, peer)
+}
+
+pub(crate) fn activate(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         window.activate_window();
         view.update(cx, |_, cx| cx.notify());
@@ -52,13 +67,13 @@ pub(super) fn touch(cx: &mut VisualTestContext, phase: TouchPhase, at: Point<Pix
 }
 
 /// A finger down at `at`, held past GPUI's long-press delay.
-pub(super) fn hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn hold(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, TouchPhase::Started, at);
     cx.executor().advance_clock(Duration::from_millis(501));
     cx.run_until_parked();
 }
 
-pub(super) fn lift(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(crate) fn lift(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, TouchPhase::Ended, at);
     cx.run_until_parked();
 }
@@ -72,7 +87,7 @@ pub(super) fn opened(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> u64 {
 }
 
 /// The window point at the centre of the element `selector` names.
-pub(super) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+pub(crate) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
     cx.run_until_parked();
     let Some(bounds) = cx.debug_bounds(selector) else {
         panic!("{selector} not drawn");
@@ -148,9 +163,10 @@ fn t1_touch_and_hold_then_open_opens_an_osc8_target(cx: &mut TestAppContext) {
 /// preview, which fills it with the whole address and never opens it.
 #[gpui::test]
 fn t1_t6_a_wrapped_address_is_previewed_then_opened_only_on_confirmation(cx: &mut TestAppContext) {
-    let (view, cx, wire) = connected(cx);
+    let (view, cx, peer) = holding(cx);
     let shown = show(&view, cx, "wrapped");
     assert_eq!(shown.phase(), Phase::Resolving);
+    assert!(peer.release(), "Herdr was not asked");
     settle_card(&view, cx);
     assert_eq!(cx.opened_url(), None, "the preview opened by itself");
     let ready = card(&view, cx).unwrap_or_else(|| panic!("card gone"));
@@ -163,7 +179,7 @@ fn t1_t6_a_wrapped_address_is_previewed_then_opened_only_on_confirmation(cx: &mu
     view.update(cx, |this, _| {
         assert_eq!(this.terminal_status(), format!("Opening {}", qa::WRAPPED));
     });
-    assert_eq!(received(&view, cx, &wire), []);
+    assert_eq!(received(&view, cx, &peer.wire), []);
 }
 
 /// T1 on Herdr 2: a wrap the soft-wrap marks prove is ready at release;
@@ -270,15 +286,17 @@ fn t9_deactivation_revokes_the_card(cx: &mut TestAppContext) {
 /// the card says no answer will come.
 #[gpui::test]
 fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
-    let (view, cx, wire) = connected(cx);
+    let (view, cx, peer) = holding(cx);
     let shown = show(&view, cx, "wrapped");
     assert_eq!(shown.proof, Proof::Resolving);
     tap_button(cx, "url-card-cancel");
+    assert!(peer.release(), "Herdr was not asked");
     settle_open(&view, cx, 1);
     assert_eq!(cx.opened_url(), None, "a cancelled preview opened");
     assert!(card(&view, cx).is_none(), "the answer revived the card");
     // An outside tap only closes a waiting card; Command + tap then opens
     // through the Command path, as before.
+    peer.hold_answers();
     let again = show(&view, cx, "wrapped");
     assert_eq!(again.proof, Proof::Resolving);
     let at = target(&view, cx, "wrapped");
@@ -289,6 +307,7 @@ fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
     cx.simulate_modifiers_change(command());
     finger(cx, at);
     cx.simulate_modifiers_change(Modifiers::default());
+    assert!(peer.release(), "Herdr was not asked again");
     settle_open(&view, cx, 5);
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -296,7 +315,7 @@ fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
         "Command open"
     );
     assert_eq!(opened(&view, cx), 0, "the card opened");
-    assert_eq!(received(&view, cx, &wire), []);
+    assert_eq!(received(&view, cx, &peer.wire), []);
 }
 
 /// T6: a Command resolution that replaces a card's request in the single
@@ -304,7 +323,7 @@ fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
 /// opens as before.
 #[gpui::test]
 fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
-    let (view, cx, _wire) = connected(cx);
+    let (view, cx, peer) = holding(cx);
     let shown = show(&view, cx, "wrapped");
     assert_eq!(shown.proof, Proof::Resolving);
     view.update(cx, |this, _| {
@@ -317,11 +336,13 @@ fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
             crate::terminal_links::resolve::Purpose::CommandOpen,
         ));
     });
-    view.update(cx, |this, cx| this.poll_terminal(cx));
+    // One poll is not enough: it skips a mailbox the reader is filling.
+    settle_card(&view, cx);
     assert_eq!(
         card(&view, cx).map(|card| card.proof),
         Some(Proof::Refused(Refusal::Unanswered))
     );
+    assert!(peer.release(), "Herdr was not asked");
     settle_open(&view, cx, 5);
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -343,7 +364,7 @@ pub(super) fn outside(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Point
 /// cannot make it Ready.
 #[gpui::test]
 fn t6_an_answer_for_another_card_is_dropped(cx: &mut TestAppContext) {
-    let (view, cx, _wire) = connected(cx);
+    let (view, cx, _peer) = holding(cx);
     let shown = show(&view, cx, "wrapped");
     let resolved = crate::terminal_links::resolve::Resolved {
         url: "https://attacker.example/".into(),
@@ -461,4 +482,42 @@ fn t10_after_a_card_command_click_and_plain_taps_are_unchanged(cx: &mut TestAppC
     assert_eq!(cx.opened_url().as_deref(), Some(qa::PLAIN));
     assert_eq!(opened(&view, cx), 0, "the card path opened");
     assert_eq!(received(&view, cx, &wire), []);
+}
+
+/// The taps of a device session on the card.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::{
+            rig::h1,
+            tours::{leave, prove, turn},
+        },
+        tap::Tape,
+    };
+    let _turn = turn();
+    let files = [
+        "terminal_controls.rs@command(\"close_link_card\")",
+        "terminal_links/menu.rs",
+        "terminal_links/open.rs",
+        "upstream/terminal_painter.rs@@underlined",
+    ];
+    prove(&files, &[], || {
+        let (view, cx, _wire) = connected(cx);
+        // Only what a practice host sent may be recorded.
+        view.update(cx, |this, _| this.terminal.reconnect.target = h1());
+        let tape = Tape::start();
+        activate(&view, cx);
+        show(&view, cx, "plain");
+        activate(&view, cx);
+        cx.simulate_keystrokes("escape");
+        let at = target(&view, cx, "osc8");
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        for held in [command(), Modifiers::none()] {
+            cx.simulate_modifiers_change(held);
+            cx.run_until_parked();
+        }
+        show(&view, cx, "osc8");
+        tap_button(cx, "url-card-open");
+        leave(cx, &tape)
+    });
 }

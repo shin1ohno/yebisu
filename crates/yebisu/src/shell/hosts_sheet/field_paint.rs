@@ -24,6 +24,9 @@ struct Painted {
     /// The text the line stands for; empty while it shows the placeholder.
     text: String,
     bounds: Bounds<Pixels>,
+    /// The field itself, which clips a line scrolled to its end.
+    #[cfg(any(test, feature = "device-check"))]
+    field: Bounds<Pixels>,
 }
 
 /// What a field last drew.
@@ -93,6 +96,8 @@ impl FieldPaint {
             line,
             text: input.text.clone(),
             bounds: text_bounds,
+            #[cfg(any(test, feature = "device-check"))]
+            field: bounds,
         }))
     }
 
@@ -115,6 +120,19 @@ impl FieldPaint {
         Some(Bounds::new(
             painted.bounds.origin + point(start.min(end), px(0.)),
             size((end - start).abs().max(px(1.)), painted.bounds.size.height),
+        ))
+    }
+
+    /// The line of the last frame, for the device session.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn drawn_line(&self) -> Option<crate::device_check::recorder::Drawn> {
+        let painted = self.0.as_ref()?;
+        Some(crate::device_check::recorder::Drawn::line(
+            &painted.text,
+            &painted.line,
+            painted.bounds.origin,
+            painted.bounds.size.height,
+            Some(painted.field),
         ))
     }
 

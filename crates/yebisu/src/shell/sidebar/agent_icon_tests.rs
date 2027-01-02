@@ -387,3 +387,85 @@ fn the_canvas_sizes_and_ink() {
     assert_eq!(RAIL, Place { size: 12., gap: 4. });
     assert_eq!(INK, 0xacb2bb);
 }
+
+/// dc-p5p6/p6-4.3 and dc-r3r4/r4-5.2: every kind Herdr names is told by an
+/// icon of its own, the rest by the generic one, and a row takes the kind from
+/// its own host's snapshot: both hosts use the same pane IDs.
+#[gpui::test]
+fn every_agent_of_both_hosts_has_the_icon_of_its_kind(cx: &mut TestAppContext) {
+    let known = FORK
+        .iter()
+        .map(|(identity, _)| (Some(*identity), *identity));
+    let unknown = [
+        (Some("mystery-bot"), "generic"),
+        (Some("omo"), "generic"),
+        (Some(""), "generic"),
+        (None, "generic"),
+    ];
+    let mut kinds: Vec<(Option<&str>, &str)> = known.chain(unknown).collect();
+    let agents = |kinds: &[(Option<&str>, &str)]| {
+        let mut snapshot = fixture();
+        let (agent, pane) = (snapshot.agents[0].clone(), snapshot.panes[0].clone());
+        snapshot.agents.clear();
+        snapshot.panes.clear();
+        for (index, (kind, _)) in kinds.iter().enumerate() {
+            let mut agent = agent.clone();
+            agent.pane_id = format!("w1:p{}", index + 1);
+            agent.agent = kind.map(str::to_owned);
+            agent.display_agent = None;
+            let mut pane = pane.clone();
+            pane.pane_id.clone_from(&agent.pane_id);
+            pane.focused = index == 0;
+            snapshot.agents.push(agent);
+            snapshot.panes.push(pane);
+        }
+        Arc::new(snapshot)
+    };
+    let (view, cx) = show(cx);
+    let mut hosts = vec![("pro-dev", kinds.clone())];
+    kinds.rotate_left(5);
+    hosts.push(("work-pro", kinds));
+    view.update(cx, |this, cx| {
+        this.terminal.live.snapshot = Some(agents(&hosts[0].1));
+        let hidden = this.board.hidden.entry("work-pro".into()).or_default();
+        hidden.reconnect.target = "work-pro".into();
+        hidden.live.connected = true;
+        hidden.live.snapshot = Some(agents(&hosts[1].1));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for (host, kinds) in &hosts {
+        for (index, (kind, label)) in kinds.iter().enumerate() {
+            let row = format!("sidebar-agent-{host}-w1:p{}", index + 1);
+            let shown: Vec<_> = AgentIcon::ALL
+                .iter()
+                .map(|icon| icon.label())
+                .filter(|label| drawn(cx, &format!("{row}-agent-icon-{label}")).is_some())
+                .collect();
+            assert_eq!(
+                shown,
+                [*label],
+                "dc-p5p6/p6-4.3 dc-r3r4/r4-5.2 {host}: the icon of {kind:?}"
+            );
+        }
+    }
+    // No word tells an unknown kind: with the same title, status and space
+    // every row has the same words and leaves its name the same room.
+    let lines = view.update(cx, |this, _| this.sidebar_rows("").agents);
+    let listed: usize = hosts.iter().map(|(_, kinds)| kinds.len()).sum();
+    assert_eq!(lines.len(), listed);
+    let mut rows = lines.iter().map(|line| {
+        let id = &line.row.identity;
+        let name = bounds(cx, &format!("sidebar-agent-{}-{}-name", id.host, id.pane));
+        let shown = line.shown.trim_end_matches(&id.pane).to_owned();
+        (shown, line.row.status, line.space.clone(), name.size)
+    });
+    let first = rows.next().unwrap_or_else(|| panic!("no row"));
+    for (row, line) in rows.zip(&lines[1..]) {
+        assert_eq!(row, first, "dc-p5p6/p6-4.3: the words of {:?}", line.row);
+    }
+    // An icon of its own: no two kinds are drawn alike.
+    let pictures: std::collections::BTreeSet<_> =
+        AgentIcon::ALL.iter().map(|icon| icon.bytes()).collect();
+    assert_eq!(pictures.len(), AgentIcon::ALL.len(), "dc-r3r4/r4-5.2");
+}

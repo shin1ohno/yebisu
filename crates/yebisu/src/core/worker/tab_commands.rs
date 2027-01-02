@@ -1,8 +1,8 @@
 //! Existing tab commands kept separate from the worker loop.
-use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
+use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, panes::Done, spawn_tab};
 use crate::core::{Observations, SessionInfo, TabInfo, sort_sessions, store};
 use crate::shell::single_pane::ColumnMetrics;
-use sheprd_backend::Size;
+use sheprd_backend::{Backend as _, Size, TerminalId};
 use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
 use std::path::Path;
@@ -13,9 +13,25 @@ pub(super) fn create(
     size: Size,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<Active> {
-    workspace.tabs.push(spawn_tab(backend)?);
+    let tab = spawn_tab(backend)?;
+    let started = tab.layout.ids.clone();
+    workspace.tabs.push(tab);
     workspace.active = workspace.tabs.len() - 1;
-    Active::attach(backend, workspace, size, column)
+    Active::attach(backend, workspace, size, column).inspect_err(|_| {
+        for id in &started {
+            discard(backend, id);
+        }
+    })
+}
+
+/// Ends a terminal that was started for an act the host then refused: no tab
+/// holds it, so nobody would find it again.
+pub(super) fn discard(backend: &CoreBackend, id: &TerminalId) {
+    if !backend.core().is_lost()
+        && let Err(error) = backend.kill(id)
+    {
+        tracing::warn!(%error, "End a Herdr 2 terminal without a tab");
+    }
 }
 
 pub(super) fn select(
@@ -42,29 +58,29 @@ pub(super) fn focus_address(
     workspace: &mut Workspace,
     doc: &mut DocTabs,
     active: &mut Active,
-    address: &str,
-    size: Size,
-    column: Option<ColumnMetrics>,
-) -> crate::Result<bool> {
+    (address, size, column): (&str, Size, Option<ColumnMetrics>),
+) -> crate::Result<Done> {
     let switched = doc.focus(address, workspace);
     if let Some((tab, pane)) = locate(workspace, address) {
+        let saved = &mut workspace.tabs[tab].layout;
         if switched || tab != workspace.active {
+            saved.active = pane;
             workspace.active = tab;
-            workspace.tabs[tab].layout.active = pane;
             *active = Active::attach(backend, workspace, size, column)?;
+        } else if saved.active == pane {
+            return Ok(Done::Nothing);
         } else {
-            let saved = &mut workspace.tabs[tab].layout;
             active.focus(saved, pane)?;
         }
     } else {
         let available = backend.core().list(false)?.terminals;
         if !focus_existing_or_create(workspace, address, &available) {
-            return Ok(false);
+            return Ok(Done::Nothing);
         }
         *active = Active::attach(backend, workspace, size, column)?;
     }
     doc.note_tab(workspace);
-    Ok(true)
+    Ok(Done::Changed)
 }
 
 pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {

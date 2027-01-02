@@ -258,6 +258,7 @@ HELPER_USERS = {
     "settings_pages/tests/support.rs": [
         "settings_pages/tests/host_switch.rs", "settings_pages/tests/persistence.rs",
         "settings_pages/tests/save_status.rs", "settings_pages/tests/toolbar_sync.rs"],
+    "reason_tests.rs": ["shell/herdr2_frame/new_space_tests.rs"],
     "hosts/test_support.rs": [
         "actions/herdr_keys/host_tests.rs", "shell/compact/tests.rs", "shell/herdr2_frame/new_space_tests.rs",
         "shell/herdr2_frame_tests/session.rs", "shell/rail_tests/a11y.rs", "shell/rail_tests/canvas.rs",
@@ -275,6 +276,9 @@ HELPER_USERS = {
     "shell/single_pane_tests/support.rs": [
         "shell/single_pane_tests/herdr2.rs", "shell/single_pane_tests/release.rs", "shell/single_pane_tests/rule.rs",
         "shell/single_pane_tests/split.rs", "shell/single_pane_tests/zoom.rs"],
+    "navigation_order_tests/peer.rs": [
+        "action_tests.rs", "board_tests.rs", "direct_text_recovery_tests.rs", "discard_connection_tests.rs",
+        "discard_recovery_tests.rs", "navigation_order_tests.rs"],
     # Built for tests and the Simulator QA app only (answer 1 of task 9b300954581f4554).
     "mock_peer.rs": [
         "action_tests.rs", "find/peer.rs", "mock_peer/kind.rs", "mock_peer/resize.rs", "native_menus_tests.rs",
@@ -286,12 +290,13 @@ HELPER_USERS = {
     "mock_peer/kind.rs": ["mock_peer.rs"],
     "mock_peer/resize.rs": ["mock_peer.rs"],
     "mock_peer/split.rs": ["mock_peer.rs"],
-    "mock_peer/test_end.rs": ["core_mock.rs", "mock_peer.rs"],
+    "mock_peer/test_end.rs": ["core_mock.rs", "find/peer.rs", "mock_peer.rs"],
     "mock_commands.rs": ["mock_peer.rs"],
     "core_mock.rs": ["palette/tests/entry_points.rs", "palette/tests/support.rs", "shell/herdr2_frame/new_space_tests.rs"],
     "core_mock/agent_menu.rs": ["core_mock.rs"],
     "core_mock/doc.rs": ["core_mock.rs"],
     "core_mock/history.rs": ["core_mock.rs"],
+    "core_mock/hold.rs": ["core_mock.rs"],
     "core_mock/paste.rs": ["core_mock.rs", "palette/tests/support.rs"],
     "core_mock/transport.rs": ["core_mock.rs", "core_mock/paste.rs"],
     "find/peer.rs": ["palette/tests/input.rs"],

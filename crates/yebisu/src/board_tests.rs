@@ -2,7 +2,8 @@ use super::*;
 #[path = "board_tests/hidden_core.rs"]
 mod hidden_core;
 
-use sheprd_client::ClientEvent;
+use crate::navigation_order_tests::peer::{Bench, HOST, Say, bench};
+use sheprd_client::{ClientEvent, protocol::ClientMessage};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -198,16 +199,14 @@ fn check_navigation(
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap_or_else(|e| panic!("receipt: {e}"));
         match message {
-            sheprd_client::protocol::ClientMessage::ClientShellEndpointRequest {
-                request, ..
-            } => {
+            ClientMessage::ClientShellEndpointRequest { request, .. } => {
                 let value: serde_json::Value =
                     serde_json::from_str(&request).unwrap_or_else(|e| panic!("request: {e}"));
                 assert_eq!(value["method"], method);
                 assert_eq!(value["params"][field], id);
                 break;
             }
-            sheprd_client::protocol::ClientMessage::ClientShellPaneInput { .. } => {
+            ClientMessage::ClientShellPaneInput { .. } => {
                 panic!("navigation synthesized terminal input")
             }
             _ => {}
@@ -428,7 +427,38 @@ fn api_error_releases_barrier_and_is_visible() {
     });
     finish_navigation(&mut terminal);
     assert!(terminal.navigating.is_none());
-    assert!(terminal.live.status.contains("missing target"));
+    let refused = terminal.live.refused.as_deref().unwrap_or_default();
+    assert!(refused.contains("missing target"), "{refused}");
+}
+
+/// A host that started again counts its revisions anew, so nothing of its boot
+/// may end a move of the old one.
+#[test]
+fn a_snapshot_of_another_boot_ends_no_move() {
+    let mut state = live();
+    let moved = |boot: &str, pane: &str| {
+        let mut moved = snapshot(&live())
+            .cloned()
+            .unwrap_or_else(|| panic!("snapshot"));
+        (moved.boot_id, moved.revision) = (boot.into(), 9);
+        moved.focused_pane_id = Some(pane.into());
+        ClientEvent::Snapshot(Arc::new(moved))
+    };
+    state.begin_navigation(Some(Navigation {
+        boot: "boot-v1".into(),
+        revision: 7,
+        target: Target::Agent("w1:p2".into()),
+        request: "move".into(),
+    }));
+    state.apply(moved("boot-v2", "w1:p2"));
+    state.apply(moved("boot-v2", "w1:p3"));
+    state.apply(ClientEvent::Response {
+        request_id: "move".into(),
+        response: serde_json::json!({"result":{}}),
+    });
+    assert_eq!(state.observed_navigation, None);
+    state.apply(moved("boot-v1", "w1:p3"));
+    assert_eq!(state.observed_navigation, Some(("move".into(), 9)));
 }
 
 #[test]
@@ -599,4 +629,181 @@ fn peer_faults_cannot_pass_move_check() {
             state.status
         );
     }
+}
+
+const OTHER: &str = "other";
+
+/// `OTHER` connected to a recorded peer behind the shown bench host, and what
+/// that peer receives.
+fn with_other_host(bench: &mut Bench) -> std::sync::mpsc::Receiver<ClientMessage> {
+    let (client, wire) =
+        crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+    bench.with(|this, _, _| {
+        this.select_host(OTHER);
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+    });
+    reaches_first_pane(bench, OTHER);
+    bench.with(|this, _, _| this.select_host(HOST));
+    reaches_first_pane(bench, HOST);
+    wire
+}
+
+fn reaches_first_pane(bench: &mut Bench, host: &str) {
+    bench.wait("the host is shown and takes text", |bench| {
+        bench.poll();
+        let live = bench.with(|this, _, _| this.terminal.live.surface.is_some());
+        live && bench.typing_goes_to().as_deref() == Some("w1:p1")
+    });
+    assert_eq!(shown(bench).host, host);
+}
+
+/// What the owner sees of the shown host.
+#[derive(Debug, PartialEq)]
+struct Shown {
+    host: String,
+    status: String,
+    tabs: Vec<String>,
+    focused: Option<String>,
+    surface: Option<u64>,
+    pending: bool,
+}
+fn shown(bench: &mut Bench) -> Shown {
+    bench.with(|this, _, _| {
+        let live = &this.terminal.live;
+        let snapshot = snapshot(live);
+        Shown {
+            host: this.terminal.reconnect.target.clone(),
+            status: live.status.clone(),
+            tabs: snapshot.map_or_else(Vec::new, |s| {
+                s.tabs.iter().map(|tab| tab.tab_id.clone()).collect()
+            }),
+            focused: snapshot.and_then(|s| s.focused_pane_id.clone()),
+            surface: live.surface.as_ref().map(|s| s.projection_revision),
+            pending: this.terminal.navigating.is_some(),
+        }
+    })
+}
+
+/// dc-p7/7.5 and 7.6: New tab and Split right wait for their answer when the
+/// connection ends or the owner shows another host. The answer and the new
+/// frame that come after that change nothing the owner sees.
+#[gpui::test]
+fn a_late_reply_never_changes_the_host_on_screen(cx: &mut gpui::TestAppContext) {
+    for (button, new_pane) in [("shell-new-tab", "w1:p4"), ("shell-split", "w1:p5")] {
+        // 7.6: the owner shows the other host before the answer.
+        let what = format!("dc-p7/7.6 {button}");
+        let mut switched = bench(cx, &[]);
+        let wire = with_other_host(&mut switched);
+        switched.click(button);
+        switched.requested(1);
+        switched.click("sidebar-host-other");
+        reaches_first_pane(&mut switched, OTHER);
+        let before = shown(&mut switched);
+        assert!(
+            !before.pending,
+            "{what}: the command is pending on the other host"
+        );
+        switched.say(&[
+            Say::Snapshot(new_pane, 8),
+            Say::Surface(new_pane, 8),
+            Say::Answer,
+        ]);
+        switched.poll();
+        assert_eq!(shown(&mut switched), before, "{what}: the shown host");
+        switched.with(|this, _, _| {
+            let hidden = &this.board.hidden[HOST];
+            assert!(hidden.navigating.is_none(), "{what}: still pending");
+            let focused = snapshot(&hidden.live).and_then(|s| s.focused_pane_id.as_deref());
+            assert_eq!(focused, Some(new_pane), "{what}: positive control");
+        });
+        switched.commit("only-other");
+        switched.with(|this, _, _| crate::discard_recovery_tests::sentinel(this, "w1:p1"));
+        assert_eq!(
+            crate::discard_recovery_tests::receive(&wire, "w1:p1"),
+            [sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
+                "only-other".into()
+            )],
+            "{what}: the shown host gets the text"
+        );
+        assert_eq!(
+            switched.received(),
+            [""; 0],
+            "{what}: the left host got input"
+        );
+
+        // 7.5: the connection ends before the answer, and the app has a new one.
+        let what = format!("dc-p7/7.5 {button}");
+        let mut lost = bench(cx, &[]);
+        let _wire = with_other_host(&mut lost);
+        lost.click(button);
+        lost.requested(1);
+        let (old, request) = lost.with(|this, _, _| {
+            let inbox = this.terminal.link.inbox.clone();
+            let request = this.terminal.navigating.as_ref().map(|n| n.request.clone());
+            (inbox, request.unwrap_or_else(|| panic!("no command")))
+        });
+        let (client, wire) =
+            crate::mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+        lost.with(|this, _, cx| {
+            this.terminal.test_client = Some(client);
+            this.connect_terminal(cx);
+        });
+        reaches_first_pane(&mut lost, HOST);
+        let before = shown(&mut lost);
+        // What the old reader still had in its queue when the link ended.
+        let mut late = before_the_loss();
+        late.revision = 8;
+        late.focused_pane_id = Some(new_pane.into());
+        {
+            let mut old = old.lock().unwrap_or_else(|e| panic!("lock: {e}"));
+            old.apply(ClientEvent::Response {
+                request_id: request,
+                response: serde_json::json!({"result": {}}),
+            });
+            old.apply(ClientEvent::Snapshot(Arc::new(late)));
+            old.apply(ClientEvent::Surface(Arc::new(crate::mock_peer::surface(8))));
+        }
+        lost.poll();
+        assert_eq!(shown(&mut lost), before, "{what}: the shown host");
+        assert_eq!(before.host, HOST, "{what}");
+        assert!(
+            !before.pending,
+            "{what}: the command outlived its connection"
+        );
+        lost.commit("fresh");
+        lost.with(|this, _, _| crate::discard_recovery_tests::sentinel(this, "w1:p1"));
+        assert_eq!(
+            crate::discard_recovery_tests::receive(&wire, "w1:p1"),
+            [sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
+                "fresh".into()
+            )],
+            "{what}: the new connection gets the text"
+        );
+        assert!(
+            lost.inputs.is_empty(),
+            "{what}: the old connection got input"
+        );
+
+        // 7.5: the host closes the connection and no answer ever comes.
+        let mut closed = bench(cx, &[]);
+        let _wire = with_other_host(&mut closed);
+        closed.click(button);
+        closed.requested(1);
+        closed.hang_up();
+        let after = shown(&mut closed);
+        assert_eq!(after.host, HOST, "{what}: closed by the host");
+        assert!(!after.pending, "{what}: closed by the host");
+        assert!(
+            after.status.starts_with("Disconnected"),
+            "{what}: {}",
+            after.status
+        );
+    }
+}
+
+fn before_the_loss() -> ClientShellSnapshot {
+    snapshot(&live())
+        .cloned()
+        .unwrap_or_else(|| panic!("snapshot"))
 }

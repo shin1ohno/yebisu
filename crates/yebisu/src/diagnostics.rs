@@ -219,6 +219,26 @@ fn allowed(value: &str) -> Option<&'static str> {
         .find(|code| *code == value)
 }
 
+/// Whether the log may hold `code`, for the device session's check of the
+/// file (`device_check/auto.rs`).
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn is_code(code: &str) -> bool {
+    allowed(code).is_some()
+}
+
+/// Every code that the log may hold, for the same check.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn codes() -> impl Iterator<Item = &'static str> {
+    let all = CODES.iter().chain(UIKIT_CODES);
+    all.chain(crate::text_gate::CODES).copied()
+}
+
+/// Where the log's older half is after a rotation, for the same check.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn rotated(path: &Path) -> PathBuf {
+    Writer::previous(path)
+}
+
 /// Callers may supply only program-owned static codes. The subscriber checks
 /// the allowlist again and ignores all other fields, messages and span data.
 pub(crate) fn record(code: &'static str) {
@@ -285,6 +305,17 @@ fn is_receipt(_: &str) -> bool {
     false
 }
 
+/// What herdr-uikit traces for the device session: who made a text callback,
+/// never its text. Nothing of it goes into the log.
+#[cfg(any(test, feature = "device-check"))]
+use crate::device_check::recorder::trace::{heard, hears};
+#[cfg(not(any(test, feature = "device-check")))]
+const fn hears(_: &Metadata<'_>) -> bool {
+    false
+}
+#[cfg(not(any(test, feature = "device-check")))]
+const fn heard(_: &tracing::Event<'_>) {}
+
 struct Capture {
     codes: SyncSender<&'static str>,
     /// Fixed before the subscriber is installed, so the callsite interest
@@ -302,7 +333,7 @@ impl Visit for Code {
 }
 impl Subscriber for Capture {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.is_event() && accepts(metadata.target(), self.receipts)
+        metadata.is_event() && (accepts(metadata.target(), self.receipts) || hears(metadata))
     }
     fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
         span::Id::from_u64(1)
@@ -313,6 +344,10 @@ impl Subscriber for Capture {
         if !self.enabled(event.metadata()) {
             return;
         }
+        if hears(event.metadata()) {
+            heard(event);
+            return;
+        }
         if is_receipt(event.metadata().target()) {
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             crate::qa_ax::input::capture(event);
@@ -321,6 +356,7 @@ impl Subscriber for Capture {
         let mut code = Code(None);
         event.record(&mut code);
         if let Some(code) = code.0 {
+            check_tap!(@diagnostic(code));
             // A full/disconnected queue drops diagnostics; never stalls the UI.
             let _ = self.codes.try_send(code);
         }
@@ -369,8 +405,9 @@ impl Writer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f64();
+        let ms = process_ms();
         let mut line = serde_json::to_vec(&serde_json::json!({
-            "event": code, "time": time, "pid": std::process::id(), "ms": process_ms()
+            "event": code, "time": time, "pid": std::process::id(), "ms": ms
         }))?;
         line.push(b'\n');
         if self.bytes + line.len() as u64 > MAX_BYTES {
@@ -391,6 +428,11 @@ impl Writer {
         if let Some(file) = &mut self.file {
             file.write_all(&line)?;
             self.bytes += line.len() as u64;
+            check_tap!(yebisu_check::event::Event::Log {
+                code: code.into(),
+                time: time.to_string(),
+                at_ms: ms,
+            });
         }
         Ok(())
     }
@@ -413,7 +455,7 @@ fn process_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]

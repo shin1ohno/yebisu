@@ -232,8 +232,8 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
                         .as_ref()
                         .unwrap_or_else(|| panic!());
                     (
-                        selection.surface_text(surface, false),
-                        selection.surface_text(surface, true),
+                        selection.surface_text(surface),
+                        selection.surface_one_line(surface, false),
                     )
                 });
                 program_writes(&view, cx, &wire, "tick");

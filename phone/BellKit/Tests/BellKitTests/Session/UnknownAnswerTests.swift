@@ -35,11 +35,11 @@ struct UnknownAnswerTests {
             )
         }
 
-        func standing() async -> QuestionInbox.Standing? { await session.snapshot.inbox.item(question)?.standing }
+        func standing() async -> QuestionInbox.Standing? { await session.settledInbox().item(question)?.standing }
 
         /// What the owner's watch gets from this phone.
         func wristCount() async -> Int {
-            WatchQuestions(await session.snapshot.inbox, of: SampleWorld.hub, hubNowMs: start).entries.count
+            WatchQuestions(await session.settledInbox(), of: SampleWorld.hub, hubNowMs: start).entries.count
         }
     }
 

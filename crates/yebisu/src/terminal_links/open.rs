@@ -7,7 +7,7 @@
 //! keyboard request and no byte for the terminal. A press it does not take
 //! (no Command, or no link under it) goes on as before.
 use super::{Link, Refusal, Target, pane_hyperlink_at, pane_link_at, plain};
-use crate::{actions::KeyStatus, app::Smoke};
+use crate::app::Smoke;
 use gpui::{Context, MouseDownEvent, Pixels, Point, Window};
 use sha2::{Digest, Sha256};
 use sheprd_client::protocol::PaneSurfaceFrame;
@@ -43,7 +43,7 @@ impl Smoke {
                 ..
             }) => {
                 if self.resolve_link(&surface, cell, super::resolve::Purpose::CommandOpen) {
-                    self.link_status("Checking where the address ends…".into());
+                    self.terminal.note("Checking where the address ends…");
                 } else {
                     self.refuse_link(&Refusal::Unproven);
                 }
@@ -95,10 +95,6 @@ impl Smoke {
         Some((surface, (column, row), link))
     }
 
-    pub(super) fn link_status(&mut self, text: String) {
-        self.actions.key_status = Some(KeyStatus::new(text, &self.terminal, self.board.selection));
-    }
-
     /// Opens `url`; `joined` is the whole address when Herdr, or a Herdr 2
     /// frame's soft-wrap marks, proved that it wraps, which the status line
     /// then shows, since no row shows it whole.
@@ -112,9 +108,12 @@ impl Smoke {
         // `openURL:options:completionHandler:` on the main thread (herdr-uikit
         // platform/system.rs), which returns at once; the system opens the
         // default browser. The address is passed as shown, never to a shell.
-        cx.open_url(url);
+        if !check_guard!(stays_here()) {
+            cx.open_url(url);
+        }
+        check_tap!(@opened(&self.terminal.reconnect.target, url));
         let host = plain::host(url).unwrap_or_default().to_owned();
-        self.link_status(match joined {
+        self.terminal.note(&match joined {
             Some(whole) => format!("Opening {whole}"),
             None => format!("Opening {host} in the browser"),
         });
@@ -140,7 +139,7 @@ impl Smoke {
         crate::qa_ax::report("url_refused_last", || serde_json::json!(reason));
         self.observation
             .record(serde_json::json!({"kind": "url-refused", "reason": reason}));
-        self.link_status(reason);
+        self.terminal.refuse(reason);
     }
 }
 

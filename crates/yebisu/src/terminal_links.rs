@@ -23,7 +23,7 @@ mod plain;
 pub(crate) mod qa;
 pub(crate) mod resolve;
 pub(crate) mod touch;
-mod wrap;
+pub(crate) mod wrap;
 
 use crate::handoff::cells::continuations;
 pub(crate) use hover::Hover;
@@ -317,4 +317,4 @@ fn text_link(
 
 #[cfg(test)]
 #[path = "terminal_links_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -153,7 +153,7 @@ impl Smoke {
         self.shell.herdr2.new_space.is_some()
     }
 
-    fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.herdr2.new_space = None;
         #[cfg(all(target_os = "ios", not(test)))]
         self.shell.herdr2.host_probe.take();
@@ -199,7 +199,7 @@ impl Smoke {
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
                 if started {
-                    let _ = self.try_core_command(crate::core::Command::NewDocSpace);
+                    self.core_command(crate::core::Command::NewDocSpace);
                 }
             }
         }
@@ -268,7 +268,7 @@ impl Smoke {
             .any(|action| action.info.command == Workspace && action.available)
         {
             if let Err(error) = self.run_action(Workspace) {
-                self.terminal.live.status = error.to_string();
+                self.terminal.refuse(error);
             }
             return;
         }
@@ -293,7 +293,7 @@ impl Smoke {
                             .any(|action| action.info.command == Workspace && action.available);
                         if ready {
                             if let Err(error) = this.run_action(Workspace) {
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                             cx.notify();
                         }
@@ -306,7 +306,8 @@ impl Smoke {
             }
             let _ = weak.update(cx, |this, cx| {
                 if this.terminal.reconnect.target == host && this.board.selection == selection {
-                    this.terminal.live.status = "Herdr 1 did not connect to create a space".into();
+                    this.terminal
+                        .refuse("Herdr 1 did not connect to create a space");
                     cx.notify();
                 }
             });
@@ -500,6 +501,7 @@ impl Smoke {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close_new_space(window, cx);
+                    this.keep_closing_press("escape", window);
                 }
                 cx.stop_propagation();
                 window.prevent_default();

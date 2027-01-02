@@ -22,6 +22,8 @@ lint-ios:
 
 test:
     python3 scripts/guarded.py cargo test --locked --workspace
+    # The try-it page's judge is a workspace of its own and follows yebisu-check.
+    python3 scripts/guarded.py cargo check --locked --manifest-path device-check/page/judge/Cargo.toml --target-dir target/page-host
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
 
@@ -51,6 +53,35 @@ ios-p2:
 
 ipad:
     python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U
+
+# The app with the guided device session in it (docs/device-session.md); same identifier, hosts and keys as `just ipad`.
+ipad-session:
+    python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --session --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U
+
+# What the sessions on the iPad recorded, into target/device-check/.
+ipad-session-results:
+    bash scripts/ios/device.sh --session-results "$PWD/target/device-check" --device M5
+
+# The throw-away host of the visit with a prepared host: made on this Mac and told to the iPad.
+ipad-session-host *args:
+    bash scripts/device_check/host.sh prepare --out "$PWD/target/device-check/host.json" {{args}}
+    bash scripts/ios/device.sh --session-host "$PWD/target/device-check/host.json" --device M5
+
+# What the prepared host received, into the newest collected session, and then all of it away.
+ipad-session-host-end:
+    bash scripts/device_check/host.sh log --into "$(ls -d "$PWD"/target/device-check/*/ | tail -1)"
+    bash scripts/device_check/host.sh remove
+    echo '{}' >"$PWD/target/device-check/host.json"
+    bash scripts/ios/device.sh --session-host "$PWD/target/device-check/host.json" --device M5
+    rm -f "$PWD/target/device-check/host.json"
+
+# Once: the identifier of the app that yebisu replaces, and its last signed bundle. Kept in target/ only.
+ipad-session-old-app id bundle="":
+    python3 -I -B scripts/ios/device_session.py old-app "$PWD/target/device-check" {{id}} {{bundle}}
+
+# On the Mac, after `just mac`: what its runs did, and four questions about the dialogs macOS showed.
+mac-results:
+    python3 -I -B scripts/ios/device_session.py mac "$PWD/target/device-check" --log "$PWD/target/disk.log"
 
 ipad-history $RUN_ID:
     python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$PWD/target/history-runs" --run-id "$RUN_ID" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
@@ -96,6 +127,10 @@ ios-search:
 # Close the window and open it again, twice, as a Mac does (docs/mac-check.md).
 ios-reopen:
     python3 scripts/guarded.py python3 scripts/ios/reopen-check.py
+
+# The guided device session under the Simulator's UIKit (docs/ci-simulator.md); no item of the device checks changes.
+ios-session:
+    python3 scripts/guarded.py python3 scripts/ios/session-check.py
 
 # Validate this branch against the release changelog rules.
 check-commits:

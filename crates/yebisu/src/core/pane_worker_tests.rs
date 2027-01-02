@@ -374,3 +374,89 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// The layout file is the iPad's own. When it cannot be written, here because
+/// its folder is gone, the panes and the connection go on and the user hears
+/// of it.
+#[gpui::test]
+fn a_layout_that_cannot_be_saved_ends_no_connection(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("unsaved"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view, &rig);
+    rig.until(cx, "first pane", |live| live.status.contains("1 pane(s)"));
+    std::fs::remove_dir_all(&rig.root).unwrap_or_else(|e| panic!("remove: {e}"));
+    std::fs::write(&rig.root, b"no folder").unwrap_or_else(|e| panic!("write: {e}"));
+    for count in [2, 3] {
+        rig.view.update(cx, |this, _| this.terminal.end_reason());
+        rig.send(cx, Command::SplitInDirection(false));
+        let want = format!("{count} pane(s)");
+        rig.until(cx, &want, |live| live.status.contains(&want));
+        let said = rig.view.read_with(cx, |this, _| {
+            let reason = this.terminal.reason();
+            reason.unwrap_or_default().to_owned()
+        });
+        assert!(
+            said.starts_with("Layout not saved on this iPad: "),
+            "{want}: {said:?}"
+        );
+    }
+    rig.stop(cx);
+    let _ = std::fs::remove_file(&rig.root);
+}
+
+/// The last tab of a named space was closed, and the host does not say what
+/// still runs there: the connection and the space stay, and the space goes
+/// once the host answers (docs/herdr2-empty-space.md).
+#[test]
+fn an_empty_space_that_cannot_be_listed_ends_no_connection() {
+    use super::{SessionTarget, vacate};
+    use std::sync::{Arc, Mutex, PoisonError};
+    let host = crate::core_mock::Host::default();
+    host.set_live(&[]);
+    let (backend, _receipts) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+    let name = "space-not-listed";
+    vacate::set_test_stopper(name, Arc::new(|_, _| Ok(vacate::Stopped::Done)));
+    let inbox = Arc::new(Mutex::new(crate::live::Live::default()));
+    let target = SessionTarget {
+        host: name.into(),
+        name: "work".into(),
+        focus: None,
+        expected_core_id: None,
+        initial_doc_selection: None,
+    };
+    let session = Session::start_named(
+        target,
+        1,
+        inbox.clone(),
+        move || Ok(backend),
+        None,
+        Mailbox::detached(),
+        Default::default(),
+    )
+    .unwrap_or_else(|e| panic!("start: {e}"));
+    let says = |what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let live = inbox.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if live.status.contains(what) {
+                return live.connected;
+            }
+            assert!(Instant::now() < deadline, "{what}: {}", live.status);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert!(says("1 pane(s)"));
+    let refusal = serde_json::json!({"code": -32000, "message": "not today"});
+    host.runs().refuse("terminal.list", refusal);
+    session
+        .send(Command::CloseTab("t1".into()))
+        .unwrap_or_else(|e| panic!("close: {e}"));
+    assert!(says("No tabs"), "the connection ended");
+    host.runs().serve();
+    says("space work removed");
+}

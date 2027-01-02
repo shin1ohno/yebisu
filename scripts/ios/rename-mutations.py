@@ -60,7 +60,7 @@ CASES = [
      T + "confirm::confirmed_until_a_newer_snapshot"),
     # B-8 (b): a failure is not reported.
     ("failure-unreported", "shell/rename/send.rs",
-     '                self.terminal.live.status = format!("Rename failed: {reason}");\n', "",
+     '                self.terminal.refuse(format!("Rename failed: {reason}"));\n', "",
      T + "confirm::error_restores_and_reports"),
     # B-8 (c): a disconnect keeps the pending name.
     ("disconnect-keeps-pending", "shell/rename/send.rs",

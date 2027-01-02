@@ -6,7 +6,7 @@ mod surface;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
-    terminal_painter::TerminalPainter, theme::Theme,
+    shell::HerdrKind, terminal_painter::TerminalPainter, theme::Theme,
 };
 use gpui::{AnyElement, ClipboardItem, Context, div, font, prelude::*, rgb};
 use sheprd_client::{ConnectOptions, ConnectTarget};
@@ -23,8 +23,13 @@ pub(crate) struct TerminalView {
     pub core_test_backend: Option<sheprd_core_client::CoreBackend>,
     #[cfg(test)]
     pub test_client: Option<sheprd_client::Client>,
+    /// The catalog's keys as on the iPad, whatever system runs the test.
+    #[cfg(test)]
+    pub ipad_keys: bool,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
+    /// Why the user's last act here had no effect.
+    pub(crate) reason: Option<crate::reason::Reason>,
     pub painter: TerminalPainter,
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
@@ -77,53 +82,68 @@ impl TerminalView {
         window.invalidate_character_coordinates();
     }
 
+    /// Every paint asks again until the size is sent. A size that cannot be
+    /// sent is no news: its error would replace why the link ended, which is
+    /// what the status line has to say.
     pub(crate) fn resize_if_ready(&mut self, options: ConnectOptions) {
         if self.navigating.is_some() || self.size == Some(options) {
             return;
         }
         if let Some(core) = &self.core {
-            if let Ok(size) =
-                sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
+            let size = options.surface_size;
+            if let Ok(size) = sheprd_backend::Size::new(size.cols, size.rows)
+                && core.send(crate::core::Command::Resize(size)).is_ok()
             {
-                match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
-                    Err(e) => self.live.status = e.to_string(),
-                }
+                self.size = Some(options);
             }
             return;
         }
-        if let (Some(handle), Some(snapshot)) = (&self.link.handle, &self.live.snapshot) {
-            match handle.resize(&snapshot.boot_id, options) {
-                Ok(()) => self.size = Some(options),
-                Err(e) => self.live.status = e.to_string(),
-            }
+        if let (Some(handle), Some(snapshot)) = (&self.link.handle, &self.live.snapshot)
+            && handle.resize(&snapshot.boot_id, options).is_ok()
+        {
+            self.size = Some(options);
         }
     }
     pub(crate) fn restore_stop_reason(&mut self) {
         self.live.version_mismatch = self.link.stop_reason.clone();
-        if let Some(reason) = self.link.stop_reason.get() {
-            self.live.status = format!("Version mismatch: {reason:?}");
+        if let Some(why) = self.mismatch() {
+            self.live.status.clone_from(&why);
+            self.refuse(why);
         }
     }
 }
 impl Smoke {
+    /// Dials the host on the screen again, or the one in the setup field
+    /// while no terminal is open.
     pub(crate) fn connect_terminal(&mut self, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.connect_terminal_inner(cx))
+        let (target, kind) = if self.terminal.open {
+            (self.terminal.reconnect.target.clone(), None)
+        } else {
+            (
+                self.setup_input.text.trim().to_owned(),
+                Some(HerdrKind::Herdr1),
+            )
+        };
+        self.input_transition(|this| this.dial_terminal(target, kind, cx));
     }
-    fn connect_terminal_inner(&mut self, cx: &mut Context<Self>) {
+    /// Shows `target`, which the user chose in the Hosts sheet, and dials it,
+    /// whatever host is on the screen: that one is left connected, as by a
+    /// tap on a row of another host.
+    pub(crate) fn open_host(&mut self, target: String, kind: HerdrKind, cx: &mut Context<Self>) {
+        match kind {
+            HerdrKind::Herdr1 => {
+                self.input_transition(|this| this.dial_terminal(target, Some(kind), cx));
+            }
+            HerdrKind::Herdr2 => self.connect_core_of(target, cx),
+        }
+    }
+    fn dial_terminal(&mut self, target: String, kind: Option<HerdrKind>, cx: &mut Context<Self>) {
         if self.setup.busy || self.terminal.reconnect.suspended {
             return;
         }
-        let from_setup = !self.terminal.open;
-        let target = if self.terminal.open {
-            self.terminal.reconnect.target.clone()
-        } else {
-            self.setup_input.text.trim().to_owned()
-        };
-        if from_setup {
-            self.select_host_kind(&target, crate::shell::HerdrKind::Herdr1);
-        } else {
-            self.select_host(&target);
+        match kind {
+            Some(kind) => self.select_host_kind(&target, kind),
+            None => self.select_host(&target),
         }
         self.reset_redials();
         self.start_host_connection(target, cx);
@@ -179,11 +199,19 @@ impl Smoke {
         terminal.needs_focus = true;
         #[cfg(test)]
         let test_client = terminal.test_client.take();
+        #[cfg(any(test, feature = "device-check"))]
+        crate::device_check::recorder::dialed(&target);
         let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
+        #[cfg(any(test, feature = "device-check"))]
+        let executor = cx.background_executor().clone();
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(client) = test_client {
                 return Ok(client);
+            }
+            #[cfg(any(test, feature = "device-check"))]
+            if let Some(name) = crate::device_check::practice::name(&target) {
+                return crate::device_check::practice::reach_herdr1(name, &executor).await;
             }
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             if std::env::var_os("YEBISU_TERMINAL_QA").is_some() {
@@ -285,7 +313,7 @@ impl Smoke {
             // while the terminal is closed is delivered now instead of aging out.
             if let Some(mut live) = self.terminal.link.take_update() {
                 live.clipboard.clear();
-                self.terminal.live = live;
+                self.terminal.take_live(live);
                 self.terminal.note_listed();
                 crate::board::finish_navigation(&mut self.terminal);
                 self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
@@ -295,12 +323,13 @@ impl Smoke {
         }
         if let Some(mut live) = self.terminal.link.take_update() {
             for text in live.clipboard.drain(..) {
+                check_tap!(@copying(crate::device_check::recorder::whose(self), &text));
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
-            self.terminal.live = live;
+            self.terminal.take_live(live);
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
@@ -334,8 +363,16 @@ impl Smoke {
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
+                    let before = terminal.geometry;
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
                     terminal.canvas_bounds = Some(bounds);
+                    // This draw checked the link card against the terminal as
+                    // measured before, and a paint does not draw again by
+                    // itself: a turned window kept the card until the host's
+                    // next frame.
+                    if terminal.url_actions.card.is_some() && !terminal.geometry.same_cells(&before) {
+                        cx.defer_in(window, |_, _, cx| cx.notify());
+                    }
                     let shown = terminal.coherent_frame();
                     let retained = terminal.retained_frame(selection);
                     terminal.presentation.present(shown.as_ref().map(|(_, surface)| surface));
@@ -370,6 +407,9 @@ impl Smoke {
                         && terminal.input_indicator.moved(terminal.geometry.cursor(terminal.live.surface.as_deref()));
                     #[cfg(all(target_os = "ios", target_abi = "sim"))]
                     input_mode_qa::report(terminal, &face, window);
+                    // Before the paint, so an answer about the marked text that
+                    // is painted in a new size is recorded after that size.
+                    check_tap!(@geometry(terminal, window));
                     if let Some((snapshot, surface)) = shown.as_ref() {
                         let mut highlights = this.handoff.selection.as_ref()
                             .map(|selection| selection.surface_highlights(surface))
@@ -378,11 +418,18 @@ impl Smoke {
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
                         terminal.paint_surface((snapshot, surface), &panes, &highlights, &face, &chip, window, cx);
                         terminal.paint_link_hover(surface, &panes, window);
+                        check_tap!(@painted(
+                            yebisu_check::event::Field::Terminal,
+                            terminal.painter.drawn().as_ref(),
+                            None
+                        ));
+                        check_tap!(@surface(terminal, (snapshot, surface), false, window));
                         this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.input.destination.as_ref().and_then(|d|match &d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), _=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.blocks_input(),"text_input_paused":terminal.input.requires_gesture(),"input_ready":terminal.input.ready,"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":terminal.input.composition.text,"selected":[terminal.input.composition.selected.start,terminal.input.composition.selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, &face, bounds, window, cx);
+                        check_tap!(@surface(terminal, (&frame.0, &frame.1), true, window));
                     }
                     (true, moved)
                 });
@@ -586,6 +633,13 @@ impl Smoke {
                             if !this.front_layers.covers(event.position, window)
                                 && this.url_card_outside_down(cx)
                             {
+                                this.handoff.foreign_press = true;
+                                return;
+                            }
+                            // The second tap of a double tap whose first one
+                            // closed a card or a menu here: taken as the
+                            // terminal's own, it selects a cell and typing stops.
+                            if event.click_count > 1 && this.handoff.foreign_press {
                                 return;
                             }
                             // iPadOS treats a Control-click as a secondary click.

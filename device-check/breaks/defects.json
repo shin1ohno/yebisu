@@ -1,0 +1,217 @@
+[
+ {
+  "id": "defect-refusal-ends-the-connection",
+  "file": "crates/yebisu/src/core/worker/acts.rs",
+  "old": "            Err(error) if !self.backend.core().is_lost() => {",
+  "new": "            Err(error) if self.backend.core().is_lost() => {",
+  "tests": [
+   "core_act_tests::an_act_that_the_host_refuses_ends_alone",
+   "core_act_tests::an_act_that_the_host_never_answers_ends_alone",
+   "core_act_tests::a_closed_tab_stays_when_the_next_one_is_refused",
+   "core_act_tests::a_changed_layout_that_is_refused_ends_nothing"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-refused-act-leaves-its-tab",
+  "file": "crates/yebisu/src/core/worker/acts.rs",
+  "old": "                (*workspace, *doc) = before;\n",
+  "new": "                drop(before);\n",
+  "tests": [
+   "core_act_tests::an_act_that_the_host_refuses_ends_alone"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-refused-act-leaves-its-terminal",
+  "file": "crates/yebisu/src/core/worker/tab_commands.rs",
+  "old": "    if !backend.core().is_lost()\n        && let Err(error) = backend.kill(id)",
+  "new": "    if backend.core().is_lost()\n        && let Err(error) = backend.kill(id)",
+  "tests": [
+   "core_act_tests::an_act_that_the_host_refuses_ends_alone"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-refusal-is-not-told",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "                    if let Done::Refused(error) | Done::Partly(error) = done {\n                        command_error = Some(error);\n",
+  "new": "                    if let Done::Refused(error) | Done::Partly(error) = done {\n                        drop(error);\n",
+  "tests": [
+   "core_act_tests::an_act_that_the_host_refuses_ends_alone",
+   "core_act_tests::an_act_that_the_host_never_answers_ends_alone",
+   "core_act_tests::a_closed_tab_stays_when_the_next_one_is_refused"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-unsaved-layout-ends-the-connection",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "        told.get_or_insert_with(|| format!(\"Layout not saved on this iPad: {error}\"));\n",
+  "new": "        *told = None;\n        return false;\n",
+  "tests": [
+   "core::pane_worker_tests::a_layout_that_cannot_be_saved_ends_no_connection"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-refused-change-is-never-drawn",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "        if again.due(Instant::now()) {\n            doc_seen = 0;\n",
+  "new": "        if again.due(Instant::now()) {\n",
+  "tests": [
+   "core_act_tests::a_changed_layout_that_is_refused_ends_nothing"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-unwritten-tab-leaves-its-terminal",
+  "file": "crates/yebisu/src/core/doc_tabs.rs",
+  "old": "        if let Err(error) = backend.core().kill(terminal) {\n            tracing::warn!(%error, \"End a",
+  "new": "        if false && let Err(error) = backend.core().kill(terminal) {\n            tracing::warn!(%error, \"End a",
+  "tests": [
+   "core_act_tests::a_tab_that_cannot_be_written_leaves_no_terminal"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-unlisted-space-ends-the-connection",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "        Err(error) if !backend.core().is_lost() => {\n            tracing::warn!(%error, %name, \"List",
+  "new": "        Err(error) if backend.core().is_lost() => {\n            tracing::warn!(%error, %name, \"List",
+  "tests": [
+   "core::pane_worker_tests::an_empty_space_that_cannot_be_listed_ends_no_connection"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-early-read-takes-the-split-back",
+  "file": "crates/yebisu/src/core/herdr_doc_sync.rs",
+  "old": "        snapshot.stats.finished < self.sent.load(Ordering::Acquire)\n",
+  "new": "        snapshot.stats.finished > self.sent.load(Ordering::Acquire)\n",
+  "tests": [
+   "core_act_tests::a_split_stays_when_the_document_is_read_before_it_has_it"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-shown-space-is-drawn-anew",
+  "file": "crates/yebisu/src/core/worker/acts.rs",
+  "old": "                if before == shown(workspace) {\n",
+  "new": "                if false && before == shown(workspace) {\n",
+  "tests": [
+   "core_act_tests::what_follows_a_tap_on_what_is_shown_arrives"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-pane-in-use-is-focused-anew",
+  "file": "crates/yebisu/src/core/worker/acts.rs",
+  "old": "                if saved.active == index {\n",
+  "new": "                if false && saved.active == index {\n",
+  "tests": [
+   "core_act_tests::what_follows_a_tap_on_what_is_shown_arrives"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-agent-in-use-is-focused-anew",
+  "file": "crates/yebisu/src/core/worker/tab_commands.rs",
+  "old": "        } else if saved.active == pane {\n",
+  "new": "        } else if false && saved.active == pane {\n",
+  "tests": [
+   "core_act_tests::what_follows_a_tap_on_what_is_shown_arrives"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-late-paste-says-nothing",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "                        command_error = Some(PASTE_TARGET_CHANGED.into());\n",
+  "new": "                        drop(event);\n",
+  "tests": [
+   "core_act_tests::what_follows_a_tap_on_another_pane_waits_for_it"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-sheet-opens-the-host-under-it",
+  "file": "crates/yebisu/src/shell/hosts_sheet.rs",
+  "old": "        self.open_host(host, kind, cx);\n",
+  "new": "        drop(host);\n        match kind {\n            HerdrKind::Herdr1 => self.connect_terminal(cx),\n            HerdrKind::Herdr2 => self.connect_core(cx),\n        }\n",
+  "tests": [
+   "shell::hosts_sheet::tests::open_other::the_host_chosen_over_a_terminal_is_the_one_that_opens"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-blank-before-a-wide-glyph-ends-the-line",
+  "file": "crates/yebisu/src/terminal_links/wrap.rs",
+  "old": "        } else if self.spacer(row) || (marked && self.blank_above_wide(row)) {\n            End::Spacer\n",
+  "new": "        } else if self.spacer(row) || (marked && self.blank_above_wide(row)) {\n            End::Line\n",
+  "tests": [
+   "handoff_cjk_tests::copy_as_one_line_drops_the_blank_before_a_wide_character"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-half-a-wide-glyph-is-a-blank",
+  "file": "crates/yebisu/src/terminal_links/wrap.rs",
+  "old": "            !blank(&end[before]) || continuations(end)[before]\n",
+  "new": "            !blank(&end[before])\n",
+  "tests": [
+   "handoff_cjk_tests::copy_as_one_line_drops_the_blank_before_a_wide_character"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-space-at-the-edge-is-lost",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "            if end == edge && goes_on == End::Line {\n",
+  "new": "            if end == edge {\n",
+  "tests": [
+   "handoff_cjk_tests::copy_as_one_line_keeps_a_space_at_the_edge_on_herdr2"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-full-row-is-joined-on-herdr2",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "            let guessed = previous_filled && !area.marks(&(row..=row));\n",
+  "new": "            let guessed = previous_filled;\n",
+  "tests": [
+   "handoff_cjk_tests::only_herdr2_tells_a_line_that_ends_before_the_edge"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-detach-takes-the-focus",
+  "file": "crates/yebisu/src/core_view.rs",
+  "old": "        self.terminal_focus.focus(window, cx);\n        cx.notify();\n    }\n    pub(crate) fn detach_core(&mut self) {",
+  "new": "        window.blur(cx);\n        cx.notify();\n    }\n    pub(crate) fn detach_core(&mut self) {",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_detach"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-no-session-stops-the-apps-own-commands",
+  "file": "crates/yebisu/src/actions.rs",
+  "old": "    terminal.open\n        && terminal\n            .live\n            .surface\n",
+  "new": "    terminal.open\n        && (!terminal.core_mode || terminal.core.is_some())\n        && terminal\n            .live\n            .surface\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_detach"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-refused-choice-is-not-counted",
+  "file": "crates/yebisu/src/palette/controller.rs",
+  "old": "        if !row.available {\n            self.actions.palette.refusals = refusals;\n",
+  "new": "        if !row.available {\n",
+  "tests": [
+   "actions::availability_tests::herdr2_rows::return_or_a_tap_on_a_disabled_row_sends_nothing"
+  ],
+  "items": []
+ }
+]
