@@ -239,6 +239,17 @@ impl Tape {
             text: Some(text.into()),
             types: Vec::new(),
             own: Some(true),
+            put: Some(false),
+        })
+    }
+    /// Somebody else put something there: the session, or iPadOS and the other apps.
+    pub fn puts(self, change: i64, session: bool) -> Self {
+        self.add(Event::Clipboard {
+            change,
+            text: None,
+            types: vec!["public.utf8-plain-text".into()],
+            own: Some(false),
+            put: Some(session),
         })
     }
 

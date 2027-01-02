@@ -66,9 +66,6 @@ impl Run {
                 };
                 match there {
                     Ok(true) => {
-                        if matches!((act, wait), (Act::CopyImage { .. }, Wait::Done(_))) {
-                            recorder::put_on_the_pasteboard();
-                        }
                         self.waiting = None;
                         self.stirred = self.stirred.max(now);
                     }
@@ -111,9 +108,6 @@ impl Run {
                         }
                         _ => copying.map(Wait::Done),
                     };
-                    if matches!(act, Act::CopyText { .. }) {
-                        recorder::put_on_the_pasteboard();
-                    }
                     self.touched.extend(option(&act).map(str::to_owned));
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                 }),
@@ -192,7 +186,6 @@ impl Run {
     ) -> Result<()> {
         let turn = self.turn();
         acts::perform(app, copy, &turn, cx)?;
-        recorder::put_on_the_pasteboard();
         Ok(())
     }
 }

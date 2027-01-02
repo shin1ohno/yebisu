@@ -41,6 +41,7 @@ fn holds(types: &[&str]) -> Tape {
         text: None,
         types: types.iter().map(|name| (*name).to_owned()).collect(),
         own: Some(false),
+        put: None,
     })
 }
 
@@ -56,6 +57,7 @@ fn clipboard(tape: Tape, text: Option<&str>) -> Tape {
         change: 1,
         text: text.map(str::to_owned),
         own: None,
+        put: None,
         types: Vec::new(),
     })
 }

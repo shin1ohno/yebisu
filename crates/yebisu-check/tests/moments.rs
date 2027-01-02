@@ -933,6 +933,7 @@ fn details() -> Vec<Table> {
                 text: None,
                 types: vec!["public.png".into()],
                 own: Some(false),
+                put: None,
             }),
             vec![(
                 "yebisu wrote it",
@@ -941,6 +942,7 @@ fn details() -> Vec<Table> {
                     text: None,
                     types: Vec::new(),
                     own: Some(true),
+                    put: None,
                 }),
             )],
         ),

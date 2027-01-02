@@ -293,6 +293,7 @@ fn screenshot() -> Tape {
             text: None,
             types: vec!["other".into(), "public.png".into()],
             own: Some(false),
+            put: Some(false),
         })
         .lifecycle(Phase::Active)
         .into_pane("h2/p1");

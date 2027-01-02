@@ -445,11 +445,16 @@ fn beside(
     let after = seen.events.iter().filter(|event| of_mine(event.seq));
     let mut copied = Vec::new();
     let mut read = Vec::new();
+    let mut foreign = None;
     for event in after {
         match &event.event {
             Event::Clipboard { text, own, .. } if *own != Some(false) => {
                 copied.push((event.seq, text.as_deref()));
             }
+            // iPadOS has commands of its own on these chords.
+            Event::Clipboard {
+                put: Some(false), ..
+            } => foreign = foreign.or(Some(event.seq)),
             Event::PasteboardRead { .. } => read.push(event.seq),
             _ => {}
         }
@@ -468,6 +473,12 @@ fn beside(
         }
     };
     let chord = &press.chord;
+    if let Some(seq) = foreign {
+        return wrong(
+            format!("{chord} changed the pasteboard without yebisu"),
+            vec![press.down.seq, seq],
+        );
+    }
     match (&wanted, copied.as_slice()) {
         (None, []) => {}
         (None, [(seq, text), ..]) => {

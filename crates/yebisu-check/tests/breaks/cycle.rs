@@ -463,6 +463,22 @@ fn clipboard() -> Vec<Table> {
                         t.got_key("ctrl-c", KeyPhase::Down).clipboard(2, word)
                     }),
                 ),
+                (
+                    "a copy that iPadOS makes by itself",
+                    Fail,
+                    press(terminal(), 1, "cmd-c", &|t| {
+                        t.got_key("ctrl-c", KeyPhase::Down).puts(2, false)
+                    }),
+                ),
+                (
+                    "what the session puts there for the next round",
+                    Pass,
+                    press(terminal(), 1, "cmd-c", &|t| {
+                        t.got_key("ctrl-c", KeyPhase::Down)
+                    })
+                    .round(1, "cmd-c", true)
+                    .puts(2, true),
+                ),
                 ("not asked for", Pending, terminal()),
             ],
         ),

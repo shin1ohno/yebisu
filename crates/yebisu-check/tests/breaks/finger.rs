@@ -64,6 +64,7 @@ fn copied(tape: Tape, text: Option<&str>, own: bool) -> Tape {
         text: text.map(str::to_owned),
         types: vec!["public.utf8-plain-text".into()],
         own: Some(own),
+        put: None,
     })
     .wait(300)
 }

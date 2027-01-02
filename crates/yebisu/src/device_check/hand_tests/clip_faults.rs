@@ -151,6 +151,13 @@ faults! {
             }
         },],
         fails ["dc-log-p8/p8r1-1.1", "dc-log-p8/p8r2-3.15"], open [];
+    ipados_copies_although_it_is_control_c: "clip.plain",
+        [Moment::Released("c") => |ipad| {
+            if sends_control(ipad) {
+                recorder::says::copied_a_text();
+            }
+        },],
+        fails ["dc-log-p8/p8r1-1.1", "dc-log-p8/p8r2-3.15"], open [];
     a_paste_comes_after_every_v: "clip.plain",
         [Moment::Released("v") => |ipad| pastes(ipad, "clip-b"),],
         fails [
@@ -184,6 +191,14 @@ faults! {
         ], open [];
     a_chord_copies_that_is_none_of_yebisus: "clip.extra_option",
         [Moment::Released("c") => copies,],
+        fails [
+            "dc-log-p8/p8mod.60", "dc-log-p8/p8mod.61", "dc-log-p8/p8mod.29", "dc-log-p8/p8mod.59",
+            "dc-log-p8/p8mod.16", "dc-log-p8/p8mod.22", "dc-log-p8/p8mod.4", "dc-log-p8/p8mod.27",
+            "dc-log-p8/p8mod.17", "dc-log-p8/p8mod.23", "dc-log-p8/p8mod.5", "dc-log-p8/p8mod.11",
+            "dc-log-p8/p8mod.30", "dc-log-p8/p8mod.31",
+        ], open [];
+    ipados_copies_by_itself: "clip.extra_option",
+        [Moment::Released("c") => |_| recorder::says::copied_a_text(),],
         fails [
             "dc-log-p8/p8mod.60", "dc-log-p8/p8mod.61", "dc-log-p8/p8mod.29", "dc-log-p8/p8mod.59",
             "dc-log-p8/p8mod.16", "dc-log-p8/p8mod.22", "dc-log-p8/p8mod.4", "dc-log-p8/p8mod.27",

@@ -28,6 +28,8 @@ pub(super) fn plainly(why: &str) -> &'static str {
         " stayed ",
     ]) {
         "操作のあとに起きるはずのことが、起きませんでした。"
+    } else if has(&["changed the pasteboard without yebisu"]) {
+        "yebisu がコピーしていないのに、クリップボードの中身が変わりました。"
     } else if has(&["went on after its release"]) {
         "キーを離したあとも、入力が続きました。"
     } else if has(&[" copied "]) {

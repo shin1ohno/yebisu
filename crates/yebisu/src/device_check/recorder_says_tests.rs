@@ -33,6 +33,14 @@ pub(crate) fn copied_an_image() {
 #[cfg(target_os = "ios")]
 pub(crate) const fn copied_an_image() {}
 
+/// The same with a text, which yebisu did not copy.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn copied_a_text() {
+    super::rig::copied(&["public.utf8-plain-text"]);
+}
+#[cfg(target_os = "ios")]
+pub(crate) const fn copied_a_text() {}
+
 /// What touches the glass from now on.
 pub(crate) fn touches_with(pointer: Pointer) {
     observer::touched(On::Window, TouchPhase::Began, pointer, (0.0, 0.0));

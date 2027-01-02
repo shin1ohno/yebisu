@@ -1,7 +1,10 @@
 //! What goes between yebisu and the system: addresses and notifications handed
 //! over, the pasteboard, a screenshot, and the time of day.
 use super::{State, parts::Words, state, with};
-use crate::{device_check::guard, handoff::Payload};
+use crate::{
+    device_check::{guard, tap},
+    handoff::Payload,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 use yebisu_check::event::{By, Event, Found, Opening};
 
@@ -78,11 +81,18 @@ pub(crate) fn pasted(image_only: bool, payload: Option<&Payload>) {
     }
 }
 
-/// The session itself put something on the pasteboard just now.
-pub(crate) fn put_on_the_pasteboard() {
+/// The session itself puts something on the pasteboard, which `write` does. The record
+/// looks there right before and right after it: a later look would see one change and
+/// not that iPadOS or another app had made one too.
+pub(crate) fn puts_on_the_pasteboard(write: impl FnOnce()) {
+    with(|state| state.look_at_the_pasteboard(tap::now()));
+    write();
     #[cfg(test)]
     super::rig::wrote_pasteboard();
-    with(|state| state.put = state::pasteboard_count());
+    with(|state| {
+        state.put = state::pasteboard_count();
+        state.look_at_the_pasteboard(tap::now());
+    });
 }
 
 /// iPadOS says that the owner took a screenshot.
