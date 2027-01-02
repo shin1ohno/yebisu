@@ -608,7 +608,7 @@ mod hold_tests;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]
-mod quick_tests;
+pub(in crate::shell) mod quick_tests;
 #[cfg(test)]
 mod swipe_tests;
 #[cfg(test)]

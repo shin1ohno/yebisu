@@ -170,18 +170,6 @@ fn always_shown_width(model: &StatusBarModel, mods: Option<&str>) -> f32 {
         + MIN_LINE_WIDTH
 }
 
-/// The room for the quick keys in a compact window's status line of `width`,
-/// which has the dot and the connection beside them. Compose takes half of
-/// the connection's room: its name is in the menu too.
-pub(super) fn compact_quick_room(width: f32, connected: bool) -> f32 {
-    let beside = if connected {
-        MIN_LINE_WIDTH / 2.0 + STATUS_GAP + metric::TOUCH
-    } else {
-        MIN_LINE_WIDTH
-    };
-    width - BAR_PADDING - DOT_WIDTH - 2.0 * STATUS_GAP - beside
-}
-
 /// The visible text of the bar's left side.
 pub(crate) fn status_line(model: &StatusBarModel) -> String {
     format!(

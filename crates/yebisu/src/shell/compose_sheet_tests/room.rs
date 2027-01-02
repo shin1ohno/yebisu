@@ -116,6 +116,10 @@ fn the_icon_says_when_a_tap_stops_the_upload(cx: &mut TestAppContext) {
     until(&view, cx, |this| this.compose_label() == "Cancel sending");
     cx.run_until_parked();
     assert!(cx.debug_bounds("shell-compose-cancel").is_some());
+    // It is the only way to stop it, so nothing takes its place.
+    cx.simulate_resize(size(px(230.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shell-compose-cancel").is_some());
     tap(cx, "shell-compose");
     settle(&view, cx);
     cx.run_until_parked();
