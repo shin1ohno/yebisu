@@ -586,7 +586,7 @@ mod simulator {
                     .timer(Duration::from_millis(100))
                     .await;
                 let seen = weak.update(cx, |this, cx| {
-                    let now = super::clock::now();
+                    let now = crate::shell::deck::clock::now();
                     let deck = &this.shell.deck;
                     let takes = (deck.deck.ready(now).is_some(), deck.return_counts(now));
                     if takes != told {
