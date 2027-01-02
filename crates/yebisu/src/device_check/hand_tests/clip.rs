@@ -22,31 +22,49 @@ plays! {
     clip_settings: "clip.settings" => settings,
 }
 
-/// One gesture after the other, as the chains go, on an iPad that lies on its side.
-fn in_landscape(screen: (f32, f32), cx: &mut gpui::TestAppContext) {
-    let ids: Vec<&str> = PLAYS.iter().map(|(id, _)| *id).collect();
+/// One gesture after the other, as the chains go. In a narrow window the question about
+/// the key lies below the end of the page, so the settings are left out there.
+fn in_a_window(screen: (f32, f32), own_ways: bool, cx: &mut gpui::TestAppContext) {
+    let narrow = screen.0 < 400.;
+    let ids = PLAYS.iter().map(|(id, _)| *id);
+    let ids: Vec<&str> = ids.filter(|id| !narrow || *id != "clip.settings").collect();
     let player = super::Player {
         screen: Some(screen),
+        own_ways,
         ..super::Player::default()
     };
     super::holds(&super::play(&ids, player, cx), &[], &[]);
 }
 
-#[gpui::test]
-fn the_stage_in_landscape(cx: &mut gpui::TestAppContext) {
-    if super::alone(concat!(module_path!(), "::the_stage_in_landscape")) {
-        in_landscape((1376., 1032.), cx);
-    }
+macro_rules! windows {
+    ($($(#[$about:meta])* $test:ident: $screen:expr, own $own:literal;)*) => { $(
+        $(#[$about])*
+        #[gpui::test]
+        fn $test(cx: &mut gpui::TestAppContext) {
+            if super::alone(concat!(module_path!(), "::", stringify!($test))) {
+                in_a_window($screen, $own, cx);
+            }
+        }
+    )* };
 }
 
-/// There the card has the least room beside the settings.
+windows! {
+    the_stage_in_landscape: (1376., 1032.), own false;
+    /// There the card has the least room beside the settings.
+    the_stage_on_a_smaller_ipad_in_landscape: (1210., 834.), own false;
+    /// No option is at its default, and the app is zoomed.
+    the_stage_of_an_owner_with_his_own_settings: (1210., 834.), own true;
+    the_stage_upright: (1032., 1376.), own false;
+    the_stage_in_a_narrow_window: (375., 1032.), own false;
+}
+
+/// The owner breaks off at places that a seed chooses, and does everything in the end
+/// (`YEBISU_HAND_SEED` plays another way).
 #[gpui::test]
-fn the_stage_on_a_smaller_ipad_in_landscape(cx: &mut gpui::TestAppContext) {
-    if super::alone(concat!(
-        module_path!(),
-        "::the_stage_on_a_smaller_ipad_in_landscape"
-    )) {
-        in_landscape((1210., 834.), cx);
+fn the_stage_with_breaks(cx: &mut gpui::TestAppContext) {
+    if super::alone(concat!(module_path!(), "::the_stage_with_breaks")) {
+        let catalog = super::shipped().select(|gesture| gesture.stage == "clip");
+        super::interrupted::hour(super::interrupted::seed(1), 40, catalog, super::act, cx);
     }
 }
 

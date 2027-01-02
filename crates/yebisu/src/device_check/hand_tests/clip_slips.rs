@@ -102,6 +102,22 @@ fn holds_command(hand: &mut Hand<'_>) {
     hand.ipad.lift("cmd");
 }
 
+/// Presses what the card asks for and lets go of the letter last, as a quick hand does.
+fn lets_go_of_the_letter_last(hand: &mut Hand<'_>) {
+    while let Some((chord, left)) = next_chord(hand) {
+        let keys: Vec<&str> = chord.split('-').collect();
+        for key in &keys {
+            hand.ipad.press(key);
+        }
+        hand.ipad.wait(50);
+        for key in &keys {
+            hand.ipad.lift(key);
+            hand.ipad.wait(33);
+        }
+        goes_on(hand, left);
+    }
+}
+
 /// The chord that the card asks for, once the app is ready for it, and how many are left.
 fn next_chord(hand: &mut Hand<'_>) -> Option<(String, usize)> {
     let ready = |ipad: &mut Ipad<'_>| asked_chord(ipad).is_none_or(|(_, ready, _)| ready);
@@ -222,6 +238,8 @@ slips! {
     command_stays_down: "clip.plain", open [], holds_command;
     command_stays_down_with_option: "clip.extra_option", open [], holds_command;
     command_stays_down_with_control: "clip.extra_control", open [], holds_command;
+    the_letter_goes_up_last: "clip.plain", open [], lets_go_of_the_letter_last;
+    the_letter_goes_up_last_with_option: "clip.extra_option", open [], lets_go_of_the_letter_last;
     /// A key that was pressed twice comes again at the end, and the question only then.
     the_question_about_fn_waits_for_the_last_key: "clip.fn", open [], |hand| {
         let mut twice = true;
