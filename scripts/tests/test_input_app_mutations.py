@@ -38,7 +38,8 @@ class InputAppMutationsTests(unittest.TestCase):
 
     def test_the_copy_has_a_version_of_its_own(self):
         # Else its builds and those of the working tree replace each other.
-        for name, count in (("Cargo.toml", 1), ("Cargo.lock", 4)):
+        crates = len(list(module.ROOT.glob("crates/*/Cargo.toml")))
+        for name, count in (("Cargo.toml", 1), ("Cargo.lock", crates)):
             text = (module.ROOT / name).read_text(encoding="utf-8")
             changed = module.own_version(text)
             self.assertEqual(changed.count('version = "0.0.0-mutation"'), count, name)
