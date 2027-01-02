@@ -35,7 +35,7 @@ The owner asked for every screen and function of the official app in yebisu, wit
   sends a client only what fits the size it asked for.
 - **Helpers** (Herdr 2's `parent`) are drawn under the agent that started them and fold away; a tap on one that is in no
   tab is a peek, with Open as tab. Herdr 1 does not say who started what, so its agents stay a flat list.
-- **The pane map** opens from the current tab's map, the header menu or Shift-Command-M. A Herdr 1 tab has a layout only
+- **The pane map** opens from the current tab's map (when the tab has two panes or more; with one the map is a picture and the tap is the tab's), the header menu or Shift-Command-M. A Herdr 1 tab has a layout only
   after it was on the screen once, and live text only while it is; until then the map says how many panes it has.
 - **Search** lists the terminals that have no AGENTS row under TERMINALS, the last used first. Command-P, the magnifier
   and pulling the sidebar's list down open it.
