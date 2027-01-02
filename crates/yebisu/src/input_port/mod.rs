@@ -64,6 +64,10 @@ pub(crate) struct InputPort {
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]
     pub(crate) view: Option<native::View>,
+    /// GPUI draws a host test's window at the end of every update, where an
+    /// iPad draws 8 or 16 ms later. With this the core hears nothing from it.
+    #[cfg(test)]
+    pub(crate) no_frame: bool,
     /// The command of UIKit's menu that a host test's next presses are.
     #[cfg(test)]
     pub(crate) command: Option<crate::edit_menu::EditAction>,
@@ -91,6 +95,8 @@ impl InputPort {
             log: None,
             #[cfg(test)]
             view: None,
+            #[cfg(test)]
+            no_frame: false,
             #[cfg(test)]
             command: None,
         }
@@ -171,9 +177,22 @@ impl Smoke {
         }
     }
 
+    /// As a frame begins: the core is told what it is going to show.
+    pub(crate) fn sync_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.input_port.no_frame {
+            return;
+        }
+        self.sync_input(Some(window), cx);
+    }
+
     /// Once per frame, when what is drawn is known: the core is told, the
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.input_port.no_frame {
+            return;
+        }
         self.sync_input(Some(window), cx);
         // GPUI draws before it hands on a key event, if it has to, and then
         // the press is in the ledger already. The core hears of that with

@@ -3,6 +3,7 @@
 //! callback, not which callbacks UIKit makes.
 mod access;
 mod band;
+mod block;
 mod chords;
 mod fields;
 mod gaps;
