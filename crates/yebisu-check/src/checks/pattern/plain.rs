@@ -24,6 +24,16 @@ fn known<T: PartialEq>(wanted: Option<&T>, found: Option<&T>) -> bool {
     wanted.is_none() || wanted == found
 }
 
+/// Whether the pasteboard's types, as UIKit names them, are those of an image alone.
+fn is_an_image(types: &[String]) -> bool {
+    let named = |parts: &[&str]| {
+        types
+            .iter()
+            .any(|name| parts.iter().any(|part| name.contains(part)))
+    };
+    named(&["png", "jpeg", "heic", "tiff", "image"]) && !named(&["text", "rtf", "html", "url"])
+}
+
 /// Frames, compared with the link generation their host had when they were
 /// painted.
 pub(super) fn frames(seen: &Seen<'_>, pattern: &Pattern, current: Option<bool>) -> Vec<usize> {
@@ -309,13 +319,22 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
         (Pattern::Selected, Event::Selection { text, range }) => text.is_some() && *range,
         (Pattern::Deselected, Event::Selection { text, .. }) => text.is_none(),
         (
-            Pattern::Copied { text, own },
+            Pattern::Copied {
+                text,
+                own,
+                image_only,
+            },
             Event::Clipboard {
                 text: now,
                 own: wrote,
+                types,
                 ..
             },
-        ) => known(text.as_ref(), now.as_ref()) && known(own.as_ref(), wrote.as_ref()),
+        ) => {
+            known(text.as_ref(), now.as_ref())
+                && known(own.as_ref(), wrote.as_ref())
+                && (!image_only || is_an_image(types))
+        }
         (
             Pattern::Menu {
                 name,

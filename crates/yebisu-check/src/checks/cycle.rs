@@ -387,6 +387,21 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
             at: vec![press.down.seq, late.seq],
         };
     }
+    let other = events.iter().find_map(|event| match &event.event {
+        Event::Received {
+            what: Received::Image { width, height, .. },
+            ..
+        } if gives.image.is_some_and(|wanted| wanted != (*width, *height)) => {
+            Some((event.seq, *width, *height))
+        }
+        _ => None,
+    });
+    if let Some((seq, width, height)) = other {
+        return Standing::Wrong {
+            why: format!("{} gave an image of {width} x {height}", press.chord),
+            at: vec![press.down.seq, seq],
+        };
+    }
     match stream::gave(&events, &gives.input, repeats) {
         stream::Gave::All => Standing::Clean,
         stream::Gave::Some if now <= up + LOST_MS => Standing::Open,
@@ -812,6 +827,21 @@ fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
     let last = windows.last()?;
     let named = rounds.get(last.step)?.name() == name;
     (named && last.reached).then(|| seen.part(last.from, last.to))
+}
+
+/// Whether `index` lies in the round `name`, which is not over: what it is judged by is
+/// known only then, and a claim about another round must not fail meanwhile.
+pub(super) fn is_under_way(seen: &Seen<'_>, name: &str, index: usize) -> bool {
+    let Some(cycle) = seen.cycle() else {
+        return false;
+    };
+    let rounds = cycle.rounds();
+    windows(seen, cycle).iter().any(|window| {
+        window.to.is_none()
+            && window.standing == Standing::Open
+            && window.from <= index
+            && rounds.get(window.step).map(Round::name) == Some(name)
+    })
 }
 
 /// The part of the gesture that `in_round` looks at, with the position of `index` in

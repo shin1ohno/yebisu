@@ -1,0 +1,154 @@
+//! Rounds of a cycle in which a host receives something: a paste that the card asks for
+//! by a word, and an image that a key pastes.
+mod support;
+
+use serde_json::{Value, json};
+use support::{Tape, Want, check, kind, tape};
+use yebisu_check::{
+    catalog::{Catalog, Cycle},
+    checks::Verdict,
+    event::{Event, KeyPhase, Origin, Outcome, Received},
+    session::{Session, Standing},
+};
+
+/// Paste is picked twice, each time for a text of its own.
+fn session() -> Session {
+    let round = |name: &str, text: &str| {
+        json!({"name": name, "say": "Paste",
+            "hand": {"is": "key", "chord": "cmd-v", "origin": "menu", "phase": "down"},
+            "done": {"is": "pasted", "text": text}})
+    };
+    let claim = |name: &str, text: &str| {
+        json!({"items": [format!("i/{name}")], "say": "x", "source": "hand", "checks": [
+            {"check": "in_round", "round": name, "checks": [
+                {"check": "receives", "stream": format!("<paste:{text}>"), "at": "h1/p1", "releases": true}]}]})
+    };
+    let catalog = json!({"id": "c", "stages": [{"id": "s", "title": "s", "setup": []}],
+        "gestures": [{"id": "g", "stage": "s", "title": "g", "steps": ["."], "seconds": 9,
+            "cycle": {"host": "h1", "asks": [round("one", "clip-a"), round("two", "clip-b")]},
+            "claims": [claim("one", "clip-a"), claim("two", "clip-b")]}]});
+    let catalog = Catalog::parse(&catalog.to_string()).unwrap_or_else(|error| panic!("{error}"));
+    let mut session = Session::new(catalog, 0);
+    polls(&mut session, 100);
+    session
+}
+
+fn polls(session: &mut Session, ms: u64) {
+    let end = session.ms() + ms;
+    while session.ms() < end {
+        let now = session.ms() + 33;
+        session.turn_cycle(true, now);
+    }
+}
+
+fn feed(session: &mut Session, tape: Tape) {
+    let from = session.ms();
+    for event in tape.events {
+        if !matches!(event.event, Event::Gesture { .. }) {
+            session.push(event.event, from + event.ms);
+        }
+    }
+}
+
+fn picks(tape: Tape) -> Tape {
+    tape.add(Event::Key {
+        phase: KeyPhase::Down,
+        chord: "cmd-v".into(),
+        origin: Origin::Menu,
+        outcome: Outcome::Command("paste".into()),
+        usage: None,
+        characters: None,
+    })
+}
+
+fn pasted(tape: Tape, text: &str) -> Tape {
+    picks(tape).got(Received::Paste(text.into()))
+}
+
+fn verdicts(session: &Session) -> Vec<&'static str> {
+    let claims = session.progress().into_iter();
+    let verdict = claims.map(|claim| match claim.verdict {
+        Verdict::Pass => "pass",
+        Verdict::Fail { .. } => "fail",
+        Verdict::Pending | Verdict::Undecided { .. } => "open",
+    });
+    verdict.collect()
+}
+
+/// What came in the round that is still under way fails nobody: the round before it has
+/// passed, and the card would say that it failed until this one is over.
+#[test]
+fn what_an_open_round_receives_spoils_no_other_round() {
+    let mut session = session();
+    feed(&mut session, pasted(tape(), "clip-a"));
+    polls(&mut session, 500);
+    assert_eq!(verdicts(&session), ["pass", "open"]);
+    feed(&mut session, pasted(tape(), "clip-b"));
+    assert_eq!(verdicts(&session), ["pass", "open"], "its rest is not over");
+    assert_ne!(session.standing(), Standing::Failed);
+    polls(&mut session, 500);
+    assert_eq!(verdicts(&session), ["pass", "pass"]);
+}
+
+/// Once it is over the input has to be what the round asked for, and nothing else.
+#[test]
+fn what_a_round_did_not_ask_for_still_fails() {
+    let key = |tape: Tape| tape.got_key("ctrl-v", KeyPhase::Down);
+    let twice = |tape: Tape| pasted(tape, "clip-b").got(Received::Paste("clip-b".into()));
+    let spoiled: [(&str, Tape); 2] = [
+        ("a key beside the paste", key(pasted(tape(), "clip-b"))),
+        ("two pastes", twice(tape())),
+    ];
+    for (what, tape) in spoiled {
+        let mut session = session();
+        feed(&mut session, pasted(support::tape(), "clip-a"));
+        polls(&mut session, 500);
+        feed(&mut session, tape);
+        polls(&mut session, 500);
+        assert_eq!(verdicts(&session)[1], "fail", "{what}");
+    }
+    // Behind the last round nobody asks for anything.
+    let mut session = session();
+    for text in ["clip-a", "clip-b"] {
+        feed(&mut session, pasted(tape(), text));
+        polls(&mut session, 500);
+    }
+    feed(&mut session, tape().got(Received::Paste("clip-b".into())));
+    assert_eq!(verdicts(&session), ["fail", "fail"]);
+}
+
+/// A picture that was cut or scaled on its way is another one than was copied.
+#[test]
+fn a_pasted_image_has_the_size_that_was_copied() {
+    let cycle = |image: Value| -> Cycle {
+        let mut gives = json!({"input": "<image>"});
+        if !image.is_null() {
+            gives["image"] = image;
+        }
+        let cycle = json!({"host": "h1", "keys": [{"press": "cmd-shift-v", "gives": [gives]}]});
+        serde_json::from_value(cycle).unwrap_or_else(|error| panic!("{error}"))
+    };
+    let image = |width, height| {
+        let image = Received::Image {
+            bytes: 99,
+            width,
+            height,
+        };
+        tape()
+            .round(0, "cmd-shift-v", false)
+            .down("cmd-shift-v")
+            .got(image)
+            .up("cmd-shift-v")
+            .wait(2000)
+    };
+    let all = check(json!({"check": "key_cycle"}));
+    for (asked, tape, want) in [
+        (json!([40, 30]), image(40, 30), Want::Pass),
+        (json!([40, 30]), image(20, 15), Want::Fail),
+        (json!([40, 30]), image(30, 40), Want::Fail),
+        (Value::Null, image(20, 15), Want::Pass),
+    ] {
+        let found = tape.judge_in(&all, Some(&cycle(asked.clone())));
+        assert_eq!(kind(&found), want, "{asked}: {found:?}");
+    }
+}

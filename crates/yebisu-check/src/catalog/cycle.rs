@@ -96,6 +96,10 @@ pub struct Gives {
     /// `{repeats}` and what follows the release.
     #[serde(default)]
     pub input: String,
+    /// The width and height of the image that `input` names, in pixels. Left out, any
+    /// image will do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<(u32, u32)>,
     /// The one text that goes onto the pasteboard; without it none does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copies: Option<Copies>,

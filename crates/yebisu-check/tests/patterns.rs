@@ -34,6 +34,16 @@ fn focus(tape: Tape, field: Field) -> Tape {
     })
 }
 
+/// Another app put something of these types on the pasteboard.
+fn holds(types: &[&str]) -> Tape {
+    start().add(Event::Clipboard {
+        change: 4,
+        text: None,
+        types: types.iter().map(|name| (*name).to_owned()).collect(),
+        own: Some(false),
+    })
+}
+
 fn selection(tape: Tape, text: Option<&str>, range: bool) -> Tape {
     tape.add(Event::Selection {
         text: text.map(str::to_owned),
@@ -347,6 +357,21 @@ fn screen_rows() -> Vec<Row> {
             json!({"is":"copied"}),
             vec![clipboard(start(), Some("abc")), clipboard(start(), None)],
             vec![selection(start(), Some("abc"), true)],
+        ),
+        (
+            json!({"is":"copied", "own":false, "image_only":true}),
+            vec![
+                holds(&["public.png"]),
+                holds(&["other", "public.jpeg"]),
+                holds(&["public.heic"]),
+            ],
+            vec![
+                holds(&["public.png", "public.utf8-plain-text"]),
+                holds(&["public.jpeg", "public.url"]),
+                holds(&["public.utf8-plain-text"]),
+                holds(&["other"]),
+                holds(&[]),
+            ],
         ),
         (
             json!({"is":"menu", "name":"edit"}),

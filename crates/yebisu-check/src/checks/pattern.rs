@@ -226,6 +226,9 @@ pub enum Pattern {
         /// yebisu wrote it, or another app did.
         #[serde(default)]
         own: Option<bool>,
+        /// It holds an image, and no text that a paste would take instead.
+        #[serde(default)]
+        image_only: bool,
     },
     /// The menu opened; with `picked` or `ended` it closed in that way.
     Menu {
