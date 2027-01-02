@@ -107,6 +107,10 @@ impl Sharing {
     }
 
     fn round(&mut self, ids: Vec<AgentIdentity>) -> u64 {
+        // What they say from now on is about this tap.
+        for id in &ids {
+            self.leaves_round(id);
+        }
         self.count += 1;
         self.rounds.push(Round {
             number: self.count,
@@ -128,10 +132,19 @@ impl Sharing {
     pub(super) fn hears(&mut self, sent: &[(AgentIdentity, Sent)]) {
         for round in &mut self.rounds {
             let of = sent.iter().filter(|(id, _)| round.ids.contains(id));
-            let is = |wanted: Sent| of.clone().filter(move |(_, sent)| *sent == wanted);
-            let delivered = is(Sent::Delivered).map(|(id, _)| id.clone());
-            round.busy = is(Sent::Sending).next().is_some();
-            round.answered.extend(delivered);
+            round.busy = of.clone().any(|(_, sent)| *sent == Sent::Sending);
+            for (id, sent) in of {
+                match sent {
+                    Sent::Delivered => {
+                        round.answered.insert(id.clone());
+                    }
+                    // Its key was typed and had no effect.
+                    Sent::Refused(_) => {
+                        round.answered.remove(id);
+                    }
+                    Sent::Sending => {}
+                }
+            }
         }
     }
 
@@ -143,7 +156,8 @@ impl Sharing {
     /// Why an answer did not arrive, with how many of the same tap did.
     pub(super) fn tells(&self, id: &AgentIdentity, why: String) -> String {
         let of = self.rounds.iter().rfind(|round| round.ids.contains(id));
-        match of.map_or(0, |round| round.answered.len()) {
+        let others = |round: &Round| round.answered.iter().filter(|other| *other != id).count();
+        match of.map_or(0, others) {
             0 => why,
             1 => format!("1 other was answered, this one was not: {why}"),
             count => format!("{count} others were answered, this one was not: {why}"),

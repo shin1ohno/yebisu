@@ -104,6 +104,23 @@ fn a_refusal_tells_how_many_of_its_tap_were_answered() {
     assert_eq!(tells(&sharing), "It changed");
 }
 
+/// The key of `b` was typed, and then its question was still there: of it
+/// nobody can say that it was answered, least of all its own card.
+#[test]
+fn who_was_refused_after_all_is_not_counted_as_answered() {
+    let mut sharing = Sharing::default();
+    sharing.round(vec![id("a"), id("b")]);
+    let why = || "It is still there".to_owned();
+    let refused = |pane: &str| (id(pane), Sent::Refused(why()));
+    sharing.hears(&[refused("a"), (id("b"), Sent::Delivered)]);
+    assert!(sharing.tells(&id("a"), why()).starts_with("1 other was"));
+    assert_eq!(sharing.tells(&id("b"), why()), why(), "it is no other");
+    sharing.hears(&[refused("a"), refused("b")]);
+    for pane in ["a", "b"] {
+        assert_eq!(sharing.tells(&id(pane), why()), why(), "{pane}");
+    }
+}
+
 fn at(folder: &str, host: &str) -> Place {
     (Some(folder.into()), "space".into(), HostName::new(host))
 }
@@ -202,6 +219,28 @@ fn another_place_in_a_row_is_another_card() {
     }
     let same = card(["/srv/staging", "/srv/testing"], ["mini", "mini"]);
     assert_eq!(before.print(false), same.print(false));
+}
+
+/// Whoever is answered again has to do with that tap alone.
+#[test]
+fn an_agent_is_part_of_its_last_tap_only() {
+    let mut sharing = Sharing::default();
+    let refused = |pane: &str| (id(pane), Sent::Refused("No".into()));
+    let first = sharing.round(vec![id("a"), id("b"), id("c")]);
+    sharing.hears(&[
+        (id("a"), Sent::Delivered),
+        (id("b"), Sent::Delivered),
+        refused("c"),
+    ]);
+    let second = sharing.round(vec![id("a"), id("b")]);
+    sharing.hears(&[refused("a"), (id("b"), Sent::Sending), refused("c")]);
+    assert!(sharing.is_busy(Some(second)) && !sharing.is_busy(Some(first)));
+    assert_eq!(sharing.tells(&id("a"), "No".into()), "No");
+    assert!(
+        sharing
+            .tells(&id("c"), "No".into())
+            .starts_with("2 others were")
+    );
 }
 
 /// An answer stays on its card until the others have theirs, but not when its
