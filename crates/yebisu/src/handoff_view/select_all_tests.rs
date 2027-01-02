@@ -384,3 +384,22 @@ fn issue_1287_herdr_1_answers_for_the_marked_rows_only() {
     assert_eq!(asked("two\n  日本 e"), Some(Outcome::Failed));
     assert_eq!(asked("ne\ntwo"), Some(Outcome::Failed));
 }
+
+/// A terminal that is opened again has its own rows and none of the attach's:
+/// an empty one above the history and one before the screen.
+#[gpui::test]
+fn issue_871_the_drawn_terminal_has_no_rows_of_the_attach(cx: &mut TestAppContext) {
+    let host = Host::default();
+    host.history().paint_as_a_core();
+    let (view, _wire, cx) = printed(cx, &host, 200);
+    let rows = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_ref();
+        let pane = surface.map(|surface| surface.panes[0].clone());
+        let pane = pane.unwrap_or_else(|| panic!("no pane"));
+        let history = pane
+            .scroll
+            .map_or(0, |scroll| scroll.max_offset_from_bottom);
+        history + u64::from(pane.inner_rect.height)
+    });
+    assert_eq!(rows, 200);
+}

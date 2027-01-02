@@ -495,6 +495,11 @@ impl Smoke {
             .into_any_element()
     }
 
+    /// Whether the button stops an upload now.
+    pub(crate) fn compose_sends(&self) -> bool {
+        self.compose_phase() == Some(Phase::Uploading)
+    }
+
     /// The label of the button in the status bar.
     pub(crate) fn compose_label(&self) -> &'static str {
         match self.compose_phase() {

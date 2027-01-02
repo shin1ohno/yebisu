@@ -338,3 +338,63 @@ fn a_menu_beside_the_terminal_names_no_pane(cx: &mut TestAppContext) {
         assert_eq!(this.unfocused_pane_at(point(px(-5.), px(-5.))), None);
     });
 }
+
+/// Draws an address over the cells around `at`.
+fn draw_link(view: &Entity<Smoke>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    view.update(cx, |this, cx| {
+        let shown = this.terminal.live.surface.as_ref();
+        let mut surface = (**shown.unwrap_or_else(|| panic!("surface"))).clone();
+        let cell = this.terminal.geometry.cell_at(&surface, at, None);
+        let (x, y) = cell.unwrap_or_else(|| panic!("no cell"));
+        let start = usize::from(y) * usize::from(surface.frame.width) + usize::from(x) - 3;
+        for (index, ch) in " https://a.test/x ".chars().enumerate() {
+            let cell = &mut surface.frame.cells[start + index];
+            (cell.symbol, cell.hyperlink) = (ch.to_string(), None);
+        }
+        this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// A secondary click on a link shows its card, whose Paste is the one the edit
+/// menu had there: into the pane under the press, and off while the menu's is.
+#[gpui::test]
+fn start_3_the_card_of_a_link_has_paste(cx: &mut TestAppContext) {
+    let (view, probe, cx) = herdr2(cx);
+    for with_focus in [false, true] {
+        prepare(&view, cx);
+        let before = pasted(&probe).len();
+        let (pressed, at) = pane(&view, cx, with_focus);
+        draw_link(&view, cx, at);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert!(this.edit_menu.ticket.is_none(), "the menu, not the card");
+            assert!(this.terminal.url_actions.card.is_some(), "no card");
+        });
+        // While another paste is under way the menu's Paste is off.
+        view.update(cx, |this, cx| {
+            this.handoff.workers += 1;
+            cx.notify();
+        });
+        tap(cx, "url-card-paste");
+        view.update(cx, |this, cx| {
+            this.handoff.workers -= 1;
+            assert!(this.terminal.url_actions.card.is_some(), "it took a paste");
+            cx.notify();
+        });
+        tap(cx, "url-card-paste");
+        assert!(view.read_with(cx, |this, _| this.terminal.url_actions.card.is_none()));
+        pump(&view, cx, "the paste", |_| pasted(&probe).len() > before);
+        assert_eq!(pasted(&probe)[before..], [(pressed, "to-pressed".into())]);
+    }
+}
+
+fn tap(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds(selector);
+    let bounds = bounds.unwrap_or_else(|| panic!("{selector} is not drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+}

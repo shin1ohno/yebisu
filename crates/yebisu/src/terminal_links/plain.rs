@@ -81,6 +81,44 @@ pub(super) fn target(value: String) -> Target {
     }
 }
 
+/// The parts of an address before its path, as the card says them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SignIn {
+    /// The site that opens, whatever stands before it, as the URL standard
+    /// reads it: `%65vil` is `evil`, and look-alike letters are `xn--`.
+    pub(super) host: String,
+    /// The user name; empty with only a password. The password is never read.
+    pub(super) user: String,
+}
+
+/// The user name or password before the host of the address `value` (`web`).
+fn userinfo(value: &str) -> Option<Range<usize>> {
+    let start = value.find("://")? + 3;
+    let rest = value.get(start..)?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    Some(start..start + authority.rfind('@')?)
+}
+
+/// `None` also for an address that is none to the URL standard: nobody can
+/// say what it would open.
+pub(super) fn sign_in(value: &str) -> Option<SignIn> {
+    let before = value.get(userinfo(value)?)?;
+    host(value)?;
+    let parsed = url::Url::parse(value).ok()?;
+    Some(SignIn {
+        host: parsed.host_str()?.to_owned(),
+        user: before.split(':').next().unwrap_or_default().to_owned(),
+    })
+}
+
+/// `value` as a log may name it: without a user name and a password.
+pub(super) fn loggable(value: &str) -> std::borrow::Cow<'_, str> {
+    match userinfo(value) {
+        Some(before) => format!("{}{}", &value[..before.start], &value[before.end + 1..]).into(),
+        None => value.into(),
+    }
+}
+
 /// The host of an `http` or `https` address, as in `example.com`: what a
 /// status line names, since the path and query may hold a secret.
 pub(crate) fn host(value: &str) -> Option<&str> {

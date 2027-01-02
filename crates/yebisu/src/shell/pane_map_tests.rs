@@ -20,5 +20,7 @@ mod covered;
 mod look;
 #[path = "pane_map_tests/maps.rs"]
 mod maps;
+#[path = "pane_map_tests/one_pane.rs"]
+mod one_pane;
 #[path = "pane_map_tests/sheet.rs"]
 mod sheet_tests;

@@ -157,33 +157,47 @@ def case(name, path, anchor, replacement, test, assertion_file):
 FAKE_SPACE = 'crate::core::DocSpace { id: match &selection { InitialDocSelection::Space(id) => id.clone(), InitialDocSelection::Local => String::new() }, name: String::new(), auto_name: false, folder: String::new(), tabs: Vec::new(), busy: Vec::new() }'
 FALLBACK = '.unwrap_or_else(|| crate::core::DocCatalog { state: DocRows::Readable(vec![' + FAKE_SPACE + ']), selected: None, local: vec![Vec::new()], version: 0 })'
 
-APPLY = """    super::start_selection::apply(
-        initial_doc_selection,
-        &name,
-        focus.as_deref(),
-        &mut doc,
-        &mut workspace,
-    )?;
+APPLY = """    if !qa_active {
+        super::start_selection::apply(
+            initial_doc_selection,
+            &name,
+            focus.as_deref(),
+            &mut doc,
+            &mut workspace,
+        )?;
+    }
 """
-ATTACH = "    let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;\n"
+ATTACH = "    let mut active = view.open(&backend, &mut workspace, size, column.latest())?;\n"
 MOVE_SECTION = APPLY + """    #[cfg(test)]
     crate::core_mock::doc::startup_probe::pause(&host, "before-attach");
-    if let Some(address) = &focus {
-        doc.focus(address, &mut workspace);
-    }
     if let Some(address) = focus
-        && !focus_address(&mut workspace, &address, &available)
+        && !qa_active
     {
-        return Err(crate::Error::Ssh(
-            "Herdr 2 terminal no longer exists".into(),
-        ));
+        let doc = (&mut doc, doc_writer.as_ref());
+        tab_commands::focus_first(&mut workspace, doc, &address, &available)?;
     }
-    let size = Size::new(80, 24)?;
+    let size = screen::wide(view::first_size(&workspace, Size::new(80, 24)?, column))?;
+    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+    let size = {
+        let mut initial = size;
+        if let Some(saved) = resume_size {
+            initial = saved;
+        }
+        initial
+    };
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
+    workspace.keep = Keep::new(&host, &available);
+    workspace.pictures = column.pictures.clone();
+    let mut view = view::View::new(column);
+    if column.first_size().is_some() || !view.drives() {
+        // The view knows its size: a first attach at the old one would reflow
+        // the terminal twice (herdr-app #1276).
+        workspace.keep.attached();
+    }
 """ + ATTACH
 
 CASES = [
@@ -191,7 +205,7 @@ CASES = [
     case("fabricated local row", SESSION, "if !doc.local.is_empty() {", "if true {", "offline_doc_projection_preserves_document_rows", ROWS_TEST),
     case("missing local row", SESSION, "if !doc.local.is_empty() {", "if false {", "offline_doc_empty_unreadable_and_local_rules", ROWS_TEST),
     case("departure snapshot", "crates/yebisu/src/board.rs", "                previous.note_listed();\n", "", "offline_doc_snapshots_unnoted_drawable_catalog_on_departure", ROWS_TEST),
-    case("cached activity", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);\n        entry.spaces = listed_spaces(current, listed);", '        let (spaces, agents) = catalog_content(&entry.host, entry.generation, "", listed, &[], state);\n        entry.spaces = spaces;\n        entry.agents = agents;', "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
+    case("cached activity", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);\n        entry.spaces = listed_spaces(published.current, listed);", '        let (spaces, agents) = catalog_content(&entry.host, entry.generation, "", listed, &[], state);\n        entry.spaces = spaces;\n        entry.agents = agents;', "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
     case("observe cached statuses", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);", '        state.forget(&entry.host, HerdrKind::Herdr2);\n        let _ = catalog_content(&entry.host, entry.generation, "", listed, &[], state);', "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
     case("retain cached agents", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);", '        let (_, agents) = catalog_content(&entry.host, entry.generation, "", listed, &[], state);\n        state.forget(&entry.host, HerdrKind::Herdr2);\n        entry.agents = agents;', "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
     case("offline receive order", SESSION, "        state.forget(&entry.host, HerdrKind::Herdr2);", "        let _ = state;", "offline_doc_forgets_cached_agent_activity", ROWS_TEST),
@@ -222,19 +236,19 @@ CASES = [
     case("first-read timeout", SELECT, ".ok_or(crate::Error::CoreDocSelectionUnavailable)?", FALLBACK, "initial_selection_first_read_timeout_fails_closed", SELECT_TEST),
     case("unavailable fresh document", SELECT, ".ok_or(crate::Error::CoreDocSelectionUnavailable)?", FALLBACK, "initial_selection_rejects_unavailable_document", SELECT_TEST),
     case("unreadable fresh document", SELECT, "let DocRows::Readable(spaces) = catalog.state else {\n        return Err(crate::Error::CoreDocSelectionUnavailable);\n    };", "let spaces = match catalog.state { DocRows::Readable(spaces) => spaces, _ => vec![" + FAKE_SPACE + "] };", "initial_selection_rejects_unreadable_document", SELECT_TEST),
-    case("fresh space membership", SELECT, "if !spaces.iter().any(|space| space.id == id) {", "if false {", "initial_selection_rejects_missing_space", SELECT_TEST),
-    case("deleted space without side effects", SELECT, "if !spaces.iter().any(|space| space.id == id) {", "if false {", "initial_selection_deleted_space_has_no_wire_side_effects", SELECT_TEST),
+    case("fresh space membership", SELECT, "if !spaces.any(|space| space.id == id) {", "if false {", "initial_selection_rejects_missing_space", SELECT_TEST),
+    case("deleted space without side effects", SELECT, "if !spaces.any(|space| space.id == id) {", "if false {", "initial_selection_deleted_space_has_no_wire_side_effects", SELECT_TEST),
     case("fresh local membership", SELECT, "if catalog.local.is_empty() {", "if false {", "initial_selection_rejects_missing_local", SELECT_TEST),
     case("apply selection", SELECT, "    doc.select(space, workspace);", "    let _ = space;", "initial_selection_space_selects_fresh_target", SELECT_TEST),
     case("first local surface selection", SELECT, "    doc.select(space, workspace);", "    let _ = space;", "initial_selection_local_restores_saved_tabs", SELECT_TEST),
     case("first surface selection", SELECT, "    doc.select(space, workspace);", "    let _ = space;", "offline_doc_reopens_second_space", ROWS_TEST),
-    case("selection after attach", WORKER, MOVE_SECTION, MOVE_SECTION.replace(APPLY, "").replace(ATTACH, ATTACH + APPLY).replace("if let Some(address) = focus\n", "if let Some(address) = &focus\n").replace("focus_address(&mut workspace, &address,", "focus_address(&mut workspace, address,"), "offline_doc_reopens_second_space", ROWS_TEST),
+    case("selection after attach", WORKER, MOVE_SECTION, MOVE_SECTION.replace(APPLY, "").replace(ATTACH, ATTACH + APPLY).replace("if let Some(address) = focus\n", "if let Some(address) = &focus\n").replace("doc, &address, &available", "doc, address, &available"), "offline_doc_reopens_second_space", ROWS_TEST),
     case("cancel after read", WORKER, '    crate::core_mock::doc::startup_probe::pause(&host, "after-read");\n    if stop.load(Ordering::Acquire) {\n        return Ok(());\n    }', '    crate::core_mock::doc::startup_probe::pause(&host, "after-read");', "initial_selection_cancel_after_first_read", SELECT_TEST),
-    case("cancel before attach", WORKER, '    let size = Size::new(80, 24)?;\n    if stop.load(Ordering::Acquire) {\n        return Ok(());\n    }\n    writes_ready.store(true, Ordering::Release);', '    let size = Size::new(80, 24)?;\n    writes_ready.store(true, Ordering::Release);', "initial_selection_cancel_before_attach", SELECT_TEST),
+    case("cancel before attach", WORKER, '    if stop.load(Ordering::Acquire) {\n        return Ok(());\n    }\n    writes_ready.store(true, Ordering::Release);', '    writes_ready.store(true, Ordering::Release);', "initial_selection_cancel_before_attach", SELECT_TEST),
     case("unsent write before failed validation", DOCSYNC, "if writes_ready.load(Ordering::Acquire) && !stopped() {", "if !stopped() {", "initial_selection_failed_validation_preserves_unsent_intent", SYNC_TEST),
     case("unsent write before cancellation", DOCSYNC, "if writes_ready.load(Ordering::Acquire) && !stopped() {", "if !stopped() {", "initial_selection_cancel_preserves_unsent_intent", SYNC_TEST),
     case("unsent removed before validation", DOCSYNC, "let mut unsent_taken = writes_ready.load(Ordering::Acquire);", "let mut unsent_taken = true;", "initial_selection_failed_validation_preserves_unsent_intent", SYNC_TEST),
-    case("ended removal before validation", DOCSYNC, "                    if writes_ready.load(Ordering::Acquire) && !stopped() {\n                        if read {\n                            reader.remove_ended(&stopped);\n                        }", "                    if read { reader.remove_ended(&stopped); }\n                    if writes_ready.load(Ordering::Acquire) && !stopped() {", "initial_selection_ended_removal_waits_for_validation", SYNC_TEST),
+    case("ended removal before validation", DOCSYNC, "                    if writes_ready.load(Ordering::Acquire) && !stopped() {\n                        if look.is_some() {\n                            reader.remove_ended(&stopped);\n", "                    if look.is_some() { reader.remove_ended(&stopped); }\n                    if writes_ready.load(Ordering::Acquire) && !stopped() {\n                        if look.is_some() {\n", "initial_selection_ended_removal_waits_for_validation", SYNC_TEST),
     case("successful unsent replay", DOCSYNC, "if !unsent_taken {", "if false {", "initial_selection_success_replays_unsent_once", SYNC_TEST),
     case("writes readiness initialization", CORE, "target.initial_doc_selection.is_none()", "true", "initial_selection_failed_validation_preserves_unsent_intent", SYNC_TEST),
     case("offline target space classification", SESSION, "Some(id) => Some(crate::core::InitialDocSelection::Space(id.to_owned())),", "Some(_id) => None,", "offline_doc_reopens_second_space", ROWS_TEST),

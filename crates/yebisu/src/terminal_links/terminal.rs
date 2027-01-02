@@ -140,6 +140,9 @@ impl Smoke {
     /// Go to Terminal, for the card `token` named when it was drawn: the view
     /// moves to that terminal, as a tap on its AGENTS row moves it.
     pub(crate) fn url_card_go(&mut self, token: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.url_card_waits(window) {
+            return;
+        }
         let actions = &mut self.terminal.url_actions;
         let ready = actions
             .card

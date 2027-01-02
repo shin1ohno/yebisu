@@ -740,6 +740,7 @@ pub(crate) const URL_CARD_OPEN: &str = "qa.url-card.open";
 pub(crate) const URL_CARD_FILE: &str = "qa.url-card.file";
 pub(crate) const URL_CARD_GO: &str = "qa.url-card.go";
 pub(crate) const URL_CARD_COPY: &str = "qa.url-card.copy";
+pub(crate) const URL_CARD_PASTE: &str = "qa.url-card.paste";
 pub(crate) const URL_CARD_COPY_PASTE: &str = "qa.url-card.copy-paste";
 pub(crate) const URL_CARD_CANCEL: &str = "qa.url-card.cancel";
 

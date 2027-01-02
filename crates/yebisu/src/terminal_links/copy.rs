@@ -195,6 +195,9 @@ impl Smoke {
     /// the clipboard takes the text and the card closes. Nothing opens and
     /// nothing goes to the terminal.
     pub(crate) fn url_card_copy(&mut self, token: u64, window: &Window, cx: &mut Context<Self>) {
+        if self.url_card_waits(window) {
+            return;
+        }
         let actions = &mut self.terminal.url_actions;
         let ready = actions
             .card

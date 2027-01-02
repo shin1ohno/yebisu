@@ -12,7 +12,7 @@ This works on Herdr 1 and Herdr 2 panes.
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
 | An address on the host itself (`http://localhost:5173/a`) | Opens through that host's port forward, or asks for one (`port-forward.md`) |
 | An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, over as many rows as it takes, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
-| A web address with a user name or password (`https://user@host/`) | Nothing; `Not opened: the address has a user name or password in it` |
+| A web address with a user name or password (`https://user@host/`) | Nothing at the press; the status line says `Not opened: the address has a user name or password in it`, and the link card names the site that opens before the user name (`Opens evil.example, signed in as bank.example`). Open in Browser there opens it. Neither the name nor the password goes into the status line or a log |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
 | A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`) or a `file:` address | The file, read only, at the line named (below); a link whose text is not the path shows the card first. Without a known folder a relative path opens nothing and says so |
 | A Windows path (`C:\a.txt`, `\\server\share`) | Nothing; `Not opened: a file path is on the host · only web addresses open` |
@@ -37,8 +37,8 @@ reaches nothing else: no focus change, no selection, no keyboard request and no
 byte for the terminal.
 
 A secondary click (a trackpad's two-finger tap, or Control and click) on a
-link shows the same link card at once, with Copy/Paste… for the edit menu it
-replaces there. Elsewhere it opens the edit menu, as before.
+link shows the same link card at once, with Paste, and Copy/Paste… for the edit
+menu it replaces there. Elsewhere it opens the edit menu, as before.
 
 The status line names only the host of an opened address (`Opening example.com
 in the browser`), since a path or query may hold a token.
@@ -59,6 +59,7 @@ it`), with or without a keyboard attached. Owner decision 2026-12-01.
 | Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out. A path with a control character is not copied, nor one whose end is not proven: the card names it whole and leaves the button off |
 | Show File | In place of Open in Browser for a file path: reads that file from the pane's host and shows it |
 | Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge or ends a word that wrapped |
+| Paste | Closes the card and pastes where the edit menu's Paste would: into the pane under the press. Off while that one is |
 | Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
 | Cancel | Closes the card; nothing else changes |
 
@@ -80,12 +81,15 @@ never focuses another pane, moves the selection, asks for the keyboard or
 sends the terminal anything.
 
 The card is tied to the screen it was shown on: the host, board, connection,
-input destination, frame and pane revisions, the pressed cell and point, the
-geometry and the link. Any change (new output, scrolling, a resize or
-rotation, a switch, Find, a sheet, the palette, a
-rename field, a disconnect, the app leaving the front) closes it, and the
-status line says `The screen changed; touch and hold the link again`. This is
-deliberately strict; busy output can close a card early. A tap elsewhere on
+input destination, pane, geometry and link. A change of any of them (scrolling,
+a resize or rotation, a switch, Find, a sheet, the palette, a rename field, a
+disconnect, the app leaving the front) closes it, and the status line says
+`The screen changed; touch and hold the link again`. New output does not, as
+long as the pane still shows a link with the same address and the same text,
+at its place or where the output moved it (`terminal_links/stay.rs`); only an
+address at a row edge that Herdr 1 had to complete closes with its frame. While
+the card is open, Command and a press on that link is the card's own button. A
+tap elsewhere on
 the terminal only closes the card (neither its press nor its release reaches
 the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
 closes it, and another key closes it and is typed as usual.

@@ -35,7 +35,7 @@ gone although the tab is still there. While connected, yebisu notes which
 terminals run `claude`, `codex`, `copilot` or `opencode` in the foreground,
 with the terminal's process (`core/resume.rs`; one file per space beside its
 layout, deleted with the host). When such a terminal returns under another
-process with only a shell in it, the … menu of that pane starts with **Resume
+process with only a shell in it, the … menu of that pane ends with **Resume
 claude**, and the status bar says so once. A tap types a fixed command
 (`claude --continue`, `codex resume --last`, `copilot --continue`,
 `opencode --continue`) and Return; nothing is typed without the tap, and no

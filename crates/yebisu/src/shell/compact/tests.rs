@@ -9,7 +9,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size}
 fn compact_status_shows_saved_name_and_falls_back_to_derived_name(cx: &mut TestAppContext) {
     use crate::{
         hosts::test_support::{MINI, STUDIO, named_setup},
-        shell::ChromeState,
+        shell::{ChromeState, status_bar::status_line},
     };
 
     let view = cx.new(Smoke::new);
@@ -21,8 +21,12 @@ fn compact_status_shows_saved_name_and_falls_back_to_derived_name(cx: &mut TestA
         };
         for (target, label) in [(STUDIO, "Studio Mac"), (MINI, "mini")] {
             this.terminal.reconnect.target = target.into();
-            let (line, spoken) = this.compact_status_labels(&state);
-            assert_eq!(line, format!("{label} · Herdr 1 · Connected"));
+            let model = this.current_status_bar_model(&state);
+            let spoken = model.accessibility_label.clone();
+            assert_eq!(
+                status_line(&model),
+                format!("{label} · Herdr 1 · Connected")
+            );
             assert_eq!(spoken, format!("{label}, Herdr 1, Connected"));
         }
     });
