@@ -523,6 +523,22 @@ impl Smoke {
         cx.notify();
     }
 
+    /// Paste: the card goes, then the clipboard goes where the edit menu's
+    /// Paste would have put it.
+    pub(crate) fn url_card_paste(
+        &mut self,
+        token: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(at) = self.url_card_leave(token, window, cx) {
+            self.url_card_receipt("paste");
+            crate::qa_ax::count("url_card_paste");
+            self.paste_at(at, window, cx);
+        }
+        cx.notify();
+    }
+
     /// Copy/Paste…: the card goes, then the existing edit menu opens where
     /// the press was, with its own availability and token checks.
     pub(crate) fn url_card_copy_paste(
@@ -531,38 +547,41 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(at) = self.url_card_leave(token, window, cx) {
+            self.url_card_receipt("copy-paste");
+            crate::qa_ax::count("url_card_copy_paste");
+            if self.present_edit_menu(at, window, cx).is_some() {
+                crate::qa_ax::count("menu_presented");
+            }
+        }
+        cx.notify();
+    }
+
+    /// Ends the card `token` named for a button that edits the terminal, and
+    /// says where in it the press was; `None` when the card is stale.
+    fn url_card_leave(
+        &mut self,
+        token: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Point<Pixels>> {
         let actions = &mut self.terminal.url_actions;
-        if !actions
-            .card
-            .as_ref()
-            .is_some_and(|card| card.token == token)
-        {
+        let Some(card) = actions.card.take_if(|card| card.token == token) else {
             actions.stale += 1;
             crate::qa_ax::count("url_card_stale");
-            return;
-        }
-        let Some(card) = actions.card.take() else {
-            return;
+            return None;
         };
         if !self.url_card_current(&card, Some(window)) {
             self.link_status(CHANGED.into());
             self.url_card_receipt("revoked");
             cx.notify();
-            return;
+            return None;
         }
         // The card of a mod's link has no such button.
-        let ReadFrom::Pane(context) = &card.context else {
-            return;
-        };
-        self.url_card_receipt("copy-paste");
-        crate::qa_ax::count("url_card_copy_paste");
-        if self
-            .present_edit_menu(context.point(), window, cx)
-            .is_some()
-        {
-            crate::qa_ax::count("menu_presented");
+        match &card.context {
+            ReadFrom::Pane(context) => Some(context.point()),
+            ReadFrom::Mod(_) => None,
         }
-        cx.notify();
     }
 
     /// Cancel: the card goes and nothing else changes.
