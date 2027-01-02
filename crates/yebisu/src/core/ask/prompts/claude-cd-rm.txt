@@ -1,0 +1,21 @@
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Remove the old build
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ cd /home/owner/src/infra && rm -rf dist
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ This command changes folder, so what it may create, change or delete can't be checked before it
+ │ runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and allow access to /home/owner/src/infra and rm -rf dist commands
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

@@ -260,6 +260,8 @@ UNRELATED = {
                       "Simulator launch with any YEBISU_ variable skips it, so no edit-menu check reaches it",
     "liveness": "outside the checks: the return to links the Background grace held, called from reconnect.rs; no "
                 "Simulator launch with a YEBISU_ variable holds links, so no edit-menu check reaches it",
+    "measure": "outside the checks: Settings > Sidebar > Measure, off by default; off, its marks and its listener add no "
+               "element, and no edit-menu check turns it on",
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
@@ -281,6 +283,7 @@ UNRELATED = {
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
+    "ux_lab": "the headless UX lab (docs/ux-lab.md): compiled only on Linux with cfg(ux_lab), never for iOS or its Simulator",
 }
 
 

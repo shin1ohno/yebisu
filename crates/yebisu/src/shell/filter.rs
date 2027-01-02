@@ -99,6 +99,9 @@ impl Smoke {
     /// focus handle and registers no text input; it is in the accent color
     /// while a filter is set.
     pub(crate) fn render_filter_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(finder) = self.finder_button(cx) {
+            return finder;
+        }
         let query = self.sidebar_filter();
         let ink = magnifier_ink(query);
         let anchor = self.shell.search.anchor.clone();

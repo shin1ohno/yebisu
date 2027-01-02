@@ -1,0 +1,26 @@
+› Add two files
+
+
+• Edited 2 files (+2 -0)
+  └ src/a-new-file.rs (+1 -0)
+    1 +fn main() {}
+
+  └ src/another/quite/long/name/of/a/folder/that/goes/on/and/on/and/on/until/it/
+  breaks/a-second-new-file.rs (+1 -0)
+    1 +x
+
+
+  Would you like to make the following edits?
+
+  Description: Apply proposed file edits
+  Destination: /home/own/src/a-new-file.rs
+  Destination:
+  /home/own/src/another/quite/long/name/of/a/folder/that/goes/on/and/on/and/on
+  /until/it/breaks/a-second-new-file.rs
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for these files (a)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

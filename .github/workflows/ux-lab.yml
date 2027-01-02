@@ -1,0 +1,407 @@
+name: UX lab
+# docs/ux-lab.md: the complete app without a display, in simulated time.
+#   nightly, by hand, or  a tournament of 1,000 and more whole-app designs, in
+#                         rounds of up to 20 shards; the report is an artifact
+#                         and the summary of the run
+#   pull request          the same tasks before and after a change of the shell
+# Simulated scores choose designs; the result is the owner's own iPad.
+# Nothing is written to the repository and no secret is used.
+on:
+  schedule:
+    - cron: '23 17 * * *' # 02:23 JST, before the nightly CI run
+  workflow_dispatch:
+    inputs:
+      designs:
+        description: 'Designs of the first round'
+        type: number
+        default: 1024
+      shards:
+        description: 'Jobs at once in each round, 1 to 20'
+        type: number
+        default: 20
+      minutes:
+        description: 'Minutes a shard may run; what was not run is reported'
+        type: number
+        default: 90
+  # GitHub starts the two above only from the default branch. Until the lab is
+  # there, and for a night on a branch's own designs, a push that changes this
+  # file asks for one with the numbers in it.
+  push:
+    branches: ['claude/**']
+    paths: ['scripts/ux-lab/night.json']
+  pull_request:
+    paths:
+      - 'crates/yebisu/src/shell/**'
+      # The lab itself: a change here must still build and run.
+      - 'crates/yebisu/src/ux_lab/**'
+      - 'scripts/ux-lab/**'
+      - '.github/workflows/ux-lab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  BASELINE: 2c5fd08
+  # The labs, the patched GPUI and the build folders.
+  YEBISU_UX_WORK: ${{ github.workspace }}/target/ux-lab
+  CARGO_INCREMENTAL: '0'
+jobs:
+  # The two programs, and for a night its plan. Later jobs only run them.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+      before: ${{ steps.commits.outputs.before }}
+      after: ${{ steps.commits.outputs.after }}
+      designs: ${{ steps.shards.outputs.designs }}
+      minutes: ${{ steps.shards.outputs.minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Tests of the tournament
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg python3-numpy
+          python3 -I -B scripts/run-python-tests.py scripts/ux-lab/tests
+      - name: The room of the sealed runs, which needs root
+        run: sudo python3 -I -B scripts/ux-lab/tests/room.py
+      # The commits to compare: a pull request against where it left main, a
+      # night against the baseline of the goal.
+      - name: Commits
+        id: commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          before="$BASELINE"
+          if [[ -n "$BASE_SHA" ]]; then
+            before=$(git merge-base "$BASE_SHA" HEAD)
+          fi
+          git cat-file -e "$before^{commit}"
+          echo "before=${before:0:8}" >> "$GITHUB_OUTPUT"
+          echo "after=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Shards
+        id: shards
+        if: github.event_name != 'pull_request'
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+
+          asked = json.loads(os.environ["INPUTS"]) or {}
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              with open("scripts/ux-lab/night.json") as request:
+                  asked = json.load(request)
+          limits = {"designs": (1024, 1, 8192), "shards": (20, 1, 20), "minutes": (90, 1, 140)}
+          night = {}
+          for name, (usual, least, most) in limits.items():
+              night[name] = int(float(asked.get(name) or usual))
+              if not least <= night[name] <= most:
+                  raise SystemExit(f"{name}: {least} to {most}")
+          night["shards"] = list(range(1, night["shards"] + 1))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for name, value in night.items():
+                  print(f"{name}={json.dumps(value)}", file=output)
+          PYTHON
+      - &packages
+        name: Install the renderer and the fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            mesa-vulkan-drivers fonts-inter fonts-noto-cjk rsync \
+            build-essential libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          ls -L /usr/share/fonts/opentype/inter/Inter-{Regular,Medium,SemiBold,Bold}.otf \
+            /usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc
+          sha256sum /usr/share/fonts/opentype/inter/Inter-Regular.otf \
+            /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+      # The pinned toolchain; the disk guard needs room for two build folders.
+      - name: Install pinned Rust
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          rustup toolchain install && rustup show active-toolchain
+      # What Cargo downloads and the compiled dependencies, one entry for each
+      # lock file. Only a night on main saves: a branch's entry would push
+      # main's out of the repository's 10 GB (see ci.yml).
+      - name: Dependencies
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &dependencies
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/ux-lab/gpui-pre/
+            target/ux-lab/deps/build/
+          key: ux-lab-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/ux-lab/gpui-lab.patch', 'scripts/ux-lab/lab.py') }}
+          restore-keys: |
+            ux-lab-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Dependencies (restore only)
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *dependencies
+      - name: Fetch
+        run: python3 scripts/guarded.py cargo fetch --locked
+      # One after the other: the second lab starts from the first one's
+      # dependencies. `deps` is moved, not copied, and holds them for the cache.
+      - name: Build the labs
+        env:
+          BEFORE: ${{ steps.commits.outputs.before }}
+        run: |
+          set -euo pipefail
+          labs="$YEBISU_UX_WORK"
+          mkdir -p "$labs/after"
+          if [[ -d "$labs/deps/build" ]]; then mv "$labs/deps/build" "$labs/after/build"; fi
+          python3 scripts/ux-lab/lab.py build --fast --name after
+          mkdir -p "$labs/before"
+          mv "$labs/after/build" "$labs/before/build"
+          python3 scripts/ux-lab/lab.py build --fast --name before --commit "$BEFORE"
+          mkdir -p "$labs/deps"
+          mv "$labs/before/build" "$labs/deps/build"
+          # The app itself is built again anyway.
+          find "$labs/deps/build" -depth \( -name 'yebisu*' -o -name 'libyebisu*' -o -name incremental \) \
+            -exec rm -rf {} +
+          du -sh "$labs/deps/build"
+          for one in before after; do
+            mkdir -p "programs/$one"
+            cp "$labs/$one/lab" "$labs/$one/virtual_clock.so" "programs/$one/"
+          done
+          ls -la programs/*
+      # What the last night found, to start from. Without it the night starts
+      # from the written-down designs.
+      - name: Best designs of the last night
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: last/best.json
+          key: ux-lab-best-${{ github.run_id }}
+          restore-keys: ux-lab-best-
+      - name: Plan the night
+        if: github.event_name != 'pull_request'
+        env:
+          DESIGNS: ${{ steps.shards.outputs.designs }}
+        run: |
+          python3 scripts/ux-lab/tournament.py plan --lab programs/after --baseline-lab programs/before \
+            --folder night --designs "$DESIGNS" --previous last/best.json
+      - name: Upload the programs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: programs
+          path: programs/
+          retention-days: 3
+          overwrite: true
+      - name: Upload the plan
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: night-0
+          path: night/
+          retention-days: 3
+          overwrite: true
+
+  # Four rounds of shards. After each, one job ranks the designs on the same
+  # tasks, devices, people and seeds and plans the next round. A shard that
+  # fails or is cut off is named in the report; the others still count.
+  round-1:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: &round-limit 150
+    strategy: &shards
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    env:
+      ROUND: '1'
+      BEFORE: '0'
+    steps: &run-shard
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *packages
+      - &download-programs
+        name: Download the programs
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: programs
+          path: programs/
+      # An artifact keeps no file modes, and a lab reads the terminal's faces
+      # from the folder it was built in.
+      - &place-programs
+        name: Place the programs
+        run: |
+          chmod +x programs/*/lab
+          for one in before after; do
+            mkdir -p "$YEBISU_UX_WORK/$one/tree/crates/yebisu"
+            ln -s "$GITHUB_WORKSPACE/assets" "$YEBISU_UX_WORK/$one/tree/assets"
+          done
+      - &download-night
+        name: Download the night so far
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: night-${{ env.BEFORE }}
+          path: night/
+      - name: Run the shard
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          MINUTES: ${{ needs.build.outputs.minutes }}
+        run: |
+          python3 scripts/ux-lab/tournament.py run --lab programs/after --baseline-lab programs/before \
+            --folder night --round "$ROUND" --shard "$SHARD" --minutes "$MINUTES"
+      - name: Upload the records
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: round-${{ env.ROUND }}-shard-${{ matrix.shard }}
+          path: night/round-${{ env.ROUND }}/shard-*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+  rank-1:
+    needs: [build, round-1]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: &rank-limit 20
+    env:
+      ROUND: '1'
+      BEFORE: '0'
+    steps: &rank
+      - *checkout
+      - *download-night
+      - &download-records
+        name: Download the records of all shards
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: round-${{ env.ROUND }}-shard-*
+          path: night/round-${{ env.ROUND }}/
+          merge-multiple: true
+      - &merge
+        name: Merge the shards, rank, plan the next round
+        run: python3 scripts/ux-lab/tournament.py merge --folder night --round "$ROUND"
+      - &upload-night
+        name: Upload the night so far
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: night-${{ env.ROUND }}
+          path: night/
+          retention-days: 7
+          overwrite: true
+  round-2:
+    needs: [build, rank-1]
+    if: ${{ !cancelled() && needs.rank-1.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: *round-limit
+    strategy: *shards
+    env:
+      ROUND: '2'
+      BEFORE: '1'
+    steps: *run-shard
+  rank-2:
+    needs: [rank-1, round-2]
+    if: ${{ !cancelled() && needs.rank-1.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: *rank-limit
+    env:
+      ROUND: '2'
+      BEFORE: '1'
+    steps: *rank
+  round-3:
+    needs: [build, rank-2]
+    if: ${{ !cancelled() && needs.rank-2.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: *round-limit
+    strategy: *shards
+    env:
+      ROUND: '3'
+      BEFORE: '2'
+    steps: *run-shard
+  rank-3:
+    needs: [rank-2, round-3]
+    if: ${{ !cancelled() && needs.rank-2.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: *rank-limit
+    env:
+      ROUND: '3'
+      BEFORE: '2'
+    steps: *rank
+  round-4:
+    needs: [build, rank-3]
+    if: ${{ !cancelled() && needs.rank-3.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: *round-limit
+    strategy: *shards
+    env:
+      ROUND: '4'
+      BEFORE: '3'
+    steps: *run-shard
+  # The last round ran on seeds that no ranking used; only it is the result.
+  report:
+    needs: [rank-3, round-4]
+    if: ${{ !cancelled() && needs.rank-3.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: *rank-limit
+    env:
+      ROUND: '4'
+      BEFORE: '3'
+    steps:
+      - *checkout
+      - *download-night
+      - *download-records
+      - *merge
+      - name: Report
+        run: |
+          python3 scripts/ux-lab/tournament.py report --folder night
+          cat night/report.md >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f night/best.json ]]; then mkdir -p last && cp night/best.json last/; fi
+      - *upload-night
+      - name: Upload the report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ux-lab-report
+          path: |
+            night/report.json
+            night/report.md
+            night/best.json
+          retention-days: 90
+          overwrite: true
+      - name: Keep the best designs for the next night
+        if: hashFiles('last/best.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: last/best.json
+          key: ux-lab-best-${{ github.run_id }}-${{ github.run_attempt }}
+  # A pull request: both commits' own app, on the same tasks and seeds.
+  before-after:
+    needs: build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *packages
+      - *download-programs
+      - *place-programs
+      - name: Run both commits
+        env:
+          BEFORE_COMMIT: ${{ needs.build.outputs.before }}
+          AFTER_COMMIT: ${{ needs.build.outputs.after }}
+        run: |
+          python3 scripts/ux-lab/tournament.py compare --before-lab programs/before --after-lab programs/after \
+            --before "$BEFORE_COMMIT" --after "$AFTER_COMMIT" --folder night --seeds 4 --minutes 45
+          cat night/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ux-lab-before-after
+          path: night/
+          retention-days: 30
+          overwrite: true

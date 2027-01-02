@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "The safe combination of the notes: agents above hosts, the question on the row, how many wait, answers under the terminal.",
+ "design": {"agents_first": true, "ask_on_row": true, "next_bar": true, "answer_pad": true, "oldest_first": true, "counts": true}
+}

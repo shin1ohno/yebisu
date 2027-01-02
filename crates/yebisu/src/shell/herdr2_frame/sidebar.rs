@@ -6,7 +6,7 @@ use crate::{
     shell::{
         HerdrKind,
         sidebar::{
-            SidebarState, display_name,
+            AgentIdentity, SidebarState, display_name,
             model::{HostEntry, HostLink, host_link, order_hosts},
         },
     },
@@ -297,7 +297,16 @@ impl Smoke {
             && session == super::HERDR2_SESSION
             && (space.is_some() || documented))
             .then(|| crate::core::Command::SelectDocSpace(space.map(str::to_owned)));
+        let asked = match &target {
+            CoreRow::Agent(pane) => Some(AgentIdentity {
+                host: host.to_owned(),
+                kind: HerdrKind::Herdr2,
+                pane: pane.clone(),
+            }),
+            CoreRow::Space(_) => None,
+        };
         if session == core.name() {
+            self.shell.advance.asks_for(asked);
             self.select_host_kind(host, HerdrKind::Herdr2);
             self.shell.sidebar.reveal_host(host);
             if let Some(address) = address {
@@ -324,6 +333,7 @@ impl Smoke {
             }
             row.core_id.clone()
         };
+        self.shell.advance.asks_for(asked);
         self.connect_core_target(
             crate::core::SessionTarget {
                 host: host.to_owned(),

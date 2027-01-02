@@ -11,6 +11,7 @@ use crate::{
         Command as CoreCommand, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
+    shell::advance::keys::{AgentKeys, is_agent_command, shortcuts as agent_shortcuts},
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
@@ -28,6 +29,8 @@ pub(crate) struct Actions {
     /// Why the last key binding's command did not run. Kept apart from the
     /// live status, which each live update replaces (L57).
     pub key_status: Option<KeyStatus>,
+    /// Which of the agents' commands can run (`shell/advance/keys.rs`).
+    pub agents: AgentKeys,
 }
 
 /// A key binding's failure reason, for the terminal it happened on: another
@@ -66,6 +69,7 @@ impl Default for Actions {
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
             key_status: None,
+            agents: AgentKeys::default(),
         }
     }
 }
@@ -147,7 +151,7 @@ pub(crate) fn supported(command: Command) -> bool {
             | IncreaseFontSize
             | DecreaseFontSize
             | ResetFontSize
-    )
+    ) || (is_agent_command(command) && crate::shell::design::current().agent_keys)
 }
 fn rename(command: Command) -> bool {
     matches!(
@@ -184,7 +188,8 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: info.default_shortcuts(),
+                shortcuts: agent_shortcuts(info.command)
+                    .unwrap_or_else(|| info.default_shortcuts()),
                 available,
                 reason,
                 unavailable_reason,
@@ -266,7 +271,7 @@ fn core_recognizes(command: Command) -> bool {
             | ResizeMode
             | ToggleSidebar
             | Palette
-    )
+    ) || is_agent_command(command)
 }
 
 pub(crate) fn current_core_session(terminal: &TerminalView) -> Option<SessionInfo> {

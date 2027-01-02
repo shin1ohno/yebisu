@@ -37,6 +37,8 @@ mod link;
 #[cfg(any(target_os = "ios", test))]
 mod live;
 #[cfg(any(target_os = "ios", test))]
+mod measure;
+#[cfg(any(target_os = "ios", test))]
 mod notification_settings;
 #[cfg(any(target_os = "ios", test))]
 mod notification_view;
@@ -251,3 +253,7 @@ mod shell;
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
 ))]
 mod offline_doc_qa;
+
+// The UX lab: the complete app without a display (docs/ux-lab.md).
+#[cfg(all(test, ux_lab))]
+mod ux_lab;

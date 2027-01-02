@@ -1,5 +1,5 @@
 //! Root-mounted command palette overlay.
-use super::model::{BrowseRow, Selection, browse, rank_matches};
+use super::model::{AGENTS, BrowseRow, Selection, browse, rank_matches};
 use crate::{
     actions::{self, Action},
     app::Smoke,
@@ -39,6 +39,9 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.finder_open() {
+            return self.render_finder(window, cx);
+        }
         let session = self.actions.palette.session.as_ref()?;
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         {
@@ -70,6 +73,7 @@ impl Smoke {
                         let label = match group {
                             0 => "TABS",
                             1 => "PANES",
+                            AGENTS => "AGENTS",
                             _ => "SPACE AND APP",
                         };
                         list = list.child(

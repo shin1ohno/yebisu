@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "One question under the terminal, always at the same place, so that the hand does not travel.",
+ "design": {"inbox": "dock", "answer_on_card": true, "oldest_first": true, "question_lines": 4, "button_height": 52}
+}

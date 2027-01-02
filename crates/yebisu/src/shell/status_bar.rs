@@ -243,7 +243,7 @@ impl Smoke {
             self.shell.shortcuts.status_detail_open = None;
         }
         let show_details = self.shell.shortcuts.status_detail_open.is_some();
-        let shortcuts_selected = self.actions.palette.is_open();
+        let shortcuts_selected = self.actions.palette.is_open() && !self.finder_open();
         Some(
             div()
                 .id("shell-status-bar")
@@ -257,6 +257,7 @@ impl Smoke {
                 .h(px(STATUS_BAR_HEIGHT))
                 .bg(rgb(color::SURFACE))
                 .text_color(rgb(color::TEXT))
+                .children(crate::measure::mark(crate::measure::places::STATUS))
                 .child(div().flex_none().size(px(DOT_WIDTH)).rounded_full().bg(rgb(
                     if state.connected {
                         color::GREEN

@@ -8,11 +8,17 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod advance;
+pub(crate) mod answer_pad;
+pub(crate) mod attention;
+pub(crate) mod design;
+pub(crate) mod digest;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
 pub(crate) mod filter;
+pub(crate) mod finder;
 pub(crate) mod fit;
 pub(crate) mod footer;
 pub(crate) mod forward_sheet;
@@ -21,6 +27,7 @@ pub(crate) mod herdr2_frame;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
 pub(crate) mod key_band;
+pub(crate) mod measure;
 pub(crate) mod mod_dock;
 pub(crate) mod mods;
 pub(crate) mod overflow_menu;
@@ -149,6 +156,14 @@ pub(crate) struct EntryPoint {
 pub(crate) struct ShellState {
     pub(crate) frame: frame::FrameState,
     pub(crate) sidebar: sidebar::SidebarState,
+    /// The agents that wait for the user, across hosts.
+    pub(crate) attention: attention::AttentionState,
+    /// Answers under the shown terminal.
+    pub(crate) pad: answer_pad::PadState,
+    /// Whose terminal is shown, was shown before and comes next.
+    pub(crate) advance: advance::AdvanceState,
+    /// What each agent did since it was last on the screen.
+    pub(crate) digest: digest::DigestState,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,

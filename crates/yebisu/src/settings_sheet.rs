@@ -142,8 +142,14 @@ impl Smoke {
             // GPUI focus alone did not give the native text responder back:
             // after Settings closed, keys typed without touching the terminal
             // were lost until a tap (owner device check of 153c583, R7/R8).
-            // Ask for it as a tap does (handoff_view.rs).
-            self.request_terminal_keyboard(window, "settings-close");
+            // Ask for it as a tap does (handoff_view.rs), unless the design,
+            // which may have changed here, keeps the keyboard away from the
+            // question the terminal asks.
+            if self.opens_quietly() {
+                self.keep_keyboard_down_after_focus(window, cx);
+            } else {
+                self.request_terminal_keyboard(window, "settings-close");
+            }
             // The sheet's fence waits for a fresh key press, which a software
             // keyboard never sends; native retirement releases it without a
             // tap (TerminalInput::fence, native_retirement.rs).
@@ -186,3 +192,7 @@ mod key_on_open_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/window_controls.rs"]
 mod window_controls_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/measure.rs"]
+mod measure_tests;

@@ -447,7 +447,8 @@ impl DocTabs {
                     .iter()
                     .find(|t| t.id == tab)
                     .is_none_or(|t| !t.layout.ids.iter().any(|id| id.as_str() == address));
-                self.shown = hidden.then(|| (tab, address.to_owned()));
+                let alone = hidden && !crate::shell::design::current().whole_tab;
+                self.shown = alone.then(|| (tab, address.to_owned()));
                 self.draw(Some(space), workspace);
             }
             None if self.local.is_some() && self.is_local(address) => {

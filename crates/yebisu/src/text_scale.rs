@@ -11,7 +11,7 @@
 use crate::{
     app::Smoke,
     layout::{ControlsReach, Size},
-    shell::{fit, text_size},
+    shell::{fit, measure, text_size},
 };
 use gpui::{Context, Keystroke, Pixels, Subscription, Task, Window, WindowInsets, px};
 use sheprd_commands::Command;
@@ -219,6 +219,7 @@ impl Smoke {
             .unwrap_or_default();
         let shown = self.text_scale.shown();
         text_size::set_factor(shown.text_factor());
+        measure::begin(window);
         let wanted = shown.window_factor();
         #[cfg(test)]
         {

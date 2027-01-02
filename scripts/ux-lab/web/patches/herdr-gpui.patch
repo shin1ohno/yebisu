@@ -1,0 +1,644 @@
+--- a/crates/herdr-ssh/Cargo.toml
++++ b/crates/herdr-ssh/Cargo.toml
+@@ -16,12 +16,17 @@
+ 
+ [dependencies]
+ base64.workspace    = true
+-russh.workspace     = true
+ sha2.workspace      = true
+ thiserror.workspace = true
+-tokio               = { features = ["io-util", "net", "rt", "sync", "time"], workspace = true }
+ tracing.workspace   = true
+ 
++[target.'cfg(unix)'.dependencies]
++russh.workspace     = true
++tokio               = { features = ["io-util", "net", "rt", "sync", "time"], workspace = true }
++
++[target.'cfg(target_family = "wasm")'.dependencies]
++lab-unixstream = { path = "../../../shims/unixstream" }
++
+ [dev-dependencies]
+ anyhow.workspace   = true
+ p256.workspace     = true
+--- a/crates/herdr-ssh/src/client_key.rs
++++ b/crates/herdr-ssh/src/client_key.rs
+@@ -2,14 +2,19 @@
+ //! lives in the Secure Enclave and never enters the process; tests and the
+ //! simulator use a software key behind the same closure.
+ 
+-use std::{future::Future, sync::Arc};
++#[cfg(unix)]
++use std::future::Future;
++use std::sync::Arc;
+ 
+ use base64::Engine as _;
+ use base64::engine::general_purpose::STANDARD;
++#[cfg(unix)]
+ use russh::keys::{HashAlg, PublicKey, agent::AgentIdentity};
+ use thiserror::Error;
+ 
+-use crate::{Error, host_key::write_string, teardown::SignTracker};
++use crate::{Error, host_key::write_string};
++#[cfg(unix)]
++use crate::teardown::SignTracker;
+ 
+ /// The SSH name of the key and of its signatures.
+ const ALGORITHM: &str = "ecdsa-sha2-nistp256";
+@@ -62,6 +67,7 @@
+         };
+         // The point is checked on the curve when the server verifies a
+         // signature; here only the encoding russh sends is checked.
++        #[cfg(unix)]
+         key.public_key()?;
+         Ok(key)
+     }
+@@ -101,6 +107,7 @@
+     }
+ 
+     /// The key as russh offers it to the server.
++    #[cfg(unix)]
+     pub(crate) fn public_key(&self) -> crate::Result<PublicKey> {
+         PublicKey::from_bytes(&self.blob()).map_err(|_| Error::InvalidClientKey {
+             reason: "the public key is not a valid P-256 point encoding",
+@@ -108,6 +115,7 @@
+     }
+ 
+     /// A signer whose closures `signing` counts while they run.
++    #[cfg(unix)]
+     pub(crate) fn signer(&self, signing: SignTracker) -> DeviceSigner {
+         DeviceSigner {
+             sign: Arc::clone(&self.sign),
+@@ -116,10 +124,15 @@
+     }
+ }
+ 
++#[cfg(unix)]
++pub(crate) use signing::*;
++#[cfg(unix)]
++mod signing {
++use super::*;
+ /// Signs russh's public-key authentication request with the closure.
+ pub(crate) struct DeviceSigner {
+-    sign: Arc<Sign>,
+-    signing: SignTracker,
++    pub(super) sign: Arc<Sign>,
++    pub(super) signing: SignTracker,
+ }
+ 
+ /// Why signing the authentication request failed.
+@@ -198,5 +211,7 @@
+     }
+ }
+ 
++}
++
+ #[cfg(test)]
+ pub(crate) mod tests;
+--- a/crates/herdr-ssh/src/forward_offline.rs
++++ b/crates/herdr-ssh/src/forward_offline.rs
+@@ -0,0 +1,40 @@
++//! [`Forward`] where the platform has no network: every connect fails.
++use std::{net::TcpStream, time::Duration};
++
++use crate::{ClientKey, Failure, Pins, Route, Target, teardown::{Teardown, TunnelId}};
++
++#[path = "forward/destination.rs"]
++mod destination;
++#[path = "forward/error.rs"]
++mod error;
++pub use destination::{Destination, Loopback};
++pub use error::{Error, Result};
++
++pub const MAX_CHANNELS: usize = 32;
++
++#[derive(Debug)]
++pub struct Forward(std::convert::Infallible);
++impl Forward {
++    pub fn connect(_: &Target, _: &ClientKey, _: &Pins) -> Result<Self> {
++        Err(Error::Connect(Failure::Unreachable))
++    }
++    pub fn connect_via(_: &Route, _: &Target, _: &ClientKey, _: &Pins) -> Result<Self> {
++        Err(Error::Connect(Failure::Unreachable))
++    }
++    pub fn open(&self, _: Destination) -> Result<TcpStream> {
++        match self.0 {}
++    }
++    pub fn relay(&self, _: Destination, _: TcpStream) -> Result<()> {
++        match self.0 {}
++    }
++    pub fn wait_end(&self, _: Duration) -> Option<Error> {
++        match self.0 {}
++    }
++    pub fn id(&self) -> TunnelId {
++        match self.0 {}
++    }
++    pub fn stop(&self) {}
++    pub fn wait_teardown(&self, _: Duration) -> Option<Teardown> {
++        match self.0 {}
++    }
++}
+--- a/crates/herdr-ssh/src/known_hosts.rs
++++ b/crates/herdr-ssh/src/known_hosts.rs
+@@ -14,7 +14,6 @@
+     ffi::OsString,
+     fs::{self, DirBuilder, File, OpenOptions},
+     io::{self, Read as _, Write as _},
+-    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
+     path::{Path, PathBuf},
+     sync::{
+         Mutex, PoisonError,
+@@ -22,6 +21,9 @@
+     },
+ };
+ 
++#[cfg(unix)]
++use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
++
+ use crate::{Error, HostKey, PinName, Result};
+ 
+ /// Serializes every write in the process, so a check and the write that
+@@ -174,11 +176,11 @@
+             Some(parent) if !parent.as_os_str().is_empty() => parent,
+             _ => Path::new("."),
+         };
+-        DirBuilder::new()
+-            .recursive(true)
+-            .mode(0o700)
+-            .create(directory)
+-            .map_err(written)?;
++        let mut builder = DirBuilder::new();
++        builder.recursive(true);
++        #[cfg(unix)]
++        builder.mode(0o700);
++        builder.create(directory).map_err(written)?;
+         let mut temporary_name = OsString::from(".");
+         temporary_name.push(file_name);
+         temporary_name.push(format!(
+@@ -199,11 +201,11 @@
+ }
+ 
+ fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+-    let mut file = OpenOptions::new()
+-        .write(true)
+-        .create_new(true)
+-        .mode(0o600)
+-        .open(path)?;
++    let mut options = OpenOptions::new();
++    options.write(true).create_new(true);
++    #[cfg(unix)]
++    options.mode(0o600);
++    let mut file = options.open(path)?;
+     file.write_all(bytes)?;
+     file.sync_all()
+ }
+--- a/crates/herdr-ssh/src/lib.rs
++++ b/crates/herdr-ssh/src/lib.rs
+@@ -25,15 +25,23 @@
+ //! The crate builds on every Unix target, so its integration tests run on
+ //! macOS against a private `sshd` (`just test-ssh`).
+ 
+-#![cfg(unix)]
++#![cfg(any(unix, target_family = "wasm"))]
+ 
+ // keep-sorted start
++#[cfg(unix)]
+ mod classify;
+ mod client_key;
++#[cfg(unix)]
+ mod config;
+ mod error;
++#[cfg(unix)]
+ mod exec;
++#[cfg(unix)]
+ pub mod forward;
++#[cfg(not(unix))]
++#[path = "forward_offline.rs"]
++pub mod forward;
++#[cfg(unix)]
+ mod handler;
+ mod hooks;
+ mod host_key;
+@@ -41,12 +49,22 @@
+ mod permit;
+ mod pin_name;
+ mod route;
++#[cfg(unix)]
+ mod runtime;
+ mod target;
++#[cfg(unix)]
++pub mod teardown;
++#[cfg(not(unix))]
++#[path = "teardown_offline.rs"]
+ pub mod teardown;
+ #[cfg(test)]
+ mod test_host;
++#[cfg(unix)]
+ mod transport;
++#[cfg(unix)]
++mod tunnel;
++#[cfg(not(unix))]
++#[path = "tunnel_offline.rs"]
+ mod tunnel;
+ // keep-sorted end
+ 
+--- a/crates/herdr-ssh/src/teardown_offline.rs
++++ b/crates/herdr-ssh/src/teardown_offline.rs
+@@ -0,0 +1,23 @@
++//! The teardown types where no tunnel can exist.
++#[path = "teardown/error.rs"]
++mod error;
++pub use error::Error;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
++pub struct TunnelId(u64);
++#[derive(Debug)]
++#[must_use]
++pub struct TeardownReceipt {
++    tunnel: TunnelId,
++}
++impl TeardownReceipt {
++    pub fn tunnel(&self) -> TunnelId {
++        self.tunnel
++    }
++}
++#[derive(Debug)]
++#[must_use]
++pub enum Teardown {
++    Complete(TeardownReceipt),
++    Unproven,
++}
+--- a/crates/herdr-ssh/src/tunnel_offline.rs
++++ b/crates/herdr-ssh/src/tunnel_offline.rs
+@@ -0,0 +1,71 @@
++//! The tunnel's API where the platform has no network: every dial fails.
++use std::{sync::atomic::AtomicBool, time::Duration};
++
++use lab_unixstream::UnixStream;
++
++use crate::{ClientKey, Failure, HostKey, JumpFailure, Pins, Result, Route, Target, teardown::{Teardown, TunnelId}};
++
++/// What a key scan found. The scan disconnects before authentication, so an
++/// unverified host never learns the user name.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Scan {
++    /// The offered key matches a pin.
++    Trusted,
++    /// Nothing is pinned; these are the keys the host offered, for the user
++    /// to compare by fingerprint before `KnownHosts::trust`.
++    New(Vec<HostKey>),
++    /// A key is pinned and the host offered a different one.
++    Changed { offered: HostKey },
++}
++
++/// How a tunnel ended.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum TunnelExit {
++    /// The SSH layer failed at the destination before or during the
++    /// command, or the caller cancelled (`Ssh(Cancelled)`).
++    Ssh(Failure),
++    /// The route failed at jump `leg` (0 is the jump this device connects
++    /// to): the lowest leg that failed or ended (C2.3).
++    Jump { leg: usize, failure: JumpFailure },
++    /// The remote command ended. `stderr_tail` is at most the last 4 KiB the
++    /// command wrote to standard error; it describes the remote program and
++    /// never decides an SSH failure class.
++    Remote {
++        exit_status: Option<u32>,
++        stderr_tail: Vec<u8>,
++    },
++}
++
++#[derive(Debug)]
++pub struct Tunnel(std::convert::Infallible);
++impl Tunnel {
++    pub fn wait_exit(&self, _: Duration) -> Option<TunnelExit> {
++        match self.0 {}
++    }
++    pub fn id(&self) -> TunnelId {
++        match self.0 {}
++    }
++    pub fn stop(&self) {}
++    pub fn wait_teardown(&self, _: Duration) -> Option<Teardown> {
++        match self.0 {}
++    }
++}
++pub fn scan(_: &Target, _: &Pins, _: &AtomicBool) -> Result<Scan> {
++    Err(Failure::Unreachable.into())
++}
++pub fn scan_via(_: &Route, _: &Target, _: &Pins, _: &ClientKey, _: &AtomicBool) -> Result<Scan> {
++    Err(Failure::Unreachable.into())
++}
++pub fn exec(_: &Target, _: &ClientKey, _: &Pins, _: &str) -> Result<(UnixStream, Tunnel)> {
++    Err(Failure::Unreachable.into())
++}
++pub fn exec_via(
++    _: &Route,
++    _: &Target,
++    _: &ClientKey,
++    _: &Pins,
++    _: &str,
++) -> Result<(UnixStream, Tunnel)> {
++    Err(Failure::Unreachable.into())
++}
++pub(crate) fn connect_anyway(_: &Target) {}
+--- a/crates/sheprd-client/Cargo.toml
++++ b/crates/sheprd-client/Cargo.toml
+@@ -57,6 +57,10 @@
+ # `windows-sys` supplies the overlapped pipe calls behind the transport's read
+ # and write deadlines, which no safe wrapper offers without a runtime, and reads
+ # the user and pipe owner `private_endpoint` checks.
++[target.'cfg(target_family = "wasm")'.dependencies]
++herdr-ssh.workspace = true
++lab-unixstream = { path = "../../../shims/unixstream" }
++
+ [target.'cfg(windows)'.dependencies]
+ interprocess.workspace = true
+ windows-sys = { features = [
+--- a/crates/sheprd-client/src/forward.rs
++++ b/crates/sheprd-client/src/forward.rs
+@@ -74,7 +74,7 @@
+ 
+ /// No SSH child is ever spawned on Windows or iPadOS, so this type has no
+ /// values.
+-#[cfg(any(windows, target_os = "ios"))]
++#[cfg(any(windows, target_os = "ios", target_family = "wasm"))]
+ pub enum PortForward {}
+ 
+ #[cfg(all(unix, not(target_os = "ios")))]
+@@ -146,7 +146,7 @@
+     }
+ }
+ 
+-#[cfg(any(windows, target_os = "ios"))]
++#[cfg(any(windows, target_os = "ios", target_family = "wasm"))]
+ impl PortForward {
+     pub fn start(target: &str, _remote_port: NonZeroU16) -> Result<Self> {
+         validate_target(target)?;
+--- a/crates/sheprd-client/src/login_env.rs
++++ b/crates/sheprd-client/src/login_env.rs
+@@ -20,7 +20,7 @@
+     }
+     #[cfg(all(unix, not(target_os = "ios")))]
+     locale::fill_in(command, |name| std::env::var_os(name));
+-    #[cfg(any(windows, target_os = "ios"))]
++    #[cfg(any(windows, target_os = "ios", target_family = "wasm"))]
+     let _ = command;
+ }
+ 
+@@ -35,7 +35,7 @@
+             .map(|(_, value)| value.clone()),
+         None => Some(crate::local_path::local_path()),
+     };
+-    #[cfg(any(windows, target_os = "ios"))]
++    #[cfg(any(windows, target_os = "ios", target_family = "wasm"))]
+     std::env::var_os("PATH")
+ }
+ 
+--- a/crates/sheprd-client/src/private_endpoint/offline.rs
++++ b/crates/sheprd-client/src/private_endpoint/offline.rs
+@@ -0,0 +1,84 @@
++//! The Unix endpoint: a socket file in a private directory.
++
++use crate::transport::Stream as UnixStream;
++use std::{
++    fs,
++    io::{self, Read, Write},
++    net::Shutdown,
++    path::Path,
++    time::Duration,
++};
++
++pub struct Listener(());
++
++impl Listener {
++    pub fn bind(_: &Path) -> io::Result<Self> {
++        Err(io::ErrorKind::Unsupported.into())
++    }
++    pub fn accept(&self) -> io::Result<Connection> {
++        Err(io::ErrorKind::Unsupported.into())
++    }
++}
++
++pub(super) fn release(address: &Path) {
++    let _ = fs::remove_file(address);
++}
++
++pub struct Connection(UnixStream);
++
++impl Connection {
++    /// Connects to `address`. A socket connects at once or not at all, so
++    /// `timeout` only bounds a pipe on Windows.
++    pub fn connect(address: &Path, _timeout: Duration) -> io::Result<Self> {
++        Ok(Self(UnixStream::connect(address)?))
++    }
++
++    pub fn split(self) -> io::Result<(Reader, Writer, Closer)> {
++        Ok((
++            Reader(self.0.try_clone()?),
++            Writer(self.0.try_clone()?),
++            Closer(self.0),
++        ))
++    }
++}
++
++pub struct Reader(UnixStream);
++
++impl Reader {
++    /// Bounds each read; `None` waits as long as it takes.
++    pub fn set_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
++        self.0.set_read_timeout(timeout)
++    }
++}
++
++impl Read for Reader {
++    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++        self.0.read(buf)
++    }
++}
++
++pub struct Writer(UnixStream);
++
++impl Write for Writer {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        self.0.write(buf)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        self.0.flush()
++    }
++}
++
++pub struct Closer(UnixStream);
++
++impl Closer {
++    /// Ends the connection both ways: the reader sees the end of the stream
++    /// and further writes fail.
++    pub fn close(&self) {
++        let _ = self.0.shutdown(Shutdown::Both);
++    }
++
++    pub fn try_clone(&self) -> io::Result<Self> {
++        Ok(Self(self.0.try_clone()?))
++    }
++}
+--- a/crates/sheprd-client/src/private_endpoint.rs
++++ b/crates/sheprd-client/src/private_endpoint.rs
+@@ -18,6 +18,11 @@
+ #[cfg(unix)]
+ use unix as platform;
+ 
++#[cfg(target_family = "wasm")]
++mod offline;
++#[cfg(target_family = "wasm")]
++use offline as platform;
++
+ #[cfg(windows)]
+ mod windows;
+ #[cfg(windows)]
+--- a/crates/sheprd-client/src/queue.rs
++++ b/crates/sheprd-client/src/queue.rs
+@@ -101,6 +101,43 @@
+ use unix::{Wait, Wake, pair as wake_pair};
+ #[cfg(windows)]
+ use windows::{Wait, Wake, pair as wake_pair};
++#[cfg(target_family = "wasm")]
++use offline::{Wait, Wake, pair as wake_pair};
++
++#[cfg(target_family = "wasm")]
++mod offline {
++    use crate::{Result, transport::Stream};
++    use std::{
++        io,
++        sync::{Arc, atomic::{AtomicBool, Ordering}},
++        thread,
++        time::{Duration, Instant},
++    };
++
++    pub(super) fn pair() -> io::Result<(Wake, Wait)> {
++        let pending = Arc::new(AtomicBool::new(false));
++        Ok((Wake(pending.clone()), Wait(pending)))
++    }
++    pub(super) struct Wake(Arc<AtomicBool>);
++    impl Wake {
++        pub(super) fn wake(&self) {
++            self.0.store(true, Ordering::Release);
++        }
++    }
++    pub(super) struct Wait(Arc<AtomicBool>);
++    impl Wait {
++        pub(super) fn wait(&self, stream: &Stream, writable: bool, timeout: Duration) -> Result<bool> {
++            let began = Instant::now();
++            loop {
++                let readable = stream.readable();
++                if self.0.swap(false, Ordering::AcqRel) || readable || writable || began.elapsed() >= timeout {
++                    return Ok(readable);
++                }
++                thread::sleep(Duration::from_millis(1));
++            }
++        }
++    }
++}
+ 
+ #[cfg(unix)]
+ mod unix {
+--- a/crates/sheprd-client/src/sessions.rs
++++ b/crates/sheprd-client/src/sessions.rs
+@@ -360,6 +360,11 @@
+     Ok(output)
+ }
+ 
++#[cfg(target_family = "wasm")]
++fn remote_stdout(_: &str, _: &str) -> Result<Vec<u8>> {
++    Err(ssh::Error::Unsupported.into())
++}
++
+ /// [`remote_stdout`] on Windows, where the child's stdout is a pipe that closes
+ /// when `ssh` exits: there is no shared connection to hold it open, so the
+ /// listing is everything printed before the exit, bounded as on Unix.
+--- a/crates/sheprd-client/src/ssh.rs
++++ b/crates/sheprd-client/src/ssh.rs
+@@ -43,7 +43,7 @@
+ #[cfg(any(target_os = "ios", all(test, unix)))]
+ mod ipad;
+ pub(crate) mod mux;
+-#[cfg(unix)]
++#[cfg(any(unix, target_family = "wasm"))]
+ mod routes;
+ mod unverified;
+ pub use core::core_connect_command;
+@@ -66,7 +66,7 @@
+ };
+ #[cfg(target_os = "ios")]
+ pub use in_process::{jump_line, probe_host_routed};
+-#[cfg(unix)]
++#[cfg(any(unix, target_family = "wasm"))]
+ pub use routes::{
+     Hop, JUMP_ALLOWANCE, MAX_ROUTED_HOSTS, Resolved, RouteSpec, RouteTableError, set_routes,
+ };
+@@ -828,6 +828,11 @@
+     Ok((stream, child))
+ }
+ 
++#[cfg(target_family = "wasm")]
++fn spawn_bridge(_: Command) -> Result<(Stream, ChildGuard)> {
++    Err(Error::Unsupported.into())
++}
++
+ /// Spawn `command` with a private pipe each way, which `Stream` drives with
+ /// the same read and write deadlines as the daemon's named pipe. Stderr is
+ /// piped as on Unix.
+--- a/crates/sheprd-client/src/transport.rs
++++ b/crates/sheprd-client/src/transport.rs
+@@ -8,6 +8,9 @@
+ 
+ #[cfg(unix)]
+ pub use std::os::unix::net::UnixStream as Stream;
++/// No sockets in a browser: an in-memory pair.
++#[cfg(target_family = "wasm")]
++pub use lab_unixstream::UnixStream as Stream;
+ 
+ #[cfg(all(test, unix))]
+ pub(crate) use std::os::unix::net::UnixListener as Listener;
+--- a/crates/sheprd-core-client/src/connection.rs
++++ b/crates/sheprd-core-client/src/connection.rs
+@@ -511,7 +511,7 @@
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_family = "wasm"))]
+ fn connect_stream(path: &std::path::Path) -> io::Result<sheprd_client::Stream> {
+     let stream = sheprd_client::Stream::connect(path)?;
+     stream.set_read_timeout(Some(POLL))?;
+--- a/crates/sheprd-core-client/src/endpoint.rs
++++ b/crates/sheprd-core-client/src/endpoint.rs
+@@ -93,7 +93,7 @@
+     Ok(name.to_owned())
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_family = "wasm"))]
+ fn data_dirs(set: &dyn Fn(&str) -> Option<OsString>) -> Result<(PathBuf, PathBuf)> {
+     let home = set("HOME").map(PathBuf::from).ok_or(Error::NoHome)?;
+     Ok((home.join(".local/state"), home.join(".config")))
+@@ -115,10 +115,10 @@
+     Ok((local, roaming))
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_family = "wasm"))]
+ fn default_socket(
+     set: &dyn Fn(&str) -> Option<OsString>,
+-    inputs: &Inputs<'_>,
++    _inputs: &Inputs<'_>,
+     state: &Path,
+     session: &str,
+ ) -> PathBuf {
+@@ -126,7 +126,6 @@
+     // Logins without XDG_RUNTIME_DIR (some SSH setups) still find the core.
+     match set("XDG_RUNTIME_DIR")
+         .map(PathBuf::from)
+-        .or_else(|| inputs.run_user.clone())
+     {
+         Some(run) => run.join("herdr-core").join(name),
+         None => state.join(name),

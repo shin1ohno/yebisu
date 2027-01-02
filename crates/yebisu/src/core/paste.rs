@@ -40,6 +40,10 @@ impl Default for Uploads {
     }
 }
 impl Uploads {
+    /// Whether an upload still waits for the host's answer.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
     pub fn start(
         &mut self,
         backend: &CoreBackend,

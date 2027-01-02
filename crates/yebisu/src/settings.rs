@@ -2,6 +2,8 @@
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_ops;
+pub(crate) mod measure;
+pub(crate) mod screen_design;
 pub(crate) mod sidebar_density;
 mod store;
 mod text_scale;
@@ -34,6 +36,9 @@ pub(crate) struct Values {
     pub reconnect_automatic: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
+    pub screen_design: screen_design::ScreenDesign,
+    /// See measure.rs: whether the app writes down its touches.
+    pub measure: bool,
     pub text_scale: crate::text_scale::TextScale,
 }
 
@@ -55,6 +60,8 @@ impl Default for Values {
             caret_anchor: false,
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
+            screen_design: screen_design::ScreenDesign::default(),
+            measure: false,
             text_scale: Default::default(),
         }
     }
@@ -81,7 +88,8 @@ enum EditIntent {
     Snapshot,
     Density,
     FontFamily,
-    SidebarDensity,
+    /// The `input_options::Field` with this key was picked on its page.
+    Choice(&'static str),
     TextScale,
 }
 
@@ -170,7 +178,20 @@ impl SettingsHost {
 
     // Even the displayed Dense default is explicit when picked before loading.
     pub(crate) fn edit_sidebar_density(&mut self, values: Values) {
-        self.edit_values(values, EditIntent::SidebarDensity);
+        self.edit_values(
+            values,
+            EditIntent::Choice(sidebar_density::SIDEBAR_DENSITY.key),
+        );
+    }
+
+    // So is the screen as before.
+    pub(crate) fn edit_screen_design(&mut self, values: Values) {
+        self.edit_values(values, EditIntent::Choice(screen_design::SCREEN_DESIGN.key));
+    }
+
+    // And so is Off.
+    pub(crate) fn edit_measure(&mut self, values: Values) {
+        self.edit_values(values, EditIntent::Choice(measure::MEASURE.key));
     }
 
     // Choosing 100%, the value shown before Loaded, still overrides the file.
@@ -192,7 +213,7 @@ impl SettingsHost {
                 }
                 EditIntent::FontFamily => self.edited_before_load.font_family = true,
                 EditIntent::TextScale => self.edited_before_load.text_scale = true,
-                EditIntent::Snapshot | EditIntent::SidebarDensity => {}
+                EditIntent::Snapshot | EditIntent::Choice(_) => {}
             }
         }
         if self.draft != values || pending_intent {
@@ -219,8 +240,7 @@ impl SettingsHost {
                     .iter_mut()
                     .zip(input_options::FIELDS)
                 {
-                    *edited |= (matches!(intent, EditIntent::SidebarDensity)
-                        && field.key == sidebar_density::SIDEBAR_DENSITY.key)
+                    *edited |= matches!(intent, EditIntent::Choice(key) if key == field.key)
                         || (field.get)(&self.draft) != (field.get)(&values);
                 }
             }

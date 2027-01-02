@@ -1,0 +1,27 @@
+› Write the readme
+
+
+◦ Running git clean -fdx
+  │ cat > README.md <<'E'
+  │ Title
+  │ … +3 lines
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Write the readme
+
+  $ git clean -fdx
+  cat > README.md <<'E'
+  Title
+  ─────
+  Words
+  E
+
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

@@ -1,5 +1,6 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
-mod attach;
+pub(crate) mod ask;
+pub(crate) mod attach;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(target_os = "ios")]
@@ -90,6 +91,7 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+pub(crate) mod tail;
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
@@ -390,6 +392,9 @@ pub(crate) struct Session {
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
     statuses: status::StatusMailbox,
+    /// What the waiting agents ask (`ask.rs`).
+    asks: ask::Asks,
+    inbox: Arc<Mutex<Live>>,
     host: String,
     name: String,
     sessions: SessionList,
@@ -542,8 +547,11 @@ impl Session {
         let ended = Arc::new(OnceLock::new());
         let ended_with = ended.clone();
         let stopped = stop.clone();
-        let statuses = status::StatusMailbox::default();
+        let watch = crate::measure::Watch::new(crate::measure::here(), &host, &name);
+        let statuses = status::StatusMailbox::watched(watch.clone());
         let mailbox = statuses.clone();
+        let asks = ask::Asks::default();
+        let read_asks = asks.clone();
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();
         let retire_host = host.clone();
@@ -578,10 +586,23 @@ impl Session {
                         Arc::new(AtomicBool::new(target.initial_doc_selection.is_none()));
                     crate::diagnostics::record("herdr2_connected");
                     let _ = dialed_connection.set(backend.clone());
+                    watch.connected(&backend.core().hello().core.id);
                     // Its own thread, never the worker loop below. Dropped
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    let news = mailbox.news();
+                    let link = || {
+                        Some(ask::Link {
+                            backend: backend.clone(),
+                            statuses: mailbox.clone(),
+                            inbox: shared.clone(),
+                            stop: stopped.clone(),
+                        })
+                    };
+                    if let Err(error) = read_asks.follow_design(link) {
+                        tracing::warn!(%error, "Herdr 2 questions");
+                    }
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
                             list,
@@ -599,7 +620,7 @@ impl Session {
                     let use_doc = target.name == "default";
                     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
                     let use_doc = use_doc && crate::history_device::active().is_none();
-                    let doc_mailbox = use_doc.then(herdr_doc_sync::DocMailbox::default);
+                    let doc_mailbox = use_doc.then(|| herdr_doc_sync::DocMailbox::telling(news, watch.clone()));
                     let reader = match &doc_mailbox {
                         Some(mailbox) => herdr_doc_sync::DocSync::start(
                             doc,
@@ -647,6 +668,7 @@ impl Session {
                         root,
                     )
                 })();
+                watch.lost();
                 stopped.store(true, Ordering::Release);
                 drop(authority);
                 if let Err(error) = &result {
@@ -677,6 +699,8 @@ impl Session {
             input_epoch,
             stop,
             statuses,
+            asks,
+            inbox,
             host,
             name,
             sessions,

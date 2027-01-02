@@ -105,6 +105,8 @@ impl Smoke {
             caret_anchor,
             reconnect_automatic,
             sidebar_density: self.shell.sidebar.density,
+            screen_design: crate::shell::design::switch::screen(),
+            measure: crate::measure::is_on(),
             text_scale: self.text_scale.chosen,
         }
     }
@@ -176,6 +178,8 @@ impl Smoke {
             self.shell.sidebar.density = host.draft.sidebar_density;
             self.text_scale.chosen = host.draft.text_scale;
             self.adopt_input_settings(&values);
+            self.draw_screen(values.screen_design, cx);
+            self.follow_measure(values.measure, cx);
             cx.notify();
         }
         let error = self.settings.as_ref().and_then(|host| host.error.clone());
@@ -326,6 +330,8 @@ impl Smoke {
         self.shell.sidebar.density = values.sidebar_density;
         self.text_scale.chosen = values.text_scale;
         self.adopt_input_settings(&values);
+        self.draw_screen(values.screen_design, cx);
+        self.follow_measure(values.measure, cx);
         if let Some(host) = &mut self.settings {
             host.edit(values);
             host.flush();

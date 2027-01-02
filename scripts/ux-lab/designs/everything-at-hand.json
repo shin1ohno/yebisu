@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "Cards at one place for answers, the pad and the way back for the terminal, the page for the morning.",
+ "design": {"inbox": "dock", "answer_on_card": true, "oldest_first": true, "question_lines": 4, "answer_pad": true, "quiet_keyboard": true, "next_bar": true, "agent_back": true, "by_need": true, "host_list": "rows", "digest": "on_return", "finder": true, "keep_lost": true}
+}

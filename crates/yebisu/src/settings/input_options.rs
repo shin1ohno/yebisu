@@ -1,6 +1,7 @@
 //! SH1-157 L1 (Q7, q7): the Input options and the Return policy in the
 //! settings file, and since the design fidelity plan's Wave 0a the Sidebar
-//! density (`sidebar_density.rs`). Each is a two-way choice stored by name.
+//! density (`sidebar_density.rs`), with the screen that is drawn beside it
+//! (`screen_design.rs`) and Measure (`measure.rs`). Each is a two-way choice stored by name.
 //! A missing key (a file written before L1) or a name this build does not
 //! know loads the default, never an error, so an old or newer file still
 //! opens. A default value is not written, which keeps the file of an owner
@@ -103,6 +104,8 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CANDIDATES,
     &RETURN_POLICY,
     &super::sidebar_density::SIDEBAR_DENSITY,
+    &super::screen_design::SCREEN_DESIGN,
+    &super::measure::MEASURE,
 ];
 
 /// Reads every field of `document` into `values`.

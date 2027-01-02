@@ -216,6 +216,10 @@ pub(crate) struct AgentLine {
 }
 
 impl AgentLine {
+    pub(super) fn agent(&self) -> Option<&AgentIdentity> {
+        Some(&self.row.identity)
+    }
+
     pub(crate) fn place(&self, host: &HostName) -> String {
         match &self.space {
             Some(space) => format!("{space} · {host}"),
@@ -324,8 +328,9 @@ pub(super) fn agents_list_with_pins(
             .position(|host| host.host == id.host && host.kind == id.kind)
             .unwrap_or(usize::MAX)
     };
+    let oldest_first = crate::shell::design::current().oldest_first;
     lines.sort_by(|(a_pin, a), (b_pin, b)| {
-        agent_order_in(&a.row, &b.row, &host_rank, *a_pin, *b_pin)
+        agent_order_in(&a.row, &b.row, &host_rank, (*a_pin, *b_pin), oldest_first)
     });
     lines.into_iter().map(|(_, line)| line.clone()).collect()
 }

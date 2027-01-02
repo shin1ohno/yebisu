@@ -16,6 +16,9 @@ pub enum Error {
     SettingsFileStale,
     #[error("invalid settings file path")]
     SettingsFilePath,
+    /// An answer to an agent that was not typed.
+    #[error("{0}")]
+    Answer(&'static str),
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]
@@ -34,6 +37,10 @@ pub enum Error {
     CoreDocSelectionGone,
     #[error("invalid saved Herdr 2 workspace")]
     CoreState,
+    #[error("no folder to write the measurements to")]
+    MeasureFolder,
+    #[error("the measurements are still being written; try again")]
+    MeasureQueue,
     #[error("app log HOME is unavailable")]
     LogHome,
     #[error("app log subscriber is already installed")]

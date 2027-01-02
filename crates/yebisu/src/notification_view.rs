@@ -319,6 +319,45 @@ impl State {
             self.set_status("Notifications: OS submission pending");
         }
     }
+    /// The request sound alone, for an agent whose host sends a status and no
+    /// notification. The settings for sounds hold; a second one while the
+    /// first plays is part of it.
+    pub fn request_sound(&mut self, active: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let policy = self.policy.clone();
+        let quiet = move || {
+            let local = chrono::Local::now();
+            let minute = (local.hour() * 60 + local.minute()) as u16;
+            policy.suppression(minute).is_some()
+        };
+        if !self.active || !self.policy.sound || self.policy.volume == 0 || quiet() {
+            return;
+        }
+        // The lab has no speaker, but the person there has ears.
+        #[cfg(all(test, ux_lab))]
+        crate::ux_lab::sounded("request");
+        if cfg!(all(test, ux_lab)) {
+            return;
+        }
+        let begun = Instant::now();
+        let current = std::sync::Arc::new(move || {
+            active.load(std::sync::atomic::Ordering::Acquire)
+                && begun.elapsed() < notifications::MAX_AGE
+                && !quiet()
+        });
+        if self.sound.is_none() {
+            match notifications::sound::Service::start() {
+                Ok(service) => self.sound = Some(service),
+                Err(error) => self.fail(error),
+            }
+        }
+        let sound = sheprd_client::protocol::SemanticNotificationSound::Request;
+        if let Some(service) = &self.sound {
+            match service.submit(sound, self.policy.volume, current) {
+                Ok(()) | Err(Failure::Busy) => {}
+                Err(error) => self.fail(error),
+            }
+        }
+    }
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Ok(result) = self.permissions.try_recv() {
@@ -506,6 +545,9 @@ impl Smoke {
         let index = self.notifications.posted.iter().position(|p| p.tag == tag);
         let posted = index.and_then(|i| self.notifications.posted.remove(i));
         self.notifications.toast = None;
+        // Its agent is what the owner came for, not the summary.
+        self.owner_acts();
+        self.leave_digest();
         if self.input_modal() {
             self.notifications.fail(Failure::Busy);
             cx.notify();

@@ -52,6 +52,8 @@ pub(crate) struct PaletteSession {
     pub selected: Option<model::Selection>,
     pub scroll: ScrollHandle,
     pub notice: Option<String>,
+    /// The session searches agents, spaces and hosts, not commands.
+    pub finder: Option<crate::shell::finder::Picker>,
     pub retirement_prepared: bool,
     pub retirement_frame: Option<u64>,
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
@@ -65,6 +67,7 @@ pub(crate) enum Entry {
     Keyboard,
     Prefix,
     Overflow,
+    Finder,
     Status,
     Test,
 }

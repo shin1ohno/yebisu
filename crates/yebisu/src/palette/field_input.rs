@@ -93,6 +93,7 @@ impl EntityInputHandler for Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::measure::key();
         if self
             .forward(window, cx, |s, window, cx| {
                 s.replace_text_in_range(range.clone(), text, window, cx)
@@ -111,6 +112,7 @@ impl EntityInputHandler for Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::measure::key();
         if self
             .forward(window, cx, |s, window, cx| {
                 s.replace_and_mark_text_in_range(range.clone(), text, selected.clone(), window, cx)
@@ -133,6 +135,15 @@ impl EntityInputHandler for Field {
         }) {
             return bounds;
         }
+        if self.finder {
+            let field = self.bounds?;
+            return Some(crate::shell::finder::line::bounds_for(
+                &self.input,
+                range,
+                field,
+                window,
+            ));
+        }
         Some(self.painter.composition_bounds(
             &self.input.text,
             range,
@@ -152,6 +163,15 @@ impl EntityInputHandler for Field {
             s.character_index_for_point(point, window, cx)
         }) {
             return index;
+        }
+        if self.finder {
+            let field = self.bounds?;
+            return Some(crate::shell::finder::line::index_at(
+                &self.input,
+                point,
+                field,
+                window,
+            ));
         }
         self.painter.composition_index(
             &self.input.text,

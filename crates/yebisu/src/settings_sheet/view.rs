@@ -2,7 +2,7 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
-    settings::{SaveStatus, Values, sidebar_density::SidebarDensity},
+    settings::{SaveStatus, Values, screen_design::ScreenDesign, sidebar_density::SidebarDensity},
     settings_pages::{
         Page,
         choices::{self, Choice},
@@ -16,6 +16,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod measure;
 mod shortcut_style;
 mod zoom;
 
@@ -269,6 +270,7 @@ impl Smoke {
                     .occlude()
                     .flex()
                     .flex_col()
+                    .children(crate::measure::mark(crate::measure::places::SETTINGS))
                     .child(header)
                     .children(notices)
                     .child(body),
@@ -575,7 +577,44 @@ impl Smoke {
                 })),
             );
         }
-        choice_row("Board", None, options).into_any_element()
+        let mut view = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(choice_row("Board", None, options));
+        // Where the lab chose the design, this choice would change nothing.
+        if crate::shell::design::follows_settings() {
+            view = view
+                .child(self.settings_screen(values, enabled, cx))
+                .child(self.settings_measure(values, enabled, cx));
+        }
+        view.into_any_element()
+    }
+
+    /// The row that draws the screen as before or the new one, at once.
+    fn settings_screen(&self, values: &Values, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let mut options = segments("Screen");
+        for (screen, id, label) in [
+            (
+                ScreenDesign::AsBefore,
+                "settings-screen-as-before",
+                "As before",
+            ),
+            (ScreenDesign::New, "settings-screen-new", "New"),
+        ] {
+            let selected = values.screen_design == screen;
+            options = options.child(segment(id.into(), label, selected, enabled).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let mut values = this.settings_values();
+                    values.screen_design = screen;
+                    if let Some(host) = &mut this.settings {
+                        host.edit_screen_design(values.clone());
+                    }
+                    this.apply_settings(values, cx);
+                }),
+            ));
+        }
+        choice_row("Screen", None, options)
     }
 
     /// The build, zoom and window sizes at the top of About. Read each time

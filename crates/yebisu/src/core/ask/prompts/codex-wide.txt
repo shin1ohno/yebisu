@@ -1,0 +1,29 @@
+› Build it
+
+
+◦ Running docker run --rm -v /srv/www:/work -w /work node:22 sh -c 'npm ci &&
+  │ npm test && npm run build && npm publish --access public' && echo
+  │ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  │ … +2 lines
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Do you want to allow a long line that goes on and on until the
+  terminal has to break it into two rows of text?
+
+  $ docker run --rm -v /srv/www:/work -w /work node:22 sh -c 'npm ci && npm
+  test && npm run build && npm publish --access public' && echo
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx && rm -rf dist
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `docker run --rm -v /
+     srv/www:/work -w /work node:22 sh -c 'npm ci && npm test && npm run build
+     && npm publish --access public'` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

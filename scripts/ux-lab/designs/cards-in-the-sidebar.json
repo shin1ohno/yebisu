@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "Waiting agents as cards above the hosts, with their question and answer buttons; the longest-waiting first.",
+ "design": {"inbox": "sidebar", "answer_on_card": true, "oldest_first": true, "question_lines": 3}
+}

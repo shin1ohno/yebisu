@@ -1,0 +1,1341 @@
+--- a/library/std/src/sys/fs/unsupported.rs
++++ b/library/std/src/sys/fs/unsupported.rs
+@@ -1,366 +1,423 @@
++//! An in-memory file system for wasm32 without a host: it lives and dies
++//! with the page. Files, directories and renames; no links, no permissions.
++//! `/dev/urandom` reads the page's random numbers.
++use crate::cell::{Cell, RefCell};
++use crate::collections::BTreeMap;
+ use crate::ffi::OsString;
+ use crate::fmt;
+ use crate::fs::TryLockError;
+ use crate::hash::{Hash, Hasher};
+-use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
+-use crate::path::{Path, PathBuf};
+-pub use crate::sys::fs::common::Dir;
++use crate::io::{self, BorrowedCursor, ErrorKind, IoSlice, IoSliceMut, SeekFrom};
++use crate::path::{Component, Path, PathBuf};
++use crate::rc::Rc;
++pub use crate::sys::fs::common::{Dir, copy, exists, remove_dir_all};
+ use crate::sys::time::SystemTime;
+ use crate::sys::unsupported;
+ 
+-pub struct File(!);
+-
+-pub struct FileAttr(!);
+-
+-pub struct ReadDir(!);
++struct Data {
++    bytes: RefCell<Vec<u8>>,
++    modified: Cell<SystemTime>,
++}
++#[derive(Clone)]
++enum Node {
++    Dir,
++    File(Rc<Data>),
++}
++struct Tree(RefCell<BTreeMap<PathBuf, Node>>);
++// SAFETY: one wasm instance without shared memory has one thread.
++unsafe impl Sync for Tree {}
++static TREE: Tree = Tree(RefCell::new(BTreeMap::new()));
++
++fn key(path: &Path) -> PathBuf {
++    let mut out = PathBuf::from("/");
++    for part in path.components() {
++        match part {
++            Component::Normal(name) => out.push(name),
++            Component::ParentDir => drop(out.pop()),
++            _ => {}
++        }
++    }
++    out
++}
++fn find(path: &Path) -> io::Result<Node> {
++    let path = key(path);
++    if path == Path::new("/") || path == Path::new("/tmp") {
++        return Ok(Node::Dir);
++    }
++    TREE.0.borrow().get(&path).cloned().ok_or_else(|| ErrorKind::NotFound.into())
++}
++fn parent_exists(path: &Path) -> io::Result<()> {
++    match find(path.parent().unwrap_or(Path::new("/")))? {
++        Node::Dir => Ok(()),
++        Node::File(_) => Err(ErrorKind::NotADirectory.into()),
++    }
++}
+ 
+-pub struct DirEntry(!);
++pub struct File {
++    data: Rc<Data>,
++    at: Rc<Cell<usize>>,
++    append: bool,
++    random: bool,
++}
++unsafe impl Send for File {}
++unsafe impl Sync for File {}
++
++#[derive(Clone)]
++pub struct FileAttr {
++    dir: bool,
++    size: u64,
++    modified: SystemTime,
++}
++pub struct ReadDir(crate::vec::IntoIter<PathBuf>);
++pub struct DirEntry(PathBuf);
+ 
+ #[derive(Clone, Debug)]
+-pub struct OpenOptions {}
+-
++pub struct OpenOptions {
++    write: bool,
++    append: bool,
++    truncate: bool,
++    create: bool,
++    create_new: bool,
++}
+ #[derive(Copy, Clone, Debug, Default)]
+ pub struct FileTimes {}
+-
+-pub struct FilePermissions(!);
+-
+-pub struct FileType(!);
+-
++#[derive(Clone, PartialEq, Eq, Debug)]
++pub struct FilePermissions(bool);
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub struct FileType(bool);
++impl Hash for FileType {
++    fn hash<H: Hasher>(&self, h: &mut H) {
++        self.0.hash(h)
++    }
++}
+ #[derive(Debug)]
+ pub struct DirBuilder {}
+ 
+ impl FileAttr {
+     pub fn size(&self) -> u64 {
+-        self.0
++        self.size
+     }
+-
+     pub fn perm(&self) -> FilePermissions {
+-        self.0
++        FilePermissions(false)
+     }
+-
+     pub fn file_type(&self) -> FileType {
+-        self.0
++        FileType(self.dir)
+     }
+-
+     pub fn modified(&self) -> io::Result<SystemTime> {
+-        self.0
++        Ok(self.modified)
+     }
+-
+     pub fn accessed(&self) -> io::Result<SystemTime> {
+-        self.0
++        Ok(self.modified)
+     }
+-
+     pub fn created(&self) -> io::Result<SystemTime> {
+-        self.0
+-    }
+-}
+-
+-impl Clone for FileAttr {
+-    fn clone(&self) -> FileAttr {
+-        self.0
++        Ok(self.modified)
+     }
+ }
+-
+ impl FilePermissions {
+     pub fn readonly(&self) -> bool {
+         self.0
+     }
+-
+-    pub fn set_readonly(&mut self, _readonly: bool) {
+-        self.0
+-    }
+-}
+-
+-impl Clone for FilePermissions {
+-    fn clone(&self) -> FilePermissions {
+-        self.0
+-    }
+-}
+-
+-impl PartialEq for FilePermissions {
+-    fn eq(&self, _other: &FilePermissions) -> bool {
+-        self.0
++    pub fn set_readonly(&mut self, readonly: bool) {
++        self.0 = readonly
+     }
+ }
+-
+-impl Eq for FilePermissions {}
+-
+-impl fmt::Debug for FilePermissions {
+-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        self.0
+-    }
+-}
+-
+ impl FileTimes {
+     pub fn set_accessed(&mut self, _t: SystemTime) {}
+     pub fn set_modified(&mut self, _t: SystemTime) {}
+ }
+-
+ impl FileType {
+     pub fn is_dir(&self) -> bool {
+         self.0
+     }
+-
+     pub fn is_file(&self) -> bool {
+-        self.0
++        !self.0
+     }
+-
+     pub fn is_symlink(&self) -> bool {
+-        self.0
+-    }
+-}
+-
+-impl Clone for FileType {
+-    fn clone(&self) -> FileType {
+-        self.0
++        false
+     }
+ }
+-
+-impl Copy for FileType {}
+-
+-impl PartialEq for FileType {
+-    fn eq(&self, _other: &FileType) -> bool {
+-        self.0
+-    }
+-}
+-
+-impl Eq for FileType {}
+-
+-impl Hash for FileType {
+-    fn hash<H: Hasher>(&self, _h: &mut H) {
+-        self.0
+-    }
+-}
+-
+-impl fmt::Debug for FileType {
+-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        self.0
+-    }
+-}
+-
+ impl fmt::Debug for ReadDir {
+-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        self.0
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("ReadDir")
+     }
+ }
+-
+ impl Iterator for ReadDir {
+     type Item = io::Result<DirEntry>;
+-
+     fn next(&mut self) -> Option<io::Result<DirEntry>> {
+-        self.0
++        self.0.next().map(|path| Ok(DirEntry(path)))
+     }
+ }
+-
+ impl DirEntry {
+     pub fn path(&self) -> PathBuf {
+-        self.0
++        self.0.clone()
+     }
+-
+     pub fn file_name(&self) -> OsString {
+-        self.0
++        self.0.file_name().unwrap_or_default().to_owned()
+     }
+-
+     pub fn metadata(&self) -> io::Result<FileAttr> {
+-        self.0
++        stat(&self.0)
+     }
+-
+     pub fn file_type(&self) -> io::Result<FileType> {
+-        self.0
++        Ok(stat(&self.0)?.file_type())
+     }
+ }
+-
+ impl OpenOptions {
+     pub fn new() -> OpenOptions {
+-        OpenOptions {}
++        OpenOptions { write: false, append: false, truncate: false, create: false, create_new: false }
+     }
+-
+     pub fn read(&mut self, _read: bool) {}
+-    pub fn write(&mut self, _write: bool) {}
+-    pub fn append(&mut self, _append: bool) {}
+-    pub fn truncate(&mut self, _truncate: bool) {}
+-    pub fn create(&mut self, _create: bool) {}
+-    pub fn create_new(&mut self, _create_new: bool) {}
++    pub fn write(&mut self, write: bool) {
++        self.write = write
++    }
++    pub fn append(&mut self, append: bool) {
++        self.append = append
++    }
++    pub fn truncate(&mut self, truncate: bool) {
++        self.truncate = truncate
++    }
++    pub fn create(&mut self, create: bool) {
++        self.create = create
++    }
++    pub fn create_new(&mut self, create_new: bool) {
++        self.create_new = create_new
++    }
+ }
+ 
+ impl File {
+-    pub fn open(_path: &Path, _opts: &OpenOptions) -> io::Result<File> {
+-        unsupported()
++    pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
++        if path == Path::new("/dev/urandom") && !opts.write && !opts.append {
++            let bytes = RefCell::new(Vec::new());
++            let data = Rc::new(Data { bytes, modified: Cell::new(SystemTime::now()) });
++            return Ok(File { data, at: Rc::new(Cell::new(0)), append: false, random: true });
++        }
++        let data = match find(path) {
++            Ok(_) if opts.create_new => return Err(ErrorKind::AlreadyExists.into()),
++            Ok(Node::File(data)) => data,
++            // A directory opened to be synced.
++            Ok(Node::Dir) if !opts.write && !opts.append => Rc::new(Data {
++                bytes: RefCell::new(Vec::new()),
++                modified: Cell::new(SystemTime::now()),
++            }),
++            Ok(Node::Dir) => return Err(ErrorKind::IsADirectory.into()),
++            Err(error) if !(opts.create || opts.create_new) => return Err(error),
++            Err(_) => {
++                let path = key(path);
++                parent_exists(&path)?;
++                let data = Rc::new(Data {
++                    bytes: RefCell::new(Vec::new()),
++                    modified: Cell::new(SystemTime::now()),
++                });
++                TREE.0.borrow_mut().insert(path, Node::File(data.clone()));
++                data
++            }
++        };
++        if opts.truncate {
++            data.bytes.borrow_mut().clear();
++        }
++        Ok(File { data, at: Rc::new(Cell::new(0)), append: opts.append, random: false })
+     }
+-
+     pub fn file_attr(&self) -> io::Result<FileAttr> {
+-        self.0
++        let size = self.data.bytes.borrow().len() as u64;
++        Ok(FileAttr { dir: false, size, modified: self.data.modified.get() })
+     }
+-
+     pub fn fsync(&self) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn datasync(&self) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn lock(&self) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn lock_shared(&self) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn try_lock(&self) -> Result<(), TryLockError> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn unlock(&self) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+-    pub fn truncate(&self, _size: u64) -> io::Result<()> {
+-        self.0
++    pub fn truncate(&self, size: u64) -> io::Result<()> {
++        self.data.bytes.borrow_mut().resize(size as usize, 0);
++        Ok(())
++    }
++    pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
++        if self.random {
++            for part in buf.chunks_mut(4) {
++                let bytes = crate::sys::thread::green::random_u32().to_ne_bytes();
++                part.copy_from_slice(&bytes[..part.len()]);
++            }
++            return Ok(buf.len());
++        }
++        let bytes = self.data.bytes.borrow();
++        let rest = bytes.get(self.at.get()..).unwrap_or_default();
++        let count = rest.len().min(buf.len());
++        buf[..count].copy_from_slice(&rest[..count]);
++        self.at.set(self.at.get() + count);
++        Ok(count)
+     }
+-
+-    pub fn read(&self, _buf: &mut [u8]) -> io::Result<usize> {
+-        self.0
++    pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
++        io::default_read_vectored(|buf| self.read(buf), bufs)
+     }
+-
+-    pub fn read_vectored(&self, _bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
+-        self.0
+-    }
+-
+     pub fn is_read_vectored(&self) -> bool {
+-        self.0
++        false
+     }
+-
+-    pub fn read_buf(&self, _cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
+-        self.0
++    pub fn read_buf(&self, cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
++        io::default_read_buf(|buf| self.read(buf), cursor)
+     }
+-
+-    pub fn write(&self, _buf: &[u8]) -> io::Result<usize> {
+-        self.0
++    pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
++        let mut bytes = self.data.bytes.borrow_mut();
++        let at = if self.append { bytes.len() } else { self.at.get() };
++        if bytes.len() < at + buf.len() {
++            bytes.resize(at + buf.len(), 0);
++        }
++        bytes[at..at + buf.len()].copy_from_slice(buf);
++        self.at.set(at + buf.len());
++        self.data.modified.set(SystemTime::now());
++        Ok(buf.len())
+     }
+-
+-    pub fn write_vectored(&self, _bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+-        self.0
++    pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        io::default_write_vectored(|buf| self.write(buf), bufs)
+     }
+-
+     pub fn is_write_vectored(&self) -> bool {
+-        self.0
++        false
+     }
+-
+     pub fn flush(&self) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+-    pub fn seek(&self, _pos: SeekFrom) -> io::Result<u64> {
+-        self.0
++    pub fn seek(&self, pos: SeekFrom) -> io::Result<u64> {
++        let end = self.data.bytes.borrow().len() as i64;
++        let at = match pos {
++            SeekFrom::Start(at) => at as i64,
++            SeekFrom::End(by) => end + by,
++            SeekFrom::Current(by) => self.at.get() as i64 + by,
++        };
++        if at < 0 {
++            return Err(ErrorKind::InvalidInput.into());
++        }
++        self.at.set(at as usize);
++        Ok(at as u64)
+     }
+-
+     pub fn size(&self) -> Option<io::Result<u64>> {
+-        self.0
++        Some(Ok(self.data.bytes.borrow().len() as u64))
+     }
+-
+     pub fn tell(&self) -> io::Result<u64> {
+-        self.0
++        Ok(self.at.get() as u64)
+     }
+-
+     pub fn duplicate(&self) -> io::Result<File> {
+-        self.0
++        Ok(File {
++            data: self.data.clone(),
++            at: self.at.clone(),
++            append: self.append,
++            random: self.random,
++        })
+     }
+-
+     pub fn set_permissions(&self, _perm: FilePermissions) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+-
+     pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
+-        self.0
++        Ok(())
+     }
+ }
+-
+ impl DirBuilder {
+     pub fn new() -> DirBuilder {
+         DirBuilder {}
+     }
+-
+-    pub fn mkdir(&self, _p: &Path) -> io::Result<()> {
+-        unsupported()
++    pub fn mkdir(&self, p: &Path) -> io::Result<()> {
++        if find(p).is_ok() {
++            return Err(ErrorKind::AlreadyExists.into());
++        }
++        let path = key(p);
++        parent_exists(&path)?;
++        TREE.0.borrow_mut().insert(path, Node::Dir);
++        Ok(())
+     }
+ }
+-
+ impl fmt::Debug for File {
+-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        self.0
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("File")
+     }
+ }
+ 
+-pub fn readdir(_p: &Path) -> io::Result<ReadDir> {
+-    unsupported()
+-}
+-
+-pub fn unlink(_p: &Path) -> io::Result<()> {
+-    unsupported()
+-}
+-
+-pub fn rename(_old: &Path, _new: &Path) -> io::Result<()> {
+-    unsupported()
++pub fn readdir(p: &Path) -> io::Result<ReadDir> {
++    if let Node::File(_) = find(p)? {
++        return Err(ErrorKind::NotADirectory.into());
++    }
++    let dir = key(p);
++    let tree = TREE.0.borrow();
++    let entries: Vec<_> =
++        tree.keys().filter(|path| path.parent() == Some(&*dir)).cloned().collect();
++    Ok(ReadDir(entries.into_iter()))
++}
++pub fn unlink(p: &Path) -> io::Result<()> {
++    match find(p)? {
++        Node::Dir => Err(ErrorKind::IsADirectory.into()),
++        Node::File(_) => {
++            TREE.0.borrow_mut().remove(&key(p));
++            Ok(())
++        }
++    }
++}
++pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
++    find(old)?;
++    let (old, new) = (key(old), key(new));
++    parent_exists(&new)?;
++    let mut tree = TREE.0.borrow_mut();
++    let moved: Vec<_> = tree.keys().filter(|path| path.starts_with(&old)).cloned().collect();
++    for path in moved {
++        if let (Some(node), Ok(rest)) = (tree.remove(&path), path.strip_prefix(&old)) {
++            let to = if rest.as_os_str().is_empty() { new.clone() } else { new.join(rest) };
++            tree.insert(to, node);
++        }
++    }
++    Ok(())
++}
++pub fn set_perm(p: &Path, _perm: FilePermissions) -> io::Result<()> {
++    find(p).map(drop)
++}
++pub fn set_perm_nofollow(p: &Path, _perm: FilePermissions) -> io::Result<()> {
++    find(p).map(drop)
++}
++pub fn set_times(p: &Path, _times: FileTimes) -> io::Result<()> {
++    find(p).map(drop)
++}
++pub fn set_times_nofollow(p: &Path, _times: FileTimes) -> io::Result<()> {
++    find(p).map(drop)
++}
++pub fn rmdir(p: &Path) -> io::Result<()> {
++    if readdir(p)?.next().is_some() {
++        return Err(ErrorKind::DirectoryNotEmpty.into());
++    }
++    TREE.0.borrow_mut().remove(&key(p));
++    Ok(())
++}
++pub fn readlink(p: &Path) -> io::Result<PathBuf> {
++    find(p)?;
++    Err(ErrorKind::InvalidInput.into())
+ }
+-
+-pub fn set_perm(_p: &Path, perm: FilePermissions) -> io::Result<()> {
+-    match perm.0 {}
+-}
+-
+-pub fn set_perm_nofollow(_p: &Path, perm: FilePermissions) -> io::Result<()> {
+-    match perm.0 {}
+-}
+-
+-pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
+-    unsupported()
+-}
+-
+-pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
+-    unsupported()
+-}
+-
+-pub fn rmdir(_p: &Path) -> io::Result<()> {
+-    unsupported()
+-}
+-
+-pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
+-    unsupported()
+-}
+-
+-pub fn exists(_path: &Path) -> io::Result<bool> {
+-    unsupported()
+-}
+-
+-pub fn readlink(_p: &Path) -> io::Result<PathBuf> {
+-    unsupported()
+-}
+-
+ pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
+     unsupported()
+ }
+-
+ pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
+     unsupported()
+ }
+-
+-pub fn stat(_p: &Path) -> io::Result<FileAttr> {
+-    unsupported()
++pub fn stat(p: &Path) -> io::Result<FileAttr> {
++    Ok(match find(p)? {
++        Node::Dir => FileAttr { dir: true, size: 0, modified: crate::sys::time::UNIX_EPOCH },
++        Node::File(data) => FileAttr {
++            dir: false,
++            size: data.bytes.borrow().len() as u64,
++            modified: data.modified.get(),
++        },
++    })
+ }
+-
+-pub fn lstat(_p: &Path) -> io::Result<FileAttr> {
+-    unsupported()
++pub fn lstat(p: &Path) -> io::Result<FileAttr> {
++    stat(p)
+ }
+-
+-pub fn canonicalize(_p: &Path) -> io::Result<PathBuf> {
+-    unsupported()
+-}
+-
+-pub fn copy(_from: &Path, _to: &Path) -> io::Result<u64> {
+-    unsupported()
++pub fn canonicalize(p: &Path) -> io::Result<PathBuf> {
++    find(p).map(|_| key(p))
+ }
+--- a/library/std/src/sys/paths/unsupported.rs
++++ b/library/std/src/sys/paths/unsupported.rs
+@@ -5,7 +5,7 @@
+ use crate::{fmt, io};
+ 
+ pub fn getcwd() -> io::Result<PathBuf> {
+-    unsupported()
++    Ok(PathBuf::from("/"))
+ }
+ 
+ pub fn chdir(_: &path::Path) -> io::Result<()> {
+@@ -49,7 +49,7 @@
+ }
+ 
+ pub fn temp_dir() -> PathBuf {
+-    panic!("no filesystem on this platform")
++    PathBuf::from("/tmp")
+ }
+ 
+ pub fn home_dir() -> Option<PathBuf> {
+--- a/library/std/src/sys/process/unsupported.rs
++++ b/library/std/src/sys/process/unsupported.rs
+@@ -332,5 +332,5 @@
+ }
+ 
+ pub fn getpid() -> u32 {
+-    panic!("no pids on this platform")
++    1
+ }
+--- a/library/std/src/sys/sync/condvar/no_threads.rs
++++ b/library/std/src/sys/sync/condvar/no_threads.rs
+@@ -1,30 +1,39 @@
++use crate::cell::Cell;
+ use crate::sys::sync::Mutex;
+-use crate::thread::sleep;
++use crate::sys::thread::green::wait_changed;
+ use crate::time::Duration;
+ 
+-#[cfg(target_has_threads)]
+-compile_error!("Using no_threads implementation on a target with threads");
+-
+-pub struct Condvar {}
++/// Every notification wakes every waiter; spurious wakes are allowed.
++pub struct Condvar {
++    notified: Cell<u32>,
++}
++unsafe impl Send for Condvar {}
++unsafe impl Sync for Condvar {}
+ 
+ impl Condvar {
+     #[inline]
+     pub const fn new() -> Condvar {
+-        Condvar {}
++        Condvar { notified: Cell::new(0) }
+     }
+-
+     #[inline]
+-    pub fn notify_one(&self) {}
+-
++    pub fn notify_one(&self) {
++        self.notified.set(self.notified.get().wrapping_add(1));
++    }
+     #[inline]
+-    pub fn notify_all(&self) {}
+-
+-    pub unsafe fn wait(&self, _mutex: &Mutex) {
+-        panic!("condvar wait not supported")
++    pub fn notify_all(&self) {
++        self.notify_one();
+     }
+-
+-    pub unsafe fn wait_timeout(&self, _mutex: &Mutex, dur: Duration) -> bool {
+-        sleep(dur);
+-        false
++    pub unsafe fn wait(&self, mutex: &Mutex) {
++        let seen = self.notified.get();
++        unsafe { mutex.unlock() };
++        wait_changed(&self.notified, seen, None);
++        mutex.lock();
++    }
++    pub unsafe fn wait_timeout(&self, mutex: &Mutex, dur: Duration) -> bool {
++        let seen = self.notified.get();
++        unsafe { mutex.unlock() };
++        let woken = wait_changed(&self.notified, seen, Some(dur));
++        mutex.lock();
++        woken
+     }
+ }
+--- a/library/std/src/sys/sync/mutex/no_threads.rs
++++ b/library/std/src/sys/sync/mutex/no_threads.rs
+@@ -1,34 +1,40 @@
+ use crate::cell::Cell;
+-
+-#[cfg(target_has_threads)]
+-compile_error!("Using no_threads implementation on a target with threads");
++use crate::sys::thread::green::{current_token, wait_changed};
+ 
+ pub struct Mutex {
+-    // This platform has no threads, so we can use a Cell here.
+-    locked: Cell<bool>,
++    locked: Cell<u32>,
++    owner: Cell<usize>,
+ }
+ 
+ unsafe impl Send for Mutex {}
+-unsafe impl Sync for Mutex {} // no threads on this platform
++unsafe impl Sync for Mutex {}
+ 
+ impl Mutex {
+     #[inline]
+     pub const fn new() -> Mutex {
+-        Mutex { locked: Cell::new(false) }
++        Mutex { locked: Cell::new(0), owner: Cell::new(0) }
+     }
+ 
+     #[inline]
+     pub fn lock(&self) {
+-        assert_eq!(self.locked.replace(true), false, "cannot recursively acquire mutex");
++        while self.locked.replace(1) == 1 {
++            assert!(self.owner.get() != current_token(), "cannot recursively acquire mutex");
++            wait_changed(&self.locked, 1, None);
++        }
++        self.owner.set(current_token());
+     }
+ 
+     #[inline]
+     pub unsafe fn unlock(&self) {
+-        self.locked.set(false);
++        self.locked.set(0);
+     }
+ 
+     #[inline]
+     pub fn try_lock(&self) -> bool {
+-        !self.locked.replace(true)
++        if self.locked.replace(1) == 1 {
++            return false;
++        }
++        self.owner.set(current_token());
++        true
+     }
+ }
+--- a/library/std/src/sys/sync/once/no_threads.rs
++++ b/library/std/src/sys/sync/once/no_threads.rs
+@@ -102,7 +102,10 @@
+                 guard.set_state_on_drop_to = f_state.inner.set_state_to.get();
+             }
+             State::Running => {
+-                panic!("one-time initialization may not be performed recursively");
++                while self.state.get() == State::Running {
++                    crate::sys::thread::green::yield_now();
++                }
++                self.call(ignore_poisoning, f)
+             }
+             State::Complete => {}
+         }
+--- a/library/std/src/sys/sync/rwlock/no_threads.rs
++++ b/library/std/src/sys/sync/rwlock/no_threads.rs
+@@ -19,11 +19,8 @@
+ 
+     #[inline]
+     pub fn read(&self) {
+-        let m = self.mode.get();
+-        if m >= 0 {
+-            self.mode.set(m.checked_add(1).expect("rwlock overflowed read locks"));
+-        } else {
+-            rtabort!("rwlock locked for writing");
++        while !self.try_read() {
++            crate::sys::thread::green::yield_now();
+         }
+     }
+ 
+@@ -43,10 +40,8 @@
+ 
+     #[inline]
+     pub fn write(&self) {
+-        if self.mode.get() == 0 {
+-            self.mode.set(-1);
+-        } else {
+-            rtabort!("rwlock locked for reading");
++        while !self.try_write() {
++            crate::sys::thread::green::yield_now();
+         }
+     }
+ 
+--- a/library/std/src/sys/sync/thread_parking/unsupported.rs
++++ b/library/std/src/sys/sync/thread_parking/unsupported.rs
+@@ -1,11 +1,31 @@
++use crate::cell::Cell;
+ use crate::pin::Pin;
++use crate::sys::thread::green::wait_changed;
+ use crate::time::Duration;
+ 
+-pub struct Parker {}
++/// 1 while an `unpark` waits to be used.
++pub struct Parker {
++    token: Cell<u32>,
++}
++unsafe impl Send for Parker {}
++unsafe impl Sync for Parker {}
+ 
+ impl Parker {
+-    pub unsafe fn new_in_place(_parker: *mut Parker) {}
+-    pub unsafe fn park(self: Pin<&Self>) {}
+-    pub unsafe fn park_timeout(self: Pin<&Self>, _dur: Duration) {}
+-    pub fn unpark(self: Pin<&Self>) {}
++    pub unsafe fn new_in_place(parker: *mut Parker) {
++        unsafe { parker.write(Parker { token: Cell::new(0) }) }
++    }
++    pub unsafe fn park(self: Pin<&Self>) {
++        while self.token.replace(0) == 0 {
++            wait_changed(&self.token, 0, None);
++        }
++    }
++    pub unsafe fn park_timeout(self: Pin<&Self>, dur: Duration) {
++        if self.token.replace(0) == 0 {
++            wait_changed(&self.token, 0, Some(dur));
++            self.token.set(0);
++        }
++    }
++    pub fn unpark(self: Pin<&Self>) {
++        self.token.set(1);
++    }
+ }
+--- a/library/std/src/sys/thread/green.rs
++++ b/library/std/src/sys/thread/green.rs
+@@ -0,0 +1,340 @@
++//! Cooperative threads for wasm32 without shared memory.
++//!
++//! Every spawned thread is a coroutine: `wasm-opt --asyncify` unwinds its
++//! wasm frames into `Fiber::frames` when it blocks and rewinds them when it
++//! may run again. The browser's own stack (the "main" thread) is never
++//! unwound: when it blocks, it runs the other coroutines until it may go on.
++//! `std::thread::yield_now()` on the main thread runs one round of them.
++use crate::alloc::{Layout, alloc, dealloc};
++use crate::any::Any;
++use crate::cell::{Cell, RefCell, UnsafeCell};
++use crate::collections::BTreeMap;
++use crate::ffi::CStr;
++use crate::io;
++use crate::num::NonZero;
++use crate::ptr;
++use crate::rc::Rc;
++use crate::thread::ThreadInit;
++use crate::time::Duration;
++
++pub const DEFAULT_MIN_STACK_SIZE: usize = 256 * 1024;
++const FRAMES: usize = 192 * 1024;
++
++#[link(wasm_import_module = "asyncify")]
++unsafe extern "C" {
++    fn start_unwind(data: *mut Frames);
++    fn stop_unwind();
++    fn start_rewind(data: *mut Frames);
++    fn stop_rewind();
++}
++
++#[link(wasm_import_module = "lab")]
++unsafe extern "C" {
++    /// Monotonic milliseconds.
++    safe fn now_ms() -> f64;
++    /// Milliseconds since the Unix epoch.
++    safe fn epoch_ms() -> f64;
++    pub(crate) safe fn random_u32() -> u32;
++    /// A thread is about to leave its stack; the page may record who waits.
++    safe fn suspending();
++}
++
++pub fn monotonic() -> Duration {
++    Duration::from_nanos((now_ms() * 1e6) as u64)
++}
++pub fn wall() -> Duration {
++    Duration::from_nanos((epoch_ms() * 1e6) as u64)
++}
++
++/// The layout Asyncify reads: where to write next, and the limit.
++#[repr(C)]
++struct Frames {
++    current: Cell<*mut u8>,
++    end: Cell<*mut u8>,
++}
++
++#[derive(Clone, Copy)]
++enum Wait {
++    Ready,
++    Until(Duration),
++    /// Ready once the cell differs from the value, or at the deadline.
++    Changed(*const Cell<u32>, u32, Option<Duration>),
++}
++impl Wait {
++    fn ready(self) -> bool {
++        match self {
++            Wait::Ready => true,
++            Wait::Until(at) => monotonic() >= at,
++            Wait::Changed(cell, old, until) => {
++                // SAFETY: the waiter's frames keep the cell alive.
++                (unsafe { (*cell).get() != old }) || until.is_some_and(|at| monotonic() >= at)
++            }
++        }
++    }
++}
++
++struct Fiber {
++    frames: Frames,
++    frames_base: *mut u8,
++    stack_base: *mut u8,
++    stack_size: usize,
++    stack: Cell<*mut u8>,
++    init: Cell<Option<Box<ThreadInit>>>,
++    started: Cell<bool>,
++    done: Cell<bool>,
++    rewinding: Cell<bool>,
++    finished: Cell<u32>,
++    wait: Cell<Wait>,
++    locals: UnsafeCell<BTreeMap<usize, *mut dyn Any>>,
++}
++impl Drop for Fiber {
++    fn drop(&mut self) {
++        unsafe {
++            dealloc(self.frames_base, Layout::from_size_align_unchecked(FRAMES, 16));
++            dealloc(self.stack_base, Layout::from_size_align_unchecked(self.stack_size, 16));
++        }
++    }
++}
++
++struct Scheduler {
++    current: Cell<*const Fiber>,
++    fibers: RefCell<crate::vec::Vec<Rc<Fiber>>>,
++    spawned: Cell<usize>,
++}
++// SAFETY: one wasm instance without shared memory has one thread.
++unsafe impl Sync for Scheduler {}
++static SCHEDULER: Scheduler = Scheduler {
++    current: Cell::new(ptr::null()),
++    fibers: RefCell::new(crate::vec::Vec::new()),
++    spawned: Cell::new(0),
++};
++
++fn current() -> *const Fiber {
++    SCHEDULER.current.get()
++}
++/// Identifies the running thread; 0 is the main thread.
++pub fn current_token() -> usize {
++    current().addr()
++}
++
++#[inline(never)]
++fn stack_pointer() -> *mut u8 {
++    let sp: *mut u8;
++    unsafe {
++        crate::arch::asm!(
++            ".globaltype __stack_pointer, i32",
++            "global.get __stack_pointer",
++            "local.set {}",
++            out(local) sp,
++        );
++    }
++    sp
++}
++#[inline(always)]
++unsafe fn set_stack_pointer(sp: *mut u8) {
++    unsafe {
++        crate::arch::asm!(
++            ".globaltype __stack_pointer, i32",
++            "local.get {}",
++            "global.set __stack_pointer",
++            in(local) sp,
++        );
++    }
++}
++
++/// The first frame of every coroutine; re-entered when it is rewound.
++#[inline(never)]
++extern "C" fn enter() {
++    let fiber = current();
++    // SAFETY: the scheduler holds the fiber while it runs.
++    let init = unsafe { (*fiber).init.take() };
++    if let Some(init) = init {
++        let start = init.init();
++        start();
++    }
++    unsafe { (*current()).done.set(true) };
++}
++
++/// The bottom of a coroutine's stack: it starts, rewinds and stops unwinding.
++#[inline(never)]
++fn resume(fiber: &Rc<Fiber>) {
++    let back = stack_pointer();
++    let before = SCHEDULER.current.replace(Rc::as_ptr(fiber));
++    unsafe {
++        set_stack_pointer(fiber.stack.get());
++        if fiber.started.replace(true) {
++            start_rewind((&raw const fiber.frames).cast_mut());
++        }
++        let entry: extern "C" fn() = crate::hint::black_box(enter);
++        entry();
++        // Harmless when the coroutine returned normally.
++        if !fiber.done.get() {
++            stop_unwind();
++        }
++        set_stack_pointer(back);
++    }
++    SCHEDULER.current.set(before);
++}
++
++/// Leaves the running coroutine until its wait is over.
++#[inline(never)]
++fn suspend() {
++    let fiber = current();
++    unsafe {
++        if (*fiber).rewinding.get() {
++            (*fiber).rewinding.set(false);
++            stop_rewind();
++        } else {
++            suspending();
++            (*fiber).rewinding.set(true);
++            (*fiber).stack.set(stack_pointer());
++            (*fiber).frames.current.set((*fiber).frames_base);
++            start_unwind((&raw const (*fiber).frames).cast_mut());
++        }
++    }
++}
++
++fn block(wait: Wait) {
++    let fiber = current();
++    if !fiber.is_null() {
++        unsafe { (*fiber).wait.set(wait) };
++        suspend();
++        return;
++    }
++    // The main thread runs the others while it waits.
++    let mut idle = 0u32;
++    while !wait.ready() {
++        if run_round() || !matches!(wait, Wait::Changed(_, _, None)) {
++            idle = 0;
++            continue;
++        }
++        idle += 1;
++        if idle > 200_000_000 {
++            rtabort!("the main thread waits for a thread that never answers");
++        }
++    }
++}
++
++/// Runs every coroutine that may go on, once. True when one ran.
++pub fn run_round() -> bool {
++    if !current().is_null() {
++        return false;
++    }
++    let mut ran = false;
++    let mut index = 0;
++    loop {
++        let next = SCHEDULER.fibers.borrow().get(index).cloned();
++        let Some(fiber) = next else { break };
++        if fiber.wait.get().ready() {
++            fiber.wait.set(Wait::Ready);
++            resume(&fiber);
++            ran = true;
++        }
++        if fiber.done.get() {
++            finish(&fiber);
++            SCHEDULER.fibers.borrow_mut().retain(|other| !Rc::ptr_eq(other, &fiber));
++        } else {
++            index += 1;
++        }
++    }
++    ran
++}
++
++fn finish(fiber: &Rc<Fiber>) {
++    let before = SCHEDULER.current.replace(Rc::as_ptr(fiber));
++    loop {
++        let next = unsafe { (*fiber.locals.get()).pop_first() };
++        let Some((_, value)) = next else { break };
++        drop(unsafe { Box::from_raw(value) });
++    }
++    SCHEDULER.current.set(before);
++    fiber.finished.set(1);
++}
++
++/// The running coroutine's own copy of a thread local; `None` on the main
++/// thread, whose copy is the static itself.
++pub fn local<T: 'static>(key: usize, make: impl FnOnce() -> T) -> Option<*const T> {
++    let fiber = current();
++    if fiber.is_null() {
++        return None;
++    }
++    unsafe {
++        let locals = (*fiber).locals.get();
++        if let Some(value) = (*locals).get(&key) {
++            return Some((*value).cast::<T>().cast_const());
++        }
++        let value: *mut T = Box::into_raw(Box::new(make()));
++        (*locals).insert(key, value);
++        Some(value.cast_const())
++    }
++}
++
++pub struct Thread(Rc<Fiber>);
++unsafe impl Send for Thread {}
++unsafe impl Sync for Thread {}
++
++impl Thread {
++    // unsafe: see thread::Builder::spawn_unchecked for safety requirements
++    pub unsafe fn new(stack: usize, init: Box<ThreadInit>) -> io::Result<Thread> {
++        let stack_size = stack.max(DEFAULT_MIN_STACK_SIZE).next_multiple_of(16);
++        let (frames_base, stack_base) = unsafe {
++            (
++                alloc(Layout::from_size_align_unchecked(FRAMES, 16)),
++                alloc(Layout::from_size_align_unchecked(stack_size, 16)),
++            )
++        };
++        if frames_base.is_null() || stack_base.is_null() {
++            return Err(io::Error::UNSUPPORTED_PLATFORM);
++        }
++        let fiber = Rc::new(Fiber {
++            frames: Frames {
++                current: Cell::new(frames_base),
++                end: Cell::new(unsafe { frames_base.add(FRAMES) }),
++            },
++            frames_base,
++            stack_base,
++            stack_size,
++            stack: Cell::new(unsafe { stack_base.add(stack_size) }),
++            init: Cell::new(Some(init)),
++            started: Cell::new(false),
++            done: Cell::new(false),
++            rewinding: Cell::new(false),
++            finished: Cell::new(0),
++            wait: Cell::new(Wait::Ready),
++            locals: UnsafeCell::new(BTreeMap::new()),
++        });
++        SCHEDULER.fibers.borrow_mut().push(fiber.clone());
++        SCHEDULER.spawned.set(SCHEDULER.spawned.get() + 1);
++        Ok(Thread(fiber))
++    }
++
++    pub fn join(self) {
++        while self.0.finished.get() == 0 {
++            block(Wait::Changed(&raw const self.0.finished, 0, None));
++        }
++    }
++}
++
++pub fn available_parallelism() -> io::Result<NonZero<usize>> {
++    Ok(NonZero::new(1).unwrap())
++}
++pub fn current_os_id() -> Option<u64> {
++    None
++}
++pub fn yield_now() {
++    if current().is_null() {
++        run_round();
++    } else {
++        block(Wait::Ready);
++    }
++}
++pub fn set_name(_name: &CStr) {}
++pub fn sleep(dur: Duration) {
++    block(Wait::Until(monotonic() + dur));
++}
++/// Blocks until `cell` no longer holds `old`; false at the deadline.
++pub fn wait_changed(cell: &Cell<u32>, old: u32, dur: Option<Duration>) -> bool {
++    let until = dur.and_then(|dur| monotonic().checked_add(dur));
++    block(Wait::Changed(cell, old, until));
++    cell.get() != old
++}
+--- a/library/std/src/sys/thread/mod.rs
++++ b/library/std/src/sys/thread/mod.rs
+@@ -103,6 +103,10 @@
+         mod unsupported;
+         pub use unsupported::{Thread, available_parallelism, current_os_id, set_name, yield_now, DEFAULT_MIN_STACK_SIZE};
+     }
++    all(target_family = "wasm", target_os = "unknown") => {
++        pub(crate) mod green;
++        pub use green::{Thread, available_parallelism, current_os_id, set_name, sleep, yield_now, DEFAULT_MIN_STACK_SIZE};
++    }
+     target_os = "windows" => {
+         mod windows;
+         pub use windows::{Thread, available_parallelism, current_os_id, set_name, set_name_wide, sleep, yield_now, DEFAULT_MIN_STACK_SIZE};
+--- a/library/std/src/sys/thread_local/no_threads.rs
++++ b/library/std/src/sys/thread_local/no_threads.rs
+@@ -24,7 +24,7 @@
+                 $(#[$align_attr])*
+                 static __RUST_STD_INTERNAL_VAL: $crate::thread::local_impl::EagerStorage<$t> =
+                     $crate::thread::local_impl::EagerStorage { value: __RUST_STD_INTERNAL_INIT };
+-                &__RUST_STD_INTERNAL_VAL.value
++                __RUST_STD_INTERNAL_VAL.get(|| __RUST_STD_INTERNAL_INIT)
+             })
+         }
+     }},
+@@ -50,6 +50,15 @@
+     pub value: T,
+ }
+ 
++impl<T: 'static> EagerStorage<T> {
++    /// The running thread's copy: the static itself on the main thread.
++    #[inline]
++    pub fn get(&'static self, init: fn() -> T) -> *const T {
++        crate::sys::thread::green::local((&raw const *self).addr(), init)
++            .unwrap_or(&raw const self.value)
++    }
++}
++
+ // SAFETY: the target doesn't have threads.
+ unsafe impl<T> Sync for EagerStorage<T> {}
+ 
+@@ -68,7 +77,7 @@
+     state: Cell<State>,
+ }
+ 
+-impl<T> LazyStorage<T> {
++impl<T: 'static> LazyStorage<T> {
+     pub const fn new() -> LazyStorage<T> {
+         LazyStorage {
+             value: UnsafeCell::new(MaybeUninit::uninit()),
+@@ -83,6 +92,11 @@
+     /// has occurred.
+     #[inline]
+     pub fn get(&'static self, i: Option<&mut Option<T>>, f: impl FnOnce() -> T) -> *const T {
++        if crate::sys::thread::green::current_token() != 0 {
++            let make = move || i.and_then(Option::take).unwrap_or_else(f);
++            return crate::sys::thread::green::local((&raw const *self).addr(), make)
++                .unwrap_or(ptr::null());
++        }
+         if self.state.get() == State::Alive {
+             self.value.get() as *const T
+         } else {
+@@ -140,12 +154,21 @@
+         LocalPointer { p: Cell::new(ptr::null_mut()) }
+     }
+ 
++    fn cell(&self) -> &Cell<*mut ()> {
++        let key = (&raw const *self).addr();
++        match crate::sys::thread::green::local(key, || Cell::new(ptr::null_mut::<()>())) {
++            // SAFETY: the coroutine's copy lives as long as the coroutine.
++            Some(cell) => unsafe { &*cell },
++            None => &self.p,
++        }
++    }
++
+     pub fn get(&self) -> *mut () {
+-        self.p.get()
++        self.cell().get()
+     }
+ 
+     pub fn set(&self, p: *mut ()) {
+-        self.p.set(p)
++        self.cell().set(p)
+     }
+ }
+ 
+--- a/library/std/src/sys/time/unsupported.rs
++++ b/library/std/src/sys/time/unsupported.rs
+@@ -10,7 +10,7 @@
+ 
+ impl Instant {
+     pub fn now() -> Instant {
+-        panic!("time not implemented on this platform")
++        Instant(crate::sys::thread::green::monotonic())
+     }
+ 
+     pub fn checked_sub_instant(&self, other: &Instant) -> Option<Duration> {
+@@ -32,7 +32,7 @@
+     pub const MIN: SystemTime = SystemTime(Duration::ZERO);
+ 
+     pub fn now() -> SystemTime {
+-        panic!("time not implemented on this platform")
++        SystemTime(crate::sys::thread::green::wall())
+     }
+ 
+     pub fn sub_time(&self, other: &SystemTime) -> Result<Duration, Duration> {
+--- a/library/std/src/thread/current.rs
++++ b/library/std/src/thread/current.rs
+@@ -22,7 +22,7 @@
+     use super::*;
+ 
+     cfg_select! {
+-        target_thread_local => {
++        all(target_thread_local, not(target_family = "wasm")) => {
+             use crate::cell::Cell;
+ 
+             #[thread_local]

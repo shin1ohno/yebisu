@@ -1,0 +1,5 @@
+{
+ "role": "control",
+ "about": "Rows and buttons look as usual, but only their middle 14 points take a finger. Must lose.",
+ "design": {"tiny_targets": true}
+}

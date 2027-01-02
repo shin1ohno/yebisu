@@ -24,6 +24,8 @@ pub(crate) struct Field {
     pub(super) retired: bool,
     pub(super) bounds: Option<Bounds<Pixels>>,
     pub(super) painter: TerminalPainter,
+    /// Drawn as the finder's line (`shell::finder::line`).
+    pub(super) finder: bool,
     pub(super) oversized: bool,
     pub(super) successor: Option<(WeakEntity<Smoke>, u64)>,
     pub(crate) live: Arc<AtomicBool>,
@@ -42,6 +44,7 @@ impl Field {
             retired: false,
             bounds: None,
             painter,
+            finder: false,
             oversized: false,
             successor: None,
             live: Arc::new(AtomicBool::new(true)),

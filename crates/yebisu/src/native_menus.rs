@@ -79,10 +79,11 @@ impl NativeCommand {
 /// Shared Settings/menu presentation API. No platform keymap is modified.
 /// Search opens from its shortcut and the palette; the keyless OS menu keeps
 /// its pre-search command set. Rename Space is the Space menu's item. The app
-/// zoom has its keys, the palette and the Display page.
+/// zoom has its keys, the palette and the Display page; an answer has the pad.
 pub(crate) fn in_os_menu(row: &actions::Action) -> bool {
     row.info.command != Command::Find
         && row.info.command != Command::RenameWorkspace
+        && !matches!(row.info.command, Command::AgentNumber(_))
         && crate::text_scale::Step::for_command(row.info.command).is_none()
 }
 
@@ -349,6 +350,13 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        // An answer is no menu row; the pad checks it against the screen.
+        if focused
+            && matches!(command, Command::AgentNumber(_))
+            && let Some(result) = self.run_agent_command(command, window, cx)
+        {
+            return result;
+        }
         self.native_menus.command_gate_in_context(
             command,
             menu.is_some(),
@@ -357,6 +365,9 @@ impl Smoke {
             focused,
             self.chrome_state().sidebar_forced,
         )?;
+        if let Some(result) = self.run_agent_command(command, window, cx) {
+            return result;
+        }
         if command == Command::Palette {
             self.toggle_palette_from(window, cx, crate::palette::Entry::Menu)
         } else {

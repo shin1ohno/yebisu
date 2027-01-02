@@ -50,7 +50,14 @@ class ProvenanceTests(unittest.TestCase):
                          {UPSTREAM, "https://github.com/herdrdev/herdr",
                           "https://github.com/shin1ohno/herdr-uikit",
                           "https://github.com/shin1ohno/herdr-gpui",
-                          "https://github.com/MisterTea/EternalTerminal"})
+                          "https://github.com/MisterTea/EternalTerminal",
+                          "https://github.com/alacritty/alacritty",
+                          "https://github.com/rust-lang/rust",
+                          "https://github.com/zed-industries/zed"})
+        # These three only patch the lab's browser build, never the app.
+        lab = {r["destination"] for r in rows if r["upstream_repository"].split("/")[3] in
+               ("alacritty", "rust-lang", "zed-industries")}
+        self.assertEqual({str(Path(path).parent) for path in lab}, {"scripts/ux-lab/web/patches"})
         uikit = [r for r in rows if r["upstream_repository"].endswith("/herdr-uikit")]
         self.assertEqual({r["upstream_ref"] for r in uikit}, {"main"})
         self.assertEqual({r["source_path"] for r in uikit},

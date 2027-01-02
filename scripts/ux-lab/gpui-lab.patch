@@ -1,0 +1,211 @@
+--- a/src/app/headless_app_context.rs
++++ b/src/app/headless_app_context.rs
+@@ -11,7 +11,7 @@
+ use crate::{
+     AnyView, AnyWindowHandle, App, AppCell, AppContext, AssetSource, BackgroundExecutor, Bounds,
+     Context, Entity, EntityId, ForegroundExecutor, Global, Pixels, PlatformHeadlessRenderer,
+-    PlatformTextSystem, Render, Reservation, Size, Task, TestDispatcher, TestPlatform, TextSystem,
++    PlatformTextSystem, Render, Reservation, Size, Task, TestDispatcher, TestPlatform, TestWindow, TextSystem,
+     Window, WindowBounds, WindowHandle, WindowOptions,
+     app::{GpuiBorrow, GpuiMode},
+ };
+@@ -170,6 +170,31 @@
+         app.update_window(window, |_, window, _| window.render_to_image())?
+     }
+ 
++    /// Returns the simulated platform window behind `window`.
++    pub fn test_window(&self, window: AnyWindowHandle) -> Option<TestWindow> {
++        self.app
++            .borrow_mut()
++            .windows
++            .get_mut(window.window_id())?
++            .as_deref_mut()?
++            .platform_window
++            .as_test()
++            .map(|window| window.clone())
++    }
++
++    /// Returns the bounds the last frame painted for a debug selector.
++    pub fn debug_bounds(&self, window: AnyWindowHandle, selector: &str) -> Option<Bounds<Pixels>> {
++        self.app
++            .borrow()
++            .windows
++            .get(window.window_id())?
++            .as_deref()?
++            .rendered_frame
++            .debug_bounds
++            .get(selector)
++            .copied()
++    }
++
+     /// Returns the text system.
+     pub fn text_system(&self) -> &Arc<TextSystem> {
+         &self.text_system
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2619,6 +2619,14 @@
+                                         if let Some(focus_handle) = &self.tracked_focus_handle {
+                                             window.next_frame.tab_stops.insert(focus_handle);
+                                         }
++                                        #[cfg(any(test, feature = "test-support"))]
++                                        if let Some(hitbox) = hitbox {
++                                            let target = self.drawn_target(global_id);
++                                            window
++                                                .next_frame
++                                                .drawn_targets
++                                                .insert(hitbox.id, target);
++                                        }
+                                         if let Some(hitbox) = hitbox {
+                                             #[cfg(debug_assertions)]
+                                             self.paint_debug_info(
+@@ -2698,6 +2706,21 @@
+         );
+     }
+ 
++    #[cfg(any(test, feature = "test-support"))]
++    fn drawn_target(&self, global_id: Option<&GlobalElementId>) -> crate::DrawnTarget {
++        crate::DrawnTarget {
++            element: global_id.cloned(),
++            #[cfg(any(test, debug_assertions))]
++            selector: self.debug_selector.clone(),
++            #[cfg(not(any(test, debug_assertions)))]
++            selector: None,
++            click: !self.click_listeners.is_empty(),
++            press: !self.mouse_down_listeners.is_empty() || !self.mouse_up_listeners.is_empty(),
++            drag: self.drag_listener.is_some(),
++            scroll: self.scroll_offset.is_some() || !self.scroll_listeners.is_empty(),
++        }
++    }
++
+     #[cfg(debug_assertions)]
+     fn paint_debug_info(
+         &self,
+--- a/src/platform/test.rs
++++ b/src/platform/test.rs
+@@ -6,7 +6,7 @@
+ pub use dispatcher::*;
+ pub(crate) use display::*;
+ pub(crate) use platform::*;
+-pub(crate) use window::*;
++pub use window::TestWindow;
+ 
+ #[cfg(any(test, feature = "test-support"))]
+ pub use platform::{TestScreenCaptureSource, TestScreenCaptureStream};
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -175,7 +175,7 @@
+ pub(crate) use test::*;
+ 
+ #[cfg(any(test, feature = "test-support"))]
+-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
++pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream, TestWindow};
+ 
+ #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+ pub use threaded_dispatcher::ThreadedDispatcher;
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1038,7 +1038,27 @@
+     accessed_entities: FxHashSet<EntityId>,
+ }
+ 
++/// What an element that painted a hitbox listens for, for lab and test tools.
++#[cfg(any(test, feature = "test-support"))]
++#[derive(Clone, Debug, Default)]
++pub struct DrawnTarget {
++    /// The element's id path, when it has an id.
++    pub element: Option<GlobalElementId>,
++    /// Its `debug_selector` (recorded in builds with debug assertions only).
++    pub selector: Option<String>,
++    /// It has a click listener.
++    pub click: bool,
++    /// It has a mouse-down or mouse-up listener.
++    pub press: bool,
++    /// It can be dragged.
++    pub drag: bool,
++    /// It scrolls, or listens for scroll events.
++    pub scroll: bool,
++}
++
+ pub(crate) struct Frame {
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) drawn_targets: FxHashMap<HitboxId, DrawnTarget>,
+     pub(crate) focus: Option<FocusId>,
+     pub(crate) window_active: bool,
+     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
+@@ -1095,6 +1115,8 @@
+ 
+     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
+         Frame {
++            #[cfg(any(test, feature = "test-support"))]
++            drawn_targets: FxHashMap::default(),
+             focus: None,
+             window_active: false,
+             element_states: FxHashMap::default(),
+@@ -1140,6 +1162,7 @@
+ 
+         #[cfg(any(test, feature = "test-support"))]
+         {
++            self.drawn_targets.clear();
+             self.debug_bounds.clear();
+             self.debug_bounds_records.clear();
+         }
+@@ -3119,6 +3142,41 @@
+         &self.rendered_frame.scene
+     }
+ 
++    /// The hitboxes of the last drawn frame, back to front.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_hitboxes(&self) -> &[Hitbox] {
++        &self.rendered_frame.hitboxes
++    }
++
++    /// What the element behind a hitbox of the last drawn frame listens for;
++    /// `None` for a hitbox that no `Interactivity` painted (a canvas, a custom
++    /// element) or that belongs to a hidden element.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_target(&self, id: HitboxId) -> Option<&DrawnTarget> {
++        self.rendered_frame.drawn_targets.get(&id)
++    }
++
++    /// The hitboxes a press at `position` reaches, front to back: the same
++    /// list, cut at the same blocking hitbox, that mouse dispatch uses.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_hits_at(&self, position: Point<Pixels>) -> SmallVec<[HitboxId; 8]> {
++        let mut hits = self.rendered_frame.hit_test(position);
++        hits.ids.truncate(hits.hover_hitbox_count);
++        hits.ids
++    }
++
++    /// Every `debug_selector` of the last drawn frame, in paint order.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_selectors(&self) -> &[(String, Bounds<Pixels>)] {
++        &self.rendered_frame.debug_bounds_records
++    }
++
++    /// The last drawn frame's scene.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_scene(&self) -> &Scene {
++        &self.rendered_frame.scene
++    }
++
+     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
+     /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
+     /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
+@@ -4257,6 +4315,17 @@
+     }
+ 
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
++        // A cached view keeps its hitbox ids, and its paint does not run again.
++        #[cfg(any(test, feature = "test-support"))]
++        for hitbox in &self.rendered_frame.hitboxes
++            [range.start.hitboxes_index..range.end.hitboxes_index]
++        {
++            if let Some(target) = self.rendered_frame.drawn_targets.get(&hitbox.id) {
++                self.next_frame
++                    .drawn_targets
++                    .insert(hitbox.id, target.clone());
++            }
++        }
+         self.next_frame.hitboxes.extend(
+             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+                 .iter()

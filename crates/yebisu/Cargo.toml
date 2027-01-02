@@ -69,5 +69,13 @@ sheprd-terminal.workspace = true
 # version and features herdr-ssh's own tests build.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
+# The UX lab (ux_lab/) draws the complete app with software Vulkan and shapes
+# real fonts; the same GPUI snapshot as `gpui`. Only scripts/ux-lab/lab.py
+# sets the cfg, so ordinary builds and tests compile none of it.
+[target.'cfg(ux_lab)'.dev-dependencies]
+gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12", features = ["test-support"] }
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+
 [target.'cfg(target_os = "ios")'.dev-dependencies]
 herdr-uikit = { workspace = true, features = ["test-support"] }

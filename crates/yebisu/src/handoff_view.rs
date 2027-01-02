@@ -87,6 +87,10 @@ impl Smoke {
         self.input_transition(|this| this.start_paste_inner(image_only, cx))
     }
     fn start_paste_inner(&mut self, image_only: bool, cx: &mut Context<Self>) {
+        // The terminal changes to another agent: this paste was for the last.
+        if self.shell.advance.holds() {
+            return;
+        }
         self.refresh_terminal_input();
         self.sync_handoff();
         let Some(stamp) = self.handoff.stamp.clone() else {
