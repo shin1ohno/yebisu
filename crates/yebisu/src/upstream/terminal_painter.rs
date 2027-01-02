@@ -20,6 +20,8 @@ pub(crate) use self::graphics::CellSeparator;
 use self::graphics::Graphic;
 pub(crate) use self::grid::Ground;
 use self::grid::{background_extent, grid_corners, grid_rect, last_row_has_separator};
+#[cfg(test)]
+pub(crate) use self::images::decode;
 use self::images::{ImageCache, ImageGeometry, below_text};
 pub(crate) use self::images::{ImageTarget, PlacedImages};
 pub(crate) use self::images::{fit_bgra, texture};
