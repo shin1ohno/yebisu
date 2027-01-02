@@ -495,7 +495,7 @@ pub(crate) fn popup(live: &mut Live, id: Option<&str>) {
 }
 
 /// How many keys of a hardware keyboard UIKit's view knows to be down.
-fn keys_down(view: &Entity<Smoke>, cx: &mut VisualTestContext, keyed: usize) {
+pub(super) fn keys_down(view: &Entity<Smoke>, cx: &mut VisualTestContext, keyed: usize) {
     let known = view.update(cx, |this, _| {
         this.shell.fit.hardware_keyboard_attached = true;
         this.input_port.view.is_some()
@@ -593,7 +593,7 @@ pub(crate) fn retype(
 }
 
 /// GPUI's name for a press, with the text a US keyboard types.
-fn keystroke(key: &'static str) -> Keystroke {
+pub(super) fn keystroke(key: &'static str) -> Keystroke {
     let mut chars = key.chars();
     if let (Some(char), None) = (chars.next(), chars.next())
         && !char.is_ascii_lowercase()

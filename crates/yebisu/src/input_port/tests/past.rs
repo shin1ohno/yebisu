@@ -15,7 +15,7 @@ fn w1(events: &[&str]) -> Vec<String> {
 }
 
 /// A terminal of a host that can search.
-fn searchable(cx: &mut TestAppContext) -> Desk<'_> {
+pub(super) fn searchable(cx: &mut TestAppContext) -> Desk<'_> {
     let (client, wire) = crate::find::peer::connect().unwrap_or_else(|e| panic!("peer: {e}"));
     let mut desk = terminal_on(cx, client, wire);
     desk.wait_for_sizes(1, 1);
@@ -23,7 +23,7 @@ fn searchable(cx: &mut TestAppContext) -> Desk<'_> {
 }
 
 /// Opens `surface` the way its button does.
-fn open(desk: &mut Desk<'_>, surface: Surface) {
+pub(super) fn open(desk: &mut Desk<'_>, surface: Surface) {
     desk.update(|this, window, cx| match surface {
         Surface::Find => this.open_find(window, cx),
         Surface::Search => {
@@ -52,7 +52,7 @@ fn open(desk: &mut Desk<'_>, surface: Surface) {
 }
 
 /// Closes it: with Escape where that does it, and else as its button.
-fn close(desk: &mut Desk<'_>, surface: Surface) {
+pub(super) fn close(desk: &mut Desk<'_>, surface: Surface) {
     desk.press("escape");
     desk.update(|this, window, cx| match surface {
         Surface::Settings => this.end_settings_modal(window, cx),
