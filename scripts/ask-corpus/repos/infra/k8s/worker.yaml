@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: shop
+spec:
+  # One worker only: the queue has no locking (see README).
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      containers:
+        - name: worker
+          image: registry.example.com/orders-api:1.8.2
+          command: ["python", "-m", "app.worker"]
+          resources:
+            limits: { memory: 1Gi }

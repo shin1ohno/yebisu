@@ -1,0 +1,9 @@
+check:
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+
+test:
+    cargo test --all
+
+golden-update:
+    UPDATE_GOLDEN=1 cargo test --test golden

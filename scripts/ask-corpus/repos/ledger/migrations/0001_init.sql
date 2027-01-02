@@ -1,0 +1,7 @@
+CREATE TABLE entries (
+  id INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  payee TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount INTEGER NOT NULL
+);

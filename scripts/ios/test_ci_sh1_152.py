@@ -232,6 +232,8 @@ def menu_names_and_dirs():
 UNRELATED = {
     "action_view": "unreferenced",
     "app_setup": "unreferenced",
+    "ask": "outside the checks: the answer deck's questions and answers, polled from app.rs; its links are off on a "
+           "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
     "background_grace": "outside the checks: the iPad's Background grace, called from reconnect.rs; it grants no grace "
                         "on a Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so an edit-menu check "
                         "that backgrounds the app sees the links given up as before",

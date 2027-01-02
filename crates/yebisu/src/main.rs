@@ -143,6 +143,9 @@ mod native_observer_qa;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod sh1_156_qa;
 
+// The answer deck's questions and answers (docs/answer-deck.md).
+#[cfg(any(target_os = "ios", test))]
+mod ask;
 #[cfg(any(target_os = "ios", test))]
 mod core;
 #[cfg(any(target_os = "ios", test))]

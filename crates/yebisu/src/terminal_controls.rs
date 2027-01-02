@@ -302,6 +302,12 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        if self.deck_keeps_key(event) {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The modal (Settings or Hosts, A6) consumes every key before any
         // native edit routing below.
         if self.input_modal() {
@@ -434,6 +440,22 @@ impl Smoke {
             cx.stop_propagation();
             window.prevent_default();
             cx.notify();
+            return;
+        }
+        let deck_key = Keystroke::parse("cmd-j").is_ok_and(|binding| {
+            binding.key == event.keystroke.key && binding.modifiers == event.keystroke.modifiers
+        });
+        if deck_key
+            && !crate::actions::command_priority_masked(&self.terminal, &self.actions)
+            && !self.input_modal()
+            && self.find.is_none()
+            && window.is_window_active()
+        {
+            if !event.is_held {
+                self.open_answer_deck(window, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let prefix_context = self.herdr_prefix_context();

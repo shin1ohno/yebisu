@@ -1,0 +1,20 @@
+---
+- hosts: web
+  become: true
+  serial: 1
+  tasks:
+    - name: Install nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+    - name: Site config
+      ansible.builtin.template:
+        src: templates/shop.conf.j2
+        dest: /etc/nginx/conf.d/shop.conf
+        mode: "0644"
+      notify: reload nginx
+  handlers:
+    - name: reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded

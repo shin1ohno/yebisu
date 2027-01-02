@@ -19,9 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const BINARY: &str = "YEBISU_HERDR_CORE_TEST_BINARY";
+pub(crate) const BINARY: &str = "YEBISU_HERDR_CORE_TEST_BINARY";
 
-pub(super) struct Fleet {
+pub(crate) struct Fleet {
     dir: PathBuf,
     binary: OsString,
     cores: Vec<(String, Child)>,
@@ -31,7 +31,7 @@ pub(super) struct Fleet {
 }
 
 impl Fleet {
-    pub(super) fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let binary = std::env::var_os(BINARY).unwrap_or_else(|| panic!("{BINARY} is not set"));
         // A holder socket `<dir>/herdr-core/<space>.holder.<id>.sock` stays
         // within 107 bytes, so the directory name is short: one fleet per
@@ -71,18 +71,18 @@ impl Fleet {
     }
 
     /// `hc` for the space's own private server.
-    pub(super) fn command(&self, space: &str) -> Command {
+    pub(crate) fn command(&self, space: &str) -> Command {
         let mut command = Command::new(&self.binary);
         command.env_clear().envs(self.vars(space));
         command
     }
 
-    pub(super) fn socket(&self, space: &str) -> PathBuf {
+    pub(crate) fn socket(&self, space: &str) -> PathBuf {
         self.dir.join("herdr-core").join(format!("{space}.sock"))
     }
 
     /// Starts the space's server and waits until it listens.
-    pub(super) fn add(&mut self, space: &str) {
+    pub(crate) fn add(&mut self, space: &str) {
         let child = self
             .command(space)
             .arg("serve")
@@ -107,12 +107,12 @@ impl Fleet {
     }
 
     /// Whether the space's server accepts a connection.
-    pub(super) fn alive(&self, space: &str) -> bool {
+    pub(crate) fn alive(&self, space: &str) -> bool {
         UnixStream::connect(self.socket(space)).is_ok()
     }
 
     /// `hc connect --session <space>` on a socket pair, as SSH carries it.
-    pub(super) fn bridge(&mut self, space: &str) -> CoreBackend {
+    pub(crate) fn bridge(&mut self, space: &str) -> CoreBackend {
         let (ours, theirs) = UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"));
         let input = theirs.try_clone().unwrap_or_else(|e| panic!("clone: {e}"));
         let child = self
@@ -143,14 +143,14 @@ impl Fleet {
     }
 
     /// A second, independent client: what `hc ls --all` would show.
-    pub(super) fn list(&self, space: &str) -> Vec<Terminal> {
+    pub(crate) fn list(&self, space: &str) -> Vec<Terminal> {
         self.connect(space)
             .and_then(|core| Ok(core.list(true)?))
             .unwrap_or_else(|e| panic!("list {space}: {e}"))
             .terminals
     }
 
-    pub(super) fn live(&self, space: &str) -> usize {
+    pub(crate) fn live(&self, space: &str) -> usize {
         self.list(space)
             .iter()
             .filter(|t| t.state == TerminalState::Live)
@@ -159,13 +159,13 @@ impl Fleet {
 
     /// Another client starts a program in the space's server, in no tab of
     /// yebisu: `hc run --bg sleep 600`. Returns its address.
-    pub(super) fn run_elsewhere(&self, space: &str) -> String {
+    pub(crate) fn run_elsewhere(&self, space: &str) -> String {
         self.run_argv_elsewhere(space, &["sleep", "600"])
     }
 
     /// Another client starts `argv` in the space's server, in no tab of
     /// yebisu. Returns its address.
-    pub(super) fn run_argv_elsewhere(&self, space: &str, argv: &[&str]) -> String {
+    pub(crate) fn run_argv_elsewhere(&self, space: &str, argv: &[&str]) -> String {
         let argv = argv.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
         self.connect(space)
             .and_then(|core| {
@@ -181,7 +181,7 @@ impl Fleet {
     /// What the SSH discovery command prints on this host: one line per
     /// space with its server's id and terminals (`discover.py`, run the way
     /// `DISCOVER` runs it, against the private directories).
-    pub(super) fn discover(&self) -> Vec<u8> {
+    pub(crate) fn discover(&self) -> Vec<u8> {
         let mut child = Command::new("python3")
             .arg("-I")
             .arg("-")
@@ -210,7 +210,7 @@ impl Fleet {
     }
 
     /// The id the space's server answers hello with.
-    pub(super) fn core_id(&self, space: &str) -> String {
+    pub(crate) fn core_id(&self, space: &str) -> String {
         self.connect(space)
             .unwrap_or_else(|e| panic!("connect {space}: {e}"))
             .hello()
@@ -221,7 +221,7 @@ impl Fleet {
 
     /// Another client types `text` into one of the space's terminals and
     /// presses Enter: `hc send <address> <text>`.
-    pub(super) fn send_elsewhere(&self, space: &str, address: &str, text: &str) {
+    pub(crate) fn send_elsewhere(&self, space: &str, address: &str, text: &str) {
         let output = self
             .command(space)
             .args(["send", "--force", address, text])
@@ -235,7 +235,7 @@ impl Fleet {
     }
 
     /// Another client ends one of the space's programs: `hc kill <address>`.
-    pub(super) fn kill_elsewhere(&self, space: &str, address: &str) {
+    pub(crate) fn kill_elsewhere(&self, space: &str, address: &str) {
         let output = self
             .command(space)
             .args(["kill", address])
@@ -245,7 +245,7 @@ impl Fleet {
     }
 
     /// The stop requests made so far, as `(space, core id)`.
-    pub(super) fn stops(&self) -> Vec<(String, String)> {
+    pub(crate) fn stops(&self) -> Vec<(String, String)> {
         self.stops
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -255,7 +255,7 @@ impl Fleet {
     /// A stopper that runs the production stop command (`stop_command`) here,
     /// where SSH would run it on a host, against this fleet's own directories:
     /// the same script, the same exit codes, the same server check.
-    pub(super) fn stopper(&self) -> Stopper {
+    pub(crate) fn stopper(&self) -> Stopper {
         let vars = self
             .vars("default")
             .into_iter()
@@ -280,7 +280,7 @@ impl Fleet {
     }
 
     /// The pid of the space's server (`hc server status --json`).
-    pub(super) fn pid(&self, space: &str) -> u64 {
+    pub(crate) fn pid(&self, space: &str) -> u64 {
         let output = self
             .command(space)
             .args(["server", "status", "--json"])
@@ -294,7 +294,7 @@ impl Fleet {
 
     /// Ends the space's server and starts it again: the same core id (it is
     /// kept in the state directory), another pid.
-    pub(super) fn restart(&mut self, space: &str) {
+    pub(crate) fn restart(&mut self, space: &str) {
         self.stop_space(space).unwrap_or_else(|e| panic!("{e}"));
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.alive(space) {
@@ -313,7 +313,7 @@ impl Fleet {
     /// A socket where a server may be that never answers: a connection is
     /// accepted by the kernel and nothing is read (a busy server, or a
     /// machine that does not reply).
-    pub(super) fn silent_socket(&mut self, space: &str) {
+    pub(crate) fn silent_socket(&mut self, space: &str) {
         let socket = self.socket(space);
         std::fs::create_dir_all(socket.parent().unwrap_or(&self.dir))
             .unwrap_or_else(|e| panic!("socket dir: {e}"));
@@ -322,7 +322,7 @@ impl Fleet {
     }
 
     /// `hc server stop` on one space's private session.
-    pub(super) fn stop_space(&self, space: &str) -> crate::Result<()> {
+    pub(crate) fn stop_space(&self, space: &str) -> crate::Result<()> {
         let output = self
             .command(space)
             .args(["server", "stop"])
@@ -340,7 +340,7 @@ impl Fleet {
 
     /// Ends every server this fleet started that still runs, then reaps its
     /// exact children.
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         let names = self
             .cores
             .iter()

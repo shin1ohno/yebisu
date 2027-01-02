@@ -12,7 +12,7 @@ use gpui::{AppContext, Context, Window};
 use sheprd_commands::Command;
 
 impl Smoke {
-    pub(super) fn palette_usable_viewport(&self, window: &Window) -> (f32, f32, f32, f32) {
+    pub(crate) fn palette_usable_viewport(&self, window: &Window) -> (f32, f32, f32, f32) {
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width);
         let height = f32::from(viewport.height);

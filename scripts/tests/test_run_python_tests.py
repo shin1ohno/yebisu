@@ -165,9 +165,9 @@ class RunnerTests(unittest.TestCase):
             gated += [path.name] if decorators else []
         self.assertIn("test_mac.py", gated)
 
-    def test_just_test_runs_both_directories_through_the_runner(self):
+    def test_just_test_runs_every_directory_through_the_runner(self):
         recipe = re.search(r"(?m)^test:\n((?:    [^\n]*\n)+)", (REPO / "justfile").read_text()).group(1)
-        self.assertIn("python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios\n", recipe)
+        self.assertIn("python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios host/tests\n", recipe)
         self.assertNotIn("-m unittest", recipe)
 
 

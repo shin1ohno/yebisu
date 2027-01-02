@@ -18,6 +18,8 @@ pub(crate) enum Icon {
     Hosts,
     Settings,
     Pin,
+    /// The answer deck: a question on the front card of a stack.
+    Questions,
 }
 
 impl Icon {
@@ -49,6 +51,12 @@ impl Icon {
                 20,
                 1.5,
                 r#"<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/>"#,
+            ),
+            Self::Questions => (
+                LARGE,
+                20,
+                1.5,
+                r#"<rect x="2.5" y="6" width="12" height="11" rx="2"/><path d="M6 3.5h9.5a2 2 0 0 1 2 2V13"/><path stroke-linecap="round" d="M6.9 10a1.7 1.7 0 1 1 2.5 1.5c-.6.3-.9.6-.9 1.2"/><path stroke-linecap="round" d="M8.5 14.7v.05"/>"#,
             ),
             Self::Pin => (
                 PIN,

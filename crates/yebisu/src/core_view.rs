@@ -12,6 +12,10 @@ fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::Cor
         return crate::core_mock::connect_offline_qa(host);
     }
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    if crate::shell::deck::qa::enabled() {
+        return crate::shell::deck::qa::connect();
+    }
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
     if std::env::var_os("YEBISU_CORE_QA").is_some() {
         return crate::core_mock::connect();
     }
@@ -307,7 +311,9 @@ impl Smoke {
 
     pub(crate) fn try_core_command(&mut self, command: Command) -> crate::Result<()> {
         self.input_transition(|this| {
-            if this.input_modal() || this.new_space_open() || this.terminal.reconnect.suspended {
+            // The answer deck stays above the terminal it opens.
+            let modal = this.input_modal() && !this.deck_is_leaving();
+            if modal || this.new_space_open() || this.terminal.reconnect.suspended {
                 return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
             }
             let core = this

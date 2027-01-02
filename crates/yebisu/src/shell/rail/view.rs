@@ -227,6 +227,12 @@ impl Smoke {
                     .flex_col()
                     .items_center()
                     .gap(px(ITEM_GAP))
+                    .child(self.answer_deck_button(
+                        "rail-deck",
+                        BUTTON_WIDTH,
+                        crate::qa_ax::mark(crate::qa_ax::ids::RAIL_DECK, "Questions"),
+                        cx,
+                    ))
                     .child(
                         rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true)
                             .on_click(cx.listener(|this, _, window, cx| {

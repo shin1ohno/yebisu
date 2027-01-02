@@ -1,0 +1,7 @@
+version: 1
+server:
+  addr: ":8080"
+  max_clients: 2000
+limits:
+  message_bytes: 4096
+  per_second: 5

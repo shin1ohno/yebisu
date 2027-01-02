@@ -67,6 +67,9 @@ pub enum Error {
     Storage(#[from] std::io::Error),
     #[error("SSH operation failed: {0}")]
     Ssh(String),
+    /// The host was asked and runs no Herdr 2 session `default`.
+    #[error("no default session is running")]
+    NoDefaultSession,
     /// An ET start or session failed (et/client.rs); no yebisu-et error
     /// carries a secret.
     #[error("ET: {0}")]

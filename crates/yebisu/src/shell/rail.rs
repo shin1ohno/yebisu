@@ -123,7 +123,7 @@ pub(crate) const EDGE_PAD: f32 = metric::SMALL_INSET;
 pub(crate) const ITEM_GAP: f32 = metric::TIGHT_GAP;
 pub(crate) const FOOTER_BUTTON_HEIGHT: f32 = metric::TOUCH;
 /// Hosts, Settings and the expand button.
-pub(crate) const FOOTER_BUTTONS: usize = 3;
+pub(crate) const FOOTER_BUTTONS: usize = 4;
 const DIVIDER_WIDTH: f32 = 40.0;
 const HOST_DIVIDER_MARGIN: f32 = 4.0;
 const HEADER_CONTROLS_HEIGHT: f32 = FOOTER_BUTTON_HEIGHT + 2.0 * ITEM_GAP + metric::LINE;

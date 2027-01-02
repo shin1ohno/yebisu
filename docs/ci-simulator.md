@@ -119,7 +119,8 @@ new entries.
   included, whatever it changes. The `layout-smoke` job is restricted to main.
   The dispatch input `scope` defaults to `all`; `scope=mutations` runs only
   `p12-mutations` (four shards) and `layout-mutations`, every case, to measure
-  them on a branch without the Simulator jobs.
+  them on a branch without the Simulator jobs. `scope=deck` runs only
+  `deck-check` (see "Answer deck check"), on any branch.
 
 For a skipped job, open `changes` in the Actions run. On a PR, its
 `Select jobs by changed paths` log lists the changed files, the selection and
@@ -871,6 +872,47 @@ painted bounds, current session and focused field separately from the model's
 open state. A captured screenshot is appearance evidence, not a receiver or
 input-focus oracle. The owner still performs the physical device checklist in
 [device-check.md](device-check.md#sh1-399-spotlight-command-palette--owner-device-acceptance-pending).
+
+### Answer deck check (`scripts/ios/deck-check.py`)
+
+The `deck-check` job runs only on a manual dispatch with `scope=deck`. It makes two disposable
+Simulators of its own (iPad Pro 13-inch; iPad mini, or an 11-inch iPad), runs `DeckQA`
+(`smoke-qa/Tests/DeckQA.swift`) on each and uploads `deck-evidence`: `shots/<device>-<name>.png`, the
+xcodebuild logs, the app's lines and `summary.json`. The result bundles are uploaded only after a
+failure. It reads `simulator-smoke`'s Cargo cache and saves none.
+
+- The app plays the host itself: `YEBISU_DECK_QA=1` with the built-in night, or
+  `YEBISU_DECK_QA_FILE` (`crates/yebisu/src/shell/deck/qa.rs` describes the file). `deck_oracle.py`
+  makes the other two nights from the built-in one: `shots` has every kind of card, and
+  `finger-down` replaces a question while a finger is on it.
+- With `YEBISU_DECK_QA_LOG` the app writes a numbered line for each card it drew, each press, each
+  lifted finger and each answer that arrived at the mock host (`qa/watch.rs`); a gap in the numbers
+  fails the run. An answer is right only when the card that was drawn when it was pressed, the
+  answer's own id, version and digest, what the slot held, and the test's `DECK PRESS` line (printed
+  before the press, from `qa.state`) all name the same question. The app is terminated before its
+  lines are read.
+- `testDeckFingerDown` is the must-pass case: a finger goes down, the card is replaced and drawn
+  void, and the finger lifts at least 500 ms later, once on a choice and once on the second step.
+  Nothing may be answered or written. The same long press on a card that stays must answer it.
+- The deck's buttons claim a touch when it begins, so `presses` does not count them. `DeckQA` confirms
+  a press by `qa.state.deck` and repeats it only when the input receipts prove no touch arrived.
+- `YEBISU_DECK_QA_WIDTH=375` draws the deck as wide as Split View makes a window, at the left of the
+  full one. `testDeckShotsWindow` pulls the real window in by its corner until it is as narrow; iPadOS
+  keeps that size for the next launch. `testDeckWindowTyping` runs after it: in a window narrower than
+  the screen herdr-uikit (rev 70a6c3a) takes a docked software keyboard for a floating one, so the
+  keyboard covers the answer field and Send. The test fails and names that; it is apart so that this
+  failure hides no other.
+- A launch that XCTest gave up on (class L) is repeated once, as a `launch-retry` of the resend budget;
+  the app's lines must show that nothing was pressed before.
+- `qa.state.deck.ready` says that the screen has not changed for 400 ms, so that a press counts.
+  `press_counts` and `return_counts` say that a number, a tap for an answer and Return do: they are
+  dropped for 1 s after an answer, because nobody has read the next card.
+  `DeckQA` waits for them before each press and for a note that is due, and never repeats a press that
+  the deck refused.
+- XCTest's Return key never reached the deck. Its line feed does, as `enter`, which herdr-uikit also
+  makes of inserted text. Key codes of the Mac through Device Hub (Xcode 27 has no Simulator.app) did
+  not reach it in two attempts. So a hardware Return is reported as not tested (`NOT_TESTED`).
+- Not shown here: a physical finger, a hardware keyboard, Japanese input, a real host.
 
 ### Palette idle stall (class C-anim)
 

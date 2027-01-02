@@ -70,7 +70,7 @@ class IdleGuardTests(unittest.TestCase):
     def test_every_class_that_drives_the_app_installs_the_guard(self):
         files = self.files()
         self.assertEqual({name for source in files.values() if INSTALL in source for name in test_classes(source)},
-                         {"SmokeQA", "EditMenuQA", "EditMenuTargetsQA", "QAAxSelfTest", "P12QA"})
+                         {"SmokeQA", "EditMenuQA", "EditMenuTargetsQA", "QAAxSelfTest", "P12QA", "DeckQA"})
         self.assertEqual(unguarded(files), [])
         for name in ("P12QA.swift", "EditMenuQA.swift", "SmokeQA.swift"):
             with self.subTest(removed_from=name):

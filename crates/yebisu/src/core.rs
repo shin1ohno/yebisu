@@ -1,4 +1,5 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+pub(crate) mod agents;
 mod attach;
 #[cfg(test)]
 mod attach_tests;
@@ -83,7 +84,7 @@ mod running;
 mod saved_space_tests;
 mod screen;
 #[cfg(all(test, unix))]
-mod space_fleet;
+pub(crate) mod space_fleet;
 #[cfg(target_os = "ios")]
 mod ssh_stream;
 pub(crate) mod status;
@@ -103,6 +104,7 @@ mod vacate_tests;
 mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
+pub(crate) use attach::views as attach_views;
 pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
@@ -370,6 +372,7 @@ impl SessionLists {
 #[derive(Clone, Default)]
 pub(crate) struct Discovery {
     rows: Option<Vec<SessionInfo>>,
+    agents: Option<Arc<agents::HostAgents>>,
     failed: bool,
     /// Spaces the poll found vacant, to stop once they stay so (`vacate.rs`).
     vacancies: vacate::Vacancies,

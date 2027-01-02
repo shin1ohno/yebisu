@@ -36,12 +36,23 @@ struct State {
     docs: BTreeMap<String, (Value, u64)>,
     /// Every `doc.set` received, accepted or not: its value and version.
     sets: Vec<(Value, u64)>,
+    /// The document each of `sets` was for.
+    #[cfg(test)]
+    set_names: Vec<String>,
+    /// The core's id, when a test gave it another than the usual one.
+    #[cfg(test)]
+    core_id: Option<String>,
+    /// `doc.set`s still to lose: not applied and never answered.
+    #[cfg(test)]
+    lost_sets: usize,
     /// `doc.set`s still to find that another app wrote just before them.
     conflicts: usize,
     /// The other app's writes so far: the value of its `"external"` key.
     external: u64,
     events: Vec<Event>,
     labels: BTreeMap<String, Value>,
+    /// The status a terminal reports, by address (`set_status`).
+    statuses: BTreeMap<String, Value>,
     /// Finished terminals and why, listed with `terminal.list {all: true}`.
     finished: BTreeMap<String, String>,
     /// `terminal.list`s still to fail.
@@ -211,6 +222,8 @@ impl Store {
         self.wait_held();
         self.external(name);
         let mut state = self.lock();
+        #[cfg(test)]
+        state.set_names.push(name.to_owned());
         state.sets.push((value.clone(), version));
         if bytes > MAX_VALUE {
             return Err(refusal("invalid_params", "the value is larger than 1 MiB"));
@@ -340,6 +353,35 @@ impl Store {
     }
 }
 
+/// Another program at the documents: the tests, and the answer deck's QA
+/// night (`shell/deck/qa.rs`).
+impl Store {
+    /// Another program writes document `name`, with its event.
+    pub(crate) fn set_named(&self, name: &str, value: Value) -> u64 {
+        self.write(name, value, true)
+    }
+
+    /// A write to `name` whose event never arrives.
+    pub(crate) fn set_named_silent(&self, name: &str, value: Value) -> u64 {
+        self.write(name, value, false)
+    }
+
+    /// The terminal `address` reports `status` from now on.
+    pub(crate) fn set_status(&self, address: &str, status: Value) {
+        self.lock().statuses.insert(address.to_owned(), status);
+    }
+
+    /// What `set_status` gave the terminal `address`.
+    pub(crate) fn status(&self, address: &str) -> Option<Value> {
+        self.lock().statuses.get(address).cloned()
+    }
+
+    /// Document `name` now: its value and version.
+    pub(crate) fn named(&self, name: &str) -> (Value, u64) {
+        self.lock().docs.get(name).cloned().unwrap_or_default()
+    }
+}
+
 /// Test hooks: other apps, lost events, and what the mock received.
 #[cfg(test)]
 impl Store {
@@ -437,6 +479,51 @@ impl Store {
     /// Every `doc.set` received, in order.
     pub(crate) fn sets(&self) -> Vec<(Value, u64)> {
         self.lock().sets.clone()
+    }
+
+    /// Document `name` says something else under the version it had, as in a
+    /// core whose state was wiped and written again.
+    pub(crate) fn swap_named(&self, name: &str, value: Value) {
+        if let Some((held, _)) = self.lock().docs.get_mut(name) {
+            *held = value;
+        }
+    }
+
+    /// Every `doc.set` received for `name`: its value and version.
+    pub(crate) fn sets_named(&self, name: &str) -> Vec<(Value, u64)> {
+        let state = self.lock();
+        let sets = state.set_names.iter().zip(&state.sets);
+        sets.filter(|(set, _)| *set == name)
+            .map(|(_, set)| set.clone())
+            .collect()
+    }
+
+    /// The core answers hello with `id` from now on.
+    pub(crate) fn set_core_id(&self, id: &str) {
+        self.lock().core_id = Some(id.to_owned());
+    }
+
+    pub(crate) fn core_id(&self) -> String {
+        self.lock().core_id.clone().unwrap_or("c0ffee".into())
+    }
+
+    /// The next `count` `doc.set`s are lost on the way: neither applied nor
+    /// answered.
+    pub(crate) fn lose_sets(&self, count: usize) {
+        self.lock().lost_sets = count;
+    }
+
+    /// How many of them are still to come.
+    pub(crate) fn sets_to_lose(&self) -> usize {
+        self.lock().lost_sets
+    }
+
+    /// Whether this `doc.set` is one of those.
+    pub(crate) fn loses_set(&self) -> bool {
+        let mut state = self.lock();
+        let loses = state.lost_sets > 0;
+        state.lost_sets = state.lost_sets.saturating_sub(1);
+        loses
     }
 
     /// `address` is listed as finished for `reason` from now on.

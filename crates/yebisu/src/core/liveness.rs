@@ -32,6 +32,16 @@ impl Probe {
 }
 
 impl Session {
+    /// The worker's connection while it runs: the answer deck reads this
+    /// core's questions over it instead of dialing the host again. The
+    /// worker's disconnect ends it for every holder.
+    pub(crate) fn backend(&self) -> Option<CoreBackend> {
+        if self.finished() {
+            return None;
+        }
+        self.connection.get().cloned()
+    }
+
     /// Asks the core for its terminals on a thread of its own. `None` while
     /// the worker still dials and once it has stopped: those links follow
     /// their own paths (a dial, `core_redial`).

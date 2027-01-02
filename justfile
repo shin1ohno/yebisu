@@ -23,7 +23,7 @@ lint-ios:
 test:
     python3 scripts/guarded.py cargo test --locked --workspace
     # The same unittest discovery, one process per test module in parallel.
-    python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
+    python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios host/tests
 
 # The Python tests that skip outside macOS; `just test` runs them too.
 test-mac-only:

@@ -97,6 +97,7 @@ pub(super) fn record_discovery_at(
     let current = guard.current.clone();
     let discovery = &mut guard.discovery;
     discovery.failed = false;
+    discovery.agents = output.and_then(super::agents::parse);
     super::named_close::observe_listed(&mut discovery.listed, now, answering);
     let mut rows = rows;
     // A space stopped here stays off the rows while its server does not
@@ -197,6 +198,7 @@ fn record_failure(lists: &SessionList) -> bool {
     }
     // Nothing is known of any space now: none closes from the menu.
     discovery.listed.clear();
+    discovery.agents = None;
     let Some(rows) = &mut discovery.rows else {
         return false;
     };

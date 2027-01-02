@@ -14,6 +14,7 @@ SIMULATOR_JOBS = (
     ("edit-menu", "edit-menu-evidence"),
     ("simulator-smoke", "simulator-smoke-evidence"),
     ("layout-smoke", "layout-smoke-evidence"),
+    ("deck-check", "deck-evidence"),
 )
 
 

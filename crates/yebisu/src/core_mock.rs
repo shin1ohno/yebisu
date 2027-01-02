@@ -168,7 +168,11 @@ impl Host {
                     line.push(byte[0]);
                 }
                 let hello: Value = serde_json::from_slice(&line)?;
-                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":"c0ffee","name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
+                #[cfg(test)]
+                let core_id = doc.core_id();
+                #[cfg(not(test))]
+                let core_id = "c0ffee";
+                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":core_id,"name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
                 server.write_all(format!("{reply}\n").as_bytes())?;
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
@@ -337,6 +341,9 @@ impl Host {
                         {
                             t["status"] = status;
                         }
+                        if let Some(status) = doc.status(id) {
+                            t["status"] = status;
+                        }
                         t
                     };
                     if request["method"] == "terminal.put" {
@@ -360,6 +367,10 @@ impl Host {
                         continue;
                     }
                     let method = request["method"].as_str().unwrap_or_default();
+                    #[cfg(test)]
+                    if method == "doc.set" && doc.loses_set() {
+                        continue;
+                    }
                     #[cfg(test)]
                     if method == "doc.get" && doc.defer_doc_get() {
                         pending_doc = Some(request.clone());
@@ -619,16 +630,17 @@ pub(crate) fn named(
     };
     host.with_paste(false, probe)
 }
+impl Host {
+    /// The host's documents, to change and read.
+    pub(crate) fn doc(&self) -> &doc::Store {
+        &self.doc
+    }
+}
 #[cfg(test)]
 impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
-    }
-
-    /// The host's documents, for tests to change and read.
-    pub(crate) fn doc(&self) -> &doc::Store {
-        &self.doc
     }
 
     /// The live terminals are `addresses` from now on.
