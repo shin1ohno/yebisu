@@ -723,8 +723,10 @@ impl Smoke {
                             }
                             // A press outside an open link card only closes
                             // it; its release is taken too (option B).
+                            // A Command press on the card's link is its button.
                             if !this.front_layers.covers(event.position, window)
-                                && this.url_card_outside_down(cx)
+                                && (this.url_card_press_again(event, window, cx)
+                                    || this.url_card_outside_down(cx))
                             {
                                 return;
                             }

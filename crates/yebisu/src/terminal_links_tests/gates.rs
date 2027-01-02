@@ -432,7 +432,7 @@ fn t7_boot(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn t7_surface_revision(cx: &mut TestAppContext) {
-    revoked_by(cx, "surface", |this, _| {
+    kept_by(cx, "surface", |this, _| {
         bump_surface(this, |s| s.surface_revision += 1)
     });
 }
@@ -444,8 +444,24 @@ fn t7_projection_revision(cx: &mut TestAppContext) {
     });
 }
 
-/// T7 on a surface with a pane: its content revision, or its rectangle.
-fn revoked_in_pane(cx: &mut TestAppContext, name: &str, change: fn(&mut PaneSurfacePane)) {
+/// Other content of the pane may change while the card is read, as long as
+/// its link is there.
+fn kept_by(cx: &mut TestAppContext, name: &str, change: Change) {
+    let (view, cx, _wire) = connected(cx);
+    let shown = show(&view, cx, "plain");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            change(this, window);
+            this.url_card_open(shown.token, window, cx);
+        })
+    });
+    assert_eq!(opened(&view, cx), 1, "{name}: the card went");
+    assert_eq!(cx.opened_url().as_deref(), Some(qa::PLAIN), "{name}");
+}
+
+/// T7 on a surface with a pane: its rectangle and its ID. Its content may
+/// change.
+fn in_pane(cx: &mut TestAppContext, name: &str, opens: u64, change: fn(&mut PaneSurfacePane)) {
     let (view, cx, _wire) = connected(cx);
     edit_surface(&view, cx, |surface| {
         let rect = SurfaceRect {
@@ -481,22 +497,22 @@ fn revoked_in_pane(cx: &mut TestAppContext, name: &str, change: fn(&mut PaneSurf
             this.url_card_open(shown.token, window, cx);
         })
     });
-    assert_eq!(opened(&view, cx), 0, "{name}: opened after the change");
+    assert_eq!(opened(&view, cx), opens, "{name}");
 }
 
 #[gpui::test]
 fn t7_pane_content_revision(cx: &mut TestAppContext) {
-    revoked_in_pane(cx, "content", |pane| pane.content_revision += 1);
+    in_pane(cx, "content", 1, |pane| pane.content_revision += 1);
 }
 
 #[gpui::test]
 fn t7_pane_rect(cx: &mut TestAppContext) {
-    revoked_in_pane(cx, "rect", |pane| pane.inner_rect.height -= 1);
+    in_pane(cx, "rect", 0, |pane| pane.inner_rect.height -= 1);
 }
 
 #[gpui::test]
 fn t7_pane_id(cx: &mut TestAppContext) {
-    revoked_in_pane(cx, "id", |pane| pane.pane_id = "w1:p2".into());
+    in_pane(cx, "id", 0, |pane| pane.pane_id = "w1:p2".into());
 }
 
 #[gpui::test]

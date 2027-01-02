@@ -80,12 +80,15 @@ never focuses another pane, moves the selection, asks for the keyboard or
 sends the terminal anything.
 
 The card is tied to the screen it was shown on: the host, board, connection,
-input destination, frame and pane revisions, the pressed cell and point, the
-geometry and the link. Any change (new output, scrolling, a resize or
-rotation, a switch, Find, a sheet, the palette, a
-rename field, a disconnect, the app leaving the front) closes it, and the
-status line says `The screen changed; touch and hold the link again`. This is
-deliberately strict; busy output can close a card early. A tap elsewhere on
+input destination, pane, geometry and link. A change of any of them (scrolling,
+a resize or rotation, a switch, Find, a sheet, the palette, a rename field, a
+disconnect, the app leaving the front) closes it, and the status line says
+`The screen changed; touch and hold the link again`. New output does not, as
+long as the pane still shows a link with the same address and the same text,
+at its place or where the output moved it (`terminal_links/stay.rs`); only an
+address at a row edge that Herdr 1 had to complete closes with its frame. While
+the card is open, Command and a press on that link is the card's own button. A
+tap elsewhere on
 the terminal only closes the card (neither its press nor its release reaches
 the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
 closes it, and another key closes it and is typed as usual.
