@@ -1634,3 +1634,15 @@ prompt of a Herdr 1 and of a Herdr 2 host, unless it names one.
 | PF9 | On Herdr 1, paste ten files of 4 MiB over a link of about 5 Mbit/s, and scroll and type meanwhile | Scrolling works while they are sent, and what was typed follows the ten paths, though it takes longer than a minute | Pending |
 | PF10 | Copy text, rich text from Notes, and a link in Safari, and paste each | As before: the text, the address; a link that has no text is refused, with the notice | Pending |
 | PF11 | Copy a PDF in Files, open a message and tap Paste | `A message takes text and pictures. Paste files into the terminal`; a file in iCloud is not downloaded | Pending |
+
+## What works again as in 2c5fd08: links, the … menu, splits (physical iPad)
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| BK1 | In a pane where output goes on, Command and a tap on a labelled link; read the card, then the same tap again | The card stays while the output runs and the link is on the screen; the second tap opens the link | Pending |
+| BK2 | Secondary click on a link, then Paste on the card; the same over the pane without the focus | The clipboard arrives once, in the pane under the click | Pending |
+| BK3 | In the narrowest window tap the first 44 points of the tab switcher, in a tab with one pane and in one with two | One pane: the tab list. Two panes: the pane map | Pending |
+| BK4 | Double tap on the map in the selected tab, with one pane and with two | The name can be edited each time | Pending |
+| BK5 | Herdr 1, two stacked panes at 70 to 30: Unzoom, then the software keyboard up and down | Both panes stay on the screen | Pending |
+| BK6 | Herdr 2 in landscape, a tab with a split and an agent that can be resumed: open the … menu while a notification shows | The old rows stand where they were; Resume is at the end, after a scroll; the notification covers no row | Pending |
+| BK7 | A host with a long name in the narrowest window, also while Compose sends a picture | The whole name can be read, and the sending can be cancelled | Pending |
