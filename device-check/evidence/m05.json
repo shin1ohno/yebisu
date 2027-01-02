@@ -255,7 +255,14 @@
     "m05-undecoded-bytes-are-sent",
     "m05-half-a-jpeg",
     "m05-webp-without-its-end"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Half a JPEG is refused now, by Paste and by Paste image on both kinds of Herdr, with its reason in the painted status line. With the check of its end taken away (m05-half-a-jpeg, run alone) the messages name p8-5.6 for each of the four ways. Malformed is more than cut off, so a PNG with any one byte changed was added: it is refused, or pasted whole. No whole JPEG is refused by mistake as far as tried: a copy of the rule in Python, outside the repository, accepts 210 of them from Pillow, ImageMagick, ffmpeg and unknown programs (progressive, restart markers, CMYK, metadata with end markers in it, two pictures in one file). Left and written down in docs/p8-contract.md: damage inside a whole JPEG, GIF or WebP cannot be told, as these formats have no checksum. Ten runs beside six busy loops passed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-log-p8/p8-5.8",
@@ -269,7 +276,14 @@
    "breaks": [
     "m05-undecoded-bytes-are-sent",
     "m05-half-a-jpeg"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The claim is read at the receiving end: after each refusal, half a JPEG among them, both hosts got nothing up to the next paste, which goes over the same ordered connection. With m05-half-a-jpeg, run alone, the messages name p8-5.8: Herdr 1 got the picture, and Herdr 2 the picture, its path and the word behind it. Ten runs beside six busy loops passed."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-log-p8/p8-5.9",
