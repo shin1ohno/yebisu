@@ -3,3 +3,5 @@
 .DS_Store
 
 scripts/ios/smoke-qa/*.xcodeproj/
+phone/BellKit/.build/
+phone/BellKit/Package.resolved

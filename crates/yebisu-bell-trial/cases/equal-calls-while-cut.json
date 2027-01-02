@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "name": "equal-calls-while-cut",
+  "about": "An agent of the linked host asks twice about the same command while nobody can hear it. Both cards come with the link, and nothing tells the runner which is whose.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "link", "how": "cut"},
+    {"do": "ask", "question": "q1", "agent": "a", "mark": "same", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "agent": "a", "mark": "same", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "link", "how": "mend"},
+    {"do": "ask", "question": "q3", "agent": "b", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p3"}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "name": "token-renewed-in-flight",
+  "about": "Apple calls the old push token gone just after the device registered its new one; the new one stays.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "apple", "device": "phone", "answers": [{"status": 410, "reason": "Unregistered", "delay_ms": 1400}]},
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "token", "device": "phone"},
+    {"do": "pause", "ms": 600},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"}
+  ]
+}

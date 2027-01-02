@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "name": "turn-end",
+  "about": "An agent ends its turn with a question. The devices show it, only the next message at the terminal answers it.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "turn", "message": "Fixed {mark}.\n\nShall I also change the tests of {mark}?"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": {"reply": "yes {mark}"}, "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "nothing", "level": "needed"},
+    {"do": "send", "press": "p2"},
+    {"do": "terminal", "question": "q1", "how": "new_prompt"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "a", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q3", "agent": "a", "prompt": {"tool": "turn", "message": "Done with {mark}. Which one do you want next?"}},
+    {"do": "ask", "question": "q4", "agent": "a", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q4", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p4"},
+    {"do": "ask", "question": "q5", "agent": "b", "prompt": {"tool": "turn", "message": "Is {mark} right?"}},
+    {"do": "terminal", "question": "q5", "how": "close"},
+    {"do": "ask", "question": "q6", "agent": "c", "prompt": {"tool": "turn", "message": "Shall I go on with {mark}?"}},
+    {"do": "restart", "how": "kill"},
+    {"do": "press", "press": "p5", "device": "phone", "question": "q6", "pick": {"reply": "go on"}, "level": "needed"},
+    {"do": "send", "press": "p5"},
+    {"do": "terminal", "question": "q6", "how": "new_prompt"}
+  ]
+}

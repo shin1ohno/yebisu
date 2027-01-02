@@ -14,8 +14,9 @@ export CARGO_TARGET_DIR="${YEBISU_IOS_LINT_TARGET:-$root/target/ios-lint}"
 archiver=$(command -v llvm-ar || compgen -c llvm-ar- | sort -V | tail -1)
 targets=("$@")
 ((${#targets[@]})) || targets=(aarch64-apple-ios aarch64-apple-ios-sim)
+# yebisu-bell runs on the owner's hosts, never on a device (lint.sh).
 for target in "${targets[@]}"; do
   name=${target//-/_}
   export "CC_$name=clang" "AR_$name=$archiver"
-  cargo clippy --locked --workspace --all-targets --target "$target" -- -D warnings
+  cargo clippy --locked --workspace --exclude yebisu-bell --exclude yebisu-bell-trial --all-targets --target "$target" -- -D warnings
 done
