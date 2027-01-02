@@ -156,6 +156,9 @@ faults! {
         [Moment::BeforeText(4) => |ipad| ipad.mute = true,
          Moment::AfterText(4) => |ipad| ipad.mute = false,],
         fails ["dc-p4/2.5", "dc-p4/2.6", "s156/mx-1.1"], open [];
+    a_paste_comes_with_a_letter: "keys.text",
+        [Moment::AfterText(4) => |ipad| send(ipad, ClientPaneInputEvent::Paste("x".into())),],
+        fails ["dc-p4/2.5", "dc-p4/2.6", "s156/mx-1.1", "dc-log-p8/p8mod.33"], open [];
     an_emoji_comes_twice: "keys.emoji",
         [Moment::AfterText(1) => |ipad| ipad.insert_text("🌙"),],
         fails ["dc-p4/2.7"], open [];
