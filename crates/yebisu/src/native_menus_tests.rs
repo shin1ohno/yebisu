@@ -298,7 +298,17 @@ fn recognition_survives_capability_loss_but_preserves_policy_exclusions() {
     t.input.composition.text = "かな".into();
     assert_eq!(actions::shortcut_candidate(&t, &a, &key), None);
     t.input.composition.text.clear();
+    // Detached from a Herdr 2 host is a loss like the others: the key is known, and
+    // the act is refused with a reason instead of a key that does nothing.
     t.core_mode = true;
+    assert!(t.core.is_none());
+    assert_eq!(
+        actions::shortcut_candidate(&t, &a, &key),
+        Some(Command::SplitRight)
+    );
+    let refused = NativeMenus::default().command_gate(Command::SplitRight, false, &t, &a, true);
+    assert!(refused.is_err(), "{refused:?}");
+    t.open = false;
     assert_eq!(actions::shortcut_candidate(&t, &a, &key), None);
 }
 
