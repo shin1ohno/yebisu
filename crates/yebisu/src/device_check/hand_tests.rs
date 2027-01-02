@@ -152,7 +152,10 @@ const ON_THIS_MACHINE: &[&str] = &["dc-log-p8/p8-5.3"];
 const AFTER_THE_HAND: &[&str] = &[
     // keep-sorted start
     "dc-152-p15/pre.1",
+    "dc-152-p15/pre.3",
     "dc-152-p15/pre.4",
+    "dc-152-p15/pre.5",
+    "dc-152-p15/pre.6",
     "dc-p4/4.2",
     "dc-r3r4/r3-1.3",
     "s156/ev-1.1",

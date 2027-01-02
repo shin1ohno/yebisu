@@ -93,6 +93,26 @@
     {
      "do": "auto",
      "name": "reports_on:dc-p4/4.3"
+    },
+    {
+     "do": "auto",
+     "name": "devices:dc-152-p15/1.,dc-152-p15/2.,dc-152-p15/3.,dc-152-p15/4.,dc-152-p15/5.,dc-152-p15/6.,dc-152-p15/7.,dc-152-p15/8.,dc-152-p15/9.,dc-152-p15/10.,dc-152-p15/11.,dc-152-p15/12.,dc-152-p15/13.,dc-152-p15/14."
+    },
+    {
+     "do": "auto",
+     "name": "destinations:dc-152-p15/3.3,dc-152-p15/3.6,dc-152-p15/4.,dc-152-p15/14.2"
+    },
+    {
+     "do": "auto",
+     "name": "receipts:dc-152-p15/1.,dc-152-p15/2.,dc-152-p15/3.,dc-152-p15/4.,dc-152-p15/5.,dc-152-p15/6.,dc-152-p15/7.,dc-152-p15/8.,dc-152-p15/9.,dc-152-p15/10.,dc-152-p15/11.,dc-152-p15/12.,dc-152-p15/13.,dc-152-p15/14."
+    },
+    {
+     "do": "auto",
+     "name": "copies:dc-cjk-sel/150-3.,dc-cjk-sel/150-4.,dc-cjk-sel/150-5.,dc-cjk-sel/150-6.1"
+    },
+    {
+     "do": "auto",
+     "name": "receipts:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
     }
    ],
    "claims": [
@@ -359,6 +379,71 @@
       {
        "check": "auto",
        "name": "reports_on:dc-p4/4.3"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/pre.3"
+     ],
+     "say": "長押しの手順で使った入力機器",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "devices:dc-152-p15/1.,dc-152-p15/2.,dc-152-p15/3.,dc-152-p15/4.,dc-152-p15/5.,dc-152-p15/6.,dc-152-p15/7.,dc-152-p15/8.,dc-152-p15/9.,dc-152-p15/10.,dc-152-p15/11.,dc-152-p15/12.,dc-152-p15/13.,dc-152-p15/14."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/pre.5"
+     ],
+     "say": "長押しの手順の送信先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "destinations:dc-152-p15/3.3,dc-152-p15/3.6,dc-152-p15/4.,dc-152-p15/14.2"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/pre.6"
+     ],
+     "say": "長押しの手順の受信の記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "receipts:dc-152-p15/1.,dc-152-p15/2.,dc-152-p15/3.,dc-152-p15/4.,dc-152-p15/5.,dc-152-p15/6.,dc-152-p15/7.,dc-152-p15/8.,dc-152-p15/9.,dc-152-p15/10.,dc-152-p15/11.,dc-152-p15/12.,dc-152-p15/13.,dc-152-p15/14."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-cjk-sel/150-6.7"
+     ],
+     "say": "選択の手順でコピーした文字",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "copies:dc-cjk-sel/150-3.,dc-cjk-sel/150-4.,dc-cjk-sel/150-5.,dc-cjk-sel/150-6.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-linkhold/record.8"
+     ],
+     "say": "リンクの手順の受信の記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "receipts:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
       }
      ]
     }
