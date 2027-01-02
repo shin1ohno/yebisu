@@ -98,19 +98,17 @@ impl<T: Clone + PartialEq> Core<T> {
             // is over here.
             return out;
         }
-        if !text.is_empty() {
+        if !text.is_empty() || !self.awaits_delete() {
+            let deletes = text.is_empty() && !self.is_marked() && self.latch.is_empty();
+            if deletes && self.deletes_accent() {
+                // UIKit does not know of it and selected the character before
+                // it, also of a Korean word that waits.
+                self.unselect(range.as_ref());
+                self.stale = true;
+                self.ask(&mut out);
+                return out;
+            }
             self.leave_accent(&mut out);
-        } else if !self.awaits_delete()
-            && !self.is_marked()
-            && self.latch.is_empty()
-            && self.deletes_accent()
-        {
-            // UIKit does not know of it and selected the character before it,
-            // also of a Korean word that waits.
-            self.unselect(range.as_ref());
-            self.stale = true;
-            self.ask(&mut out);
-            return out;
         }
         let ending = std::mem::take(&mut self.ending);
         // It says nothing of a key behind the one that ends the word.
@@ -488,6 +486,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// The core ends the composition with the text it has. UIKit is told.
     pub(crate) fn finish<C>(&mut self, out: &mut Out<T, C>) {
         self.ended = false;
+        self.rest.clear();
         if self.has_open_word() {
             self.give_word(out);
             self.stale = true;
@@ -529,6 +528,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// key that means "stop" to the program.
     pub(crate) fn drop_composition(&mut self) {
         self.ended = false;
+        self.rest.clear();
         let marked = self.front_text().to_owned();
         self.ends(&marked);
         if let Some(document) = self.front_document_mut() {

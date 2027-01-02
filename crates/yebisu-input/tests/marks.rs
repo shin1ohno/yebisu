@@ -97,3 +97,22 @@ fn escape_commits_what_a_space_made_of_zhuyin() {
     assert_eq!(ended_by("escape", &["に", "日"]), []);
     assert_eq!(ended_by("enter", &["に", "日"]), sent("日"));
 }
+
+/// A letter taken back on glass and typed again is a new one, and no rest of a
+/// word that UIKit accepted in parts.
+#[test]
+fn a_latch_takes_the_letter_that_a_delete_took_back() {
+    let mut core = composing();
+    mark(&mut core, "にh");
+    mark(&mut core, "に");
+    core.toggle_latch::<()>(Mods::CONTROL);
+    assert!(core.drains());
+    core.quiet(&mut NoKeys);
+    core.tells();
+    let effects = core.mark(None, "h", None, &mut NoKeys);
+    let is_key = |effect: &Effect<_, _>| match effect {
+        Effect::Send("a", Item::Key(stroke, _)) => stroke.mods.only(Mods::CONTROL),
+        _ => false,
+    };
+    assert!(effects.iter().any(is_key), "{effects:?}");
+}

@@ -131,6 +131,18 @@ const FOUND: &[(Timing, &str)] = &[
         Timing::Pad,
         "switch-source press:letter turn repeat lift:letter press:prefix press:interrupt",
     ),
+    (
+        Timing::Stalled,
+        "switch-source resize press:letter turn detach soft-letter soft-delete band-control soft-letter",
+    ),
+    (
+        Timing::Stalled,
+        "switch-source soft-letter soft-letter accept-part soft-letter soft-delete band-control soft-letter abandon",
+    ),
+    (
+        Timing::Pad,
+        "open:hosts press:paste tap-field:1 press:accent detach attach tap-field:0 soft-delete quiet job",
+    ),
     // Korean with an accent, a job, a menu or a lost connection.
     (
         Timing::Pad,

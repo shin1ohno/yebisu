@@ -416,3 +416,29 @@ fn a_delete_on_glass_takes_the_accent_and_not_the_korean_word_before_it() {
     pad.quiet();
     assert_eq!(pad.line, ["ㄱ", "enter"]);
 }
+
+/// A Delete on glass is no key of the keyboard, so it types an accent that
+/// waits in another field, whether it finds something to delete or not.
+#[test]
+fn a_delete_on_glass_types_the_accent_of_another_field() {
+    const NAME: FieldId = FieldId(2);
+    let layer = Layer {
+        id: LayerId(1),
+        fields: vec![Field::line(FIND, 64), Field::line(NAME, 64)],
+        start: Some(FIND),
+    };
+    let mut pad = Pad::on(World {
+        layers: vec![layer],
+        ..terminal("a")
+    });
+    pad.press("x", Some("x"));
+    pad.core.focus(NAME, &mut NoKeys);
+    pad.quiet();
+    pad.dead();
+    pad.core.focus(FIND, &mut NoKeys);
+    pad.quiet();
+    let effects = pad.core.insert(Some(0..1), "", &mut NoKeys);
+    pad.take(effects);
+    let name = pad.core.field(NAME).map(|document| document.text());
+    assert_eq!((pad.query(), name), (Some(""), Some("^")));
+}
