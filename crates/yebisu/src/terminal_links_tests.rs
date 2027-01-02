@@ -43,6 +43,8 @@ mod resolve_busy;
 mod resolve_end;
 #[path = "terminal_links_tests/shapes.rs"]
 mod shapes;
+#[path = "terminal_links_tests/stay.rs"]
+mod stay;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
 #[path = "terminal_links_tests/terminal.rs"]

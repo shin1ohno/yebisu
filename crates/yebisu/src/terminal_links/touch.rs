@@ -11,12 +11,12 @@
 //! The card's ticket records the context it was shown in, read without
 //! changing anything from the same coherent frame the press read. Every
 //! callback (Open, Copy/Paste…, Herdr's answer) and every draw compares the
-//! context of now with it, field by field, and any difference revokes the
-//! card: a stale button or answer can never open a target the screen no
-//! longer shows. A link in a mod's text gets the same card, tied to the
-//! mod's publication instead (`shell/mod_links.rs`).
-//! The comparison is strict on purpose (plan 3, "Initial
-//! implementation uses strict revision/geometry equality").
+//! context of now with it, field by field, and any difference but one revokes
+//! the card: a stale button or answer can never open a target the screen no
+//! longer shows. The one is the pane's other content, which may change and
+//! move the link while the card is read (`stay.rs`). A link in a mod's text
+//! gets the same card, tied to the mod's publication instead
+//! (`shell/mod_links.rs`).
 use super::{
     Link, Refusal, Target, pane_hyperlink_at,
     resolve::{Purpose, Resolved},
@@ -171,6 +171,8 @@ pub(crate) struct CardContext {
     /// Grid origin and size, cell size, and the wheel slide drawn.
     pub(crate) geometry: ([f32; 4], f32, f32, Option<(SurfaceRect, f32)>),
     pub(crate) link: Option<Link>,
+    /// What the link is drawn as.
+    pub(crate) drawn: String,
     pub(crate) hyperlink: bool,
 }
 
@@ -253,18 +255,20 @@ impl Smoke {
                 geometry.slide,
             ),
             hyperlink: pane_hyperlink_at(&surface, column, row),
+            drawn: link
+                .as_ref()
+                .map(|link| drawn_text(&surface, link))
+                .unwrap_or_default(),
             link,
         })
     }
 
-    /// Whether `card` may still act: nothing blocks a card, and the context
-    /// read now at its point is the one it was shown in.
+    /// Whether `card` may still act: nothing blocks a card, and its link is
+    /// still on the screen in the context it was shown in (`stay.rs`).
     pub(super) fn url_card_current(&self, card: &Card, window: Option<&Window>) -> bool {
         self.url_card_blocker(window).is_none()
             && match &card.context {
-                ReadFrom::Pane(context) => self
-                    .url_card_context(context.point())
-                    .is_some_and(|now| now == **context),
+                ReadFrom::Pane(context) => self.link_context_now(context).is_some(),
                 ReadFrom::Mod(link) => self.mod_link_current(link),
             }
     }
@@ -580,7 +584,20 @@ impl Smoke {
             return;
         };
         if !self.url_card_current(card, Some(window)) {
-            self.revoke_url_card(Some(CHANGED));
+            if !self.card_awaits_frame(card, window) {
+                self.revoke_url_card(Some(CHANGED));
+            }
+            return;
+        }
+        // What moved is looked for once a frame, not at every draw.
+        let now = match &card.context {
+            ReadFrom::Pane(context) => self.link_context_now(context),
+            ReadFrom::Mod(_) => None,
+        };
+        if let Some(now) = now
+            && let Some(card) = self.terminal.url_actions.card.as_mut()
+        {
+            card.context = ReadFrom::Pane(Box::new(now));
         }
     }
 

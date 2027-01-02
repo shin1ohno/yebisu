@@ -94,7 +94,7 @@ impl Smoke {
     /// Whether a press has Command: its `own`, or the keyboard's. The
     /// window's Command counts only while the keyboard has spoken since the
     /// scene last became active (`Hover::trusts_keyboard`).
-    fn command_held(&self, own: bool, window: &Window) -> bool {
+    pub(super) fn command_held(&self, own: bool, window: &Window) -> bool {
         own || self.terminal.link_hover.trusts_keyboard() && window.modifiers().platform
     }
 
