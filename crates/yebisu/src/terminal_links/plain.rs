@@ -82,12 +82,13 @@ pub(super) fn target(value: String) -> Target {
 }
 
 /// The parts of an address before its path, as the card says them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SignIn<'a> {
-    /// The site that opens, whatever stands before it.
-    pub(super) host: &'a str,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SignIn {
+    /// The site that opens, whatever stands before it, as the URL standard
+    /// reads it: `%65vil` is `evil`, and look-alike letters are `xn--`.
+    pub(super) host: String,
     /// The user name; empty with only a password. The password is never read.
-    pub(super) user: &'a str,
+    pub(super) user: String,
 }
 
 /// The user name or password before the host of the address `value` (`web`).
@@ -98,11 +99,15 @@ fn userinfo(value: &str) -> Option<Range<usize>> {
     Some(start..start + authority.rfind('@')?)
 }
 
-pub(super) fn sign_in(value: &str) -> Option<SignIn<'_>> {
+/// `None` also for an address that is none to the URL standard: nobody can
+/// say what it would open.
+pub(super) fn sign_in(value: &str) -> Option<SignIn> {
     let before = value.get(userinfo(value)?)?;
+    host(value)?;
+    let parsed = url::Url::parse(value).ok()?;
     Some(SignIn {
-        host: host(value)?,
-        user: before.split(':').next().unwrap_or_default(),
+        host: parsed.host_str()?.to_owned(),
+        user: before.split(':').next().unwrap_or_default().to_owned(),
     })
 }
 

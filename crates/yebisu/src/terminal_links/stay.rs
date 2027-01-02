@@ -9,11 +9,15 @@ use super::{
     Link, Refusal,
     list::MAX_READS,
     shown,
-    touch::{Card, CardContext, Proof, ReadFrom, drawn_text, pane_identity},
+    touch::{Card, CardContext, Proof, ReadFrom, drawn_text, explicit_destination, pane_identity},
 };
 use crate::app::Smoke;
 use gpui::{Context, MouseDownEvent, Window};
 use sheprd_client::protocol::PaneSurfaceFrame;
+
+/// How many characters must match before a link is read: a pane is full of
+/// cells that start with the first one.
+const FIRST: usize = 8;
 
 /// Whether `now` and `then` are the same link, wherever it is drawn. One whose
 /// end is not proven is only what its place makes of it, so never.
@@ -67,8 +71,24 @@ impl Smoke {
         self.terminal.coherent_frame().is_none()
             && self.url_card_blocker(Some(window)).is_none()
             && self.terminal.link.generation == context.generation
+            // No frame of another daemon will have the card's link.
+            && crate::board::snapshot(&self.terminal.live)
+                .is_some_and(|shown| shown.boot_id == context.boot)
+            && self
+                .terminal
+                .live
+                .surface
+                .as_ref()
+                .is_none_or(|surface| surface.boot_id == context.boot)
             && self.board.selection == context.board
             && self.terminal.reconnect.target == context.host
+    }
+
+    /// Whether a button of the card has to wait for that frame. The card stays
+    /// for the next tap.
+    pub(super) fn url_card_waits(&self, window: &Window) -> bool {
+        let card = self.terminal.url_actions.card.as_ref();
+        card.is_some_and(|card| self.card_awaits_frame(card, window))
     }
 
     /// Where the pane of `then` shows `link` now: at its cell, or else at the
@@ -83,21 +103,38 @@ impl Smoke {
             self.terminal
                 .read_link(surface, cell.0, cell.1)
                 .filter(|now| same(now, link) && drawn_text(surface, now) == then.drawn)
+                .filter(|_| explicit_destination(surface, cell) == then.literal)
         };
         if let Some(now) = reads(then.cell) {
             return Some((then.cell, now));
         }
         let (columns, rows) = super::pane_area(surface, then.cell.0, then.cell.1)?;
-        let first = then.drawn.chars().next()?;
+        let first: Vec<char> = then.drawn.chars().take(FIRST).collect();
         let width = usize::from(surface.frame.width);
         let starts = rows.flat_map(|row| columns.clone().map(move |column| (column, row)));
         starts
             .filter(|(column, row)| {
                 let at = usize::from(*row) * width + usize::from(*column);
-                let cell = surface.frame.cells.get(at);
-                cell.is_some_and(|cell| {
-                    cell.hyperlink.is_some() == then.hyperlink && shown(cell).starts_with(first)
-                })
+                // Up to the end of the row: the text may go on in the next.
+                let end = at - usize::from(*column) + usize::from(columns.end);
+                let Some(cells) = surface.frame.cells.get(at..end) else {
+                    return false;
+                };
+                let cells = &cells[..cells.len().min(2 * FIRST)];
+                let starts = cells.first().is_some_and(|cell| {
+                    cell.hyperlink.is_some() == then.hyperlink
+                        && shown(cell).chars().next() == first.first().copied()
+                });
+                starts && {
+                    let text = cells.iter().zip(super::continuations(cells));
+                    let text = text.filter(|(_, continuing)| !continuing);
+                    let text = text.flat_map(|(cell, _)| shown(cell).chars());
+                    first
+                        .iter()
+                        .copied()
+                        .zip(text)
+                        .all(|(then, now)| then == now)
+                }
             })
             .take(MAX_READS)
             .find_map(|cell| Some((cell, reads(cell)?)))
@@ -121,6 +158,10 @@ impl Smoke {
         let (ReadFrom::Pane(context), false) = (&card.context, card.held) else {
             return false;
         };
+        if self.card_awaits_frame(&card, window) {
+            self.terminal.url_actions.swallow_up = true;
+            return true;
+        }
         let Some(pressed) = self.url_card_context(event.position) else {
             return false;
         };
@@ -128,9 +169,19 @@ impl Smoke {
         let links = pressed.link.as_ref().zip(context.link.as_ref());
         if pane(&pressed) != pane(context)
             || pressed.drawn != context.drawn
+            || pressed.literal != context.literal
+            // Cut off at the same place, two addresses may end differently.
+            || (links.is_some_and(|(now, then)| now.unproven || then.unproven)
+                && pressed.cell.1 != context.cell.1)
             || !links.is_some_and(|(now, then)| now.target == then.target)
         {
             return false;
+        }
+        self.terminal.url_actions.swallow_up = true;
+        // The end of a double tap: nobody has read the card that its first tap
+        // showed.
+        if event.click_count > 1 {
+            return true;
         }
         match &card.proof {
             Proof::Proven(_) => self.url_card_open(card.token, window, cx),
@@ -141,7 +192,6 @@ impl Smoke {
             // The card stays and says why.
             Proof::Refused(_) | Proof::Resolving => cx.notify(),
         }
-        self.terminal.url_actions.swallow_up = true;
         true
     }
 }

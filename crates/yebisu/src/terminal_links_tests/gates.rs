@@ -437,11 +437,25 @@ fn t7_surface_revision(cx: &mut TestAppContext) {
     });
 }
 
+/// A list of panes without its frame: the card waits for that, and nothing
+/// opens meanwhile.
 #[gpui::test]
 fn t7_projection_revision(cx: &mut TestAppContext) {
-    revoked_by(cx, "projection", |this, _| {
-        bump_surface(this, |s| s.projection_revision += 1)
+    let (view, cx, _wire) = connected(cx);
+    let shown = show(&view, cx, "plain");
+    let open = centre(cx, "url-card-open");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            bump_surface(this, |s| s.projection_revision += 1);
+            this.url_card_open(shown.token, window, cx);
+        })
     });
+    cx.run_until_parked();
+    finger(cx, open);
+    assert_eq!(opened(&view, cx), 0, "opened without a frame");
+    assert_eq!(cx.opened_url(), None);
+    let token = card(&view, cx).map(|card| card.token);
+    assert_eq!(token, Some(shown.token), "the card waits");
 }
 
 /// Other content of the pane may change while the card is read, as long as

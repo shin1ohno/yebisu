@@ -121,6 +121,9 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.url_card_waits(window) {
+            return;
+        }
         let actions = &mut self.terminal.url_actions;
         let ready = actions
             .card
