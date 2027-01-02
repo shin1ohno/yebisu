@@ -338,7 +338,7 @@ fn pressed(
         }
     }
     if standing == Standing::Clean
-        && let Some(wrong) = beside(part, &mine, presses, gives, seen.now)
+        && let Some(wrong) = beside(seen, part, (&mine, presses), gives)
     {
         standing = wrong;
     }
@@ -427,21 +427,22 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
 }
 
 /// What the presses of the key did to the pasteboard, when that is not what each of
-/// them has to do. What another key did behind them is that one's.
+/// them has to do. What another key did behind them is that one's, and what comes when
+/// the card has gone on already is still theirs, as the input of a host is.
 fn beside(
+    seen: &Seen<'_>,
     part: &Seen<'_>,
-    mine: &[&Press<'_>],
-    presses: &[Press<'_>],
+    (mine, presses): (&[&Press<'_>], &[Press<'_>]),
     gives: &Gives,
-    now: u64,
 ) -> Option<Standing> {
+    let now = seen.now;
     let press = mine.last()?;
     let times = mine.len();
     let of_mine = |seq: u64| {
         let by = presses.iter().rev().find(|press| press.down.seq < seq);
         by.is_some_and(|by| mine.iter().any(|press| press.down.seq == by.down.seq))
     };
-    let after = part.events.iter().filter(|event| of_mine(event.seq));
+    let after = seen.events.iter().filter(|event| of_mine(event.seq));
     let mut copied = Vec::new();
     let mut read = Vec::new();
     for event in after {
@@ -808,9 +809,15 @@ fn missing_in(part: &Seen<'_>, checks: &[Check], ended: bool, said: bool) -> Lac
         }),
         check => Cow::Borrowed(check),
     });
-    let pending: Vec<Cow<'_, Check>> = checks
-        .filter(|check| check.judge(&part) == Verdict::Pending)
-        .collect();
+    let mut pending: Vec<Cow<'_, Check>> = Vec::new();
+    for check in checks {
+        match check.judge(&part) {
+            // Something else came, so what the round waits for does not.
+            Verdict::Fail { why, .. } => return Lack::Effect(why),
+            Verdict::Pending => pending.push(check),
+            _ => {}
+        }
+    }
     let mut found = Lack::Unknown;
     for lack in pending.iter().map(|check| check.lack(&part)) {
         match lack {
@@ -832,17 +839,18 @@ fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
     (named && last.reached).then(|| seen.part(last.from, last.to))
 }
 
-/// Whether `index` lies in the round `name`, which is not over: what it is judged by is
-/// known only then, and a claim about another round must not fail meanwhile.
-pub(super) fn is_under_way(seen: &Seen<'_>, name: &str, index: usize) -> bool {
+/// Whether `index` lies in the round `name`, and that is not over, or ended without what
+/// it waited for. What came in the one is judged later, and what came in the other failed
+/// it: no claim about another round has to fail for that.
+pub(super) fn is_unfinished(seen: &Seen<'_>, name: &str, index: usize) -> bool {
     let Some(cycle) = seen.cycle() else {
         return false;
     };
     let rounds = cycle.rounds();
     windows(seen, cycle).iter().any(|window| {
-        window.to.is_none()
-            && window.standing == Standing::Open
-            && window.from <= index
+        window.standing == Standing::Open
+            && (window.to.is_none() || window.reached)
+            && (window.from..window.to.unwrap_or(usize::MAX)).contains(&index)
             && rounds.get(window.step).map(Round::name) == Some(name)
     })
 }

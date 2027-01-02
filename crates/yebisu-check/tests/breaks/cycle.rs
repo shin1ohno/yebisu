@@ -424,6 +424,13 @@ fn clipboard() -> Vec<Table> {
                 ),
                 ("nothing", Fail, press(app(), 0, "cmd-c", &|t| t).wait(2000)),
                 (
+                    "once more when the card has gone on",
+                    Fail,
+                    press(app(), 0, "cmd-c", &|t| t.clipboard(2, word))
+                        .round(0, "cmd-c", true)
+                        .clipboard(3, word),
+                ),
+                (
                     "a key beside it",
                     Fail,
                     press(app(), 0, "cmd-c", &|t| {

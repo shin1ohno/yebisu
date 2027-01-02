@@ -117,6 +117,27 @@ fn what_a_round_did_not_ask_for_still_fails() {
     assert_eq!(verdicts(&session), ["fail", "fail"]);
 }
 
+/// A key comes instead of the paste, so the round never ends by itself. That has failed,
+/// and the card goes on: it must not wait for a paste that does not come any more.
+#[test]
+fn another_input_than_the_round_asked_for_ends_it() {
+    let chord = || picks(tape()).got_key("ctrl-v", KeyPhase::Down);
+    let mut waits = session();
+    feed(&mut waits, chord());
+    polls(&mut waits, 3000);
+    assert_eq!(verdicts(&waits), ["open", "open"]);
+    polls(&mut waits, 2000);
+    assert_eq!(verdicts(&waits), ["fail", "open"]);
+    feed(&mut waits, pasted(tape(), "clip-b"));
+    polls(&mut waits, 500);
+    assert_eq!(verdicts(&waits), ["fail", "pass"]);
+    // Or the owner says so at once.
+    let mut said = session();
+    feed(&mut said, chord());
+    said.nothing_happened(said.ms() + 200);
+    assert_eq!(verdicts(&said), ["fail", "open"]);
+}
+
 /// The hand goes on as soon as the number is lower, so it stays while the app still
 /// waits for what must not come.
 #[test]
