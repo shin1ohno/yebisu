@@ -11,12 +11,13 @@ use super::{
 use crate::core::{
     Command,
     doc_tabs::drawn,
-    herdr_doc_sync::DocWriter,
+    herdr_doc_sync::{DOC_POLL, DocWriter},
     store::{DocView, Workspace},
 };
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
+use std::time::Instant;
 
 pub(super) struct Acts<'a> {
     pub(super) backend: &'a CoreBackend,
@@ -145,6 +146,30 @@ impl Acts<'_> {
     }
 }
 
+/// A document change whose panes the host refused. The reader hands a change
+/// over once, so without this the iPad would show the layout before it until
+/// somebody changes the document again. Each try can hold the worker for the
+/// client's ten seconds, so they become rare.
+#[derive(Default)]
+pub(super) struct Again {
+    tries: u32,
+    at: Option<Instant>,
+}
+
+impl Again {
+    /// Whether to take the change again now.
+    pub(super) fn due(&mut self, now: Instant) -> bool {
+        self.at.take_if(|at| *at <= now).is_some()
+    }
+
+    /// True for the first refusal, the one the user is told.
+    pub(super) fn refused(&mut self, now: Instant) -> bool {
+        self.at = Some(now + DOC_POLL * (1 << self.tries.min(6)));
+        self.tries = self.tries.saturating_add(1);
+        self.tries == 1
+    }
+}
+
 type Shown = (Option<(String, Vec<String>)>, DocView);
 
 /// The drawn tabs and panes, and the space and tab chosen.
@@ -153,7 +178,7 @@ fn shown(workspace: &Workspace) -> Shown {
 }
 
 /// What the status line says before the host's reason.
-fn refused(command: &Command) -> &'static str {
+pub(super) fn refused(command: &Command) -> &'static str {
     match command {
         Command::NewTab => "Could not open a Herdr 2 tab",
         Command::SelectTab(_) => "Could not show the Herdr 2 tab",

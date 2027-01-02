@@ -80,12 +80,16 @@ tab, a pane or a space, or leave it unanswered for ten seconds. That act alone e
 (`core/worker/acts.rs`): the tabs and panes are those from before, a terminal that was
 started for it is ended again, the reason is said (`Could not split the Herdr 2 pane: …`),
 and what was typed meanwhile reaches the pane that is still there. Only a lost link ends
-the connection. A layout file that cannot be written says so in the same way.
+the connection. A layout file that cannot be written says so in the same way. A change of
+the herdr-app document whose panes the host refuses leaves the layout before it, says why
+once, and is taken again after 5 s and then ever more rarely.
 
-What follows a tap obeys one rule for a tab, a pane, a space and an agent. A tap on what
-is on the screen already moves nothing, so the next word goes to the pane that is seen.
-After one that shows another pane, nothing typed, composed or pasted before that pane is
-drawn arrives anywhere; a paste then says `Paste cancelled: target changed`.
+What follows a tap on Herdr 2 obeys one rule for a tab, a pane, a space and an agent. A tap
+on what is on the screen already moves nothing, so the next word goes to the pane that is
+seen. After a tap that shows another pane, nothing typed, composed or pasted before that
+pane is drawn arrives anywhere; a paste then says `Paste cancelled: target changed`. On
+Herdr 1 every such tap asks the host, because another client can have moved on there, and
+what is made before the answer arrives nowhere.
 
 A reason can quote a host, so it is data: one line of at most 300 characters, control
 characters become spaces, characters that reorder text are dropped, and nothing in it can

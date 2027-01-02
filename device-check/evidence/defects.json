@@ -11,6 +11,13 @@
    "test": "core_act_tests::an_act_that_the_host_refuses_ends_alone; core_act_tests::an_act_that_the_host_never_answers_ends_alone; core_act_tests::a_closed_tab_stays_when_the_next_one_is_refused; core_act_tests::a_changed_layout_that_is_refused_ends_nothing; core::pane_worker_tests::a_layout_that_cannot_be_saved_ends_no_connection"
   },
   {
+   "id": "herdr2-refusal-leaves-something-open",
+   "real": true,
+   "what_the_user_saw": "Found by the second reader of the repair above. A changed layout that the host refused once was not drawn until somebody changed the document again. A new tab or space that could not be queued for the document left its terminal running without a tab. When the last tab of a named space was closed and the host refused the list of its terminals, the whole connection ended.",
+   "fix": "fix(core): finish what a refused Herdr 2 request leaves open",
+   "test": "core_act_tests::a_changed_layout_that_is_refused_ends_nothing; core_act_tests::a_tab_that_cannot_be_written_leaves_no_terminal; core::pane_worker_tests::an_empty_space_that_cannot_be_listed_ends_no_connection"
+  },
+  {
    "id": "herdr2-shown-space-drops-input",
    "real": true,
    "what_the_user_saw": "A tap on the row of the space that a Herdr 2 host shows already, as after a change of the host, drew it anew. What was typed, pasted or composed before that was for the frame before and was lost without a word. The same after a tap on the focused pane or its agent, but not after one on the tab that is shown. After a tap that does move, nothing typed before the new pane is drawn arrives anywhere (s156/d1-3.1); that rule stays, and a lost paste now says so.",

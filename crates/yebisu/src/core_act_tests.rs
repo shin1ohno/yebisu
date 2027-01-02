@@ -3,6 +3,7 @@
 //! and the connection"), and what is typed right behind a tap follows one
 //! rule for a tab, a pane, a space and a host.
 use crate::{
+    app::Smoke,
     core::{Command as Core, TabInfo},
     handoff_switch_tests::rig::Rig,
 };
@@ -116,6 +117,12 @@ const CASES: &[Case] = &[
         "terminal.attach",
         "Could not open a Herdr 2 tab",
         false,
+    ),
+    case(
+        Run(Command::Tab),
+        "terminal.run",
+        "Could not open a Herdr 2 tab",
+        true,
     ),
     case(
         Send(|tab| Core::ClosePane(tab.panes[1].clone())),
@@ -260,7 +267,8 @@ fn a_closed_tab_stays_when_the_next_one_is_refused(cx: &mut TestAppContext) {
 }
 
 /// Another client changed the document, and the host refuses the pane it
-/// added: what is on the screen stays, and the next change is drawn.
+/// added: what is on the screen stays. The pane is drawn once the host allows
+/// it, without another change, and so is the next change.
 #[gpui::test]
 fn a_changed_layout_that_is_refused_ends_nothing(cx: &mut TestAppContext) {
     let mut rig = two_tabs(cx, true);
@@ -292,11 +300,44 @@ fn a_changed_layout_that_is_refused_ends_nothing(cx: &mut TestAppContext) {
     rig.commit("meanwhile");
     rig.arrives(0, "t1 text meanwhile");
     peer.runs().serve();
+    rig.wait("the refused change is never drawn", |this| {
+        this.core_tabs()
+            .iter()
+            .any(|tab| tab.panes == ["t1", "t2", "t3"])
+    });
     peer.doc().set_external(document(&three[..1]));
     rig.wait("the next change is not drawn", |this| {
         this.core_tabs().iter().any(|tab| tab.panes == ["t1"])
     });
     rig.end();
+}
+
+/// The document is slow, and no more changes of it can be queued: the terminal
+/// that was started for one more tab or space ends again, as no tab holds it.
+#[gpui::test]
+fn a_tab_that_cannot_be_written_leaves_no_terminal(cx: &mut TestAppContext) {
+    for new in [Run(Command::Tab), Send(|_| Core::NewDocSpace)] {
+        let mut rig = two_tabs(cx, true);
+        rig.row = format!("{new:?} with a full queue");
+        let peer = rig.connections[0].peer().clone();
+        peer.doc().hold_doc_get();
+        assert!(peer.doc().wait_for_doc_get(), "{}: no read", rig.row);
+        let said = |this: &mut Smoke| this.terminal.reason().is_some();
+        while !rig.view.update(rig.cx, |this, _| said(this)) {
+            let before = peer.live().len();
+            assert!(before < 60, "{}: the queue never fills", rig.row);
+            act(&mut rig, new);
+            rig.wait("nothing comes of it", |this| {
+                peer.live().len() > before || said(this)
+            });
+        }
+        peer.doc().release_doc_get();
+        rig.wait("a terminal is in no tab", |_| {
+            let held = peer.doc().named_terminals();
+            peer.live().iter().all(|terminal| held.contains(terminal))
+        });
+        rig.end();
+    }
 }
 
 /// Only the link's own end ends the connection, also in the middle of an act.

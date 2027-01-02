@@ -19,7 +19,7 @@ terminals goes with the server.
 
 | What yebisu sees | What it does |
 |---|---|
-| The connected space's last tab closes (the tab's x), or the last pane of its only tab ends (Control-D, `exit`) | Takes a fresh `terminal.list` of the space. If no terminal has a state other than `finished`, stops the server and removes the space. Otherwise the space stays with 0 tabs and is looked at again every 5 s |
+| The connected space's last tab closes (the tab's x), or the last pane of its only tab ends (Control-D, `exit`) | Takes a fresh `terminal.list` of the space. If no terminal has a state other than `finished`, stops the server and removes the space. Otherwise, or when the host refuses the list or leaves it unanswered, the space stays with 0 tabs and is looked at again every 5 s |
 | A discovery poll (every ~5 s while a Herdr 2 session is open) finds another space with 0 tabs and no terminal whose state is not finished | Notes it. Two snapshots at least 5 s apart must both find it so (another client's just-created space is left alone), then it stops that server |
 | A stop fails | The status line shows `Could not remove Herdr 2 space <name>: <reason>` and keeps showing it over every screen refresh until the space is removed or the user acts (any command but a resize); the space stays listed. The connected space is not retried until it changes; a polled space is not retried until its server changes |
 | A stopped space is started again by another client | It is hidden only while its server does not answer (or answers as the server that was stopped, pid). Once a different server answers with a terminal running, the row comes back without restarting the app |

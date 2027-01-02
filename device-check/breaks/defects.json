@@ -55,6 +55,36 @@
   "items": []
  },
  {
+  "id": "defect-refused-change-is-never-drawn",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "        if again.due(Instant::now()) {\n            doc_seen = 0;\n",
+  "new": "        if again.due(Instant::now()) {\n",
+  "tests": [
+   "core_act_tests::a_changed_layout_that_is_refused_ends_nothing"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-unwritten-tab-leaves-its-terminal",
+  "file": "crates/yebisu/src/core/doc_tabs.rs",
+  "old": "        if let Err(error) = backend.core().kill(terminal) {\n            tracing::warn!(%error, \"End a",
+  "new": "        if false && let Err(error) = backend.core().kill(terminal) {\n            tracing::warn!(%error, \"End a",
+  "tests": [
+   "core_act_tests::a_tab_that_cannot_be_written_leaves_no_terminal"
+  ],
+  "items": []
+ },
+ {
+  "id": "defect-unlisted-space-ends-the-connection",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "        Err(error) if !backend.core().is_lost() => {\n            tracing::warn!(%error, %name, \"List",
+  "new": "        Err(error) if backend.core().is_lost() => {\n            tracing::warn!(%error, %name, \"List",
+  "tests": [
+   "core::pane_worker_tests::an_empty_space_that_cannot_be_listed_ends_no_connection"
+  ],
+  "items": []
+ },
+ {
   "id": "defect-shown-space-is-drawn-anew",
   "file": "crates/yebisu/src/core/worker/acts.rs",
   "old": "                if before == shown(workspace) {\n",

@@ -35,7 +35,7 @@ pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
 
 pub(super) use active::Active;
-use acts::Acts;
+use acts::{Acts, Again};
 use panes::Done;
 
 pub(super) fn run(
@@ -201,6 +201,7 @@ pub(super) fn run(
         column: column.latest(),
         place: (&host, &name),
     };
+    let mut again = Again::default();
     while !stop.load(Ordering::Acquire) {
         #[cfg(test)]
         pass_timing::pass_begins();
@@ -216,6 +217,9 @@ pub(super) fn run(
         // a change of the drawn panes is a new epoch; input aimed at the
         // surface drawn now must not become stale for a change elsewhere.
         let mut rows_changed = false;
+        if again.due(Instant::now()) {
+            doc_seen = 0;
+        }
         if let Some(snapshot) = doc_mailbox
             .as_ref()
             .and_then(|mailbox| mailbox.since(&mut doc_seen))
@@ -237,6 +241,7 @@ pub(super) fn run(
                 })?;
             match taken {
                 Done::Changed => {
+                    again = Again::default();
                     persist = view != workspace.doc_view || migrated != workspace.migrated;
                     refresh(&mut sessions, &name, &workspace, &doc);
                     rows_changed = true;
@@ -244,7 +249,9 @@ pub(super) fn run(
                 }
                 Done::Refused(error) | Done::Partly(error) => {
                     changed = true;
-                    command_error = Some(error);
+                    if again.refused(Instant::now()) {
+                        command_error = Some(error);
+                    }
                 }
                 Done::Nothing => {}
             }
@@ -429,7 +436,8 @@ pub(super) fn run(
                 // intent; the tab is drawn once the document has it.
                 Command::NewTab if doc.drawing_space() => {
                     if let Err(error) = doc.new_tab(&backend, doc_writer.as_ref(), &mut workspace) {
-                        command_error = Some(error.to_string());
+                        let what = acts::refused(&Command::NewTab);
+                        command_error = Some(format!("{what}: {error}"));
                     }
                 }
                 Command::NewDocSpace => {
@@ -705,7 +713,7 @@ pub(super) fn run(
 const PASTE_TARGET_CHANGED: &str = "Paste cancelled: target changed";
 
 enum Vacated {
-    /// A terminal still runs in the space: it stays.
+    /// A terminal still runs in the space, or the host does not say: it stays.
     Busy,
     /// The server could not be stopped: the space stays, with this error.
     Failed(String),
@@ -721,7 +729,15 @@ fn vacate_space(
     name: &str,
     connected_at: Instant,
 ) -> crate::Result<Vacated> {
-    let list = backend.core().list(false)?;
+    let list = match backend.core().list(false) {
+        Ok(list) => list,
+        // Who runs there is not known, so the space stays and is asked again.
+        Err(error) if !backend.core().is_lost() => {
+            tracing::warn!(%error, %name, "List an empty Herdr 2 space");
+            return Ok(Vacated::Busy);
+        }
+        Err(error) => return Err(error.into()),
+    };
     if !vacate::vacant(0, &list.terminals) {
         return Ok(Vacated::Busy);
     }
