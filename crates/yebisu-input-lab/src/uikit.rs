@@ -113,6 +113,8 @@ pub struct UiKit {
     pub renews: bool,
     /// A key typed the last letter of the composition, and no touch.
     pub by_key: bool,
+    /// The Delete that repeats took back a letter that had not arrived.
+    pub undid: bool,
     /// The person took the composition back with the press of this Escape.
     pub taken: bool,
     /// A repeat was on its way when a key was pressed that edits or ends the
@@ -200,6 +202,7 @@ impl UiKit {
             done_whole: false,
             renews: false,
             by_key: false,
+            undid: false,
             taken: false,
             unsure: false,
             dropped: false,

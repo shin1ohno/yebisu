@@ -534,6 +534,24 @@ impl Ghost {
         })
     }
 
+    /// How many Deletes wait for the letter they took.
+    pub fn undone(&self) -> usize {
+        self.tokens
+            .iter()
+            .filter(|token| token.is_a_place())
+            .count()
+    }
+
+    /// A Delete that repeats just now took back a letter that can arrive all the
+    /// same: whether it is sent behind that is not known.
+    pub fn loosen_last_undone(&mut self) {
+        let it = |token: &&mut Token| token.is_a_place();
+        if let Some(delete) = self.tokens.iter_mut().rev().find(it) {
+            delete.state = State::Loose;
+            delete.undone = Undone::No;
+        }
+    }
+
     /// The key may arrive where it was pressed, and may not.
     pub fn loosen_keys(&mut self, key: &'static str) {
         for token in &mut self.tokens {

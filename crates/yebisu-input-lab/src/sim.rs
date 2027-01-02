@@ -287,6 +287,9 @@ impl<M: Machine> Sim<M> {
             // A held Delete repeated just as the place changed (E4).
             self.ghost.loosen_keys("backspace");
             self.ghost.loosen_deletes(before);
+            if self.uikit.undid {
+                self.ghost.loosen_last_undone();
+            }
         }
         // The letters behind it are none.
         self.uikit.repeated &= self.uikit.types();

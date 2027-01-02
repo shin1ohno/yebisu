@@ -672,6 +672,8 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Answer {
         if self.front == self.place {
             if may_pass && self.takes_syllable_apart(&stroke, pressed) {
+                // What was held before it does not repeat any more.
+                self.deaf = false;
                 self.hold(&stroke.key, Claim::Native);
                 self.busy = true;
                 self.coming.push_back(Coming::Delete);
