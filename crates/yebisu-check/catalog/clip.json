@@ -1,0 +1,1640 @@
+{
+  "stage": {
+    "id": "clip", "title": "コピーと貼り付けをキーボードで行う",
+    "setup": [
+      "外付けキーボードは、つないだままにします。入力は英字です。",
+      "キーと数が大きく出る手順では、数が減ってから次を1回押します。",
+      "その間、アプリが設定とクリップボードを変えます。前にコピーしたものは残りません。",
+      "貼り付けてよいかを iPadOS が聞いたら、許可します。"
+    ],
+    "needs": ["hardware_keyboard"]
+  },
+  "gestures": [
+    {
+      "id": "clip.edit_menu", "title": "メニューバーの Edit から貼り付ける",
+      "steps": ["メニューバーの Edit を開き、Copy と Paste の濃さを見ます。", "そのまま Paste を1回選びます。"],
+      "seconds": 14,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "command_key", "value": "local" },
+        { "do": "set", "option": "terminal_priority", "value": false },
+        { "do": "set", "option": "drag_select", "value": true },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        { "do": "set", "option": "terminal_font_size", "value": 32 },
+        { "do": "print", "host": "h1", "text": "日本語", "at": { "row": "free" } },
+        { "do": "copy_text", "text": "menu-hard" }
+      ],
+      "claims": [
+        {
+          "items": ["dc-menu-inactive/153-2.1"],
+          "say": "画面のキーボードの有無", "source": "hand",
+          "only_if": [{ "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } }],
+          "checks": [
+            {
+              "check": "is", "fact": "keyboard", "value": "hidden",
+              "given": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" }
+            },
+            {
+              "check": "seen", "what": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "times": { "at_least": 1 }
+            }
+          ]
+        },
+        {
+          "items": ["dc-menu-inactive/153-2.5", "dc-menu-inactive/153-2.6"],
+          "say": "Paste を1回選んで届いたもの", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } },
+            {
+              "check": "never",
+              "what": {
+                "is": "lasted",
+                "from": { "is": "touched", "phase": "began", "on": "terminal" },
+                "to": { "is": "touched", "phase": "ended" },
+                "at_least": 450
+              },
+              "given": { "is": "start" }
+            }
+          ],
+          "checks": [
+            {
+              "check": "seen", "what": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "follows", "first": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "then": { "is": "pasted", "text": "menu-hard" }
+            },
+            { "check": "receives", "stream": "<paste:menu-hard>", "at": "h1/p1", "releases": true }
+          ]
+        },
+        {
+          "items": ["dc-menu-inactive/153-2.2"],
+          "say": "何も選んでいないときの Edit", "source": "eye",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } },
+            {
+              "check": "never", "what": { "is": "touched", "phase": "began", "on": "terminal" },
+              "given": { "is": "start" }
+            }
+          ],
+          "checks": [
+            { "check": "answer", "question": "bare", "is": ["copy_dim"], "unsure": ["unseen"] },
+            {
+              "check": "follows", "first": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "then": { "is": "pasted", "text": "menu-hard" }
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "bare", "ask": "Edit の中の Copy と Paste は、どう見えましたか",
+          "choices": [
+            { "id": "both_dark", "label": "どちらも濃い" },
+            { "id": "copy_dim", "label": "Copy だけ薄い" },
+            { "id": "paste_dim", "label": "Paste だけ薄い" },
+            { "id": "both_dim", "label": "どちらも薄い" },
+            { "id": "unseen", "label": "見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.edit_copy", "title": "選んだ文字を Edit からコピーする", "goes_on": true,
+      "steps": [
+        "「日本語」を長押しし、指を離さずに右の端まで動かします。",
+        "Edit を開いて画面を撮り、Copy を選びます。"
+      ],
+      "seconds": 18,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "command_key", "value": "local" },
+        { "do": "set", "option": "terminal_priority", "value": false },
+        { "do": "set", "option": "drag_select", "value": true },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        { "do": "set", "option": "terminal_font_size", "value": 32 },
+        { "do": "print", "host": "h1", "text": "日本語", "at": { "row": "free" } },
+        { "do": "copy_text", "text": "menu-hard" }
+      ],
+      "hints": [
+        {
+          "say": "画面を撮るには、上のボタンと音量ボタンを同時に1回押します。",
+          "when": { "is": "selected" },
+          "until": { "is": "picture", "by": "system" }
+        }
+      ],
+      "claims": [
+        {
+          "items": ["dc-cjk-sel/151-2.5"],
+          "say": "指でなぞって選ばれた文字", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen",
+              "what": {
+                "is": "lasted",
+                "from": { "is": "touched", "pointer": "finger", "phase": "began", "on": "text:日本語" },
+                "to": { "is": "touched", "pointer": "finger", "phase": "moved" },
+                "at_least": 450
+              },
+              "times": { "at_least": 1 }
+            }
+          ],
+          "checks": [
+            { "check": "selects", "pointer": "finger", "block": "日本語" },
+            {
+              "check": "seen",
+              "what": {
+                "is": "lasted",
+                "from": { "is": "selected" },
+                "to": { "is": "touched", "pointer": "finger", "phase": "ended" }
+              },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "never", "what": { "is": "screen", "key": "mode.select_mode", "value": true },
+              "given": { "is": "start" }
+            }
+          ]
+        },
+        {
+          "items": ["p12/box7.3"],
+          "say": "Copy を選んでコピーされたもの", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } }
+          ],
+          "checks": [
+            {
+              "check": "seen", "what": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "was", "fact": "selection", "value": "日本語",
+              "moment": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
+            },
+            {
+              "check": "follows", "first": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" },
+              "then": { "is": "copied", "text": "日本語", "own": true }
+            },
+            { "check": "seen", "what": { "is": "copied", "own": true }, "times": { "exactly": 1 } },
+            {
+              "check": "receives_nothing",
+              "given": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
+            }
+          ]
+        },
+        {
+          "items": ["dc-menu-inactive/153-2.2"],
+          "say": "文字を選んでいるときの Edit", "source": "eye",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } }
+          ],
+          "checks": [
+            { "check": "answer", "question": "selected", "is": ["both_dark"], "unsure": ["unseen"] },
+            {
+              "check": "follows", "first": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" },
+              "then": { "is": "copied", "text": "日本語", "own": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-menu-inactive/153-2.4"],
+          "say": "画面の写真と、そのときの Edit", "source": "eye",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } },
+            { "check": "seen", "what": { "is": "picture", "by": "system" }, "times": { "at_least": 1 } }
+          ],
+          "checks": [
+            { "check": "answer", "question": "selected", "is": ["both_dark"], "unsure": ["unseen"] },
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": { "is": "picture", "by": "system" },
+                "then": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
+              },
+              "times": { "at_least": 1 }
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "selected", "ask": "撮ったとき、Edit の中の Copy と Paste は、どう見えましたか",
+          "when": { "is": "picture", "by": "system" },
+          "choices": [
+            { "id": "both_dim", "label": "どちらも薄い" },
+            { "id": "paste_dim", "label": "Paste だけ薄い" },
+            { "id": "both_dark", "label": "どちらも濃い" },
+            { "id": "copy_dim", "label": "Copy だけ薄い" },
+            { "id": "unseen", "label": "メニューが写らなかった、または見ていなかった" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.edit_menu_both", "title": "設定を変えて Edit から貼り付ける",
+      "steps": ["もう一度 Edit を開き、Paste を1回選びます。"],
+      "seconds": 7,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "command_key", "value": "ctrl" },
+        { "do": "set", "option": "terminal_priority", "value": true },
+        { "do": "copy_text", "text": "menu-both" }
+      ],
+      "claims": [
+        {
+          "items": ["dc-menu-inactive/153-2.7", "dc-menu-inactive/153-2.8"],
+          "say": "Paste を1回選んで届いたもの", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } },
+            {
+              "check": "never",
+              "what": {
+                "is": "lasted",
+                "from": { "is": "touched", "phase": "began", "on": "terminal" },
+                "to": { "is": "touched", "phase": "ended" },
+                "at_least": 450
+              },
+              "given": { "is": "start" }
+            }
+          ],
+          "checks": [
+            {
+              "check": "seen", "what": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "follows", "first": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+              "then": { "is": "pasted", "text": "menu-both" }
+            },
+            { "check": "receives", "stream": "<paste:menu-both>", "at": "h1/p1", "releases": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.hold_paste", "title": "長押しのメニューから貼り付ける",
+      "steps": ["端末の文字を長押しし、指を離して Paste を選びます。", "数が減ってから次をします。"],
+      "seconds": 16,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        {
+          "do": "print", "host": "h1",
+          "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+          "at": { "row": "free" }
+        }
+      ],
+      "cycle": {
+        "host": "h1",
+        "asks": [
+          {
+            "name": "a", "say": "長押し → Paste",
+            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "done": { "is": "pasted", "text": "clip-hard" },
+            "before": [
+              { "do": "set", "option": "command_key", "value": "local" },
+              { "do": "set", "option": "terminal_priority", "value": false },
+              { "do": "copy_text", "text": "clip-hard" }
+            ]
+          },
+          {
+            "name": "b", "say": "長押し → Paste",
+            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "done": { "is": "pasted", "text": "clip-menu-b" },
+            "before": [
+              { "do": "set", "option": "command_key", "value": "local" },
+              { "do": "set", "option": "terminal_priority", "value": true },
+              { "do": "copy_text", "text": "clip-menu-b" }
+            ]
+          },
+          {
+            "name": "c", "say": "長押し → Paste",
+            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "done": { "is": "pasted", "text": "clip-menu-c" },
+            "before": [
+              { "do": "set", "option": "command_key", "value": "ctrl" },
+              { "do": "set", "option": "terminal_priority", "value": false },
+              { "do": "copy_text", "text": "clip-menu-c" }
+            ]
+          },
+          {
+            "name": "d", "say": "長押し → Paste",
+            "hand": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "menu" },
+            "done": { "is": "pasted", "text": "clip-hard-both" },
+            "before": [
+              { "do": "set", "option": "command_key", "value": "ctrl" },
+              { "do": "set", "option": "terminal_priority", "value": true },
+              { "do": "copy_text", "text": "clip-hard-both" }
+            ]
+          }
+        ]
+      },
+      "claims": [
+        {
+          "items": ["dc-152-p15/4.3", "dc-152-p15/4.4"],
+          "say": "長押しの Paste（Local・App）", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } }
+          ],
+          "checks": [
+            {
+              "check": "in_round", "round": "a",
+              "checks": [
+                {
+                  "check": "follows",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
+                  "then": { "is": "menu", "name": "edit" }
+                },
+                { "check": "receives", "stream": "<paste:clip-hard>", "at": "h1/p1", "releases": true }
+              ]
+            }
+          ]
+        },
+        {
+          "items": ["dc-152-p15/4.7", "dc-152-p15/4.8"],
+          "say": "長押しの Paste（Ctrl・Terminal）", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } }
+          ],
+          "checks": [
+            {
+              "check": "in_round", "round": "d",
+              "checks": [
+                {
+                  "check": "follows",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
+                  "then": { "is": "menu", "name": "edit" }
+                },
+                { "check": "receives", "stream": "<paste:clip-hard-both>", "at": "h1/p1", "releases": true }
+              ]
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r2-3.15"],
+          "say": "4回の Paste で届いたもの", "source": "hand",
+          "only_if": [
+            { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } }
+          ],
+          "checks": [
+            {
+              "check": "in_round", "round": "a",
+              "checks": [
+                {
+                  "check": "follows",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
+                  "then": { "is": "menu", "name": "edit" }
+                },
+                { "check": "receives", "stream": "<paste:clip-hard>", "at": "h1/p1", "releases": true }
+              ]
+            },
+            {
+              "check": "in_round", "round": "b",
+              "checks": [
+                {
+                  "check": "follows",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
+                  "then": { "is": "menu", "name": "edit" }
+                },
+                { "check": "receives", "stream": "<paste:clip-menu-b>", "at": "h1/p1", "releases": true }
+              ]
+            },
+            {
+              "check": "in_round", "round": "c",
+              "checks": [
+                {
+                  "check": "follows",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
+                  "then": { "is": "menu", "name": "edit" }
+                },
+                { "check": "receives", "stream": "<paste:clip-menu-c>", "at": "h1/p1", "releases": true }
+              ]
+            },
+            {
+              "check": "in_round", "round": "d",
+              "checks": [
+                {
+                  "check": "follows",
+                  "first": { "is": "touched", "pointer": "finger", "phase": "began", "on": "terminal" },
+                  "then": { "is": "menu", "name": "edit" }
+                },
+                { "check": "receives", "stream": "<paste:clip-hard-both>", "at": "h1/p1", "releases": true }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.plain", "title": "⌘C、⌘V、⇧⌘V を続けて押す", "goes_on": true,
+      "steps": ["カードに出るキーを、数が減るたびに1回押します。"],
+      "seconds": 17,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        {
+          "do": "print", "host": "h1",
+          "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+          "at": { "row": "free" }
+        }
+      ],
+      "cycle": {
+        "host": "h1",
+        "vary": [
+          { "option": "command_key", "values": ["local", "ctrl"] },
+          { "option": "terminal_priority", "values": [false, true] }
+        ],
+        "keys": [
+          {
+            "press": "cmd-c",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-c><c:up>", "reads": false, "runs": "none"
+              },
+              {
+                "copies": {
+                  "block": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+                  "lines": "lines"
+                },
+                "reads": false, "runs": "copy"
+              }
+            ]
+          },
+          {
+            "press": "cmd-v",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-v><v:up>", "reads": false, "runs": "none"
+              },
+              {
+                "when": { "command_key": "local", "terminal_priority": false },
+                "input": "<paste:P8-text-かな>", "reads": true, "runs": "paste"
+              },
+              {
+                "when": { "command_key": "local", "terminal_priority": true },
+                "input": "<paste:clip-b>", "reads": true, "runs": "paste"
+              },
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": false },
+                "input": "<paste:clip-c>", "reads": true, "runs": "paste"
+              }
+            ]
+          },
+          {
+            "press": "cmd-shift-v",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-shift-v><v:up>", "reads": false, "runs": "none"
+              },
+              { "input": "<image>", "image": [40, 30], "reads": true, "runs": "paste_image" }
+            ]
+          }
+        ],
+        "before": [
+          {
+            "when": { "command_key": "local", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "P8-text-かな" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "local", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-b" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-c" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-d" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          }
+        ],
+        "rest_ms": 150
+      },
+      "claims": [
+        {
+          "items": ["dc-log-p8/p8r1-1.11", "dc-log-p8/p8r1-1.13"],
+          "say": "⌘C（Local・App）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "local", "terminal_priority": false } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.8", "dc-log-p8/p8r1-1.10", "dc-log-p8/p8mod.24"],
+          "say": "⌘C（Local・Terminal）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "local", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.5", "dc-log-p8/p8r1-1.7", "dc-log-p8/p8mod.6"],
+          "say": "⌘C（Ctrl・App）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": false } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.1", "dc-log-p8/p8r1-1.4"],
+          "say": "⌘C（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.12", "dc-log-p8/p8r1-1.16"],
+          "say": "⌘V（Local・App）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": false } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.9", "dc-log-p8/p8r1-1.15", "dc-log-p8/p8mod.57"],
+          "say": "⌘V（Local・Terminal）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.6", "dc-log-p8/p8r1-1.14", "dc-log-p8/p8mod.39"],
+          "say": "⌘V（Ctrl・App）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r1-1.2", "dc-log-p8/p8r1-1.3"],
+          "say": "⌘V（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.15"],
+          "say": "⇧⌘V（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.21", "dc-log-p8/p8mod.58"],
+          "say": "⇧⌘V（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.3", "dc-log-p8/p8mod.40"],
+          "say": "⇧⌘V（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-v",
+              "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.9"],
+          "say": "⇧⌘V（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-v", "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8r2-3.15"],
+          "say": "メニューの Paste のあとの ⌘C と ⌘V", "source": "hand",
+          "checks": [{ "check": "key_cycle", "press": "cmd-c" }, { "check": "key_cycle", "press": "cmd-v" }]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.34"],
+          "say": "押したキーごとに届いた組み合わせ", "source": "hand",
+          "checks": [
+            {
+              "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.extra_option", "title": "修飾キーを足して押す（1）", "goes_on": true,
+      "steps": ["同じように、カードに出るキーを1回ずつ押します。"],
+      "seconds": 23,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        {
+          "do": "print", "host": "h1",
+          "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+          "at": { "row": "free" }
+        }
+      ],
+      "cycle": {
+        "host": "h1",
+        "vary": [
+          { "option": "command_key", "values": ["local", "ctrl"] },
+          { "option": "terminal_priority", "values": [false, true] }
+        ],
+        "keys": [
+          {
+            "press": "cmd-shift-c",
+            "gives": [
+              { "when": { "command_key": "local" }, "input": "", "reads": false, "runs": "none" },
+              { "input": "{maybe:<ctrl-shift-c><c:up>}", "reads": false, "runs": "none" }
+            ]
+          },
+          {
+            "press": "alt-cmd-c",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-alt-c><c:up>", "reads": false, "runs": "none"
+              },
+              {
+                "copies": {
+                  "block": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+                  "lines": "one_line"
+                },
+                "reads": false, "runs": "copy_as_one_line"
+              }
+            ]
+          },
+          {
+            "press": "alt-cmd-v",
+            "gives": [
+              { "when": { "command_key": "local" }, "input": "", "reads": false, "runs": "none" },
+              { "input": "<ctrl-alt-v><v:up>", "reads": false, "runs": "none" }
+            ]
+          },
+          {
+            "press": "ctrl-cmd-c",
+            "gives": [
+              { "when": { "command_key": "local" }, "input": "", "reads": false, "runs": "none" },
+              { "input": "{maybe:<ctrl-c><c:up>}", "reads": false, "runs": "none" }
+            ]
+          }
+        ],
+        "before": [
+          {
+            "when": { "command_key": "local", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "P8-text-かな" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "local", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-b" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-c" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-d" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          }
+        ],
+        "rest_ms": 150
+      },
+      "claims": [
+        {
+          "items": ["dc-log-p8/p8mod.60"],
+          "say": "⇧⌘C（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-c",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.61"],
+          "say": "⇧⌘C（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-c",
+              "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.29"],
+          "say": "⇧⌘C（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-c",
+              "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.59"],
+          "say": "⇧⌘C（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-c", "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.16"],
+          "say": "⌥⌘C（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.22"],
+          "say": "⌥⌘C（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.4", "dc-log-p8/p8mod.25"],
+          "say": "⌥⌘C（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.27", "dc-log-p8/p8mod.10"],
+          "say": "⌥⌘C（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.47"],
+          "say": "⌥⌘V（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.53"],
+          "say": "⌥⌘V（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.26", "dc-log-p8/p8mod.35"],
+          "say": "⌥⌘V（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.28", "dc-log-p8/p8mod.41"],
+          "say": "⌥⌘V（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            { "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.17"],
+          "say": "⌃⌘C（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-c",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.23"],
+          "say": "⌃⌘C（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-c", "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.5"],
+          "say": "⌃⌘C（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-c", "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.11"],
+          "say": "⌃⌘C（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.30"],
+          "say": "⇧⌘C、⌥⌘C、⌥⌘V で端末に届いたもの（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-c",
+              "in": { "command_key": "local", "terminal_priority": false }
+            },
+            {
+              "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "local", "terminal_priority": false }
+            },
+            {
+              "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.31"],
+          "say": "⇧⌘C、⌥⌘C、⌥⌘V で端末に届いたもの（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-c",
+              "in": { "command_key": "local", "terminal_priority": true }
+            },
+            {
+              "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "local", "terminal_priority": true }
+            },
+            {
+              "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.34"],
+          "say": "押したキーごとに届いた組み合わせ", "source": "hand",
+          "checks": [
+            {
+              "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.extra_control", "title": "修飾キーを足して押す（2）", "goes_on": true,
+      "steps": ["同じように、カードに出るキーを1回ずつ押します。"],
+      "seconds": 17,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        {
+          "do": "print", "host": "h1",
+          "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+          "at": { "row": "free" }
+        }
+      ],
+      "cycle": {
+        "host": "h1",
+        "vary": [
+          { "option": "command_key", "values": ["local", "ctrl"] },
+          { "option": "terminal_priority", "values": [false, true] }
+        ],
+        "keys": [
+          {
+            "press": "ctrl-cmd-v",
+            "gives": [
+              { "when": { "command_key": "local" }, "input": "", "reads": false, "runs": "none" },
+              { "input": "<ctrl-v><v:up>", "reads": false, "runs": "none" }
+            ]
+          },
+          {
+            "press": "alt-cmd-shift-v",
+            "gives": [
+              { "when": { "command_key": "local" }, "input": "", "reads": false, "runs": "none" },
+              { "input": "<ctrl-alt-shift-v><v:up>", "reads": false, "runs": "none" }
+            ]
+          },
+          {
+            "press": "ctrl-cmd-shift-v",
+            "gives": [
+              { "when": { "command_key": "local" }, "input": "", "reads": false, "runs": "none" },
+              { "input": "<ctrl-shift-v><v:up>", "reads": false, "runs": "none" }
+            ]
+          }
+        ],
+        "before": [
+          {
+            "when": { "command_key": "local", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "P8-text-かな" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "local", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-b" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-c" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-d" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          }
+        ],
+        "rest_ms": 150
+      },
+      "claims": [
+        {
+          "items": ["dc-log-p8/p8mod.49"],
+          "say": "⌃⌘V（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-v",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.55"],
+          "say": "⌃⌘V（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-v", "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.37"],
+          "say": "⌃⌘V（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.43"],
+          "say": "⌃⌘V（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.48"],
+          "say": "⌥⇧⌘V（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.54"],
+          "say": "⌥⇧⌘V（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.36"],
+          "say": "⌥⇧⌘V（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-shift-v",
+              "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.42"],
+          "say": "⌥⇧⌘V（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "alt-cmd-shift-v",
+              "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.50"],
+          "say": "⌃⇧⌘V（Local・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.56"],
+          "say": "⌃⇧⌘V（Local・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.38"],
+          "say": "⌃⇧⌘V（Ctrl・App）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-shift-v",
+              "in": { "command_key": "ctrl", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.44"],
+          "say": "⌃⇧⌘V（Ctrl・Terminal）", "source": "hand",
+          "checks": [
+            {
+              "check": "key_cycle", "press": "ctrl-cmd-shift-v",
+              "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.34"],
+          "say": "押したキーごとに届いた組み合わせ", "source": "hand",
+          "checks": [
+            {
+              "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.fn", "title": "fn（地球儀のキー）を足して押す", "goes_on": true,
+      "steps": ["fn を押しながら、カードに出るキーを1回ずつ押します。"],
+      "seconds": 18,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "copy_on_select", "value": false },
+        {
+          "do": "print", "host": "h1",
+          "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+          "at": { "row": "free" }
+        }
+      ],
+      "cycle": {
+        "host": "h1",
+        "states": [
+          { "command_key": "local", "terminal_priority": false },
+          { "command_key": "ctrl", "terminal_priority": true }
+        ],
+        "keys": [
+          {
+            "press": "cmd-c", "label": "fn ⌘C",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-c><c:up>", "reads": false, "runs": "none"
+              },
+              {
+                "copies": {
+                  "block": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-",
+                  "lines": "lines"
+                },
+                "reads": false, "runs": "copy"
+              }
+            ]
+          },
+          {
+            "press": "cmd-v", "label": "fn ⌘V",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-v><v:up>", "reads": false, "runs": "none"
+              },
+              { "input": "<paste:P8-text-かな>", "reads": true, "runs": "paste" }
+            ]
+          },
+          {
+            "press": "cmd-shift-v", "label": "fn ⇧⌘V",
+            "gives": [
+              {
+                "when": { "command_key": "ctrl", "terminal_priority": true },
+                "input": "<ctrl-shift-v><v:up>", "reads": false, "runs": "none"
+              },
+              { "input": "<image>", "image": [40, 30], "reads": true, "runs": "paste_image" }
+            ]
+          }
+        ],
+        "before": [
+          {
+            "when": { "command_key": "local", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "P8-text-かな" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "local", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-b" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": false },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-c" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          },
+          {
+            "when": { "command_key": "ctrl", "terminal_priority": true },
+            "acts": [
+              { "do": "copy_image", "width": 40, "height": 30, "text": "clip-d" },
+              {
+                "do": "select", "host": "h1",
+                "text": "000-abcdefghijk-001-abcdefghijk-002-abcdefghijk-003-abcdefghijk-004-abcdefghijk-005-abcdefghijk-006-abcdefghijk-007-abcdefghijk-008-abcdefghijk-009-abcdefghijk-010-abcdefghijk-011-abcdefghijk-012-abcdefghijk-013-abcdefghijk-014-abcdefghijk-015-abcdefghijk-016-abcdefghijk-017-abcdefghijk-018-abcdefghijk-019-abcdefghijk-"
+              }
+            ]
+          }
+        ],
+        "rest_ms": 150
+      },
+      "claims": [
+        {
+          "items": ["dc-log-p8/p8mod.18", "dc-log-p8/p8mod.24", "dc-log-p8/p8mod.6"],
+          "say": "fn ⌘C（Local・App）", "source": "hand",
+          "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "local", "terminal_priority": false } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.51", "dc-log-p8/p8mod.57", "dc-log-p8/p8mod.39"],
+          "say": "fn ⌘V（Local・App）", "source": "hand",
+          "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": false } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.52", "dc-log-p8/p8mod.58", "dc-log-p8/p8mod.40"],
+          "say": "fn ⇧⌘V（Local・App）", "source": "hand",
+          "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-v",
+              "in": { "command_key": "local", "terminal_priority": false }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.12"],
+          "say": "fn ⌘C（Ctrl・Terminal）", "source": "hand",
+          "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.45"],
+          "say": "fn ⌘V（Ctrl・Terminal）", "source": "hand",
+          "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.46"],
+          "say": "fn ⇧⌘V（Ctrl・Terminal）", "source": "hand",
+          "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
+          "checks": [
+            {
+              "check": "key_cycle", "press": "cmd-shift-v", "in": { "command_key": "ctrl", "terminal_priority": true }
+            }
+          ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.34"],
+          "say": "押したキーごとに届いた組み合わせ", "source": "hand",
+          "checks": [
+            {
+              "check": "noted", "name": "iPadOS が届けたキー", "what": "rounds",
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "id": "held", "ask": "いまの6回は、どう押しましたか",
+          "when": { "is": "nth", "n": 2, "of": { "is": "round", "what": "cmd-shift-v", "over": true } },
+          "choices": [
+            { "id": "without", "label": "fn を押さなかった回がある" },
+            { "id": "with", "label": "毎回 fn も一緒に押した" },
+            { "id": "blocked", "label": "別の画面が出るなどして押せなかった" },
+            { "id": "unsure", "label": "わからない" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.screenshot", "title": "撮った画面を Herdr 2 に貼り付ける",
+      "steps": [
+        "⇧⌘4 で画面を撮り、開いた画面で「コピーして削除」を選びます。",
+        "⌘V、⇧⌘V の順に、1秒ほどあけて1回ずつ押します。"
+      ],
+      "seconds": 20,
+      "prepare": [
+        { "do": "open", "host": "h2" },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "command_key", "value": "local" },
+        { "do": "set", "option": "terminal_priority", "value": false }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p11-154/154-1.9"],
+          "say": "撮った画面を貼り付けて届いたもの", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": {
+                  "is": "after",
+                  "first": { "is": "picture", "by": "system" },
+                  "then": { "is": "copied", "own": false, "image_only": true }
+                },
+                "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+              },
+              "times": { "at_least": 1 }
+            }
+          ],
+          "checks": [
+            {
+              "check": "during", "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
+              "each": true, "times": { "exactly": 1 },
+              "until": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+              "checks": [
+                {
+                  "check": "receives", "stream": "<image><paste:/practice/paste.png>", "at": "h2/p1", "releases": true
+                }
+              ]
+            },
+            { "check": "image_of_the_screen" }
+          ]
+        },
+        {
+          "items": ["dc-p11-154/154-1.4"],
+          "say": "⌘V で届いた画像とパス", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": { "is": "copied", "own": false, "image_only": true },
+                "then": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+              },
+              "times": { "at_least": 1 }
+            }
+          ],
+          "checks": [
+            {
+              "check": "during", "from": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" },
+              "each": true, "times": { "exactly": 1 },
+              "until": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" },
+              "checks": [
+                {
+                  "check": "receives", "stream": "<image><paste:/practice/paste.png>", "at": "h2/p1", "releases": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "items": ["dc-p11-154/154-1.5"],
+          "say": "⇧⌘V で届いた画像とパス", "source": "hand",
+          "only_if": [
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": { "is": "copied", "own": false, "image_only": true },
+                "then": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" }
+              },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "never", "what": { "is": "copied", "own": false },
+              "given": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            {
+              "check": "during",
+              "from": { "is": "key", "chord": "cmd-shift-v", "phase": "down", "origin": "hardware" }, "each": true,
+              "times": { "exactly": 1 },
+              "checks": [
+                {
+                  "check": "receives", "stream": "<image><paste:/practice/paste.png>", "at": "h2/p1", "releases": true
+                }
+              ]
+            },
+            {
+              "check": "never", "what": { "is": "copied", "own": true },
+              "given": { "is": "key", "chord": "cmd-v", "phase": "down", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clip.settings", "title": "設定をキーボードで閉じる",
+      "steps": [
+        "⌘, を押し、A を3回押して、「Replace device key…」をタップします。",
+        "また A を3回押し、Esc を2回、E を1回、続けて押します。"
+      ],
+      "text": "aaa", "seconds": 18,
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "report_keys", "host": "h1", "on": true },
+        { "do": "set", "option": "shortcut_style", "value": "ipad" },
+        { "do": "set", "option": "command_key", "value": "local" },
+        { "do": "set", "option": "terminal_priority", "value": false },
+        { "do": "auto", "name": "key_mark" }
+      ],
+      "cues": [
+        { "when": { "is": "drawn", "part": "settings" }, "act": { "do": "run", "command": "settings:ipad-key" } },
+        {
+          "when": {
+            "is": "after",
+            "first": { "is": "drawn", "part": "settings" },
+            "then": { "is": "drawn", "part": "settings", "gone": true }
+          },
+          "act": { "do": "auto", "name": "key_kept" }
+        }
+      ],
+      "claims": [
+        {
+          "items": ["dc-p11-154/P11-1.24"],
+          "say": "設定を開いているあいだに端末へ届いたもの", "source": "hand",
+          "checks": [
+            {
+              "check": "follows", "first": { "is": "key", "chord": "cmd-,", "phase": "down", "origin": "hardware" },
+              "then": { "is": "drawn", "part": "settings" }
+            },
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": { "is": "drawn", "part": "settings" },
+                "then": {
+                  "is": "nth", "n": 3,
+                  "of": { "is": "key", "chord": "a", "phase": "up", "origin": "hardware" }
+                }
+              },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "receives_nothing",
+              "given": { "is": "key", "chord": "cmd-,", "phase": "down", "origin": "hardware" },
+              "until": { "is": "touched", "pointer": "finger", "phase": "ended" }
+            }
+          ]
+        },
+        {
+          "items": ["dc-p11-154/P11-1.25"],
+          "say": "鍵の質問が出ているあいだに端末へ届いたもの", "source": "hand",
+          "checks": [
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": { "is": "drawn", "part": "settings.key_confirm" },
+                "then": {
+                  "is": "nth", "n": 3,
+                  "of": { "is": "key", "chord": "a", "phase": "up", "origin": "hardware" }
+                }
+              },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "receives_nothing",
+              "given": { "is": "key", "chord": "cmd-,", "phase": "down", "origin": "hardware" },
+              "until": {
+                "is": "nth", "n": 2,
+                "of": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+              }
+            },
+            { "check": "auto", "name": "key_kept" }
+          ]
+        },
+        {
+          "items": ["dc-p11-154/P11-1.29"],
+          "say": "質問が出ているときの Esc", "source": "hand",
+          "checks": [
+            {
+              "check": "seen",
+              "what": {
+                "is": "after",
+                "first": { "is": "drawn", "part": "settings.key_confirm" },
+                "then": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+              },
+              "times": { "at_least": 1 }
+            },
+            {
+              "check": "during", "from": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" },
+              "until": {
+                "is": "nth", "n": 2,
+                "of": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+              },
+              "checks": [
+                {
+                  "check": "seen", "what": { "is": "drawn", "part": "settings.key_confirm", "gone": true },
+                  "times": { "at_least": 1 }
+                },
+                {
+                  "check": "never", "what": { "is": "drawn", "part": "settings", "gone": true },
+                  "given": { "is": "start" }
+                }
+              ]
+            },
+            { "check": "auto", "name": "key_kept" }
+          ]
+        },
+        {
+          "items": ["dc-p11-154/P11-1.21"],
+          "say": "質問がないときの Esc", "source": "hand",
+          "only_if": [
+            {
+              "check": "never", "what": { "is": "touched" },
+              "given": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            {
+              "check": "during",
+              "from": {
+                "is": "nth", "n": 2,
+                "of": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+              },
+              "until": { "is": "key", "chord": "e", "phase": "down", "origin": "hardware" },
+              "checks": [
+                {
+                  "check": "seen", "what": { "is": "drawn", "part": "settings", "gone": true },
+                  "times": { "at_least": 1 }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "items": ["dc-p11-154/P11-1.22", "s156/tap-5.1"],
+          "say": "設定を閉じてすぐ打った E", "source": "hand",
+          "only_if": [
+            {
+              "check": "never", "what": { "is": "touched" },
+              "given": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
+            }
+          ],
+          "checks": [
+            {
+              "check": "seen", "what": { "is": "key", "chord": "e", "phase": "up", "origin": "hardware" },
+              "times": { "at_least": 1 }
+            },
+            { "check": "receives", "stream": "e", "at": "h1/p1", "releases": true },
+            {
+              "check": "is", "fact": "focus", "value": ["terminal", true],
+              "given": { "is": "key", "chord": "e", "phase": "down", "origin": "hardware" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

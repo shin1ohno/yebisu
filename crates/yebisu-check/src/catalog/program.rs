@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const STAGES: &[(&str, &str)] = &[
     // keep-sorted start
     ("alone", include_str!("../../catalog/alone.json")),
+    ("clip", include_str!("../../catalog/clip.json")),
     ("end", include_str!("../../catalog/end.json")),
     ("ime", include_str!("../../catalog/ime.json")),
     ("keys", include_str!("../../catalog/keys.json")),
