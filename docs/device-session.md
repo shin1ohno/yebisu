@@ -79,6 +79,7 @@ reads it, because "it never happened" would be true of each.
 | `scrolled` | by the host: told to scroll by so many lines, more than 0 towards older rows. By the app: the first painted row, counted from the oldest |
 | `opened` | an address or a notification was handed to the system. Whether iPadOS took it is known of a notification only; a refused address becomes the fact `open_refused` |
 | `pasteboard_read` | yebisu itself read the pasteboard's content |
+| `clipboard` | the pasteboard changed: `own` by yebisu, `put` by the session for a gesture, with neither by iPadOS or another app. Of a key of a cycle the last is a failure, because iPadOS has copy and paste commands on the same chords |
 | `log` | the line is in the diagnostics log |
 | `picture` | iPadOS reported a screenshot; `parts` are those that could be seen then |
 | `header` | the owner's turn began under these conditions: date, commits, the host on the screen with its kind, version, protocol and prefix, keyboard and language, report-all on both sides, what typing does to a selection, whether text was composed before, the focused pane's size and filled rows, the options. What could not be read is missing |
@@ -273,8 +274,10 @@ a Simulator, and then on an iPad, has to confirm each of these in `events.jsonl`
 9. Take a screenshot: one `picture`, whose `parts` name what was on the screen.
 10. Connect a trackpad: `mode.attached` has `pointer: true`, a secondary click has
     `button: secondary`, and moving the pointer gives `hover`.
-11. Copy a text in another app and return: a `clipboard` event with `types` and
-    `own: false`, and iPadOS does not ask for anything.
+11. Copy a text in another app and return: a `clipboard` event with `types`,
+    `own: false` and `put: false`, and iPadOS does not ask for anything. What a gesture
+    puts there is one event with `put: true`, and none without it comes later: in the
+    stage `clip` that would read as a copy that iPadOS made.
 12. `geometry.screen` equals the window's size in full screen only.
 13. No `stall` comes that the normal build does not have: the views are read at
     every frame.
@@ -283,6 +286,8 @@ a Simulator, and then on an iPad, has to confirm each of these in `events.jsonl`
     place, and the arrows still come out.
 15. Press C, Control-C and ! on a hardware keyboard: `usage` is 6, 6 and 30, and
     `characters` has what UIKit says. Without them the recogniser gets no presses.
+    ⌘C and ⌥⌘V have their `up` too, also when ⌘ goes up first: without it no round of
+    the stage `clip` ends by itself.
 16. `run hide_keyboard`, and then the keyboard's own hide key: the same `keyboard` and
     `focus` events. In a free window a finger on a key of the row lies on `key_row:KEY`.
 17. `call_back` with 5 s, then Home: the notification comes, and opening yebisu with it
@@ -351,7 +356,7 @@ device, and need no gesture.
 | Field | What it is for | Example |
 |---|---|---|
 | `goes_on` | goes on where the gesture before ended, with nothing arranged and no pause. `prepare` is done only when it is repeated alone, or when the one before did not pass | `"goes_on": true, "prepare": [{"do":"open","host":"h1"}, {"do":"run","command":"find"}]` |
-| `keeps` | lets a later gesture ask about this one, by the fact `{"kept":"GESTURE/NAME"}`: a fact at a moment (`at`), an answer (`question`) or how an item went (`item`: `pass`, `fail`, `open`). It is gone with `until`. A gesture of which every claim asks for something that is not there is passed over, and the last page says which one has to be done first | in `mini.split`: `"keeps": [{"name":"halves","what":{"question":"halves"},"until":{"is":"keyboard","placement":"docked"}}]`, later `"only_if": [{"check":"is","fact":{"kept":"mini.split/halves"},"value":"two","given":{"is":"start"}}]` |
+| `keeps` | lets a later gesture ask about this one, by the fact `{"kept":"GESTURE/NAME"}`: a fact at a moment (`at`), an answer (`question`) or how an item went (`item`: `pass`, `fail`, `open`). It is gone with `until`. A gesture of which every claim asks for something that is not there is passed over, and the last page says which one has to be done first. Where only some do, the card closes without them | in `mini.split`: `"keeps": [{"name":"halves","what":{"question":"halves"},"until":{"is":"keyboard","placement":"docked"}}]`, later `"only_if": [{"check":"is","fact":{"kept":"mini.split/halves"},"value":"two","given":{"is":"start"}}]` |
 | `words` | `{word}` in the gesture stands for the first of them in the first attempt, the second in the next: a text the owner did not see before, or a simpler case after a failure | `"words": ["links long 150", "links plain"]`, `{"do":"shell","host":"h2","line":"{word}"}` |
 | `instead_of` (of a claim) | counts only where the named gesture decided nothing about the item | `"instead_of": "float.soft_detach"` |
 | `hints` | a line on the card (`say`), or a ring around the last place of a part (`at`), from `when` to `until`. A finger goes through the ring | `{"say":"元のメニューの Paste を選びます。", "when":{"is":"lifecycle","phase":"active"}, "until":{"is":"menu","name":"edit","picked":"paste"}}`, `{"at":"link_card.open"}` |
@@ -400,6 +405,12 @@ more at the end.
   `{"is":"key","chord":"cmd-v","origin":"menu","phase":"down"}`, for the menu itself closes
   later. Each round needs a text of its own. When something else comes instead, the round
   has failed after `settle_ms`, and the card goes on.
+- `slip` of such a word is what a hand does by mistake with the same effect: the same once
+  more, or the Paste of the edit bar that a trembling finger gets,
+  `{"is":"any_of","of":[{"is":"menu","name":"edit_bar","picked":"Paste"},{"is":"key","chord":"cmd-v","origin":"menu","phase":"down"}]}`.
+  The round comes again then and blames nobody, also when the hand was ahead of the card.
+  What the first of two gave is judged all the same, and when it had given nothing before
+  the second, the round has failed. Without `slip` a second Paste reads as a doubled one.
 - The number on the card goes down when the app is through with the round, `rest_ms`
   included: the setup page can say "go on when it is lower".
 - A mark is one cell. `near` lets so many columns beside it count: a finger needs 1 or
@@ -440,7 +451,7 @@ Besides what the sections above name. The comments in `checks.rs`, `facts.rs` an
 | the software keyboard by its place and size | `{"is":"keyboard","raised_over":1,"raised_up_to":40}`, `{"is":"keyboard","wide":false}`, `{"is":"keyboard","high":300}` |
 | a picture that another app copied, with no text beside it | `{"is":"copied","own":false,"image_only":true}` |
 | any key with Option, any code that begins like this | `{"is":"key","chord":"alt-*"}`, `{"is":"log","code":"grace_*"}` |
-| a window that was opened again, a round of a cycle | `{"is":"reopened"}`, `{"is":"round","what":"compact","over":true}` |
+| a window that was opened again, a round of a cycle, the end of all of them, those that came again too | `{"is":"reopened"}`, `{"is":"round","what":"compact","over":true}`, `{"is":"round","what":"*","over":true,"left":0}` |
 
 | Fact | Value |
 |---|---|
@@ -460,10 +471,15 @@ Besides what the sections above name. The comments in `checks.rs`, `facts.rs` an
 | `placed` | also `below`, `left_of`, `spans`, `centred_on` with `off`, and the part may be `last_row`, `terminal`, `window` or `keyboard`: `{"check":"placed","part":"last_row","above":"keyboard","gap":20,"given":…}` |
 
 `noted` can write down `{"presses":["focus"]}` (every hardware key, what came of it
-and what each of these facts was then), `{"values":"language"}`, `longest_stall` and
-`rounds`. An
+and what each of these facts was then), `{"values":"language"}`, `longest_stall`,
+`rounds` and `layout` (the keyboard's, from the keys that typed `(` and `)`). An
 expected line may hold `{one}` (any one character), `{last_commit}`, and `{repeats}`
 behind a letter too.
+
+A hand that gets no answer does it again, within a second or two. Over the whole gesture
+the second try makes up for the first one that was lost, and two right answers read as a
+doubled one. So judge what each act gave, not the sum:
+`{"check":"during","from":{"is":"key","chord":"e","origin":"hardware","phase":"down"},"each":true,"times":{"at_least":1},"checks":[{"check":"receives","stream":"e","at":"h1/p1"}]}`.
 
 ### The card of a busy hand
 
@@ -501,7 +517,8 @@ play only for what no card can tell it, such as the lock. `moves.rs` shows each.
 stage that `needs` one is confirmed.
 
 Each stage has its plays and its faults in two files of its own, such as `clip.rs` and
-`clip_faults.rs`, and a line in `STAGES` and in `STAGE_FAULTS` of `hand_tests.rs`. Its good
+`clip_faults.rs`, and a line in `STAGES` and in `STAGE_FAULTS` of `hand_tests.rs`.
+`clip_slips.rs` has a hand that slips on an app that is right. Its good
 records for the judge's own breaks are in `crates/yebisu-check/tests/shipped_good/`.
 
 ### Conditions and silence
@@ -790,7 +807,8 @@ On the card:
   card waits: 「もう一度」 repeats the gesture (the failure stays in the record),
   「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
   What was wrong is said in Japanese (`view_words.rs`), with the record's own
-  reason behind it.
+  reason behind it. While an image is on its way these buttons wait for it, 3 s at most:
+  it belongs to the attempt in which it was pasted.
 - 「操作したのに反応がない」 is for an act that had no effect. It is judged at once:
   what the hand did counts, and what is missing fails. When the record has
   nothing of the hand either, nothing fails, and the card asks to do it again.
