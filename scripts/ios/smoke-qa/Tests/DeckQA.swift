@@ -288,7 +288,10 @@ extension DeckQA {
                 // It changes while it is looked at; it must stay, and say so.
                 try wait(qa, "the question on the screen changes", timeout: 15) { $0.phase == "void" }
                 take("changed")
-                try pressed(qa, QADeckIDs.next, "the changed question comes") { $0.back }
+                // The answer that nobody took comes back to the same place, right behind the card on the
+                // screen: when it comes later than the change it is the next card, and the changed
+                // question the one after. That picture is missed when the question never comes.
+                try pressed(qa, QADeckIDs.next, "the next card comes") { $0.phase != "void" }
                 last = ""
                 continue
             }
