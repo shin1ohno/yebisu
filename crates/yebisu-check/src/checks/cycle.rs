@@ -5,9 +5,7 @@
 //! is judged in every round, so a fault of yebisu's is never asked away.
 use super::{Check, LOST_MS, Lack, Seen, Verdict, facts, keys, printed, selects, stream};
 use crate::{
-    catalog::cycle::{
-        Ask, Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds,
-    },
+    catalog::cycle::{Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds},
     event::{
         Button, Cell, Event, KeyPhase, Origin, Outcome, Received, Spot, Stamped, TouchPhase, base,
         chord,
