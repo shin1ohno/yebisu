@@ -383,7 +383,9 @@ more at the end.
 
 - `keys` are pressed once in every combination of `vary` (or in each of `states`),
   or only where `in` holds. `gives` says all that one press may do: what the host
-  receives, what is copied, whether the pasteboard is read, which command runs.
+  receives, what is copied, whether the pasteboard is read, which command runs, and
+  with `"image": [40, 30]` how large a pasted image is. What iPadOS may do or leave is
+  written as `"input": "{maybe:<ctrl-c><c:up>}"`.
   `key_reports` is the host's, every other name an option. Judged by
   `{"check":"key_cycle","press":"up","in":{"option_key":"alt"}}`, one claim for each
   item, or without `press` for all of them.
@@ -392,7 +394,14 @@ more at the end.
   Judged by `{"check":"in_round","round":"wrapped","checks":[{"check":"selects","pointer":"trackpad","block":"…"}]}`.
 - `asks` are single words, such as the controls of a sheet, or ロック as the last:
   `{"name":"compact","say":"Compact","hand":{"is":"touched","on":"setting:density-Compact","phase":"ended"},"done":{"is":"drawn","part":"setting:density-Compact","on":true}}`.
-  Judged by `in_round` too.
+  Judged by `in_round` too. Where the word has the host receive something, such as a
+  Paste, `done` is `{"is":"pasted","text":"clip-a"}`, and `hand` has to come before it: of
+  a menu that is the key that UIKit's command comes as,
+  `{"is":"key","chord":"cmd-v","origin":"menu","phase":"down"}`, for the menu itself closes
+  later. Each round needs a text of its own. When something else comes instead, the round
+  has failed after `settle_ms`, and the card goes on.
+- The number on the card goes down when the app is through with the round, `rest_ms`
+  included: the setup page can say "go on when it is lower".
 - A mark is one cell. `near` lets so many columns beside it count: a finger needs 1 or
   2, and no `near` is for an item about the very half of a character
   (`"from":{"column":1,"near":1}`). A finger has to rest for half a second before it
@@ -429,6 +438,7 @@ Besides what the sections above name. The comments in `checks.rs`, `facts.rs` an
 | modifier keys that are down | `{"is":"modifiers","cmd":true}` |
 | a word that is complete, by letters or in one piece | `{"is":"typed","text":"mikan","at":"h1/p1"}` |
 | the software keyboard by its place and size | `{"is":"keyboard","raised_over":1,"raised_up_to":40}`, `{"is":"keyboard","wide":false}`, `{"is":"keyboard","high":300}` |
+| a picture that another app copied, with no text beside it | `{"is":"copied","own":false,"image_only":true}` |
 | any key with Option, any code that begins like this | `{"is":"key","chord":"alt-*"}`, `{"is":"log","code":"grace_*"}` |
 | a window that was opened again, a round of a cycle | `{"is":"reopened"}`, `{"is":"round","what":"compact","over":true}` |
 
@@ -485,6 +495,14 @@ fn drag(hand: &mut Hand<'_>) {
 `pull_key("arrows", 1000, 60.)`; `ipad.rs` has `leave`, `come_back`, `turn`, `idle`,
 `lock(27_000)` and `wifi(false)`. `hand.cycle(|ipad, name| …)` goes through every round by itself and asks the
 play only for what no card can tell it, such as the lock. `moves.rs` shows each.
+`native.rs` has what UIKit does by itself: `sees_the_edit_menu` (which entries are dimmed),
+`picks_in_the_menu_bar(EditAction::Paste)`, `has_edit_menus` and `picks_in_the_long_press`,
+`takes_a_picture` and `copies_the_picture`. The keyboard is attached when the page of a
+stage that `needs` one is confirmed.
+
+Each stage has its plays and its faults in two files of its own, such as `clip.rs` and
+`clip_faults.rs`, and a line in `STAGES` and in `STAGE_FAULTS` of `hand_tests.rs`. Its good
+records for the judge's own breaks are in `crates/yebisu-check/tests/shipped_good/`.
 
 ### Conditions and silence
 
@@ -890,6 +908,7 @@ painted row, 10 s for the copied key and 1.5 s for the log.
 | `key_line`, `key_comment`, `key_enclave`, `key_group` | the line of this installation is a restricted P-256 key whose point is the one in the Keychain; its comment is `yebisu` or `yebisu-NAME`; the item has the Secure Enclave's token and its private half is not handed out; it lies in the app's own group. A Simulator has a software key and fails |
 | `key_copied` | Copy put the whole line on the pasteboard |
 | `key_same` | the key is the one `key_line` read before the app was started again |
+| `key_mark`, `key_kept` | takes a mark of the key at the beginning of a gesture that could replace it; the key is still that one, in the same process. `key_kept` is a cue behind the last act of the hand |
 | `key_apart` | it is not the old app's, which `old_key` took |
 | `old_key` | the pasteboard holds one line with a P-256 key that is not yebisu's: it goes into `old-key.pub`, its fingerprint into the record. For a hand's gesture: iPadOS asks whether yebisu may read what another app copied |
 | `local_network`, `same_pin`, `same_path` | for the gestures with the prepared host: a host key came from a private address and the search nearby is neither waiting for permission nor unavailable; no other saved host shares the pin of the one on the screen; the saved path is the text on the card, byte for byte |
