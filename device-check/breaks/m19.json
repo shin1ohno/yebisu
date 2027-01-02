@@ -61,8 +61,8 @@
  {
   "id": "m19-herdr2-refusal-is-dropped",
   "file": "crates/yebisu/src/core/worker.rs",
-  "old": "            inbox.refused = command_error;\n",
-  "new": "",
+  "old": "                live.refused = command_error.or_else(|| inbox.refused.take());\n",
+  "new": "                live.refused = inbox.refused.take();\n",
   "tests": [
    "reason::tests::hosts::what_herdr2_refuses_is_said_by_itself"
   ],

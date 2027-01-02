@@ -161,6 +161,32 @@
   ]
  },
  {
+  "id": "m05-half-a-jpeg",
+  "file": "crates/yebisu/src/handoff/picture.rs",
+  "old": "        }) else {\n            return false;\n        };\n        if rest[at + 1] == END {",
+  "new": "        }) else {\n            return true;\n        };\n        if rest[at + 1] == END {",
+  "tests": [
+   "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
+   "handoff::picture::tests::a_picture_cut_off_anywhere_is_never_pasted_with_a_part_missing"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.6",
+   "dc-log-p8/p8-5.8"
+  ]
+ },
+ {
+  "id": "m05-webp-without-its-end",
+  "file": "crates/yebisu/src/handoff/picture.rs",
+  "old": "        ImageFormat::WebP => webp_ends(bytes),",
+  "new": "        ImageFormat::WebP => webp_ends(bytes) || bytes.len() > 12,",
+  "tests": [
+   "handoff::picture::tests::a_picture_cut_off_anywhere_is_never_pasted_with_a_part_missing"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.6"
+  ]
+ },
+ {
   "id": "m05-copied-file-is-opened",
   "file": "crates/yebisu/src/handoff_clipboard.rs",
   "old": "            gpui::ClipboardEntry::Image(image) => Some(Payload::Image(image.bytes.to_vec())),\n",
