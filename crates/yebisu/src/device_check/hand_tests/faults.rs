@@ -69,7 +69,7 @@ pub(super) fn refuse(ipad: &mut Ipad<'_>) {
     ipad.app(|this, _, _| this.terminal.input.hold_until_tap("a deliberate fault"));
 }
 
-fn accept(ipad: &mut Ipad<'_>) {
+pub(super) fn accept(ipad: &mut Ipad<'_>) {
     ipad.app(|this, _, _| this.terminal.input.fresh_gesture());
 }
 

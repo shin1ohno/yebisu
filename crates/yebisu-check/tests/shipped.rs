@@ -1,5 +1,7 @@
 //! The shipped catalog, done by a good hand on a good app: every gesture
 //! settles. Then the same with one thing wrong each time: it does not.
+#[path = "shipped_good/clip.rs"]
+mod clip;
 mod support;
 
 use serde_json::json;
@@ -147,6 +149,7 @@ fn good(id: &str) -> Tape {
                 .answer("candidates", "clause")
                 .answer("text", "whole")
         }
+        id if id.starts_with("clip.") => clip::good(id),
         id => panic!("{id} has no good record: add one, and its breaks"),
     }
 }
@@ -664,7 +667,8 @@ fn the_catalog_keeps_its_promises() {
     let catalog = whole();
     let alone = catalog.seconds_alone();
     let planned: u32 = catalog.seconds() - alone;
-    assert!((540..=620).contains(&planned), "{planned} s");
+    // The two sittings of the hour, which has not all of its stages yet.
+    assert!((540..=4900).contains(&planned), "{planned} s");
     assert!(alone <= 300, "the owner waits for {alone} s");
     for gesture in &catalog.gestures {
         let id = &gesture.id;
@@ -723,7 +727,17 @@ fn an_app_that_does_nothing_fails_every_gesture() {
     let gestures = shipped().gestures;
     let hand = |gesture: &&Gesture| gesture.claims.iter().any(|c| c.source != Source::Auto);
     for gesture in gestures.iter().filter(hand) {
-        let silent = good(&gesture.id).without(|event| matches!(event, Event::Received { .. }));
+        let gives = |event: &Event| {
+            matches!(
+                event,
+                Event::Received { .. }
+                    | Event::Clipboard {
+                        own: Some(true),
+                        ..
+                    }
+            )
+        };
+        let silent = good(&gesture.id).without(gives);
         let mut refusing = silent.clone();
         for event in &mut refusing.events {
             if let Event::Mark { accepted, .. } | Event::Commit { accepted, .. } = &mut event.event

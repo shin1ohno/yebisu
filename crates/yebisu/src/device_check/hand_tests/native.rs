@@ -81,7 +81,13 @@ impl Ipad<'_> {
 
     /// What Copy and Paste look like in the Edit menu: UIKit dims what yebisu does not
     /// allow.
-    pub(super) fn edit_looks(&mut self) -> &'static str {
+    pub(super) fn sees_the_edit_menu(&mut self) -> &'static str {
+        self.bend(Moment::Looking);
+        self.wait(33);
+        self.edit_looks()
+    }
+
+    fn edit_looks(&mut self) -> &'static str {
         let allowed = self.app(|this, window, _| this.native_edit_availability(window));
         let allowed = allowed.unwrap_or_default();
         match (allowed.copy, allowed.paste) {
@@ -110,7 +116,6 @@ impl Ipad<'_> {
     /// and up in one call and with no press behind it.
     fn picks(&mut self, action: EditAction, token: Option<MenuToken>) {
         self.moves();
-        self.bend(Moment::Picking(action.entry()));
         let (key, dims): (&str, [&str; 2]) = match action {
             EditAction::Copy => ("cmd-c", ["copy_dim", "both_dim"]),
             _ => ("cmd-v", ["paste_dim", "both_dim"]),
@@ -119,6 +124,7 @@ impl Ipad<'_> {
             return;
         }
         uikit_makes(Some((action, token)));
+        self.bend(Moment::Picking(action.entry()));
         let keystroke = Keystroke::parse(key).unwrap_or_else(|error| panic!("{error}"));
         self.key_down(&keystroke, false);
         self.dispatch(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
@@ -179,6 +185,13 @@ impl Ipad<'_> {
             }
         });
     }
+}
+
+/// yebisu does not notice that the running key is UIKit's command, and takes it for the
+/// chord that it looks like.
+pub(super) fn is_taken_for_a_chord(_: &mut Ipad<'_>) {
+    #[cfg(not(target_os = "ios"))]
+    edit_menu::PICKED.set(None);
 }
 
 /// The next key is the one that herdr-uikit makes of this command, or none.

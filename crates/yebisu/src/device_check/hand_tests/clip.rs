@@ -28,7 +28,7 @@ fn shows(text: &'static str) -> impl FnMut(&mut Ipad<'_>) -> bool {
 
 fn edit_menu(hand: &mut Hand<'_>) {
     hand.ipad.wait(1200);
-    let looks = hand.ipad.edit_looks();
+    let looks = hand.ipad.sees_the_edit_menu();
     hand.ipad.wait(1500);
     hand.ipad.picks_in_the_menu_bar(EditAction::Paste);
     hand.ipad.until(shows("menu-hard"));
@@ -40,7 +40,7 @@ fn edit_copy(hand: &mut Hand<'_>) {
     let (from, to) = hand.ipad.text(WORD);
     hand.ipad.hold_and_drag(&[from, to]);
     hand.ipad.wait(1500);
-    let looks = hand.ipad.edit_looks();
+    let looks = hand.ipad.sees_the_edit_menu();
     hand.ipad.takes_a_picture();
     hand.ipad.wait(1000);
     hand.ipad.picks_in_the_menu_bar(EditAction::Copy);

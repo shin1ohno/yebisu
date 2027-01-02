@@ -159,7 +159,7 @@
             },
             {
               "check": "never", "what": { "is": "screen", "key": "mode.select_mode", "value": true },
-              "given": { "is": "start" }
+              "given": { "is": "touched", "pointer": "finger", "phase": "began", "on": "text:日本語" }
             }
           ]
         },
@@ -210,11 +210,11 @@
           "say": "画面の写真と、そのときの Edit", "source": "eye",
           "only_if": [
             { "check": "is", "fact": "hardware_keyboard", "value": true, "given": { "is": "start" } },
-            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } },
-            { "check": "seen", "what": { "is": "picture", "by": "system" }, "times": { "at_least": 1 } }
+            { "check": "is", "fact": "keyboard", "value": "hidden", "given": { "is": "start" } }
           ],
           "checks": [
             { "check": "answer", "question": "selected", "is": ["both_dark"], "unsure": ["unseen"] },
+            { "check": "seen", "what": { "is": "picture", "by": "system" }, "times": { "at_least": 1 } },
             {
               "check": "seen",
               "what": {
@@ -223,6 +223,10 @@
                 "then": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
               },
               "times": { "at_least": 1 }
+            },
+            {
+              "check": "was", "fact": "selection", "value": "日本語",
+              "moment": { "is": "key", "chord": "cmd-c", "phase": "down", "origin": "menu" }
             }
           ]
         }
@@ -584,35 +588,40 @@
           "items": ["dc-log-p8/p8r1-1.1", "dc-log-p8/p8r1-1.4"],
           "say": "⌘C（Ctrl・Terminal）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
           "items": ["dc-log-p8/p8r1-1.12", "dc-log-p8/p8r1-1.16"],
           "say": "⌘V（Local・App）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": false } }
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": false } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
           "items": ["dc-log-p8/p8r1-1.9", "dc-log-p8/p8r1-1.15", "dc-log-p8/p8mod.57"],
           "say": "⌘V（Local・Terminal）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
           "items": ["dc-log-p8/p8r1-1.6", "dc-log-p8/p8r1-1.14", "dc-log-p8/p8mod.39"],
           "say": "⌘V（Ctrl・App）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false } }
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
           "items": ["dc-log-p8/p8r1-1.2", "dc-log-p8/p8r1-1.3"],
           "say": "⌘V（Ctrl・Terminal）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -622,7 +631,8 @@
             {
               "check": "key_cycle", "press": "cmd-shift-v",
               "in": { "command_key": "local", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -632,7 +642,8 @@
             {
               "check": "key_cycle", "press": "cmd-shift-v",
               "in": { "command_key": "local", "terminal_priority": true }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -642,7 +653,8 @@
             {
               "check": "key_cycle", "press": "cmd-shift-v",
               "in": { "command_key": "ctrl", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -651,13 +663,18 @@
           "checks": [
             {
               "check": "key_cycle", "press": "cmd-shift-v", "in": { "command_key": "ctrl", "terminal_priority": true }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
           "items": ["dc-log-p8/p8r2-3.15"],
           "say": "メニューの Paste のあとの ⌘C と ⌘V", "source": "hand",
-          "checks": [{ "check": "key_cycle", "press": "cmd-c" }, { "check": "key_cycle", "press": "cmd-v" }]
+          "checks": [
+            { "check": "key_cycle", "press": "cmd-c" },
+            { "check": "key_cycle", "press": "cmd-v" },
+            { "check": "lands_in", "at": "h1/p1" }
+          ]
         },
         {
           "items": ["dc-log-p8/p8mod.34"],
@@ -846,7 +863,8 @@
           "items": ["dc-log-p8/p8mod.27", "dc-log-p8/p8mod.10"],
           "say": "⌥⌘C（Ctrl・Terminal）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "alt-cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -873,14 +891,16 @@
           "checks": [
             {
               "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
           "items": ["dc-log-p8/p8mod.28", "dc-log-p8/p8mod.41"],
           "say": "⌥⌘V（Ctrl・Terminal）", "source": "hand",
           "checks": [
-            { "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "alt-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1078,7 +1098,8 @@
           "checks": [
             {
               "check": "key_cycle", "press": "ctrl-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1087,7 +1108,8 @@
           "checks": [
             {
               "check": "key_cycle", "press": "ctrl-cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1117,7 +1139,8 @@
             {
               "check": "key_cycle", "press": "alt-cmd-shift-v",
               "in": { "command_key": "ctrl", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1127,7 +1150,8 @@
             {
               "check": "key_cycle", "press": "alt-cmd-shift-v",
               "in": { "command_key": "ctrl", "terminal_priority": true }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1157,7 +1181,8 @@
             {
               "check": "key_cycle", "press": "ctrl-cmd-shift-v",
               "in": { "command_key": "ctrl", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1167,7 +1192,8 @@
             {
               "check": "key_cycle", "press": "ctrl-cmd-shift-v",
               "in": { "command_key": "ctrl", "terminal_priority": true }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1299,7 +1325,8 @@
           "say": "fn ⌘V（Local・App）", "source": "hand",
           "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
           "checks": [
-            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": false } }
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "local", "terminal_priority": false } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1310,7 +1337,8 @@
             {
               "check": "key_cycle", "press": "cmd-shift-v",
               "in": { "command_key": "local", "terminal_priority": false }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1318,7 +1346,8 @@
           "say": "fn ⌘C（Ctrl・Terminal）", "source": "hand",
           "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
           "checks": [
-            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "cmd-c", "in": { "command_key": "ctrl", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1326,7 +1355,8 @@
           "say": "fn ⌘V（Ctrl・Terminal）", "source": "hand",
           "only_if": [{ "check": "answer", "question": "held", "is": ["with"] }],
           "checks": [
-            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } }
+            { "check": "key_cycle", "press": "cmd-v", "in": { "command_key": "ctrl", "terminal_priority": true } },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1336,7 +1366,8 @@
           "checks": [
             {
               "check": "key_cycle", "press": "cmd-shift-v", "in": { "command_key": "ctrl", "terminal_priority": true }
-            }
+            },
+            { "check": "lands_in", "at": "h1/p1" }
           ]
         },
         {
@@ -1492,10 +1523,10 @@
         { "when": { "is": "drawn", "part": "settings" }, "act": { "do": "run", "command": "settings:ipad-key" } },
         {
           "when": {
-            "is": "after",
-            "first": { "is": "drawn", "part": "settings" },
-            "then": { "is": "drawn", "part": "settings", "gone": true }
+            "is": "nth", "n": 2,
+            "of": { "is": "key", "chord": "escape", "phase": "down", "origin": "hardware" }
           },
+          "after_ms": 300,
           "act": { "do": "auto", "name": "key_kept" }
         }
       ],

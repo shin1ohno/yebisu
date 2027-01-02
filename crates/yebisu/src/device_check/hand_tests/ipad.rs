@@ -44,6 +44,8 @@ pub(super) enum Moment<'a> {
     Repeated(usize),
     /// A finger rested for long enough to be a hold, and is about to move.
     Held,
+    /// The Edit menu opens, and the hand looks at its entries.
+    Looking,
     /// Copy or Paste of UIKit's own is about to be picked, or was: `copy`, `paste`.
     Picking(&'a str),
     Picked(&'a str),
