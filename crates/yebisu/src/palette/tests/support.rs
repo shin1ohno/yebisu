@@ -119,6 +119,18 @@ pub(crate) fn connected_closable(
     (view, cx, wire, close)
 }
 
+/// `refresh_terminal_input` keeps what it saw last while the peer's thread
+/// writes the inbox; the app's next poll reads it then. After a palette that
+/// was nothing to type into, so a test that goes on at once waits for it.
+pub(super) fn refresh_to_ready(this: &mut Smoke) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    this.refresh_terminal_input();
+    while !this.terminal.input.ready && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        this.refresh_terminal_input();
+    }
+}
+
 /// The host test adapter acknowledges native retirement explicitly; the
 /// Simulator tests must exercise UIKit's real acknowledgement separately.
 pub(super) fn assert_fresh_input(

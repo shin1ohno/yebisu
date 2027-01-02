@@ -51,7 +51,7 @@ fn inactive_palette_defers_restore_until_the_terminal_is_ready(cx: &mut TestAppC
                 live.connected = true;
                 drop(live);
                 this.terminal.size = None;
-                this.refresh_terminal_input();
+                super::support::refresh_to_ready(this);
                 assert!(this.terminal.input.ready, "inbox has a ready destination");
                 this.terminal.live.connected = false;
                 this.restore_pending_terminal_keys(window, cx);

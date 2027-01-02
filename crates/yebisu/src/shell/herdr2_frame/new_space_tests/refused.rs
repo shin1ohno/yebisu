@@ -184,7 +184,13 @@ fn issue_981_the_sheet_does_not_come_over_typing(cx: &mut gpui::TestAppContext) 
         view.update(cx, |this, cx| {
             this.create_space(window, cx);
             this.terminal.input.fresh_gesture();
-            this.refresh_terminal_input();
+            // While the core's thread writes the inbox this keeps what it saw
+            // last: the sheet, and no terminal to type into.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while this.terminal.input.destination.is_none() {
+                assert!(std::time::Instant::now() < deadline, "no destination");
+                this.refresh_terminal_input();
+            }
             this.terminal.input.mark("かな", None);
         });
     });
