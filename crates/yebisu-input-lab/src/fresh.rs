@@ -396,6 +396,10 @@ impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
         });
         self.outs(effects)
     }
+    fn source_changes(&mut self, _: &App) -> Vec<Out> {
+        let effects = self.core.source_changes();
+        self.outs(effects)
+    }
     fn quiet(&mut self, app: &App, _: Quiet) -> Vec<Out> {
         let effects = self.core.quiet(&mut Self::keys(app, &mut self.armed));
         let outs = self.outs(effects);

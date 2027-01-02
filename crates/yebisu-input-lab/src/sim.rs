@@ -389,6 +389,15 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn observe(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let types = (self.uikit.source, self.app.hardware);
+        if std::mem::replace(&mut self.uikit.seen, types) != types {
+            // The dead key is over (F70), and its accent waits for nothing.
+            if self.input.accent_waits() {
+                self.ghost.accent_goes();
+            }
+            let out = self.input.source_changes(&self.app);
+            self.take(out, events, faults);
+        }
         let out = self
             .input
             .observe(&self.app, self.uikit.responder, self.uikit.down.len());

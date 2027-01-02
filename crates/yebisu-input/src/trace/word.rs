@@ -366,6 +366,8 @@ pub enum Word {
     Select(Span),
     /// `Core::observe`: first responder, and hardware keys down.
     See(bool, Count),
+    /// `Core::source_changes`, which ended a dead key.
+    Source,
     Inactive,
     // The block of `Effect::AskQuiet`, in this order. The answer of the first
     // and the last is whether the app tells UIKit that the text changed.

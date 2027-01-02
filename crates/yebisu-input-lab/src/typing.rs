@@ -88,10 +88,6 @@ impl<M: Machine> Sim<M> {
             let typed = stroke.text.take().unwrap_or_default();
             stroke.text = Some(format!("{ACCENT}{typed}"));
         }
-        // The app takes a Space for the accent alone (E13), also one that may be
-        // the second key of a chord.
-        let sure = dead && self.ghost.accent_at(takes_accent(cursor));
-        let ended = key == Key::Space && !sure && self.accent_ended(cursor);
         if waits && key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
             // Tab selects what is in the field it goes to.
             self.ghost.loosen(ACCENT);
@@ -431,9 +427,6 @@ impl<M: Machine> Sim<M> {
         }
         if let Some(down) = self.uikit.down.last_mut() {
             down.route = route;
-        }
-        if ended && route == Route::App {
-            self.ghost.loosen(" ");
         }
         if route == Route::UiKit && self.uikit.responder {
             if key.is_letter() {

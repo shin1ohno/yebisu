@@ -73,6 +73,8 @@ reaches another; if its target is gone it is refused with a static reason.
    the place its key was pressed in: together with a letter there, alone if
    the next key is no letter, a Space or a letter somewhere else, which then
    arrives plain. UIKit never sees the dead key.
+   It is over, and its accent typed, when another input source or keyboard
+   types (F70): the app compares and says so (`source_changes`).
 7. What waits for a terminal is kept in the order it was typed, a paste
    included. A failed paste drops the paste only.
 
@@ -190,6 +192,7 @@ outside them has not been tried.
 | L20 | **One letter can be lost.** The text of a letter that repeats comes behind the press of the next letter, and Return follows before that letter's own text. And UIKit marking a word once more (F78) that a repeat ended whose key was up before its text came | The app is not told of repeats, so the core takes that text for the next letter's, or for a touch, and gives Return to UIKit, which loses the letter (F74). It takes the repeat of a letter held for 0.4 s, the next letter and a Return before one text has come, 13 ms in the middle. Keeping every Return that follows such a letter from UIKit would cure it, and is not done: people press the next letter before the last one is up in most words, and UIKit learns from the Returns it gets. The search takes the first kind, and the record excuses that one letter and nothing else |
 | L21 | A job that ends while something is on the main queue | It talks to another computer, which takes longer than the letters that were on their way |
 | L22 | The same word typed by a touch right behind the one that keys typed | UIKit can mark that word once more by itself (F78), and nothing tells the two apart |
+| L23 | With an accent that waits, a change between two layouts of one language, or to another source and back with no key and no frame in between | The dead key is over then (F70), and nobody tells the app. It compares the language of the input source (F54) and whether a keyboard is attached, before each key and with each frame while an accent waits, and there these look the same. A letter says by its text that it has no accent. A Space does not, so it is taken for the key that types the accent alone: **one Space can be lost**. herdr-uikit could pass on `characters` of a Space, which is the accent while the dead key is open (F69) |
 
 `cargo run --release -p yebisu-input-lab --bin roam -- SECONDS THREADS` is for
 L3. It plays random runs of 40 to 200 steps with every group at once and every
@@ -211,7 +214,6 @@ that are missing here were such, and are judged now.
 | E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
 | E11 | In Pinyin, a Space behind letters that are on their way and a comma or a Delete that ends their word. And an arrow, Tab, function or Control key behind such a comma | UIKit drops the Space and the arrow itself, in its own text field too (F90, F91), and the app never hears of it: **one Space, or one arrow, can be lost**. Tab arrives as text behind the sign (F90), and is the key again in the core. Function and Control keys were not recorded: the core does not know which key UIKit got first, so it takes the comma for a letter and lets UIKit have the key |
 | E12 | After UIKit dropped a Space (F86), until the block made it deliver: what a Return, Escape, arrow, Tab, function or Control key for the composition does | The core still counts the Space, so it keeps the key until the block, which ends the composition with its text. An arrow goes to the program or moves in the field then. The letters are judged all the same |
-| E13 | A Space behind an accent that waits, if the input source was changed or the keyboard went away since its dead key | The dead key is over then (F70), and nobody tells the app. It takes the Space for the key that types the accent alone: **one Space can be lost**. Two things would cure it, and neither is done. With the dead key still open `characters` of that Space is the accent (F69), but herdr-uikit gives the app a space for every Space. And the app could compare the language of the input source at the two presses (F54), which does not tell two layouts of one language apart |
 
 ## What a device reports
 
@@ -270,6 +272,7 @@ ones left out.
 | `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press in a composition that the app is not asked about shows only as `see` |
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
+| `source_changes` | `source`, only if that ended a dead key. Which source it was is not known to the core |
 | the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |
 | `focus`, pastes, `set_text`, `select_in` | `focus:f1`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT`, `caret:f1:3+2` |
 

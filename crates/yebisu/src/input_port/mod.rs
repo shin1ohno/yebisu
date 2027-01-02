@@ -22,6 +22,7 @@ mod notice;
 pub(crate) mod paste;
 pub(crate) mod report;
 pub(crate) mod root;
+mod source;
 pub(crate) mod wire;
 pub(crate) mod world;
 
@@ -52,6 +53,8 @@ pub(crate) struct InputPort {
     keyboard: keyboard::Keyboard,
     /// What the core heard last of UIKit's text view.
     seen: Option<Native>,
+    /// What typed when the app looked last.
+    source: source::Source,
     #[cfg(any(target_os = "ios", test))]
     keys_down: native::KeysDown,
     /// Draws begun; Simulator QA tells a painted frame by it.
@@ -64,6 +67,9 @@ pub(crate) struct InputPort {
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]
     pub(crate) view: Option<native::View>,
+    /// And for the system that knows the input source.
+    #[cfg(test)]
+    pub(crate) language: usize,
 }
 
 impl InputPort {
@@ -80,6 +86,7 @@ impl InputPort {
             window: None,
             keyboard: keyboard::Keyboard::default(),
             seen: None,
+            source: source::Source::default(),
             #[cfg(any(target_os = "ios", test))]
             keys_down: native::KeysDown::default(),
             frames: 0,
@@ -88,6 +95,8 @@ impl InputPort {
             log: None,
             #[cfg(test)]
             view: None,
+            #[cfg(test)]
+            language: 0,
         }
     }
 }
@@ -141,6 +150,7 @@ impl Smoke {
     fn before_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The place first: the press is judged by the text that is there.
         self.sync_input(Some(window), cx);
+        self.hear_source(window, cx);
         let native = self.native_state(window);
         self.asked_by_uikit(window);
         if native != self.input_port.seen {
@@ -170,6 +180,9 @@ impl Smoke {
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_input(Some(window), cx);
+        if self.input_port.core.accent_waits() {
+            self.hear_source(window, cx);
+        }
         // GPUI draws before it hands on a key event, if it has to, and then
         // the press is in the ledger already. The core hears of that with
         // the key, and herdr-uikit is still to ask where it goes.

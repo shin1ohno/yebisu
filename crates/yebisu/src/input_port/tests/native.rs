@@ -259,3 +259,29 @@ fn a_press_that_frames_counted_is_still_the_next_key(cx: &mut TestAppContext) {
             .update(desk.cx, |this, _| this.terminal.link.pause());
     }
 }
+
+/// A dead key is over once another input source or keyboard types (F70). Its
+/// accent stays, and the Space behind it is no key for the accent any more.
+#[gpui::test]
+fn a_space_behind_a_change_of_the_source_is_typed(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.dead_key("^");
+    desk.press_with_text("space", " ");
+    assert_eq!(desk.received(), ["w1:p1:^"], "the accent alone");
+
+    desk.dead_key("^");
+    desk.update(|this, _, _| this.input_port.language = 1);
+    desk.press_with_text("space", " ");
+    assert_eq!(desk.received(), ["w1:p1:^", "w1:p1: "], "a source");
+
+    // The app sees the keyboard go with the next frame.
+    desk.dead_key("^");
+    desk.update(|this, _, cx| {
+        this.shell.fit.hardware_keyboard_attached = false;
+        cx.notify();
+    });
+    desk.frames();
+    assert_eq!(desk.received(), ["w1:p1:^"], "a keyboard");
+    desk.press_with_text("space", " ");
+    assert_eq!(desk.received(), ["w1:p1: "]);
+}

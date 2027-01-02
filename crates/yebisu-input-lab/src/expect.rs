@@ -271,16 +271,6 @@ impl<M: Machine> Sim<M> {
         }
     }
 
-    /// The dead key has ended, with a change of the input source or with its
-    /// keyboard, and the app still shows its accent at `cursor` (F70).
-    pub(crate) fn accent_ended(&self, cursor: Option<Spot>) -> bool {
-        let accent = |token: &Token| {
-            let may = matches!(token.state, State::Open | State::Loose);
-            may && token.what == What::Char('^') && token.spot == takes_accent(cursor)
-        };
-        self.input.accent_waits() && self.ghost.tokens.iter().any(accent)
-    }
-
     /// A Delete goes down, or is tapped, or repeats: it takes the last
     /// character that is still on its way to the terminal, or the accent that
     /// waits at the cursor. With none it is a key for the program. In a field

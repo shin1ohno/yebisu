@@ -175,6 +175,17 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
+    /// Another input source, or another keyboard, types from now on. A dead key
+    /// ends with that. Its accent stays where it was typed, as in UIKit's own
+    /// text, and the next letter is plain (docs/uikit-facts.md F70).
+    pub fn source_changes<C>(&mut self) -> Out<T, C> {
+        let mut out = Vec::new();
+        self.end_accent(&mut out);
+        self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
+        out
+    }
+
     fn is_alt_key(&self, stroke: &Stroke) -> bool {
         self.world.options.option_is_alt
             && stroke.mods.has(Mods::ALT)

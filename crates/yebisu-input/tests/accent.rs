@@ -442,3 +442,17 @@ fn a_delete_on_glass_types_the_accent_of_another_field() {
     let name = pad.core.field(NAME).map(|document| document.text());
     assert_eq!((pad.query(), name), (Some(""), Some("^")));
 }
+
+/// The dead key is over then, and the accent stays as it was typed (F70). A
+/// Space says nothing of that.
+#[test]
+fn a_change_of_the_source_ends_a_dead_key() {
+    let mut pad = Pad::new();
+    pad.dead();
+    let effects = pad.core.source_changes();
+    pad.take(effects);
+    assert_eq!(pad.line, ["^"]);
+    pad.press("space", Some(" "));
+    pad.press("e", Some("e"));
+    assert_eq!(pad.line, ["^", " ", "e"]);
+}

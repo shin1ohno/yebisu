@@ -271,6 +271,7 @@ impl fmt::Display for Word {
                 let away = if responder { "" } else { ":away" };
                 write!(f, "see:{}{away}", keys.get())
             }
+            Self::Source => f.write_str("source"),
             Self::Inactive => f.write_str("inactive"),
             Self::Drains => f.write_str("drains"),
             Self::Quiet => f.write_str("quiet"),
@@ -576,6 +577,7 @@ fn word(text: &str) -> Option<Word> {
             let keys = count(parts.next()?)?;
             Word::See(!parts.flag("away")?, keys)
         }
+        "source" => Word::Source,
         "inactive" => Word::Inactive,
         "drains" => Word::Drains,
         "quiet" => Word::Quiet,

@@ -286,6 +286,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn observe(&mut self, app: &App, responder: bool, keys_down: usize) -> Vec<Out> {
         named(self.0.observe(app, responder, keys_down))
     }
+    fn source_changes(&mut self, app: &App) -> Vec<Out> {
+        named(self.0.source_changes(app))
+    }
     fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
         named(self.0.quiet(app, did))
     }

@@ -128,6 +128,13 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
             |core| (None, core.observe(native)),
         )
     }
+    /// Recorded only if a dead key waits: nothing is said of the sources.
+    pub fn source_changes<C>(&mut self) -> Out<T, C> {
+        if self.core.accent.is_none() {
+            return self.core.source_changes();
+        }
+        self.call(|_, _| Word::Source, |core| (None, core.source_changes()))
+    }
     pub fn inactive<C>(&mut self) -> Out<T, C> {
         self.call(|_, _| Word::Inactive, |core| (None, core.inactive()))
     }

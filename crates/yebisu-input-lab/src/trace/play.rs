@@ -282,6 +282,7 @@ impl Player {
                 responder: *responder,
                 keys_down: keys_down.get(),
             }),
+            Word::Source => core.source_changes(),
             Word::Inactive => core.inactive(),
             Word::Drains => return (Some(core.drains()), Out::new()),
             Word::Quiet => core.quiet(keys),

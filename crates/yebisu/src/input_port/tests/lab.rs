@@ -572,6 +572,16 @@ impl Machine for Window {
             driver.outs()
         })
     }
+    /// The app sees it with its next look at UIKit, or with a frame.
+    fn source_changes(&mut self, _: &App) -> Vec<Out> {
+        with(|driver| {
+            driver.update(|this, window, cx| {
+                this.input_port.language += 1;
+                this.hear_source(window, cx);
+            });
+            driver.outs()
+        })
+    }
     fn quiet(&mut self, _: &App, _: Quiet) -> Vec<Out> {
         with(|driver| {
             driver.update(|this, window, cx| this.input_quiet(window, cx));

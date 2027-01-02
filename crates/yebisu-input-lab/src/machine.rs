@@ -141,6 +141,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn observe(&mut self, _app: &App, _responder: bool, _keys_down: usize) -> Vec<Out> {
         Vec::new()
     }
+    /// Another input source or keyboard types than the last time the app
+    /// looked, which it does when it observes.
+    fn source_changes(&mut self, _app: &App) -> Vec<Out> {
+        Vec::new()
+    }
     fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
