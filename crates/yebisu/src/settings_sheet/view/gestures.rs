@@ -1,5 +1,5 @@
 //! Settings › Shortcuts and gestures: the rows of `settings_pages::gestures`,
-//! above the keyboard shortcuts.
+//! below the keyboard shortcuts and the page's choices.
 use super::group_heading;
 use crate::{
     settings_pages::gestures::GESTURES,
@@ -7,7 +7,7 @@ use crate::{
 };
 use gpui::{AnyElement, div, prelude::*, px, rgb};
 
-pub(super) fn above(shortcuts: AnyElement) -> AnyElement {
+pub(super) fn list() -> AnyElement {
     let mut page = div().flex().flex_col();
     let mut place = "";
     for (index, row) in GESTURES.iter().enumerate() {
@@ -29,11 +29,5 @@ pub(super) fn above(shortcuts: AnyElement) -> AnyElement {
                 .child(div().text_color(rgb(color::MUTED)).child(row.result)),
         );
     }
-    page.child(
-        group_heading("KEYBOARD SHORTCUTS")
-            .pt(px(metric::SIDE))
-            .pb(px(metric::SMALL_INSET)),
-    )
-    .child(shortcuts)
-    .into_any_element()
+    page.into_any_element()
 }

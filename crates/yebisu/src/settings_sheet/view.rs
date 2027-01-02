@@ -152,13 +152,14 @@ impl Smoke {
                 .into_any_element(),
             Page::Appearance => self.render_p15_settings(cx),
             Page::Sidebar => self.settings_sidebar(&values, can_edit, cx),
-            // The choices come before what can only be read.
+            // The keys come first: the page is opened to look one up.
             Page::Keyboard => div()
                 .flex()
                 .flex_col()
                 .gap(px(metric::SIDE))
+                .child(self.settings_keyboard(cx))
                 .child(self.settings_choices(&[(None, &choices::SHORTCUTS)], &values, can_edit, cx))
-                .child(gestures::above(self.settings_keyboard(cx)))
+                .child(gestures::list())
                 .into_any_element(),
             Page::KeyRows => self.settings_key_rows(cx),
             Page::Input => div()
@@ -536,7 +537,12 @@ impl Smoke {
     /// The Shortcuts section: the read-only shortcut list. Its priority
     /// toggle is the Input page's Shortcut priority row (plan v2 7.4).
     fn settings_keyboard(&self, _cx: &mut Context<Self>) -> AnyElement {
-        let mut view = div().flex().flex_col().gap(px(metric::INLINE_GAP));
+        let mut view = div()
+            .debug_selector(|| "settings-keys".into())
+            .flex()
+            .flex_col()
+            .gap(px(metric::INLINE_GAP))
+            .child(group_heading("KEYBOARD SHORTCUTS"));
         for row in crate::settings_pages::keyboard::shortcut_rows_in_context(
             &self.terminal,
             &self.actions,

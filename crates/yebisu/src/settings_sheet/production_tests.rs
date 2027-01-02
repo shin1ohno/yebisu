@@ -289,6 +289,28 @@ fn scroll_input_at(anchor: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Scrolls the page until the row `id`, which is below its end, is well in
+/// the panel.
+fn scroll_up_to(id: &'static str, cx: &mut VisualTestContext) {
+    let bounds = |cx: &mut VisualTestContext, id| {
+        cx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is not drawn"))
+    };
+    for _ in 0..20 {
+        let panel = bounds(cx, "settings-panel");
+        if bounds(cx, id).bottom() < panel.bottom() - px(200.) {
+            return;
+        }
+        cx.simulate_event(ScrollEvent {
+            position: panel.center() + point(panel.size.width / 4., px(0.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+    }
+    panic!("{id} is never reached");
+}
+
 #[gpui::test]
 fn p11_sheet_smaller_keyboard_toggles_and_retry_press_their_own_fields(cx: &mut TestAppContext) {
     use crate::{settings::Values, settings_pages::choices};
@@ -334,6 +356,10 @@ fn p11_sheet_smaller_keyboard_toggles_and_retry_press_their_own_fields(cx: &mut 
         for &choice in rows {
             if choice == choices::Choice::StartSelection {
                 scroll_input_to_selection(cx);
+            }
+            // The list of keys comes before them.
+            if choice == choices::Choice::KeyHints {
+                scroll_up_to("settings-key-hints-0", cx);
             }
             // The page's last rows stand below the first scroll's end.
             if choice == choices::Choice::ClipboardReads {
