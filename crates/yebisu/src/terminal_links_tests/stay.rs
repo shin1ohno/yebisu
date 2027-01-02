@@ -1,7 +1,7 @@
 //! A card while its pane goes on printing, and the second Command press.
 use super::{
     tap::{command, finger, press, received, target},
-    touch::{card, centre, connected, show},
+    touch::{card, centre, connected, opened, show},
 };
 use crate::{app::Smoke, terminal_links::qa};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
@@ -150,4 +150,63 @@ fn start_1_a_card_waits_for_the_frame_of_a_newer_list(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(card(&view, cx).is_none(), "it waits on another connection");
+}
+
+#[gpui::test]
+fn start_2_an_address_that_signs_in_opens_from_the_card(cx: &mut TestAppContext) {
+    for (address, heading) in [
+        (
+            "https://bank.example:hunter2@evil.example/a",
+            "Opens evil.example, signed in as bank.example",
+        ),
+        (
+            "https://:hunter2@evil.example/",
+            "Opens evil.example, with a password",
+        ),
+        (
+            "http://me@10.0.0.7:8080/",
+            "Opens 10.0.0.7, signed in as me",
+        ),
+    ] {
+        let (view, cx, _wire, (x, y)) = super::copy::core_text(cx, address, serde_json::json!([]));
+        let (log, lines) = std::sync::mpsc::sync_channel(200);
+        view.update(cx, |this, _| {
+            this.observation = crate::observation::Observation::injected(log);
+        });
+        let at = super::core_open::at(&view, cx, (x + 9, y));
+        for _ in 0..2 {
+            // Command and a tap never opens it, a second time neither.
+            press(cx, at, command());
+            assert_eq!(opened(&view, cx), 0, "{address}");
+            let shown = card(&view, cx).unwrap_or_else(|| panic!("{address}: no card"));
+            assert_eq!(crate::terminal_links::menu::heading(&shown), heading);
+            assert_eq!(shown.shown_target(), Some(address));
+        }
+        let open = centre(cx, "url-card-open");
+        finger(cx, open);
+        assert_eq!(cx.opened_url().as_deref(), Some(address));
+        // The status line and the log are there to be read by others.
+        let status = view.read_with(cx, |this, _| this.terminal_status().to_string());
+        let lines: Vec<_> = lines.try_iter().map(|line| line.to_string()).collect();
+        assert!(!lines.is_empty(), "fixture: no log");
+        let written = format!("{status} {lines:?}");
+        assert!(!written.contains("hunter2"), "{written}");
+        assert!(!written.contains("bank.example"), "{written}");
+        let secret = crate::terminal_links::open::digest(address);
+        assert!(!written.contains(&secret), "a digest to guess it from");
+    }
+}
+
+#[gpui::test]
+fn start_2_an_address_with_unseen_characters_stays_refused(cx: &mut TestAppContext) {
+    let address = "https://bank.example@\u{202e}evil.example/";
+    let (view, cx, _wire, (x, y)) = super::copy::core_text(cx, address, serde_json::json!([]));
+    let at = super::core_open::at(&view, cx, (x + 9, y));
+    press(cx, at, command());
+    let shown = card(&view, cx);
+    assert!(
+        shown.is_none_or(|card| card.ready_target().is_none()),
+        "{address}"
+    );
+    assert_eq!(cx.opened_url(), None);
 }

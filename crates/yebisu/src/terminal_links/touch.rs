@@ -113,12 +113,26 @@ impl Card {
         }
     }
 
-    /// The address Open would open now: only once released and proven.
+    /// The address Open would open now: only once released and proven, or one
+    /// that signs in, which the heading names by its site.
     pub(crate) fn ready_target(&self) -> Option<&str> {
         match (&self.proof, self.held) {
             (Proof::Proven(url), false) => Some(url),
+            (_, false) => self.signs_in().and(self.destination.as_deref()),
             _ => None,
         }
+    }
+
+    /// Who the card's address signs in, and where: one that a pane shows
+    /// whole. A mod's stays refused.
+    pub(super) fn signs_in(&self) -> Option<super::plain::SignIn<'_>> {
+        let of_pane = matches!(self.context, ReadFrom::Pane(_));
+        let address = self
+            .destination
+            .as_deref()
+            .filter(|_| of_pane && self.proof == Proof::Refused(Refusal::Credentials))?;
+        super::plain::web(address)?;
+        super::plain::sign_in(address)
     }
 
     /// The destination the card shows: the proven address, the path Copy
@@ -499,7 +513,9 @@ impl Smoke {
         let machine = super::localhost::elsewhere(&url, pane.map(|(pane, ..)| pane.as_str()));
         let joined = link
             .is_some_and(|link| !link.continued.is_empty())
-            .then_some(url.as_str());
+            .then_some(url.as_str())
+            // The status line would show who signs in.
+            .filter(|_| matches!(card.proof, Proof::Proven(_)));
         crate::qa_ax::count("url_card_open");
         self.terminal.url_actions.opened += 1;
         self.open_web_link(&url, joined, machine.as_deref(), cx);
@@ -712,7 +728,9 @@ impl Smoke {
     /// outside QA.
     pub(super) fn url_card_receipt(&mut self, event: &'static str) {
         let card = self.terminal.url_actions.card.as_ref();
-        let target = card.and_then(Card::shown_target).map(str::to_owned);
+        let target = card
+            .and_then(Card::shown_target)
+            .map(|target| super::plain::loggable(target).into_owned());
         let summary = serde_json::json!({
             "event": event,
             "token": card.map(|card| card.token),
