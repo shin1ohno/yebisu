@@ -41,6 +41,21 @@ impl Herdr1 {
                     pane.run_from_host(line);
                 });
             }
+            Act::Print {
+                text,
+                pane,
+                at: Some(at),
+                ..
+            } => {
+                let name = pane.clone().or_else(|| self.front());
+                let found = name.and_then(|name| self.program(&name));
+                if found.is_some_and(|pane| !pane.has_room(at)) {
+                    return self.orders.did("failed print: no such row");
+                }
+                self.on_pane(pane.as_deref(), "print", |pane| {
+                    pane.print_at(text, at);
+                });
+            }
             Act::Print { text, pane, .. } => {
                 self.on_pane(pane.as_deref(), "print", |pane| {
                     pane.print(text);
@@ -75,8 +90,15 @@ impl Herdr1 {
             // Recorded once it takes effect.
             Act::Fault { kind, .. } => match kind {
                 FaultKind::SlowDial(ms) => self.orders.set_slow_dial(*ms),
+                FaultKind::Silent => {
+                    self.orders.did("fault silent");
+                    for seat in &mut self.seats {
+                        seat.link.silence();
+                    }
+                }
                 kind => self.fault = Some(*kind),
             },
+            Act::LetGo { .. } => self.orders.let_go(),
             Act::Drop { .. } => {
                 self.orders.did("drop");
                 self.orders.up = false;
@@ -102,7 +124,7 @@ impl Herdr1 {
                     self.hang_up();
                 }
             }
-            Act::Open { .. } => {
+            Act::Open { away, .. } => {
                 // The gesture's start: nothing is left of the one before, and
                 // the connection stays. A command that still waits is done and
                 // answered first: later it would change this gesture's board,
@@ -113,6 +135,7 @@ impl Herdr1 {
                 }
                 self.orders.did("open");
                 self.orders.reset();
+                self.orders.up = !away;
                 self.begin(Board::new());
                 self.publish();
                 return self.shared.started((self.boot_id(), self.revision));
@@ -127,7 +150,11 @@ impl Herdr1 {
             | Act::CopyText { .. }
             | Act::CopyImage { .. }
             | Act::Auto { .. }
-            | Act::Run { .. } => {}
+            | Act::Run { .. }
+            | Act::Fill { .. }
+            | Act::Select { .. }
+            | Act::CallBack { .. }
+            | Act::StayHere => {}
         }
         self.dirty = true;
     }

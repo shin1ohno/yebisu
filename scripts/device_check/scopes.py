@@ -65,6 +65,22 @@ ABOUT = {
 }
 
 
+# Items whose record asks for no gesture of its own: each has passed when all of these
+# have, by a machine or on the device, and failed with the first of them.
+JOINED = {
+    "dc-r1r2/r2-5.1": [f"dc-p4/{n}." for n in range(2, 12)],
+    "dc-r3r4/r3-4.7": [*(f"dc-p5p6/p5-3.{n}" for n in range(1, 7)), "dc-p5p6/p5-4.2", "dc-p5p6/p5-4.3", "dc-p5p6/p5-5."],
+    "dc-r3r4/r4-5.1": ["dc-p5p6/p6-6."],
+    "dc-r3r4/r4-5.3": ["dc-p5p6/p6-5."],
+    "dc-r5r6/r5-5.3": ["dc-r1r2/r2-5.1", "dc-p5p6/p5-3.4", "dc-p5p6/p5-8.2"],
+    "dc-r5r6/r5-5.4": ["dc-r1r2/r2-5.1", *(f"dc-p5p6/p5-3.{n}" for n in range(1, 8)), "dc-p5p6/p5-8.2", "dc-p5p6/p5-8.3",
+                       "dc-p5p6/p6-5.6", "dc-p5p6/p6-5.7"],
+    "dc-r5r6/r5-5.5": ["dc-p5p6/p5-8.2", "dc-p5p6/p5-8.3", "dc-p5p6/p6-5.5", "dc-p5p6/p6-5.6", "dc-p5p6/p6-5.7"],
+    "dc-r5r6/r5-5.6": [*(f"dc-p4/10.{n}" for n in (2, 4, 5, 7)), *(f"dc-p5p6/p5-3.{n}" for n in (3, 4, 5, 7)),
+                       "dc-p5p6/p5-5.3", "dc-p5p6/p6-7.5"],
+}
+
+
 def names(about, item):
     return any(status.named(one, item) for one in about)
 

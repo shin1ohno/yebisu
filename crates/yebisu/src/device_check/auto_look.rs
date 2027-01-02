@@ -20,12 +20,33 @@ pub(super) fn start(label: Label, cx: &mut Context<Smoke>) {
     match label.name.as_str() {
         "cell_widths" => until(label, cx, cells),
         "memory_metric" => label.record(footprint(native::footprint())),
+        "memory_peak" => peak(label, cx),
         "memory_tool" => label.record(tool(COMMIT.unwrap_or_default())),
         name => {
             let found = layout(name, environment(), std::env::consts::ARCH);
             label.record(found);
         }
     }
+}
+
+/// How long the footprint is watched for its largest value, and how often.
+const WATCHED: Duration = Duration::from_secs(3);
+const EVERY: Duration = Duration::from_millis(100);
+
+/// The largest footprint of three seconds in which nothing else is asked of the app.
+fn peak(label: Label, cx: &mut Context<Smoke>) {
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            let end = tap::now() + WATCHED;
+            let mut largest = native::footprint();
+            while tap::now() < end {
+                executor.timer(EVERY).await;
+                largest = largest.max(native::footprint());
+            }
+            label.record(footprint(largest));
+        })
+        .detach();
 }
 
 fn cells(app: &Smoke, cx: &mut Context<Smoke>) -> Finding {

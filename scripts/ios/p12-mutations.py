@@ -212,6 +212,9 @@ CASES = [
 
 EXTRA_EDITS = {
     "M-F5-close-press": [
+        # The press that closed the palette is also kept for a text view that delivers it anew.
+        ("palette/controller.rs",
+         "                    if key == \"escape\" {\n                        this.keep_closing_press(key, window);\n                    }\n", ""),
         ("terminal_controls.rs",
          "        if event.is_held && self.actions.consumed.contains(&event.keystroke.key) {",
          "        if event.is_held && event.keystroke.key != \"escape\" && self.actions.consumed.contains(&event.keystroke.key) {"),

@@ -163,6 +163,7 @@ fn block() -> Event {
             row: 5,
             column: 0,
             columns: 20,
+            text: None,
         }),
     }
 }

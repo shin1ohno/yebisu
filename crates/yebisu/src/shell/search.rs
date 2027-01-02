@@ -170,6 +170,11 @@ pub(crate) trait SearchControl {
     fn update(&self, results: SearchResults) -> Result<u64, PresentError>;
     fn dismiss_selected(&self, id: u64) -> Result<(), PresentError>;
     fn set_query(&self, query: &str) -> Result<(), PresentError>;
+    /// Closes the panel, which only the device session asks for.
+    #[cfg(any(test, feature = "device-check"))]
+    fn dismiss(&self) -> Result<(), PresentError> {
+        Err(PresentError::Ended)
+    }
 }
 
 /// The session's events; ends after `InputRestored`.
@@ -458,6 +463,15 @@ impl Smoke {
         }
     }
 
+    /// Closes the search panel for the device session. `false` when none is open.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn dismiss_search(&self) -> Result<bool, PresentError> {
+        let Some(control) = self.search_control() else {
+            return Ok(false);
+        };
+        control.dismiss().map(|()| true)
+    }
+
     fn search_control(&self) -> Option<&dyn SearchControl> {
         self.shell.search.session.as_ref()?.control.as_deref()
     }
@@ -602,6 +616,10 @@ mod native {
         }
         fn set_query(&self, query: &str) -> Result<(), PresentError> {
             self.0.set_query(query).map_err(error)
+        }
+        #[cfg(feature = "device-check")]
+        fn dismiss(&self) -> Result<(), PresentError> {
+            self.0.dismiss().map_err(error)
         }
     }
 

@@ -15,11 +15,25 @@ device-check = [
     "dep:yebisu-check",
     # Whether the blob of a public key holds a point of P-256 (auto_key.rs).
     "dep:p256",
+    # The iPad's Wi-Fi (recorder_system.rs).
+    "dep:libc",
     # The screenshot notice and the places of UIKit's own views
     # (recorder_system.rs, recorder_native.rs).
     "objc2-foundation/NSGeometry",
     "objc2-foundation/NSNotification",
+    "objc2-foundation/NSSet",
     "objc2-foundation/objc2-core-foundation",
+    # A recogniser that looks at touches and presses (recorder_observer.rs).
+    "objc2-ui-kit/UIEvent",
+    "objc2-ui-kit/UIGestureRecognizer",
+    "objc2-ui-kit/UIKey",
+    "objc2-ui-kit/UIKeyConstants",
+    "objc2-ui-kit/UIPress",
+    "objc2-ui-kit/UIPressesEvent",
+    "objc2-ui-kit/UITouch",
+    "objc2-ui-kit/UIGeometry",
+    "objc2-ui-kit/UIView",
+    "objc2-ui-kit/UIViewLayoutRegion",
 ]
 
 [lints]
@@ -61,6 +75,8 @@ herdr-uikit.workspace = true
 # the same version and features herdr-uikit already builds.
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
+# The interfaces that run, for the session (recorder_system.rs).
+libc = { version = "0.2", optional = true }
 objc2 = "0.6.4"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
@@ -70,9 +86,9 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApp
 # UIKit view (qa_ax_layer.rs, `native_view`); GPUI already builds this version.
 raw-window-handle = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", "std"], optional = true }
-libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+libc = "0.2"
 yebisu-check = { path = "../yebisu-check" }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }

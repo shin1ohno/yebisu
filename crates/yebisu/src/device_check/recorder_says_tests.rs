@@ -1,0 +1,55 @@
+//! What iPadOS and UIKit say by themselves, for the scripted hand (`hand_tests`): no
+//! Linux test hears it from them.
+#[cfg(not(target_os = "ios"))]
+use super::native::{NativeKey, Sample, pretend};
+use super::{
+    observer::{self, On},
+    system,
+};
+use yebisu_check::event::{Pointer, Rect, TouchPhase};
+
+/// Its protected files closed, some ten seconds after a lock, or are open again.
+pub(crate) fn locked(locked: bool) {
+    system::locked(locked);
+}
+
+/// Its Wi-Fi has an address, or none.
+pub(crate) fn wifi(on: bool) {
+    system::network::tell(on.then(|| "en0".to_owned()).into_iter());
+}
+
+/// What touches the glass from now on.
+pub(crate) fn touches_with(pointer: Pointer) {
+    observer::touched(On::Window, TouchPhase::Began, pointer, (0.0, 0.0));
+}
+
+/// UIKit's row above its keyboard, with these keys from left to right; `None` takes it
+/// away.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn key_row(row: Option<(Rect, &[&str])>) {
+    pretend::uikit(row.map(|(row, names)| {
+        let wide = row.w / names.len().max(1) as f32;
+        let keys = names.iter().zip(0_u8..).map(|(name, at)| NativeKey {
+            id: format!("key-bar-{name}"),
+            place: Rect {
+                x: row.x + wide * f32::from(at),
+                w: wide,
+                ..row
+            },
+            ..NativeKey::default()
+        });
+        Sample {
+            key_row: Some((row, keys.collect())),
+            ..Sample::default()
+        }
+    }));
+}
+
+/// On iPadOS the row is UIKit's own. These tests only compile there.
+#[cfg(target_os = "ios")]
+pub(crate) const fn key_row(_: Option<(Rect, &[&str])>) {}
+
+/// A contact on that row, which GPUI never hears of.
+pub(crate) fn on_the_row(phase: TouchPhase, at: (f32, f32)) {
+    observer::touched(On::KeyRow, phase, Pointer::Finger, at);
+}

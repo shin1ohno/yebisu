@@ -127,29 +127,82 @@ def sessions(folder=RESULTS):
     return [one for one in found if one["build"]["environment"] in DEVICE]
 
 
-def latest(found):
+# The devices of `catalog/index.json`, and the platform of the inventory each is.
+PLATFORMS = {"ipad": "ipad", "ipad_mini": "ipad", "mac": "mac"}
+
+
+def latest(found, parts=None):
     """Each item's result by platform. The newest one counts, but one that says
-    nothing (the item was skipped or not seen) takes no pass or failure back."""
+    nothing (the item was skipped or not seen) takes no pass or failure back.
+    `parts` names the sessions that ask for an item on a platform: where there are
+    several, each settles its part, and the item has passed only with all of them."""
     results = {}
     for session in found:
         platform = DEVICE[session["build"]["environment"]]
         for result in session["items"]:
-            known = results.setdefault(result["item"], {})
-            decided = platform in known and known[platform]["status"] in ("pass", "fail")
+            known = results.setdefault(result["item"], {}).setdefault(platform, {})
+            kind = session.get("catalog", "")
+            decided = kind in known and known[kind]["status"] in ("pass", "fail")
             if result["status"] in ("pass", "fail") or not decided:
-                known[platform] = {**result, "date": session["date"], "build": session["build"]}
-    return results
+                known.pop(kind, None)  # The newest one comes last.
+                known[kind] = {**result, "date": session["date"], "build": session["build"]}
+    return {item: {platform: joined(known, (parts or {}).get((item, platform), ()))
+                   for platform, known in platforms.items()} for item, platforms in results.items()}
+
+
+def joined(known, asking):
+    """One result out of those of several sessions."""
+    if len(asking) < 2:
+        return list(known.values())[-1]
+    mine = [known[kind] for kind in asking if kind in known]
+    failed = [one for one in mine if one["status"] == "fail"]
+    missing = [kind for kind in asking if known.get(kind, {}).get("status") != "pass"]
+    if failed or not missing:
+        return (failed or mine)[-1]
+    shown = mine[-1] if mine else list(known.values())[-1]
+    return {**shown, "status": "not_observed", "why": f"session {missing[0]} asks for it too"}
+
+
+def sessions_of(catalog=CATALOG):
+    """The sessions of `index.json` with their gestures, as the app puts them together:
+    of each stage only the claims that are for the session's device."""
+    listed = json.loads((catalog / "index.json").read_text(encoding="utf-8"))["sessions"]
+    stages = {stage for session in listed for stage in session["stages"]}
+    files = {path.stem for path in catalog.glob("*.json")} - {"index"}
+    if files != stages or any(len(set(one["stages"])) != len(one["stages"]) for one in listed):
+        raise StatusError(f"the catalog's index and its files differ: {sorted(files ^ stages) or listed}")
+    read = {stage: json.loads((catalog / f"{stage}.json").read_text(encoding="utf-8"))["gestures"] for stage in files}
+    found = {}
+    for session in listed:
+        device = session["for"]
+        gestures = [{**gesture, "claims": [claim for claim in gesture["claims"] if is_for(claim, device)]}
+                    for stage in session["stages"] for gesture in read[stage]]
+        found[session["id"]] = (PLATFORMS[session["for"]], [one for one in gestures if one["claims"]])
+    return found
+
+
+def is_for(claim, device):
+    """The same rule as `Claim::is_for` in yebisu-check."""
+    return device in claim["for"] if claim.get("for") else device != "mac"
+
+
+def parts_of(catalog=CATALOG):
+    """The sessions that ask for an item on a platform."""
+    found = {}
+    for name, (platform, gestures) in sessions_of(catalog).items():
+        for item in sorted({item for gesture in gestures for claim in gesture["claims"] for item in claim["items"]}):
+            found.setdefault((item, platform), []).append(name)
+    return found
 
 
 def gestures_of(catalog=CATALOG):
-    """Every gesture in the order of the session. `index.json` names the stages,
-    each in a file of its own; a file it leaves out would be asked by nobody."""
-    stages = json.loads((catalog / "index.json").read_text(encoding="utf-8"))["stages"]
-    files = {path.stem for path in catalog.glob("*.json")} - {"index"}
-    if files != set(stages) or len(files) != len(stages):
-        raise StatusError(f"the catalog's index and its files differ: {sorted(files ^ set(stages)) or stages}")
-    return [gesture for stage in stages
-            for gesture in json.loads((catalog / f"{stage}.json").read_text(encoding="utf-8"))["gestures"]]
+    """Every gesture of every session, each once, with all its claims."""
+    found = {}
+    for _, gestures in sessions_of(catalog).values():
+        for gesture in gestures:
+            known = found.setdefault(gesture["id"], {**gesture, "claims": []})
+            known["claims"] += [claim for claim in gesture["claims"] if claim not in known["claims"]]
+    return list(found.values())
 
 
 def notes(check):
@@ -274,6 +327,38 @@ def complete(merged, about):
     return merged
 
 
+def join_others(merged, joined):
+    """An item that is the sum of others: passed when each of them was proven or has passed,
+    failed with the first that failed, and waiting while one is open. One that the owner
+    retired is no part of it."""
+    by_name = {item["id"]: item for item in merged}
+    left = dict(joined)
+    while left:
+        # One may be about another of them.
+        ready = [name for name, of in left.items() if not any(named(one, other) for one in of for other in left if other != name)]
+        if not ready:
+            raise StatusError(f"{', '.join(left)} wait for each other")
+        for name in ready:
+            of = left.pop(name)
+            parts = [item for other, item in by_name.items() if other != name and any(named(one, other) for one in of)]
+            parts = [item for item in parts if item["state"] != "retired"]
+            if not parts or name not in by_name:
+                raise StatusError(f"{name} is about nothing")
+            failed = [item for item in parts if item["state"] == "failed"]
+            waiting = [item["id"] for item in parts if item["state"] not in ("passed", "proven", "failed")]
+            item = by_name[name]
+            if failed:
+                item.update(state="failed", why=f"{failed[0]['id']} failed", result=failed[0]["result"])
+            elif waiting:
+                more = f" and {len(waiting) - 3} more" if len(waiting) > 3 else ""
+                item["why"] = f"no result yet for {', '.join(waiting[:3])}{more}"
+            else:
+                results = [part["result"] for part in parts if part["result"]]
+                last = max(results, key=lambda one: one["date"], default=None)
+                item.update(state="passed" if last else "proven", why=f"all {len(parts)} passed", result=last)
+    return merged
+
+
 def section(merged, prefix):
     """The rows of one section with their result, for a comment or a document."""
     rows = ["| Item | Result | Date | Where |", "|---|---|---|---|"]
@@ -296,7 +381,7 @@ def merge(catalog=CATALOG):
         if name not in known:
             raise StatusError(f"{name} is not in the inventory")
     only_records(gestures_of(catalog), known)
-    results = latest(sessions())
+    results = latest(sessions(), parts_of(catalog))
     merged = []
     for part in parts:
         steps = {step["step_id"]: step for step in part["steps"]}
@@ -318,7 +403,7 @@ def merge(catalog=CATALOG):
                 "decide": record.get("decide", ""), "result": result})
     import scopes  # It reads the proofs through this module.
     about = {name: about for name, (about, _) in scopes.ABOUT.items()}
-    return complete(merged, {**sections(gestures_of(catalog), known), **about})
+    return join_others(complete(merged, {**sections(gestures_of(catalog), known), **about}), scopes.JOINED)
 
 
 def recorded(result):

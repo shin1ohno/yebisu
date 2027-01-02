@@ -79,3 +79,19 @@ fn an_idle_browser_connection_holds_nobody_up_and_the_end_closes_the_port() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+/// A browser asks for `/かな/練習` by its bytes; the record has the path as the
+/// terminal showed it, so a claim can name it.
+#[test]
+fn a_page_is_known_by_its_decoded_path() {
+    assert_eq!(page("/%E3%81%8B%E3%81%AA/%E7%B7%B4%E7%BF%92"), Some("kana"));
+    assert_eq!(page("/plain?q=1"), Some("plain"));
+    for length in [150, 630] {
+        let long = print::long_of(length).unwrap_or_default();
+        let path = long.strip_prefix(BASE).unwrap_or_default();
+        assert_eq!(page(path), Some("long"));
+    }
+    for other in ["/long/abc/end", "/%", "/%zz", "/%ff", "/"] {
+        assert_eq!(page(other), None, "{other}");
+    }
+}

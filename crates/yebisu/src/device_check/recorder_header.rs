@@ -4,19 +4,19 @@
 use super::{SAVED_HOST, core, state, with};
 use crate::{
     app::Smoke,
-    device_check::{acts, practice, tap},
+    device_check::{acts, practice, prepared, tap},
 };
 use yebisu_check::event::{Header, PaneSize};
 
 /// The header of the attempt that begins now. `built` has the commits.
 pub(crate) fn header(app: &Smoke, built: &yebisu_check::result::Build) -> Header {
     let terminal = &app.terminal;
-    let host = match practice::name(&terminal.reconnect.target) {
+    let host = match prepared::named(&terminal.reconnect.target) {
         _ if !terminal.open => "none",
         Some(host) => host,
         None => SAVED_HOST,
     };
-    let practising = practice::name(&terminal.reconnect.target).filter(|_| terminal.open);
+    let practising = prepared::named(&terminal.reconnect.target).filter(|_| terminal.open);
     let greeting = practising.and_then(|_| core::greeting(terminal.link.generation));
     let keys = &app.actions.host_keys;
     let prefix = practising.and_then(|_| keys.prefix_keystroke(terminal));

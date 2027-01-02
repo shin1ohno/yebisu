@@ -4,8 +4,8 @@ use super::{fields, keys, parts, state, tap, with};
 use crate::{app::Smoke, front_layer::FrontLayers};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Hitbox, LongPressEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    TouchDragEvent, TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TouchDragEvent, TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
 };
 use std::time::{Duration, Instant};
 use yebisu_check::event::{Button, Event, Over, Pointer, TouchPhase};
@@ -67,7 +67,7 @@ pub(crate) fn watch(root: AnyElement) -> AnyElement {
         .size_full()
         .capture_key_down(|event, _, _| keys::down(event))
         .capture_key_up(|event, window, cx| keys::up(event, window, cx))
-        .on_modifiers_changed(|_, window, _| keys::modifiers(window))
+        .on_modifiers_changed(|event, window, _| keys::modifiers(event, window))
         // Painted first, so its listeners hear a contact before any that ends
         // its journey.
         .child(
@@ -139,7 +139,7 @@ fn free(at: Point<Pixels>, window: &Window) -> bool {
 /// GPUI turns UIKit's touches into gestures before a view sees them: a tap is
 /// a press and a release at the lift, a pan is a scroll, and every contact is
 /// first offered as a drag, at once. It does not say whether a finger or a
-/// Pencil touched, so a Pencil is recorded as a finger here.
+/// Pencil touched; `observer` heard that just before.
 fn contacts(window: &mut Window) {
     use DispatchPhase::Capture;
     window.on_mouse_event(|event: &TouchDragEvent, phase, window, _| {
@@ -224,7 +224,8 @@ fn pointer(window: &Window) -> Pointer {
     let uikit = cfg!(target_os = "ios");
     #[cfg(test)]
     let uikit = uikit || keys::pretend::has_ipad();
-    pointer_of(uikit, window.last_input_was_touch())
+    let pointer = pointer_of(uikit, window.last_input_was_touch());
+    with(|state| state.touching(pointer)).unwrap_or(pointer)
 }
 
 /// Every contact is offered as a drag once, when it begins. One still open
@@ -281,9 +282,20 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
 /// scroll has no contact to begin with.
 fn scrolled(event: &ScrollEvent, window: &Window) {
     let pointer = pointer(window);
-    let open = with(|state| state.contact.pointer.is_some()).unwrap_or(false);
-    if open {
-        contact(event.touch_phase, event.position, window);
+    let open = with(|state| state.contact.pointer.map(|_| state.contact.at)).flatten();
+    if let Some(at) = open {
+        // GPUI delivers all of a pan at the place where it began, for the element there
+        // to keep it. Its distances add up to the finger's, along the pan's axis.
+        let by = match event.delta {
+            ScrollDelta::Pixels(by) => by,
+            ScrollDelta::Lines(_) => Point::default(),
+        };
+        // Its first step carries the distance that made it one.
+        let phase = match event.touch_phase {
+            GpuiPhase::Started => GpuiPhase::Moved,
+            phase => phase,
+        };
+        contact(phase, at + by, window);
     } else if !window.last_input_was_touch() && !on_the_card(event.position) {
         let free = free(event.position, window);
         with(|state| {
@@ -298,6 +310,11 @@ fn scrolled(event: &ScrollEvent, window: &Window) {
 }
 
 impl super::State {
+    /// Whether something touches the app now.
+    pub(super) fn touches(&self) -> bool {
+        self.contact.pointer.is_some()
+    }
+
     /// `free`: nothing lies over the terminal there.
     fn touch(
         &mut self,

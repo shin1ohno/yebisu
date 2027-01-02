@@ -23,6 +23,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 pub(super) use yebisu_check::review::Finding;
 use yebisu_check::{
+    catalog::Device,
     event::Event,
     result::{Build, Environment},
     review,
@@ -59,6 +60,9 @@ mod native {
     pub(super) fn os() -> String {
         String::new()
     }
+    pub(super) fn screen_side() -> Option<f32> {
+        None
+    }
     pub(super) fn bundle_id() -> Option<String> {
         None
     }
@@ -92,10 +96,14 @@ const NAMES: &[&str] = &[
     "fork_pin",
     "fresh_settings",
     "hosts_file",
+    "hosts_listed",
+    "hosts_mark",
+    "hosts_same",
     "key_apart",
     "key_comment",
     "key_copied",
     "key_enclave",
+    "key_file",
     "key_group",
     "key_line",
     "key_same",
@@ -106,6 +114,7 @@ const NAMES: &[&str] = &[
     "log_times",
     "log_window",
     "memory_metric",
+    "memory_peak",
     "memory_tool",
     "old_key",
     "profile",
@@ -115,6 +124,8 @@ const NAMES: &[&str] = &[
     "same_pin",
     "settings_file",
     "settings_round_trip",
+    "trusted_x1",
+    "trusted_x2",
     // keep-sorted end
 ];
 const LOG_HAS: &str = "log_has:";
@@ -174,6 +185,12 @@ pub(super) fn build() -> Build {
     }
 }
 
+/// Which of the sessions are for this device. A new iPad mini is known by its
+/// screen.
+pub(super) fn this_device() -> Device {
+    Device::of(environment(), &native::model(), native::screen_side())
+}
+
 /// A check by its name in the catalog.
 #[derive(Debug)]
 enum Named<'a> {
@@ -222,7 +239,14 @@ fn named(name: &str) -> Result<Named<'_>> {
     } else {
         return refuse(format!("no check {name}"));
     };
-    if !crate::diagnostics::is_code(code) {
+    let known = match code.strip_suffix('*') {
+        Some(kind) => {
+            let mut codes = crate::diagnostics::codes();
+            !kind.is_empty() && codes.any(|code| code.starts_with(kind))
+        }
+        None => crate::diagnostics::is_code(code),
+    };
+    if !known {
         return refuse(format!("the log has no code {code}"));
     }
     Ok(Named::Log { code, wanted })
@@ -335,12 +359,12 @@ fn plain(app: &mut Smoke, label: Label, cx: &mut Context<Smoke>) -> Result<()> {
                 found(fresh_settings(&std::env::temp_dir(), &shown))
             });
         }
-        "local_network" | "same_path" | "same_pin" => hosts::start(app, label, cx)?,
+        "hosts_listed" | "hosts_mark" | "hosts_same" | "local_network" | "same_path"
+        | "same_pin" | "trusted_x1" | "trusted_x2" => hosts::start(app, label, cx)?,
         name if name.starts_with("log") => log::start(label, cx)?,
         name if name.contains("key") => key::start(app, label, cx)?,
-        "cell_size" | "cell_widths" | "memory_metric" | "memory_tool" | "row_size" => {
-            look::start(label, cx);
-        }
+        "cell_size" | "cell_widths" | "memory_metric" | "memory_peak" | "memory_tool"
+        | "row_size" => look::start(label, cx),
         other => return refuse(format!("no check {other}")),
     }
     Ok(())

@@ -4,6 +4,7 @@
 //! another iPad than the item names, there is nothing to judge.
 use super::{Files, Finding, Found, bad, of_one_process, open};
 use crate::{
+    catalog::Device,
     event::{Event, Placement, Rect, Stamped},
     result::Environment,
 };
@@ -14,12 +15,6 @@ const SLACK: f32 = 1.0;
 /// Neighbours may share a hairline.
 const SHARED: f32 = 0.5;
 const KEYS: usize = 15;
-/// The iPad mini from the fifth to the A17 Pro. A later one has to be added:
-/// until then it is no mini and the items stay open.
-const MINI: [&str; 6] = [
-    "iPad11,1", "iPad11,2", "iPad14,1", "iPad14,2", "iPad16,1", "iPad16,2",
-];
-
 /// What is asked of the row.
 type Look = fn(&Row) -> Found;
 /// With how many panes the item wants it, if it says so, and whether it is about
@@ -122,8 +117,17 @@ fn given(files: &Files<'_>, panes: Option<usize>, mini: bool) -> Result<(), Find
     }
     if mini {
         let build = files.results.map(|results| &results.build);
+        // A model that is not known yet is told by its screen.
+        let side = last(events, |event| match event {
+            Event::Geometry {
+                screen: Some(screen),
+                ..
+            } => Some(screen.w.min(screen.h)),
+            _ => None,
+        });
         if build.is_none_or(|build| {
-            build.environment != Environment::Device || !MINI.contains(&build.model.as_str())
+            build.environment != Environment::Device
+                || Device::of(build.environment, &build.model, side) != Device::IpadMini
         }) {
             return open("this is no iPad mini");
         }

@@ -10,7 +10,10 @@ use super::{
     state as facts, with,
 };
 use crate::app::Smoke;
-use gpui::{App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, OperatingSystem, Window};
+use gpui::{
+    App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent,
+    OperatingSystem, Window,
+};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
 use std::collections::BTreeMap;
 use yebisu_check::event::{Event, Field, KeyPhase, Origin, Outcome};
@@ -86,6 +89,8 @@ pub(super) struct Pressed {
     dispatched: bool,
     /// Who pressed the same key, which was not released since.
     began: Option<Origin>,
+    /// Its usage and characters, as UIKit has them.
+    press: Option<(u16, String)>,
     /// [`down`] heard whether it repeats. An interceptor that takes the key
     /// keeps it from there; then a key that is still down repeats.
     heard: bool,
@@ -163,6 +168,7 @@ impl State {
             serial: self.keys.serial,
             dispatched: false,
             began: None,
+            press: self.pressed_as(phase, &keystroke.key),
             heard: false,
         });
         self.keys.serial
@@ -195,13 +201,16 @@ impl State {
             );
         }
         if key.recorded {
+            // Only a press has them: a key that the app sends has none of its own.
+            let press = key.press.filter(|_| key.origin == Origin::Hardware);
+            let (usage, characters) = press.unzip();
             self.emit(Event::Key {
                 phase: key.phase,
                 chord: key.chord,
                 origin: key.origin,
                 outcome,
-                characters: None,
-                usage: None,
+                characters,
+                usage,
             });
         }
         self.release_waiting();
@@ -230,12 +239,27 @@ impl State {
 /// A modifier went down or up, which the ledger knows already. A quick hand
 /// presses the next key before the next poll, and that press must not look as
 /// if the ledger had not grown.
-pub(super) fn modifiers(window: &Window) {
+pub(super) fn modifiers(event: &ModifiersChangedEvent, window: &Window) {
     let press = sdk::press(window.window_handle());
     with(|state| {
+        let origin = match press {
+            _ if BY_THE_APP.get() => Origin::Synthetic,
+            None => Origin::Synthetic,
+            // The last one that goes up leaves an empty ledger behind.
+            Some(press) if press.keyed.max(state.keys.presses) > 0 => Origin::Hardware,
+            // GPUI learned by itself that none is held, as after another app.
+            Some(_) => Origin::Software,
+        };
         if let Some(press) = press {
             state.keys.presses = press.keyed;
         }
+        state.emit(Event::Modifiers {
+            ctrl: event.modifiers.control,
+            alt: event.modifiers.alt,
+            shift: event.modifiers.shift,
+            cmd: event.modifiers.platform,
+            origin: Some(origin),
+        });
     });
 }
 
@@ -250,6 +274,11 @@ pub(crate) fn by_the_app(send: impl FnOnce()) {
     BY_THE_APP.set(true);
     send();
     BY_THE_APP.set(false);
+}
+
+/// Whether the session itself sends what comes in now.
+pub(super) fn by_the_app_now() -> bool {
+    BY_THE_APP.get()
 }
 
 /// Whose the key is now: the app may have changed since its last frame.

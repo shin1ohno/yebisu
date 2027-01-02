@@ -32,6 +32,19 @@ pub(super) struct Orders<C> {
     delay: Duration,
     /// Commands whose answer waits, oldest first.
     waiting: VecDeque<(Instant, C)>,
+    /// What becomes of the answer to the next image.
+    upload: Upload,
+    /// Images whose answer is held back; everything else is answered meanwhile.
+    uploads: VecDeque<(Instant, C)>,
+}
+
+/// What the session wants done with the answer to an image.
+#[derive(Clone, Copy, Default)]
+enum Upload {
+    #[default]
+    Answer,
+    Hold(Duration),
+    Lose,
 }
 
 impl<C> Orders<C> {
@@ -45,6 +58,8 @@ impl<C> Orders<C> {
             gate: Gate::default(),
             delay: Duration::ZERO,
             waiting: VecDeque::new(),
+            upload: Upload::Answer,
+            uploads: VecDeque::new(),
         }
     }
 
@@ -61,8 +76,36 @@ impl<C> Orders<C> {
     pub(super) fn reset(&mut self) {
         (self.up, self.incompatible, self.refuse) = (true, false, false);
         (self.slow_dial, self.delay) = (Duration::ZERO, Duration::ZERO);
+        self.upload = Upload::Answer;
         // A dial that is still held back goes on now.
         self.gate = Gate::default();
+    }
+    /// The dials and the uploads that are held back go on, and so do those that
+    /// come later.
+    pub(super) fn let_go(&mut self) {
+        self.did("let_go");
+        (self.slow_dial, self.delay) = (Duration::ZERO, Duration::ZERO);
+        self.gate = Gate::default();
+        self.upload = Upload::Answer;
+        let now = Instant::now();
+        self.uploads.iter_mut().for_each(|(due, _)| *due = now);
+    }
+    pub(super) fn hold_upload(&mut self, ms: u64) {
+        self.upload = Upload::Hold(Duration::from_millis(ms));
+    }
+    pub(super) fn lose_upload(&mut self) {
+        self.upload = Upload::Lose;
+    }
+    /// Takes an image in its turn, or as the session wants the next one taken.
+    pub(super) fn queue_upload(&mut self, command: C) {
+        match std::mem::take(&mut self.upload) {
+            Upload::Answer => self.queue(command),
+            Upload::Hold(time) => {
+                self.did("fault hold_upload");
+                self.uploads.push_back((Instant::now() + time, command));
+            }
+            Upload::Lose => self.did("fault lose_upload"),
+        }
     }
     /// The daemon starts again. What it was told about its commands is gone; how
     /// it is reached is not.
@@ -99,19 +142,34 @@ impl<C> Orders<C> {
         self.waiting.is_empty()
     }
     pub(super) fn due(&self) -> Option<Instant> {
-        self.waiting.front().map(|(due, _)| *due)
+        let uploads = self.uploads.iter().map(|(due, _)| *due);
+        self.waiting
+            .front()
+            .map(|(due, _)| *due)
+            .into_iter()
+            .chain(uploads)
+            .min()
     }
     pub(super) fn next(&mut self, now: Instant) -> Option<C> {
-        let ready = self.due().is_some_and(|due| due <= now);
-        ready.then(|| self.waiting.pop_front())?.map(|(_, c)| c)
+        let ready =
+            |queue: &VecDeque<(Instant, C)>| queue.front().is_some_and(|(at, _)| *at <= now);
+        let queue = [&mut self.uploads, &mut self.waiting]
+            .into_iter()
+            .find(|queue| ready(queue))?;
+        queue.pop_front().map(|(_, command)| command)
     }
     /// The oldest command that waits, though its time has not come.
     pub(super) fn next_early(&mut self) -> Option<C> {
-        self.waiting.pop_front().map(|(_, command)| command)
+        let next = self
+            .waiting
+            .pop_front()
+            .or_else(|| self.uploads.pop_front());
+        next.map(|(_, command)| command)
     }
     /// The commands of a link that ended are never answered.
     pub(super) fn forget(&mut self, keep: impl Fn(&C) -> bool) {
         self.waiting.retain(|(_, command)| keep(command));
+        self.uploads.retain(|(_, command)| keep(command));
     }
 
     /// Input that came over `link`, with the bytes it came as where there were

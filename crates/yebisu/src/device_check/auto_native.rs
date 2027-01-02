@@ -9,7 +9,9 @@
 use super::auto::KeyItem;
 use crate::{Error, Result};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
-use objc2_foundation::{NSBundle, NSData, NSDictionary, NSMutableDictionary, NSNumber, NSString};
+use objc2_foundation::{
+    NSBundle, NSData, NSDictionary, NSMutableDictionary, NSNumber, NSRect, NSString,
+};
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     path::PathBuf,
@@ -68,6 +70,18 @@ pub(super) fn model() -> String {
     } else {
         c"hw.machine"
     })
+}
+
+/// The shorter side of the iPad's screen in points.
+pub(super) fn screen_side() -> Option<f32> {
+    // SAFETY: a class method and a plain getter of UIScreen, called on the main
+    // thread, where a session starts.
+    let bounds: NSRect = unsafe {
+        let screen: Option<Retained<AnyObject>> = msg_send![class!(UIScreen), mainScreen];
+        msg_send![&*screen?, bounds]
+    };
+    let side = bounds.size.width.min(bounds.size.height) as f32;
+    (side > 0.).then_some(side)
 }
 
 /// A text of the system by its name; empty without one.

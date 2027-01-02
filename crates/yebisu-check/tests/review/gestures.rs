@@ -832,6 +832,10 @@ fn only_practice_hosts_were_dialed() {
             }),
             ("another one after a relaunch too", want, "3 dials", done(other().with(&[
                 json!({"k": "launch", "pid": 8}), dialed(0), dialed(1)]))),
+            ("another host beside the prepared one", Want::Bad, "2 dials", done(other().with(&[
+                json!({"k": "screen", "key": "dialed.prepared", "value": 1})]))),
+            ("the prepared host alone", Want::Good, "no address but", done(plain().with(&[
+                json!({"k": "screen", "key": "dialed.prepared", "value": 1})]))),
             ("another host on the screen", Want::Bad, "was on the screen", done(plain().with(&[
                 json!({"k": "frame", "host": "saved", "generation": 1, "columns": 1, "rows": 1})]))),
             ("nothing was counted", Want::Open, "no dial was counted", done(plain().without(

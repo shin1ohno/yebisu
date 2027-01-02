@@ -109,6 +109,16 @@ impl Story {
         self
     }
 
+    /// The same with an event from before the owner's turn.
+    pub fn before_the_turn(mut self, json: Value) -> Self {
+        let turn = self
+            .events
+            .iter()
+            .rposition(|event| matches!(event, Event::Gesture { .. }));
+        self.events.insert(turn.unwrap_or(0), event(json));
+        self
+    }
+
     /// The same, `ms` after what came before.
     pub fn after(mut self, ms: u64, json: Value) -> Self {
         self.gaps.push((self.events.len(), ms));
@@ -125,6 +135,7 @@ impl Story {
         let claims = vec![ClaimResult {
             items: self.named("one"),
             gesture: "one".into(),
+            instead_of: None,
             attempt: 1,
             say: "x".into(),
             source: yebisu_check::catalog::Source::Auto,

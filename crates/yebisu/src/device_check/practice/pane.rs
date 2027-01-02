@@ -2,21 +2,32 @@
 //! call returns what the program printed, which the terminal has read.
 use super::{arrange::Greeting, screen::Screen, shell::Shell};
 use std::time::Instant;
-use yebisu_check::event::Received;
+use yebisu_check::{
+    catalog::{Row, Where},
+    event::Received,
+};
 
 pub(super) struct Pane {
     shell: Shell,
     pub(super) screen: Screen,
-    /// The text printed last to be selected, and where the host last said that
-    /// it lies.
-    block: Option<(String, Option<Place>)>,
+    /// The text printed last to be selected.
+    block: Option<Block>,
     /// The prompt's name and what the shell began with, until anything is asked
     /// of it.
     start: Option<(String, Greeting)>,
 }
 
-/// The row and column of a text on the pane's view, and the pane's columns.
+/// The row and column of a text on the pane's view, and the pane's columns from
+/// there on.
 type Place = (u16, u16, u16);
+
+struct Block {
+    text: String,
+    /// The column its lines begin in.
+    indent: u16,
+    /// Where the host last said that it lies.
+    told: Option<Place>,
+}
 
 impl Pane {
     /// `name` is the prompt, so the owner sees where he types.
@@ -34,8 +45,12 @@ impl Pane {
     fn read(&mut self) -> Vec<u8> {
         let printed = self.shell.take();
         self.screen.feed(&printed);
-        if let Some(text) = self.shell.take_block() {
-            self.block = Some((text, None));
+        if let Some((text, indent)) = self.shell.take_block() {
+            self.block = Some(Block {
+                text,
+                indent,
+                told: None,
+            });
         }
         printed
     }
@@ -43,10 +58,15 @@ impl Pane {
     /// Where the block lies, when that is new: a resize or more output moves
     /// it, and a selection is judged by the place the host named last.
     pub(super) fn moved_block(&mut self) -> Option<Place> {
-        let (text, told) = self.block.as_mut()?;
-        let (row, column) = self.screen.find(text)?;
-        let place = (row, column, self.screen.cols());
-        (told.replace(place) != Some(place)).then_some(place)
+        let block = self.block.as_mut()?;
+        let (row, column) = self.screen.find(&block.text, block.indent)?;
+        let place = (row, column, self.screen.cols().saturating_sub(column));
+        (block.told.replace(place) != Some(place)).then_some(place)
+    }
+
+    /// What the block says.
+    pub(super) fn block_text(&self) -> Option<String> {
+        self.block.as_ref().map(|block| block.text.clone())
     }
 
     /// `bytes` is what `what` came as, where it came as bytes.
@@ -80,6 +100,24 @@ impl Pane {
     pub(super) fn print(&mut self, text: &str) -> Vec<u8> {
         self.start = None;
         self.shell.print(text);
+        self.read()
+    }
+    /// Whether `at` is a place of this pane now.
+    pub(super) fn has_room(&self, at: &Where) -> bool {
+        match &at.row {
+            Row::At(row) => *row < self.screen.rows(),
+            Row::Over(text) => self.screen.row_of(text).is_some(),
+            _ => true,
+        }
+    }
+    /// Prints `text` at a place that [`Pane::has_room`] found.
+    pub(super) fn print_at(&mut self, text: &str, at: &Where) -> Vec<u8> {
+        self.start = None;
+        let over = match &at.row {
+            Row::Over(text) => self.screen.row_of(text),
+            _ => None,
+        };
+        self.shell.print_at(text, at, over);
         self.read()
     }
     /// A sequence that only changes a mode, past the shell.

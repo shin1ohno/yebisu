@@ -1,6 +1,7 @@
 //! Host-shaped production route/owner tests; never instantiate the live key provider.
 use crate::{
     app::Smoke,
+    device_check::tap,
     settings::{
         SettingsHost,
         key_ops::{Failure, Owner, Provider, State},
@@ -15,6 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use yebisu_check::event::Event;
 const RAW: &str = "restrict ssh-ed25519 RkFLRV9QVUJMSUNfS0VZX1NFTlRJTkVM herdr-ipad-injected";
 struct Injected {
     replaces: AtomicUsize,
@@ -171,6 +173,23 @@ fn p11_f01_f03_f07_f18_f24_f25_actual_buttons_single_owner_and_nonsecret_receipt
     let confirm = cx
         .debug_bounds("settings-key-confirm")
         .unwrap_or_else(|| panic!("confirm"));
+    {
+        // While a session records, a slip must not cost the owner his hosts.
+        let _turn = tap::tests::turn();
+        let tape = tap::Tape::start();
+        cx.simulate_click(confirm.center(), Default::default());
+        view.read_with(cx, |this, _| {
+            let keys = this.settings.as_ref().map(|host| &host.keys);
+            assert_eq!(keys.map(|keys| keys.busy()), Some(false));
+            assert_eq!(keys.map(|keys| keys.state), Some(State::Ready));
+            assert!(this.key_ticket.is_none());
+        });
+        let told = |(_, event): &(Instant, Event)| matches!(event, Event::Screen { key, .. } if key == "key_kept");
+        assert_eq!(tape.take().iter().filter(|one| told(one)).count(), 1);
+    }
+    assert_eq!(fake.replaces.load(Ordering::SeqCst), 0);
+    cx.simulate_click(replace.center(), Default::default());
+    cx.run_until_parked();
     cx.simulate_click(confirm.center(), Default::default());
     cx.simulate_click(confirm.center(), Default::default());
     view.update(cx, |this, _| {

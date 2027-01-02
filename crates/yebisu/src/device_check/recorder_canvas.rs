@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     core::{DocCatalog, DocRows, SessionInfo},
-    device_check::practice,
+    device_check::prepared,
     input_geometry::InputGeometry,
     terminal::InputTarget,
     terminal_view::TerminalView,
@@ -32,16 +32,16 @@ use yebisu_check::event::{At, By, Cell, Event, Size};
 const STEPS: Duration = Duration::from_millis(33);
 
 /// The last surface that was painted, and where.
-struct Painted {
-    surface: Arc<PaneSurfaceFrame>,
+pub(super) struct Painted {
+    pub(super) surface: Arc<PaneSurfaceFrame>,
     /// The focused pane, whose the whole frame is when it names no panes.
-    pane: Option<String>,
+    pub(super) pane: Option<String>,
     /// The link it came from. A surface that is painted again after a
     /// reconnect stays the old link's.
     generation: u64,
     host: String,
     practice: bool,
-    geometry: InputGeometry,
+    pub(super) geometry: InputGeometry,
     canvas: Bounds<Pixels>,
 }
 
@@ -55,6 +55,12 @@ pub(super) struct Focused {
 }
 
 impl Canvas {
+    /// The surface on the screen, when it is a practice host's.
+    pub(super) fn practice(&self) -> Option<&Painted> {
+        let painted = self.painted.as_ref()?;
+        (self.shown && painted.practice).then_some(painted)
+    }
+
     pub(super) fn focused(&self) -> Option<Focused> {
         let painted = self.painted.as_ref()?;
         let areas = painted.areas();
@@ -102,7 +108,7 @@ struct Top {
 }
 
 /// What a row reads as, and the column each of its bytes stands in.
-fn read(cells: &[CellData]) -> (String, Vec<u16>) {
+pub(super) fn read(cells: &[CellData]) -> (String, Vec<u16>) {
     let (mut text, mut columns) = (String::new(), Vec::new());
     let continuing = crate::handoff::cells::continuations(cells);
     for ((column, cell), continues) in (0..).zip(cells).zip(continuing) {
@@ -121,7 +127,7 @@ fn read(cells: &[CellData]) -> (String, Vec<u16>) {
 }
 
 /// The cells of `area` in row `row` of the frame `cells`, `width` wide.
-fn row_of(cells: &[CellData], width: u16, area: SurfaceRect, row: u16) -> &[CellData] {
+pub(super) fn row_of(cells: &[CellData], width: u16, area: SurfaceRect, row: u16) -> &[CellData] {
     let start = usize::from(row) * usize::from(width) + usize::from(area.x);
     let end = start + usize::from(area.width.min(width.saturating_sub(area.x)));
     cells.get(start..end.min(cells.len())).unwrap_or_default()
@@ -129,7 +135,7 @@ fn row_of(cells: &[CellData], width: u16, area: SurfaceRect, row: u16) -> &[Cell
 
 impl Painted {
     /// What is in front: the popup, or each pane. With its cells and its area.
-    fn areas(&self) -> Vec<(&str, &[CellData], u16, SurfaceRect)> {
+    pub(super) fn areas(&self) -> Vec<(&str, &[CellData], u16, SurfaceRect)> {
         let surface = &self.surface;
         if let Some(popup) = &surface.popup {
             let frame = &popup.frame;
@@ -530,7 +536,7 @@ pub(crate) fn surface(
 ) {
     with(|state| {
         let target = terminal.reconnect.target.as_str();
-        let practice = practice::name(target);
+        let practice = prepared::named(target);
         let host = practice.unwrap_or(SAVED_HOST).to_owned();
         let before = state.canvas.painted.take();
         let before = before.filter(|before| before.host == host);

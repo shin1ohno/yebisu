@@ -10,7 +10,10 @@
 //! host (`delay`), does not skip: wait for its effect with [`Ipad::until`], in
 //! which the record's clock stands. Only [`Ipad::settles`] lets it run.
 use super::eyes::Sight;
-use crate::{app::Smoke, device_check::tap};
+use crate::{
+    app::Smoke,
+    device_check::{recorder::says, tap},
+};
 use gpui::{
     AppLifecyclePhase, Bounds, Context, Entity, Pixels, Point, TouchEvent, TouchId, TouchPhase,
     VisualTestContext, Window, px, size,
@@ -212,6 +215,11 @@ impl<'a> Ipad<'a> {
         came
     }
 
+    /// Waits until `done` while the app is at rest: for what comes a while later.
+    pub(super) fn rests_until(&mut self, done: impl FnMut(&mut Self) -> bool) -> bool {
+        self.waits(FRAME, done)
+    }
+
     /// Waits until `done` while the record's clock goes on for `pace` at most with
     /// each look, and never faster than time itself.
     fn waits(&mut self, pace: Duration, mut done: impl FnMut(&mut Self) -> bool) -> bool {
@@ -329,6 +337,27 @@ impl<'a> Ipad<'a> {
 
     pub(super) fn come_back(&mut self) {
         self.lifecycle(&[AppLifecyclePhase::Foreground, AppLifecyclePhase::Active]);
+    }
+
+    /// The owner locks the iPad for so long, longer than the ten seconds after which its
+    /// protected files close.
+    pub(super) fn lock(&mut self, ms: u64) {
+        const CLOSES: u64 = 10_000;
+        self.leave();
+        self.idle(CLOSES.min(ms));
+        says::locked(true);
+        self.idle(ms.saturating_sub(CLOSES));
+        says::locked(false);
+        self.come_back();
+    }
+
+    /// The owner turns the iPad's Wi-Fi off or on in Control Center, which takes the
+    /// front away for a moment.
+    pub(super) fn wifi(&mut self, on: bool) {
+        self.lifecycle(&[AppLifecyclePhase::Inactive]);
+        says::wifi(on);
+        self.wait(500);
+        self.lifecycle(&[AppLifecyclePhase::Active]);
     }
 
     /// GPUI's test platform has no lifecycle, so this calls what the app and the

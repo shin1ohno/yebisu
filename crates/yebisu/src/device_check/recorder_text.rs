@@ -2,7 +2,7 @@
 //!
 //! Taps sit on both sides of the callback UIKit makes, so `accepted` is what
 //! the field or the terminal's queue really kept, not what the callback asked.
-use super::{State, privacy::Whose, trace::Caller, with};
+use super::{State, keys::by_the_app_now, privacy::Whose, trace::Caller, with};
 use crate::{
     input::Input,
     terminal::InputTarget,
@@ -138,6 +138,10 @@ pub(crate) fn typed(input: &Input) {
         let Some(edit) = state.edit.take() else {
             return;
         };
+        // A text that the app itself put there is told by its act.
+        if by_the_app_now() {
+            return;
+        }
         state.forget_latch();
         if edit.done {
             return;
@@ -300,4 +304,33 @@ pub(crate) fn copying<'a>(whose: impl Into<Whose<'a>>, text: &str) {
     });
     #[cfg(test)]
     super::rig::wrote_pasteboard();
+}
+
+/// yebisu asked UIKit to replace its text client `client`, whose composition it threw
+/// away, for the `serial`-th time. Until that is done its input is paused.
+pub(crate) fn client_asked(serial: u64, client: u64) {
+    client_fact("requested", serial);
+    client_fact("old", client);
+}
+
+/// The replacement `serial` is done, and the pause ends with it. `newest` is the last
+/// one that was asked for: an older one would let a text of its time through.
+pub(crate) fn client_replaced(serial: u64, newest: u64) {
+    client_fact("completed", serial);
+    client_fact("behind", newest.saturating_sub(serial));
+}
+
+/// The replacement `serial` was refused, or belongs to what is not there any more.
+pub(crate) fn client_kept(serial: u64) {
+    client_fact("refused", serial);
+}
+
+/// Every one counts, also one with the same number as before.
+fn client_fact(name: &str, value: u64) {
+    with(|state| {
+        state.emit(Event::Screen {
+            key: format!("text_client.{name}"),
+            value: value.into(),
+        });
+    });
 }

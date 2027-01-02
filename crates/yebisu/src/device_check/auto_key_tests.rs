@@ -5,7 +5,7 @@ use crate::{
 };
 use gpui::TestAppContext;
 use p256::ecdsa::SigningKey;
-use yebisu_check::event::Stamped;
+use yebisu_check::{catalog::Catalog, event::Stamped};
 
 /// A software key, which is all a test can have.
 fn point(seed: u8) -> Vec<u8> {
@@ -347,4 +347,34 @@ fn a_key_that_cannot_be_read_is_a_failure() {
     }
     let found = about("key_enclave", &reading(&Locked), None);
     bad(&found, "Locked");
+}
+
+/// The host takes the file as it is, and no line that is not this installation's own
+/// gets there.
+#[test]
+fn the_own_key_is_written_for_the_host() {
+    let dir = scratch("key-file");
+    std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
+    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let gesture = catalog.gestures[0].clone();
+    let place = files::Place::new(dir.clone(), Arc::new(catalog), &gesture, 0, 0);
+    let read = || std::fs::read_to_string(dir.join(OWN_KEY));
+    open(&file(&right(), None), "no session");
+    bad(
+        &file(
+            &with(|reading| reading.line = Err("Locked".into())),
+            Some(&place),
+        ),
+        "Locked",
+    );
+    let foreign = with(|reading| item(reading).public = point(2));
+    bad(&file(&foreign, Some(&place)), "another key");
+    let loose = with(|reading| reading.line = Ok(key_line(1, "yebisu")));
+    bad(&file(&loose, Some(&place)), "not restricted");
+    assert!(read().is_err(), "a foreign key was written");
+    let found = file(&right(), Some(&place));
+    assert!(found.is_good(), "{found:?}");
+    let line = format!("restrict {}\n", key_line(1, "yebisu-Work-iPad.2"));
+    assert_eq!(read().unwrap_or_default(), line);
+    let _ = std::fs::remove_dir_all(dir);
 }

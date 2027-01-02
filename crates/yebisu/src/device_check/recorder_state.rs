@@ -4,7 +4,7 @@
 use super::{State, core, hosts, native, place, privacy, privacy::Whose, system, tap, with};
 use crate::{
     app::Smoke,
-    device_check::practice,
+    device_check::{guard, prepared},
     edit_menu::Availability,
     shell::{key_band::bar::Placement as Keyboard, sidebar::long_press::PressedRow},
     terminal_view::TerminalView,
@@ -138,6 +138,17 @@ struct Frame {
     terminal: bool,
 }
 
+/// The owner touched "Confirm replacement", and the session kept the key
+/// (`guard`).
+pub(crate) fn key_kept() {
+    with(|state| {
+        state.emit(Event::Screen {
+            key: "key_kept".into(),
+            value: true.into(),
+        });
+    });
+}
+
 /// A static code of the diagnostics log (docs/logging.md), as the fact
 /// `diagnostic`: among others which view UIKit gives the keys to and why the
 /// software keyboard went. Any thread; codes come from inside other taps too.
@@ -225,9 +236,16 @@ fn snake(name: &str) -> String {
     spelled
 }
 
+/// What is open until the selection goes, whatever is picked from it. Its entries name
+/// no host.
+const STAYS_OPEN: [&str; 1] = ["edit_bar"];
+
 /// The entry `item` of the menu `name` was picked.
 pub(crate) fn picked(name: &'static str, item: &str) {
     with(|state| {
+        // A frame is compared with the record by the one after it. Where nothing moved
+        // since, the menu that took the finger is not in the record yet.
+        state.menus();
         if state.last.menus.contains_key(name) {
             state.last.picked.insert(name, item.to_owned());
         }
@@ -333,7 +351,7 @@ pub(super) fn withhold_others(app: &Smoke, facts: &mut [(&'static str, Value)]) 
             "space_close" => close,
             _ => None,
         };
-        if host.is_some_and(|host| practice::name(host).is_none()) {
+        if host.is_some_and(|host| prepared::named(host).is_none()) {
             *value = json!(WITHHELD);
         }
     }
@@ -369,10 +387,12 @@ pub(crate) fn snapshot(app: &Smoke, window: &Window) {
     }) else {
         return;
     };
-    let saved = privacy::saved_names(app.setup.hosts.iter().map(|host| {
+    let mut saved = privacy::saved_names(app.setup.hosts.iter().map(|host| {
         let shown = app.setup.host_name(host).display().to_owned();
         (host.as_str(), shown)
     }));
+    // Its addresses are the owner's also before yebisu saved them.
+    saved.extend(prepared::names());
     let owner = owner(app, window);
     let keyboard = keyboard(app, window);
     let mut facts = app.qa_ax_fields(window);
@@ -514,7 +534,7 @@ fn links(app: &Smoke) {
         if address.is_empty() {
             continue;
         }
-        let name = practice::name(address).unwrap_or(SAVED_HOST);
+        let name = prepared::named(address).unwrap_or(SAVED_HOST);
         // The selected terminal comes first; it stands for the nameless ones.
         now.entry(name.to_owned())
             .or_insert_with(|| (link_state(terminal), terminal.link.generation));
@@ -549,7 +569,7 @@ pub(super) fn kind(terminal: &TerminalView) -> Kind {
     }
 }
 
-fn link_state(terminal: &TerminalView) -> LinkState {
+pub(super) fn link_state(terminal: &TerminalView) -> LinkState {
     let live = &terminal.live;
     if live.version_mismatch.get().is_some() {
         LinkState::VersionMismatch
@@ -610,6 +630,11 @@ pub(crate) fn pulse() {
 pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
     use gpui::AppLifecyclePhase as P;
     use yebisu_check::event::Phase;
+    match phase {
+        P::Background => guard::lifecycle(true),
+        P::Active => guard::lifecycle(false),
+        _ => {}
+    }
     with(|state| {
         state.last.pulse = None;
         state.last.away = matches!(phase, P::Background | P::Disconnected);
@@ -628,6 +653,16 @@ pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
 }
 
 impl State {
+    /// Where the software keyboard was recorded last.
+    pub(super) fn keyboard_place(&self) -> Option<(Placement, Rect)> {
+        match self.last.keyboard.as_ref()? {
+            Event::Keyboard {
+                placement, frame, ..
+            } => Some((*placement, *frame)),
+            _ => None,
+        }
+    }
+
     /// The input language that UIKit named last.
     pub(super) fn native_language(&self) -> Option<String> {
         self.native.last.language.clone()
@@ -684,7 +719,7 @@ impl State {
     }
 
     fn screen(&mut self, facts: Vec<(&'static str, String, Value)>) {
-        let practising = practice::name(&self.target).is_some();
+        let practising = prepared::named(&self.target).is_some();
         let mut now = BTreeMap::new();
         for (name, key, value) in facts {
             let own = OWN_FACTS.contains(&name);
@@ -799,7 +834,22 @@ impl State {
                 self.last.counted
             });
             self.opens(name, items, id);
+        } else if STAYS_OPEN.contains(&name) && self.last.picked.contains_key(name) {
+            self.picked_from_a_bar(name, items);
         }
+    }
+
+    /// The bar stays where it is after Copy, so its end would tell of that too late.
+    fn picked_from_a_bar(&mut self, name: &'static str, items: Vec<String>) {
+        let picked = self.last.picked.remove(name);
+        let id = self.last.ids.get(name).copied();
+        self.emit(Event::Menu {
+            name: name.into(),
+            items,
+            ended: None,
+            id,
+            picked,
+        });
     }
 
     fn opens(&mut self, name: &'static str, items: Vec<String>, id: u64) {

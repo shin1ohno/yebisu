@@ -3,7 +3,7 @@
 //! observed", unless another claim of the gesture notices that fault.
 use super::Pattern;
 use crate::{
-    checks::{Fact, facts::is_option},
+    checks::{Fact, facts::is_given},
     event::Origin,
 };
 use serde_json::Value;
@@ -16,6 +16,14 @@ pub(crate) enum Need {
     Holds(Fact, Option<Value>),
 }
 
+/// Whether yebisu has to paint the part before a hand can be on it. A practice host
+/// prints what `text:` names.
+fn is_painted(part: &&String) -> bool {
+    !["terminal", "card"].contains(&part.as_str())
+        && !part.starts_with("pane:")
+        && !part.starts_with("text:")
+}
+
 impl Pattern {
     /// What of it depends on yebisu; empty for what only the hand, iPadOS or
     /// the practice host does.
@@ -25,6 +33,7 @@ impl Pattern {
             Self::AnyOf { of } => of.iter().flat_map(Self::needs).collect(),
             Self::After { first, then } => [first.needs(), then.needs()].concat(),
             Self::Lasted { from, to, .. } => [from.needs(), to.needs()].concat(),
+            Self::Nth { of, .. } | Self::Twice { of, .. } => of.needs(),
             Self::Start
             | Self::Rotated
             | Self::Turned { .. }
@@ -32,6 +41,10 @@ impl Pattern {
             | Self::NarrowerThan { .. }
             | Self::Lifecycle { .. }
             | Self::Relaunched
+            | Self::Reopened
+            | Self::Modifiers { .. }
+            // The card asks, and only the hand ends a round.
+            | Self::Round { .. }
             | Self::Keyboard { .. }
             | Self::Answered { .. }
             | Self::AnyKey {
@@ -77,12 +90,15 @@ impl Pattern {
             Self::Touched { on, ended_on, .. } => on
                 .iter()
                 .chain(ended_on)
-                .filter(|part| {
-                    !["terminal", "card"].contains(&part.as_str()) && !part.starts_with("pane:")
-                })
+                .filter(is_painted)
                 .map(|part| Need::Painted(part.clone()))
                 .collect(),
-            Self::Screen { key, .. } if is_option(key) => Vec::new(),
+            Self::Dragged { on, .. } => on
+                .iter()
+                .filter(is_painted)
+                .map(|part| Need::Painted(part.clone()))
+                .collect(),
+            Self::Screen { key, .. } if is_given(key) => Vec::new(),
             _ => own(),
         }
     }

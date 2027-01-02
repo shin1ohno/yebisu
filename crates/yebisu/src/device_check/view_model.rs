@@ -8,9 +8,10 @@ use super::{
 };
 use std::collections::BTreeSet;
 use yebisu_check::{
-    catalog::{self, Act, Catalog, Gesture, Need, Source},
+    catalog::{self, Act, Catalog, Gesture, Need, Planned, Source},
     checks::{Check, Note, OWNER_SAW, Verdict},
-    result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items},
+    event::{Pointer, Rect},
+    result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items, left_open},
     session::{ClaimProgress, Session, Standing, Unsettled},
 };
 
@@ -30,7 +31,17 @@ pub(crate) struct Start {
     /// Whether the buttons that begin a session work yet.
     pub(super) ready: bool,
     pub(super) about: String,
+    /// Further sessions for this device.
+    pub(super) others: Vec<Offer>,
     pub(super) unfinished: Option<Rest>,
+}
+
+/// A session with a button of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Offer {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) about: String,
 }
 
 /// An unfinished session on the start page.
@@ -67,6 +78,8 @@ pub(crate) struct Failure {
     pub(super) title: String,
     /// Each claim with the recorded reason, or the owner's.
     pub(super) lines: Vec<String>,
+    /// The title of an earlier gesture without which this one settles nothing.
+    pub(super) waits_for: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +91,8 @@ pub(crate) struct Setup {
     /// Gestures and planned minutes of this stage.
     pub(super) gestures: usize,
     pub(super) minutes: u32,
+    /// What a button of the page copies for another app.
+    pub(super) copy: Option<String>,
     pub(super) place: Place,
 }
 
@@ -102,6 +117,14 @@ pub(crate) struct Step {
     pub(super) title: String,
     pub(super) needs: Vec<&'static str>,
     pub(super) steps: Vec<String>,
+    /// The step that comes next, where the record tells.
+    pub(super) at: Option<usize>,
+    /// What a cycle asks for now.
+    pub(super) round: Option<Round>,
+    /// Lines that stand only for a while, and the places that have a ring, in
+    /// hundredths of a point of the iPad's.
+    pub(super) hints: Vec<String>,
+    pub(super) rings: Vec<[i32; 4]>,
     pub(super) text: Option<String>,
     pub(super) claims: Vec<Claim>,
     pub(super) questions: Vec<Question>,
@@ -112,6 +135,27 @@ pub(crate) struct Step {
     pub(super) alone: bool,
     pub(super) attempt: u32,
     pub(super) place: Place,
+}
+
+impl Step {
+    /// A round of a cycle has failed, and the card still asks for the others.
+    pub(super) fn goes_on_failed(&self) -> bool {
+        self.turn == Turn::Failed && self.round.is_some()
+    }
+}
+
+/// The next motion of a cycle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Round {
+    /// The key, or the characters to begin and to end at.
+    pub(super) sign: String,
+    /// What to select with.
+    pub(super) by: Option<&'static str>,
+    pub(super) left: usize,
+    /// The app is through with its part.
+    pub(super) ready: bool,
+    /// The cells of the first and the last mark, by row and column.
+    pub(super) marks: Option<[(u16, u16); 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +199,15 @@ pub(crate) struct Question {
     pub(super) answered: bool,
     /// It is about a moment.
     pub(super) passes: bool,
+    pub(super) drawing: Option<Drawing>,
+}
+
+/// A picture that a question compares with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Drawing {
+    Sample,
+    /// Rectangles in hundredths of a point, as they lay to each other.
+    Boxes(Vec<[i32; 4]>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,37 +280,46 @@ pub(super) struct Left<'a> {
 fn copies(catalog: &Catalog) -> bool {
     let mut gestures = catalog.gestures.iter();
     gestures.any(|gesture| {
-        let cued = gesture.cues.iter().map(|cue| &cue.act);
-        let mut acts = gesture.prepare.iter().chain(cued);
+        let mut acts = gesture.acts();
         acts.any(|act| matches!(act, Act::CopyText { .. } | Act::CopyImage { .. }))
     })
 }
 
 impl Start {
-    pub(super) fn new(
-        catalog: Option<&Catalog>,
-        unfinished: Option<Left<'_>>,
-        ready: bool,
-    ) -> Self {
-        let (gestures, seconds) = catalog.map_or((0, 0), |catalog| {
-            (catalog.gestures.len(), catalog.seconds())
-        });
-        let about = if gestures == 0 {
-            "このビルドには確認の手順が入っていません。".to_owned()
-        } else {
-            // iPadOS would ask before yebisu could keep what is there.
-            let copies = if catalog.is_some_and(copies) {
-                "クリップボードの中身は入れ替わり、元に戻りません。"
-            } else {
-                ""
-            };
-            format!(
-                "全部で{gestures}個の操作、約{}分です。途中でやめても続きから再開できます。{copies}",
-                minutes(seconds)
-            )
+    /// `offered` are the sessions for this device.
+    pub(super) fn new(offered: &[&Planned], unfinished: Option<Left<'_>>, ready: bool) -> Self {
+        let long = |catalog: &Catalog| {
+            let (gestures, minutes) = (catalog.gestures.len(), minutes(catalog.seconds()));
+            format!("{gestures}個の操作、約{minutes}分です。")
         };
+        let about = match offered {
+            [] => "このビルドには、この機器の確認の手順が入っていません。".to_owned(),
+            [first, others @ ..] => {
+                // iPadOS would ask before yebisu could keep what is there.
+                let copies = if offered.iter().any(|one| copies(&one.catalog)) {
+                    "クリップボードの中身は入れ替わり、元に戻りません。"
+                } else {
+                    ""
+                };
+                let which = if others.is_empty() {
+                    "全部で".to_owned()
+                } else {
+                    format!("「{}」は", first.title)
+                };
+                format!(
+                    "{which}{}途中でやめても続きから再開できます。{copies}",
+                    long(&first.catalog)
+                )
+            }
+        };
+        let others = offered.iter().skip(1).map(|one| Offer {
+            id: one.catalog.id.clone(),
+            title: one.title.clone(),
+            about: long(&one.catalog),
+        });
         Self {
             ready,
+            others: others.collect(),
             about,
             unfinished: unfinished.map(Rest::new),
         }
@@ -313,6 +375,7 @@ impl Failures {
                 gesture: gesture.id.clone(),
                 title: gesture.title.clone(),
                 lines,
+                waits_for: session.waits_for(gesture).map(|one| one.title.clone()),
             };
             let mine = || found.iter().filter(|claim| claim.gesture == gesture.id);
             // An earlier attempt often failed for the same.
@@ -350,12 +413,11 @@ impl Failures {
 /// or that it was not seen. Which claims these are stays unsaid, because their
 /// questions may still be asked.
 fn undone(results: &[ClaimResult], gesture: &str) -> Option<String> {
-    let mine = results.iter().filter(|claim| claim.gesture == gesture);
-    let mine: Vec<ClaimResult> = mine.filter(|claim| claim.attempt > 0).cloned().collect();
-    let items = items(&mine);
-    let open = items.iter().find(|item| item.status != Status::Pass)?;
+    let tried = results.iter().filter(|claim| claim.attempt > 0);
+    let tried: Vec<ClaimResult> = tried.cloned().collect();
+    let open = left_open(gesture, &tried).into_iter().next()?;
     Some(match open.status {
-        Status::NotPossible => open.why.clone(),
+        Status::NotPossible => open.why,
         _ => "見られなかった".to_owned(),
     })
 }
@@ -414,6 +476,7 @@ pub(super) fn card(run: &Run) -> Option<Card> {
             needs: stage.needs.iter().copied().map(need).collect(),
             gestures: rest.len(),
             minutes: minutes(run.session.at_own_pace(planned)),
+            copy: stage.copy.clone(),
             place,
         }));
     }
@@ -435,6 +498,11 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
     };
     // Before the owner's turn nothing is evidence, so nothing is shown as it.
     let judged = matches!(run.phase, Phase::Doing | Phase::Broken(_));
+    let hints = if run.phase == Phase::Doing {
+        run.session.hints()
+    } else {
+        Vec::new()
+    };
     let every: Vec<Question> = gesture
         .questions
         .iter()
@@ -445,6 +513,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
                 ask: question.ask.clone(),
                 answered: answer.is_some(),
                 passes: question.when.is_some(),
+                drawing: drawing(run, question),
                 choices: question
                     .choices
                     .iter()
@@ -473,7 +542,19 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         stage,
         title: gesture.title.clone(),
         needs: gesture.needs.iter().copied().map(need).collect(),
-        steps: gesture.steps.clone(),
+        steps: gesture.steps.iter().map(|step| step.say.clone()).collect(),
+        at: judged.then(|| run.session.step()).flatten(),
+        round: judged.then(|| round(&run.session)).flatten(),
+        hints: {
+            let says = hints.iter().filter(|hint| !hint.say.is_empty());
+            says.map(|hint| hint.say.clone()).collect()
+        },
+        rings: {
+            let places = hints
+                .iter()
+                .filter_map(|hint| run.painted(hint.at.as_ref()?));
+            places.map(hundredths).collect()
+        },
         text: gesture.text.clone(),
         claims,
         questions,
@@ -486,6 +567,45 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         attempt: run.session.attempt(),
         place,
     }
+}
+
+fn round(session: &Session) -> Option<Round> {
+    let asked = session.asked_round()?;
+    Some(Round {
+        sign: asked.sign,
+        by: asked.by.map(|by| match by {
+            Pointer::Finger => "指で",
+            Pointer::Pencil => "Apple Pencil で",
+            Pointer::Trackpad | Pointer::Synthetic => "トラックパッドで",
+        }),
+        left: asked.left,
+        ready: asked.ready,
+        marks: asked.marks.filter(|_| asked.ready),
+    })
+}
+
+/// The parts that are known yet, moved to the corner of a picture of their own.
+fn drawing(run: &Run, question: &catalog::Question) -> Option<Drawing> {
+    let parts = match question.drawing.as_ref()? {
+        catalog::Drawing::Sample => return Some(Drawing::Sample),
+        catalog::Drawing::Parts(parts) => parts,
+    };
+    let places: Vec<Rect> = parts.iter().filter_map(|part| run.painted(part)).collect();
+    let left = places.iter().map(|rect| rect.x).reduce(f32::min)?;
+    let top = places.iter().map(|rect| rect.y).reduce(f32::min)?;
+    let boxes = places.iter().map(|rect| {
+        hundredths(Rect {
+            x: rect.x - left,
+            y: rect.y - top,
+            ..*rect
+        })
+    });
+    Some(Drawing::Boxes(boxes.collect()))
+}
+
+/// A card is compared with the one before it, and nobody sees a finer difference.
+fn hundredths(rect: Rect) -> [i32; 4] {
+    [rect.x, rect.y, rect.w, rect.h].map(|side| (side * 100.).round() as i32)
 }
 
 fn claim_line(
@@ -538,7 +658,9 @@ fn claim_line(
 fn only_notes(check: &Check) -> bool {
     match check {
         Check::Noted { .. } => true,
-        Check::During { checks, .. } => checks.iter().all(only_notes),
+        Check::During { checks, .. } | Check::InRound { checks, .. } => {
+            checks.iter().all(only_notes)
+        }
         _ => false,
     }
 }

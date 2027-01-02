@@ -4,6 +4,7 @@ const AREA: Area = area(24., 1000.);
 const WIDTHS: Widths = Widths {
     card: 560.,
     pill: 176.,
+    strip: None,
 };
 
 const fn area(top: f32, bottom: f32) -> Area {
@@ -195,6 +196,7 @@ fn a_narrow_window_leaves_room_to_read() {
     let widths = Widths {
         card: 359.,
         pill: 176.,
+        strip: None,
     };
     let placed = place(small, &row(28.), wish(Edge::Bottom, false), widths);
     assert!(!placed.pill && placed.max_height >= 290., "{placed:?}");
@@ -216,4 +218,26 @@ fn an_opened_card_covers_the_parts_before_the_row() {
         let placed = open(area, &row, wish(Edge::Bottom, false), WIDTHS);
         assert!(!placed.pill && placed.max_height > 100., "{placed:?}");
     }
+}
+
+/// Where the card has no room, a strip with the next step lies there before the pill
+/// does, and under the same rules.
+#[test]
+fn a_strip_says_what_comes_next_where_a_card_has_no_room() {
+    let widths = Widths {
+        strip: Some((448., 90.)),
+        ..WIDTHS
+    };
+    let full = part(0., 0., 1032., 860.);
+    let placed = place(AREA, &parts(&[full]), wish(Edge::Bottom, false), widths);
+    assert!(placed.pill);
+    assert_eq!((placed.width, placed.max_height), (448., 90.));
+    assert!(!touch(taken(placed), full), "{placed:?}");
+    // Less room than that leaves the pill.
+    let more = part(0., 0., 1032., 920.);
+    let placed = place(AREA, &parts(&[more]), wish(Edge::Bottom, false), widths);
+    assert_eq!((placed.width, placed.max_height), (176., PILL));
+    // With room for the card it is a card.
+    let placed = place(AREA, &Clear::default(), wish(Edge::Bottom, false), widths);
+    assert!(!placed.pill);
 }

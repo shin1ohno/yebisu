@@ -738,12 +738,6 @@ impl Smoke {
         event: &ModifiersChangedEvent,
         cx: &mut Context<Self>,
     ) {
-        check_tap!(yebisu_check::event::Event::Modifiers {
-            ctrl: event.modifiers.control,
-            alt: event.modifiers.alt,
-            shift: event.modifiers.shift,
-            cmd: event.modifiers.platform,
-        });
         self.link_hover_modifiers(event, cx);
         if !event.modifiers.modified()
             && self.terminal.input.requires_gesture()

@@ -31,6 +31,9 @@ Options:
   --session-results DIR
                     Copy the sessions recorded on the iPad into DIR and print
                     one line for each; builds, installs and launches nothing
+  --session-host FILE
+                    Tell the installed session about the prepared host
+                    (scripts/device_check/host.sh) and start yebisu anew
   -h, --help        Show this help
 
 The iPad must be paired with this Mac, have Developer Mode enabled, and be
@@ -52,6 +55,7 @@ out=
 launch=true
 session=false
 session_results=
+session_host=
 
 while (($# > 0)); do
   case "$1" in
@@ -95,6 +99,10 @@ while (($# > 0)); do
       session_results=${2:?"--session-results needs a directory"}
       shift 2
       ;;
+    --session-host)
+      session_host=${2:?"--session-host needs a file"}
+      shift 2
+      ;;
     -h | --help)
       usage
       exit 0
@@ -122,7 +130,7 @@ if [[ -n $app ]]; then
   fi
   app=$(cd "$app" && pwd)
   bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
-elif [[ -z $session_results && ! $team =~ ^[A-Z0-9]{10}$ ]]; then
+elif [[ -z $session_results && -z $session_host && ! $team =~ ^[A-Z0-9]{10}$ ]]; then
   echo "error: signing for a device needs a team: pass --team TEAM or set HERDR_IOS_TEAM" >&2
   exit 2
 elif [[ -z $bundle_id ]]; then
@@ -190,6 +198,25 @@ if [[ -n $session_results ]]; then
   list_apps "$work/apps.json"
   python3 -I -B "$root/scripts/ios/device_session.py" collect "$work/device-check" "$session_results" \
     --log "$root/target/disk.log" --apps "$work/apps.json"
+  exit 0
+fi
+
+if [[ -n $session_host ]]; then
+  # The app reads it at its start: crates/yebisu/src/device_check/prepared.rs. What
+  # devicectl says may name the file, and the file holds an address: it stays here.
+  if ! xcrun devicectl device copy to --device "$identifier" \
+    --domain-type appDataContainer --domain-identifier "$bundle_id" \
+    --source "$session_host" --destination Documents/device-check/host.json \
+    >"$work/host.log" 2>&1; then
+    echo "error: could not give $name the prepared host; is the session's build on it (just ipad-session)?" >&2
+    exit 1
+  fi
+  if ! xcrun devicectl device process launch --device "$identifier" --terminate-existing \
+    "$bundle_id" >"$work/host.log" 2>&1; then
+    echo "error: could not start yebisu on $name; unlock it and open yebisu" >&2
+    exit 1
+  fi
+  echo "$name knows the prepared host."
   exit 0
 fi
 

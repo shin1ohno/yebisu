@@ -565,6 +565,10 @@ fn native_views_are_recorded_where_uikit_has_them(cx: &mut TestAppContext) {
         );
     }
     let gone = look(&mut rig, sample(None));
+    let gone: Vec<Event> = gone
+        .into_iter()
+        .filter(|event| matches!(event, Event::Drawn { .. }))
+        .collect();
     assert_eq!(gone.len(), 2, "{gone:?}");
     assert_eq!(place(part(&gone, "key_row")), None);
     let searching = Sample {

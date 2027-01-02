@@ -124,6 +124,14 @@ pub(super) fn codes_since(path: &Path, pid: u32, since: SystemTime) -> Result<Ve
         .collect())
 }
 
+/// Whether the line's code is `wanted`, which may end with a `*` for any ending.
+fn is_code(wanted: &str, found: &str) -> bool {
+    match wanted.strip_suffix('*') {
+        Some(kind) => found.starts_with(kind),
+        None => found == wanted,
+    }
+}
+
 /// Looks for `code` until it is there or the writer had its time. A code that
 /// must be missing is judged only at the end.
 pub(super) fn code(
@@ -140,12 +148,12 @@ pub(super) fn code(
             let end = tap::now() + LOG_WAIT;
             loop {
                 let found = codes_since(&path, std::process::id(), since)
-                    .map(|codes| codes.contains(&code));
+                    .map(|codes| codes.into_iter().find(|found| is_code(&code, found)));
                 match found {
-                    Ok(true) => {
-                        return label.record(judged(wanted, format!("{code} is there")));
+                    Ok(Some(found)) => {
+                        return label.record(judged(wanted, format!("{found} is there")));
                     }
-                    Ok(false) if tap::now() >= end => {
+                    Ok(None) if tap::now() >= end => {
                         return label.record(judged(!wanted, format!("{code} is not there")));
                     }
                     Err(error) if tap::now() >= end => {

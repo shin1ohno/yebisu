@@ -438,7 +438,13 @@ impl Herdr2 {
             if CHANGES.iter().any(|change| change.as_str() == method) {
                 self.shared.set_changed(true);
             }
-            self.orders.queue(Command { link, request });
+            let upload = method == Method::TerminalPut.as_str();
+            let command = Command { link, request };
+            if upload {
+                self.orders.queue_upload(command);
+            } else {
+                self.orders.queue(command);
+            }
         }
     }
 
@@ -541,11 +547,13 @@ impl Herdr2 {
                 Some((screen.cols(), screen.rows()))
             };
             let (x, y) = self.docs.place(&address, &sizes).unwrap_or_default();
+            let text = self.terminals[index].pane.block_text();
             self.orders.block(Spot {
                 pane: address,
                 row: y + row,
                 column: x + column,
                 columns,
+                text,
             });
         }
     }

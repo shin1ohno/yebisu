@@ -152,6 +152,7 @@
      "items": [
       "dc-panes-enter/panes-prep.2"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "ペインと Enter の手順の機種",
      "source": "auto",
      "checks": [
@@ -165,6 +166,7 @@
      "items": [
       "dc-panes-enter/panes-prep.3"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "ペインと Enter の手順の OS",
      "source": "auto",
      "checks": [
@@ -178,6 +180,7 @@
      "items": [
       "dc-panes-enter/enter-prep.6"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "Enter の手順のビルド",
      "source": "auto",
      "checks": [
@@ -191,6 +194,7 @@
      "items": [
       "dc-panes-enter/enter-prep.3"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "Enter の手順の端末",
      "source": "auto",
      "checks": [
@@ -204,6 +208,7 @@
      "items": [
       "dc-ssh/record.1"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "SSH の手順の機種",
      "source": "auto",
      "checks": [
@@ -217,6 +222,7 @@
      "items": [
       "dc-ssh/record.3"
      ],
+     "for": ["mac"],
      "say": "SSH の手順の macOS",
      "source": "auto",
      "checks": [
@@ -670,6 +676,7 @@
      "items": [
       "dc-panes-enter/panes-prep.1"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "ペインの手順のつなぎ先",
      "source": "auto",
      "checks": [
@@ -835,6 +842,7 @@
      "items": [
       "grace/record.4"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "離れたときのログ",
      "source": "auto",
      "checks": [
@@ -1347,6 +1355,7 @@
      "items": [
       "dc-panes-enter/enter-prep.7"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "Enterの確認1〜5の結果をそれぞれ記録",
      "source": "auto",
      "checks": [
@@ -1360,6 +1369,7 @@
      "items": [
       "dc-panes-enter/panes-prep.4"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "N panesの確認1〜8の結果をそれぞれ記録",
      "source": "auto",
      "checks": [
@@ -1464,6 +1474,7 @@
      "items": [
       "dc-ssh/record.4"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "D0〜D11とPerfの結果をU1のPRコメントに記録",
      "source": "auto",
      "checks": [
@@ -1477,6 +1488,7 @@
      "items": [
       "dc-ssh/record.5"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "D0〜D11とPerfの結果をdocs/device-check.mdにも記録",
      "source": "auto",
      "checks": [
@@ -1490,6 +1502,7 @@
      "items": [
       "grace/record.5"
      ],
+     "for": ["ipad", "ipad_mini", "mac"],
      "say": "手順1〜7の結果をそれぞれ記録",
      "source": "auto",
      "checks": [

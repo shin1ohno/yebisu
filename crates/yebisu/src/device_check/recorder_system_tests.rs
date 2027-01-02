@@ -391,6 +391,47 @@ fn a_pointer_has_buttons_and_hovers(cx: &mut TestAppContext) {
     );
 }
 
+/// GPUI says of every part of a pan that it is where the pan began. The record has to
+/// say where the finger was, or no finger would ever have moved anything.
+#[gpui::test]
+fn a_finger_that_pans_is_where_it_went(cx: &mut TestAppContext) {
+    use gpui::{TouchEvent, TouchId};
+    let mut rig = Rig::new(cx, &h1());
+    rig.events();
+    let at = |y: f32| point(px(700.), px(y));
+    let mut touch = |phase, y| {
+        rig.cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position: at(y),
+            // iPadOS says where it expects the finger next.
+            predicted_position: Some(at(y - 6.)),
+            force: None,
+        });
+    };
+    touch(gpui::TouchPhase::Started, 500.);
+    for y in [460., 400., 340.] {
+        touch(gpui::TouchPhase::Moved, y);
+    }
+    touch(gpui::TouchPhase::Ended, 340.);
+    let places: Vec<_> = rig
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Touch { phase, x, y, .. } => Some((phase, x, y)),
+            _ => None,
+        })
+        .collect();
+    let first = (TouchPhase::Began, 700., 500.);
+    assert_eq!(places.first(), Some(&first), "{places:?}");
+    // A flick keeps what was expected of it, 6 points.
+    let last = places.last().copied();
+    assert!(
+        matches!(last, Some((TouchPhase::Ended, x, y)) if x == 700. && (y - 340.).abs() <= 6.),
+        "{places:?}"
+    );
+}
+
 #[gpui::test]
 fn a_screenshot_says_what_could_be_seen(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &h1());
@@ -596,4 +637,41 @@ fn the_carets_place_is_gpuis_question(cx: &mut TestAppContext) {
     let (offered, painted, shape) = clause.unwrap_or_else(|| panic!("no answer"));
     assert!(offered < 10.0 && painted > 30.0, "{offered} {painted}");
     assert_eq!(shape, Some(Shape::Caret));
+}
+
+/// Only iPadOS's own Wi-Fi counts, whatever else has an address, and it is told when
+/// it changes and once to each new tape.
+#[test]
+fn the_wifi_is_told_when_it_changes() {
+    let _turn = tap::tests::turn();
+    let tape = tap::Tape::start();
+    let told = |tape: &tap::Tape| -> Vec<Value> {
+        let events = tape.take().into_iter();
+        let facts = events.filter_map(|(_, event)| match event {
+            Event::Screen { key, value } if key == "system.wifi" => Some(value),
+            _ => None,
+        });
+        facts.collect()
+    };
+    let up = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        system::network::tell(names.into_iter());
+    };
+    system::network::afresh();
+    up(&["lo0", "en0"]);
+    up(&["en0", "lo0"]);
+    up(&["lo0", "en2", "pdp_ip0"]);
+    up(&["lo0"]);
+    assert_eq!(told(&tape), [json!(true), json!(false)]);
+    system::network::afresh();
+    up(&["lo0"]);
+    assert_eq!(told(&tape), [json!(false)]);
+    system::locked(true);
+    let locked = tape.take().into_iter().any(|(_, event)| {
+        matches!(event, Event::Screen { key, value } if key == "system.locked" && value == true)
+    });
+    assert!(locked);
+    // This machine has an address on some interface, and its list can be read.
+    let loops = system::network::interfaces();
+    assert!(loops.iter().any(|name| name.starts_with("lo")), "{loops:?}");
 }

@@ -322,6 +322,7 @@ impl Smoke {
                                 crate::qa_ax::ids::PALETTE_STATUS,
                                 SHORTCUTS,
                             ))
+                            .children(check_part!("status_shortcuts", own(SHORTCUTS), None))
                             .w(px(SHORTCUTS_WIDTH))
                             .h(px(SHORTCUTS_HEIGHT))
                             .justify_center()

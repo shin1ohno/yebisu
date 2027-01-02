@@ -1,7 +1,7 @@
 //! What only has to be written down. It says nothing about yebisu: it proves
 //! that the observation was made.
-use super::{Fact, Pattern, Seen, Verdict, during, facts, keys, state, stream};
-use crate::event::Event;
+use super::{Fact, Pattern, Seen, Verdict, cycle, during, facts, keys, state, stream};
+use crate::event::{Event, KeyPhase, Origin, base};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -21,6 +21,16 @@ pub enum What {
     /// The first key of the hardware keyboard after `given` that gave no mark,
     /// no text and no receipt.
     LostPress,
+    /// Every key of the hardware keyboard after `given`, in order: the chord, what the
+    /// hosts received until the next one (`none` for nothing), and the value that each
+    /// of these facts had then.
+    Presses(Vec<Fact>),
+    /// Every value the fact had from `given` on, in order.
+    Values(Fact),
+    /// The longest frame after `given`, in milliseconds.
+    LongestStall,
+    /// By the key that the card asked for in the gesture's cycle: the chords that came.
+    Rounds,
 }
 
 /// A value that goes into the result: never a bare pass, or a lost first key
@@ -70,10 +80,71 @@ pub(super) fn value(seen: &Seen<'_>, what: &What, given: &Pattern) -> Value {
             })
         }
         What::LostPress => keys::composing::first_lost(after).map(|lost| json!(lost.1)),
+        What::Presses(facts) => presses(seen, from, facts),
+        What::Values(fact) => {
+            let all = facts::course(seen, fact, from, seen.events.len());
+            let mut values: Vec<Value> = all.into_iter().map(|(_, value)| value).collect();
+            values.dedup();
+            (!values.is_empty()).then(|| values.into())
+        }
+        What::LongestStall => {
+            let stalls = after.iter().filter_map(|event| match event.event {
+                Event::Stall { ms } => Some(ms),
+                _ => None,
+            });
+            stalls.max().map(|ms| json!(ms))
+        }
+        What::Rounds => cycle::notes(seen),
     };
     found
         .filter(|value| !value.is_null())
         .unwrap_or_else(|| json!("none"))
+}
+
+/// While marked text is open only the release of a key shows.
+fn presses(seen: &Seen<'_>, from: usize, facts: &[Fact]) -> Option<Value> {
+    let mut all: Vec<(usize, &str)> = Vec::new();
+    let mut down = Vec::new();
+    for (index, event) in seen.events.iter().enumerate().skip(from) {
+        let Event::Key {
+            phase,
+            chord,
+            origin: Origin::Hardware,
+            ..
+        } = &event.event
+        else {
+            continue;
+        };
+        match phase {
+            KeyPhase::Down => {
+                down.push(base(chord));
+                all.push((index, chord));
+            }
+            KeyPhase::Repeat => {}
+            KeyPhase::Up => match down.iter().position(|key| *key == base(chord)) {
+                Some(pressed) => drop(down.remove(pressed)),
+                None => all.push((index, chord)),
+            },
+        }
+    }
+    let ends = all.iter().skip(1).map(|(index, _)| *index);
+    let ends: Vec<usize> = ends.chain([seen.events.len()]).collect();
+    let listed = all.iter().zip(ends).map(|((index, chord), end)| {
+        let gave = stream::line(&seen.events[*index..end], true);
+        let mut entry = serde_json::Map::new();
+        entry.insert("key".into(), json!(chord));
+        entry.insert(
+            "gave".into(),
+            json!(if gave.is_empty() { "none" } else { &gave }),
+        );
+        for fact in facts {
+            let value = facts::before(seen, fact, *index);
+            entry.insert(super::words(fact), value.unwrap_or_else(|| json!("none")));
+        }
+        Value::Object(entry)
+    });
+    let listed: Vec<Value> = listed.collect();
+    (!listed.is_empty()).then(|| listed.into())
 }
 
 impl super::Check {
@@ -116,6 +187,9 @@ impl super::Check {
                 }
                 all
             }
+            Self::InRound { round, checks } => cycle::part(seen, round)
+                .map(|part| checks.iter().flat_map(|check| check.notes(&part)).collect())
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }

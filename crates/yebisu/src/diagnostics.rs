@@ -226,6 +226,13 @@ pub(crate) fn is_code(code: &str) -> bool {
     allowed(code).is_some()
 }
 
+/// Every code that the log may hold, for the same check.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn codes() -> impl Iterator<Item = &'static str> {
+    let all = CODES.iter().chain(UIKIT_CODES);
+    all.chain(crate::text_gate::CODES).copied()
+}
+
 /// Where the log's older half is after a rotation, for the same check.
 #[cfg(any(test, feature = "device-check"))]
 pub(crate) fn rotated(path: &Path) -> PathBuf {

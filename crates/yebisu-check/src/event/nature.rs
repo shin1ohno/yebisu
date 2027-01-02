@@ -19,6 +19,7 @@ impl Event {
                 | Self::Header(_)
                 | Self::Hello { .. }
                 | Self::NothingHappened
+                | Self::Round { .. }
         ) || self.is_off_the_app()
     }
 
@@ -38,7 +39,7 @@ impl Event {
 
     /// Where a painted part can be seen, when it can: inside its clip and under
     /// no other layer.
-    pub(crate) fn visible(&self) -> Option<Rect> {
+    pub fn visible(&self) -> Option<Rect> {
         match self {
             Self::Drawn {
                 rect,
@@ -102,6 +103,8 @@ impl Event {
             Self::Keyboard { .. } => "keyboard".into(),
             Self::Lifecycle { .. } => "lifecycle".into(),
             Self::Launch { .. } => "launch".into(),
+            Self::Reopened => "reopened".into(),
+            Self::Modifiers { .. } => "modifiers".into(),
             Self::Selection { .. } => "selection".into(),
             Self::Clipboard { .. } => "clipboard".into(),
             Self::Link { host, .. } => format!("link {host}"),

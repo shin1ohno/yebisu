@@ -18,6 +18,18 @@ macro_rules! check_tap {
         }
     }};
 }
+/// `check_guard!(stays_here())` asks a running session whether yebisu has to leave
+/// something undone (`device_check::guard`). Without the session it is `false`.
+#[cfg(any(target_os = "ios", test))]
+macro_rules! check_guard {
+    ($ask:ident($($argument:expr),* $(,)?)) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        let held = crate::device_check::guard::$ask($($argument),*);
+        #[cfg(not(any(test, feature = "device-check")))]
+        let held = false;
+        held
+    }};
+}
 /// `.children(check_part!("edit_bar", own(label), None))` in an element tells a
 /// running session where the element was painted and what it shows (`drawn` in
 /// docs/device-session.md). The text says whose it is: `own`, `of`, `typed`,

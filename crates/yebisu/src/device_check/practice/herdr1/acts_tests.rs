@@ -472,7 +472,8 @@ fn a_block_is_told_with_its_place_and_again_when_that_changes() {
             pane: "p2".into(),
             row: inner.y + 5,
             column: inner.x,
-            columns: inner.width
+            columns: inner.width,
+            text: first[0].text.clone(),
         }]
     );
     // The place is where the picture has it.
@@ -656,4 +657,55 @@ fn a_viewer_that_reads_nothing_loses_only_its_own_link() {
     app.request(Method::PaneFocus, json!({"pane_id": "p2"}));
     assert!(app.live.connected);
     drop(stream);
+}
+
+/// A space, a tab and a pane with the names that a gesture looks for.
+#[test]
+fn an_arrangement_has_the_names_of_the_gesture() {
+    let rig = Rig::start();
+    let mut app = Viewer::dial("h1");
+    rig.act(
+        r#"{"do":"arrange","host":"h1","spaces":2,"panes":2,
+            "names":{"s2":"プロ","t1":"mikan","p2":"mikan momo"}}"#,
+    );
+    app.wait("the names", |live| {
+        live.snapshot.as_ref().is_some_and(|board| {
+            board.workspaces.iter().any(|space| space.label == "プロ")
+                && board.tabs.iter().any(|tab| tab.label == "mikan")
+                && (board.panes.iter()).any(|pane| pane.label.as_deref() == Some("mikan momo"))
+        })
+    });
+    // A name that somebody gave is no automatic one: its field does not open empty.
+    let live = &app.live;
+    let board = snapshot(live).unwrap_or_else(|| panic!("no board"));
+    let own = |label: &str| {
+        let spaces = (board.workspaces.iter()).map(|space| (&space.label, space.custom_label));
+        let tabs = board.tabs.iter().map(|tab| (&tab.label, tab.custom_label));
+        spaces.chain(tabs).find(|(name, _)| *name == label)
+    };
+    for name in ["プロ", "mikan"] {
+        assert_eq!(own(name).map(|(_, own)| own), Some(true), "{name}");
+    }
+    assert_eq!(own("t2").map(|(_, own)| own), Some(false));
+}
+
+/// A gesture about a host that yebisu never reached finds it away, and it comes back
+/// when the hand did its part.
+#[test]
+fn a_host_that_is_away_from_the_start_refuses_until_it_is_back() {
+    let rig = Rig::start();
+    let open = |text: &str| {
+        let act = serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        // The app's part of it is none of this test's.
+        assert!(rig.practice.act(&act).is_ok_and(|done| !done));
+    };
+    open(r#"{"do":"open","host":"h1c","away":true}"#);
+    rig.wait_did("h1c", "open");
+    assert!(crate::device_check::practice::is_away("h1c"));
+    assert!(crate::device_check::practice::dial_herdr1("h1c").is_err());
+    rig.act(r#"{"do":"restore","host":"h1c"}"#);
+    rig.wait_did("h1c", "restore");
+    drop(Viewer::dial("h1c"));
+    open(r#"{"do":"open","host":"h1c"}"#);
+    assert!(!crate::device_check::practice::is_away("h1c"));
 }

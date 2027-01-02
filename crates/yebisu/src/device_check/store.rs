@@ -146,6 +146,7 @@ impl Store {
         std::thread::Builder::new()
             .name("yebisu-device-check".into())
             .spawn(move || {
+                super::prepared::load(&root);
                 let mut disk = Disk::new(root);
                 let mut first = Some(Job::Find);
                 while let Some(job) = first.take().or_else(|| jobs.recv().ok()) {

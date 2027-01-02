@@ -10,8 +10,8 @@ use std::ops::Range;
 pub(super) const PLACEHOLDER: &str = "Optional";
 
 pub(super) struct NameField {
-    input: Input,
-    focus: FocusHandle,
+    pub(super) input: Input,
+    pub(super) focus: FocusHandle,
     manual: bool,
     suggested_for: Option<String>,
     edited: bool,
@@ -197,6 +197,7 @@ impl Render for NameField {
                 )
                 .size_full(),
             )
+            .children(check_part!("dialog:add_host.name", none(), None))
             .children(crate::qa_ax::mark(
                 crate::qa_ax::ids::HOSTS_NAME_FIELD,
                 "Name",

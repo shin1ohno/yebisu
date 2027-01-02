@@ -5,7 +5,7 @@ use crate::device_check::{
 };
 use gpui::TestAppContext;
 use std::time::{Duration, Instant};
-use yebisu_check::catalog::{Act, Catalog};
+use yebisu_check::catalog::{Act, Program};
 
 fn good(found: &Finding) {
     assert!(found.is_good(), "{found:?}");
@@ -175,6 +175,7 @@ const HERE: &[&str] = &[
     "fork_pin",
     "fresh_settings",
     "hosts_file",
+    "hosts_mark",
     "log",
     "log_pid",
     "log_startup",
@@ -253,7 +254,8 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
 /// into the next gesture, or end without an answer.
 #[test]
 fn every_check_ends_within_its_gesture() {
-    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let program = Program::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let catalog = program.everything;
     let mut late = Vec::new();
     for gesture in catalog.gestures.iter().filter(|gesture| gesture.alone) {
         let planned = Duration::from_secs(gesture.seconds.into());

@@ -535,6 +535,16 @@ fn clauses() -> Vec<Table> {
                     start().mark("今日は天気が良い", (0, 3)).up("left"),
                 ),
                 ("nothing was selected", Pending, tape().reading("きょう")),
+                (
+                    "the last clause, where the caret is anyway",
+                    Pending,
+                    tape()
+                        .wait(300)
+                        .mark("今日は天気", (3, 5))
+                        .wait(700)
+                        .mark("今日は転機", (3, 5))
+                        .up("space"),
+                ),
             ],
         ),
         table(

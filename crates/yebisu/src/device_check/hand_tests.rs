@@ -12,12 +12,15 @@
 //! |---|---|
 //! | `ipad` | the screen, its glass, time, and the moments where a fault comes in |
 //! | `keyboard` | the hardware keyboard and the Japanese input method |
+//! | `glass` | drags, holds, a pointer, the software keyboard, the rounds of a cycle |
+//! | `moves` | each of those on a small catalog |
 //! | `eyes` | what the hand sees |
 //! | `session` | the card, and the results the session writes |
 //! | `keys`, `ime` | the plays, one function a gesture |
 //! | `app_alone` | nothing: the app does those gestures without a hand |
 //! | `faults` | what goes wrong on purpose, one row a fault |
 //! | `interrupted` | an hour in which the owner keeps breaking off |
+//! | `linked` | the same with chains, cycles, kept answers and words of an attempt |
 //! | `alone` | a process for each test |
 //!
 //! # A new gesture
@@ -36,7 +39,7 @@
 use gpui::TestAppContext;
 use std::{collections::BTreeSet, process::Command};
 use yebisu_check::{
-    catalog::{Catalog, Gesture},
+    catalog::{Catalog, Gesture, Program},
     checks::Check,
     result::{ClaimResult, Environment, Status},
 };
@@ -44,11 +47,14 @@ use yebisu_check::{
 mod alone;
 mod eyes;
 mod faults;
+mod glass;
 mod ime;
 mod interrupted;
 mod ipad;
 mod keyboard;
 mod keys;
+mod linked;
+mod moves;
 mod session;
 use alone::alone;
 use ipad::{Bends, Moment};
@@ -191,8 +197,10 @@ fn is_alone(id: &str) -> bool {
         .any(|gesture| gesture.id == id && gesture.alone)
 }
 
+/// The gestures of every session, each with all its claims.
 fn shipped() -> Catalog {
-    Catalog::shipped().unwrap_or_else(|error| panic!("{error}"))
+    let program = Program::shipped().unwrap_or_else(|error| panic!("{error}"));
+    program.everything
 }
 
 /// The gestures that need a hand.

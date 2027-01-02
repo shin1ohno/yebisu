@@ -29,7 +29,7 @@
 //! document reads, which the app repeats by itself, are left out.
 //!
 //! Acts (`Event::Host`) as they take effect: `focus_pane p2`, `popup`,
-//! `popup off`, `delay 800`, `refuse`, `drop`, `restore`, `restart`,
+//! `popup off`, `delay 800`, `let_go`, `refuse`, `drop`, `restore`, `restart`,
 //! `incompatible`, `incompatible off`, `report_keys`, `report_keys off`,
 //! `shell cat`, `print` (`print on p2` in a named pane), `indent 24`, `arrange`,
 //! `agent p1 working`, `fault burst`, and `open` at a gesture's start. One that
@@ -46,7 +46,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
     time::Duration,
 };
-use yebisu_check::catalog::{Act, FaultKind};
+use yebisu_check::catalog::{Act, FaultKind, Row, Where};
 
 mod arrange;
 mod chord;
@@ -64,14 +64,19 @@ mod shared;
 mod shell;
 use arrange::{Plan, State};
 use host::{Dialed, Host};
+/// What the addresses of the practice pages begin with, and what the one behind other
+/// words shows.
+pub(crate) use pages::BASE as PAGES;
 use pages::Pages;
 pub(crate) use shared::Mark;
 use shared::Shared;
+pub(crate) use shell::print::LABEL as PAGE_LABEL;
 
 /// The reserved domain; `.invalid` never resolves (RFC 2606).
 const DOMAIN: &str = "@practice.invalid";
-const HERDR1: [&str; 2] = ["h1", "h1b"];
-const HERDR2: [&str; 2] = ["h2", "h2b"];
+/// `h1c` is for a host that yebisu was never connected to.
+const HERDR1: &[&str] = &["h1", "h1b", "h1c"];
+const HERDR2: &[&str] = &["h2", "h2b"];
 
 /// The practice host behind an address, or `None` for a real one.
 pub(crate) fn name(address: &str) -> Option<&str> {
@@ -88,7 +93,7 @@ const SLOWEST: u64 = 60_000;
 
 /// The addresses of every practice host, running or not.
 pub(crate) fn addresses() -> impl Iterator<Item = String> {
-    HERDR1.into_iter().chain(HERDR2).map(address)
+    HERDR1.iter().chain(HERDR2).map(|name| address(name))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,6 +104,10 @@ pub enum Error {
     Busy(String),
     #[error("a practice connection failed: {0}")]
     Io(#[from] io::Error),
+    #[error("a Herdr 1 answers no image")]
+    NoAnswer,
+    #[error("no software keyboard leaves a row of the terminal free beside it")]
+    NoKeyboard,
     #[error("no practice host runs outside a device session")]
     NotRunning,
     #[error("the practice pages cannot be served: {0}")]
@@ -107,7 +116,7 @@ pub enum Error {
     Prefix(String),
     #[error("Herdr 2 has no space {0} on a practice host")]
     Session(String),
-    #[error("a practice host holds a dial back for a minute at most")]
+    #[error("a practice host holds a dial or an answer back for a minute at most")]
     SlowDial,
     #[error("no agent has the state {0}")]
     State(String),
@@ -145,7 +154,7 @@ impl Practice {
     /// not start is missing: dialing it fails.
     pub(crate) fn start() -> Self {
         let mut hosts = BTreeMap::new();
-        for name in HERDR1.into_iter().chain(HERDR2) {
+        for name in HERDR1.iter().chain(HERDR2).copied() {
             let shared = Shared::default();
             let host = if HERDR1.contains(&name) {
                 Host::start(name, herdr1::Herdr1::new(name, shared.clone()))
@@ -185,33 +194,26 @@ impl Practice {
     /// Has a host do `act` and returns at once; the host records it as it
     /// takes effect. `false` for an act that is the app's own, or also its own.
     pub(crate) fn act(&self, act: &Act) -> crate::Result<bool> {
-        let (Act::Open { host, .. }
-        | Act::Shell { host, .. }
-        | Act::Indent { host, .. }
-        | Act::Print { host, .. }
-        | Act::FocusPane { host, .. }
-        | Act::Popup { host, .. }
-        | Act::Delay { host, .. }
-        | Act::Refuse { host }
-        | Act::Drop { host }
-        | Act::Restore { host }
-        | Act::Restart { host }
-        | Act::Incompatible { host, .. }
-        | Act::ReportKeys { host, .. }
-        | Act::Arrange { host, .. }
-        | Act::Fault { host, .. }
-        | Act::Agent { host, .. }) = act
-        else {
+        // A selection is the app's, of what the host printed.
+        let host = act.host().filter(|_| !matches!(act, Act::Select { .. }));
+        let Some(host) = host else {
             return Ok(false);
         };
         if let Some(error) = unable(act) {
             return Err(error.into());
         }
-        let known = self.0.hosts.get(host.as_str());
-        let known = known.ok_or_else(|| Error::Unknown(host.clone()))?;
-        if let Act::Open { prefix, .. } = act {
+        let known = self.0.hosts.get(host);
+        let known = known.ok_or_else(|| Error::Unknown(host.to_owned()))?;
+        if let Act::Open { prefix, away, .. } = act {
             known.shared.set_prefix(prefix.as_deref());
-            known.shared.opening();
+            known.shared.opening(*away);
+        }
+        if let Act::Fault {
+            kind: FaultKind::Silent,
+            ..
+        } = act
+        {
+            known.shared.silence();
         }
         if let Act::Open { .. } | Act::Arrange { .. } = act {
             known.shared.await_start();
@@ -219,8 +221,8 @@ impl Practice {
         if prints_a_page(act) {
             self.serve_pages().map_err(Error::Pages)?;
         }
-        if !known.host.act(act.clone()) {
-            return Err(Error::Busy(host.clone()).into());
+        if !known.host.act(placed(act)?) {
+            return Err(Error::Busy(host.to_owned()).into());
         }
         // The host is at a gesture's start; showing it is the app's.
         Ok(!matches!(act, Act::Open { .. }))
@@ -236,13 +238,13 @@ impl Practice {
 
     /// The app's end of a new connection to the running host `name`.
     /// A slow dial does not hold the hosts: they end with their session.
-    fn connect(name: &str, kind: [&str; 2]) -> Result<std::os::unix::net::UnixStream, Error> {
+    fn connect(name: &str, kind: &[&str]) -> Result<std::os::unix::net::UnixStream, Error> {
         let dialed = Self::running()?.dial(name, kind)?;
         Ok(dialed.wait())
     }
 
     /// The app's end of a connection to `name`, if it is one of `kind`.
-    fn dial(&self, name: &str, kind: [&str; 2]) -> Result<Dialed, Error> {
+    fn dial(&self, name: &str, kind: &[&str]) -> Result<Dialed, Error> {
         let host = self.0.hosts.get(name).filter(|_| kind.contains(&name));
         let host = host.ok_or_else(|| Error::Unknown(name.to_owned()))?;
         host.host
@@ -273,6 +275,17 @@ pub(crate) fn starts_again(name: &str) -> bool {
     of(name, |shared| shared.replaced()).unwrap_or_default()
 }
 
+/// Whether the `open` just asked for leaves the host away: no dial is answered.
+pub(crate) fn is_away(name: &str) -> bool {
+    of(name, Shared::away).unwrap_or_default()
+}
+
+/// Whether the host hung before the `open` just asked for. yebisu may still take
+/// that connection for a good one.
+pub(crate) fn was_silent(name: &str) -> bool {
+    of(name, Shared::was_silent).unwrap_or_default()
+}
+
 /// Whether what the app knows of the host, which `seen` compares with a mark, is
 /// as new as the last `open` or `arrange`. True of a host that runs elsewhere.
 pub(crate) fn is_current(name: &str, seen: impl FnOnce(&Mark) -> bool) -> bool {
@@ -300,6 +313,21 @@ pub(super) fn block(name: &str) -> Option<String> {
     shell::print::block(name)
 }
 
+/// `act` with the row that only the app knows: the one beside its keyboard.
+fn placed(act: &Act) -> Result<Act, Error> {
+    let mut act = act.clone();
+    if let Act::Print {
+        at: Some(Where { row, .. }),
+        ..
+    } = &mut act
+        && *row == Row::BesideKeyboard
+    {
+        let free = super::recorder::row_beside_keyboard(shell::print::ROOM);
+        *row = Row::At(free.ok_or(Error::NoKeyboard)?);
+    }
+    Ok(act)
+}
+
 /// Whether `act` prints an address of [`pages`].
 fn prints_a_page(act: &Act) -> bool {
     match act {
@@ -307,7 +335,7 @@ fn prints_a_page(act: &Act) -> bool {
             let mut words = line.split_whitespace();
             match words.next() {
                 Some("links") => true,
-                Some("lines") => words.any(|word| word == "links"),
+                Some("lines") => words.any(|word| word.starts_with("links")),
                 _ => line.contains(pages::BASE),
             }
         }
@@ -325,13 +353,25 @@ pub(super) fn unable(act: &Act) -> Option<Error> {
         Act::FocusPane { host, .. } if herdr2(host) => "pane focus",
         Act::Popup { host, .. } if herdr2(host) => "popup",
         Act::Fault {
-            kind: FaultKind::SlowDial(ms),
+            kind: FaultKind::SlowDial(ms) | FaultKind::HoldUpload(ms),
             ..
         } if *ms > SLOWEST => return Some(Error::SlowDial),
-        // It tells its viewers what changed by events, in no order that an
-        // answer depends on.
-        Act::Fault { host, kind } if herdr2(host) && !matches!(kind, FaultKind::SlowDial(_)) => {
-            "snapshot"
+        Act::Fault { host, kind } => match kind {
+            FaultKind::SlowDial(_) | FaultKind::Silent => return None,
+            // A Herdr 1 takes an image and says nothing.
+            FaultKind::HoldUpload(_) | FaultKind::LoseUpload if herdr2(host) => return None,
+            FaultKind::HoldUpload(_) | FaultKind::LoseUpload => {
+                return Some(Error::NoAnswer);
+            }
+            // It tells its viewers what changed by events, in no order that an
+            // answer depends on.
+            _ if herdr2(host) => "snapshot",
+            _ => return None,
+        },
+        Act::Arrange { host, names, .. }
+            if herdr2(host) && names.keys().any(|id| id.starts_with('p')) =>
+        {
+            "pane names"
         }
         Act::Agent { state, .. } if State::parse(state).is_none() => {
             return Some(Error::State(state.clone()));
@@ -355,8 +395,21 @@ fn is_prefix(prefix: &str) -> bool {
 
 /// Connects the production Herdr 1 client to a running practice host. Waits
 /// for the host: never call it on the UI thread.
+#[cfg(test)]
 pub(crate) fn dial_herdr1(name: &str) -> crate::Result<sheprd_client::Client> {
-    let stream = Practice::connect(name, HERDR1)?;
+    client(Practice::connect(name, HERDR1)?)
+}
+
+/// The same for the app, whose dial goes on while the host holds it back.
+pub(crate) async fn reach_herdr1(
+    name: &str,
+    executor: &gpui::BackgroundExecutor,
+) -> crate::Result<sheprd_client::Client> {
+    let dialed = Practice::running()?.dial(name, HERDR1)?;
+    client(dialed.ready(executor).await)
+}
+
+fn client(stream: std::os::unix::net::UnixStream) -> crate::Result<sheprd_client::Client> {
     sheprd_client::connect_with_connector(
         sheprd_client::ConnectTarget::Local,
         sheprd_client::ConnectOptions::default(),

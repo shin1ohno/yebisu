@@ -7,13 +7,25 @@ use std::collections::BTreeMap;
 /// a picture that is wrong for longer than this was seen.
 const FRAME_MS: u64 = 50;
 
-#[derive(Clone, Copy, Default)]
+/// How a part has to lie to another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Inside,
+    Above,
+    ClearOf,
+    Below,
+    LeftOf,
+    Spans,
+    CentredOn,
+}
+pub(super) const SIDES: usize = 7;
+
+#[derive(Clone, Copy)]
 pub(super) struct Wanted<'a> {
     pub(super) part: &'a str,
-    pub(super) inside: Option<&'a str>,
-    pub(super) above: Option<&'a str>,
-    pub(super) clear_of: Option<&'a str>,
+    pub(super) others: [(Option<&'a str>, Side); SIDES],
     pub(super) gap: Option<f32>,
+    pub(super) off: f32,
     pub(super) slack: f32,
 }
 
@@ -33,6 +45,9 @@ struct Ground<'a> {
     window: Option<Rect>,
     terminal: Option<Rect>,
     keyboard: Option<Rect>,
+    /// The height of a cell, and the rows of the surface that was painted last.
+    cell: Option<f32>,
+    rows: Option<u16>,
 }
 
 impl<'a> Ground<'a> {
@@ -57,8 +72,10 @@ impl<'a> Ground<'a> {
                 width,
                 height,
                 terminal,
+                cell,
                 ..
             } => {
+                self.cell = cell.map(|cell| cell.h).or(self.cell);
                 self.window = Some(Rect {
                     w: *width,
                     h: *height,
@@ -72,6 +89,7 @@ impl<'a> Ground<'a> {
                 let shown = *placement != Placement::Hidden;
                 self.keyboard = Some(*frame).filter(|frame| shown && !frame.is_empty());
             }
+            Event::Frame { rows, .. } => self.rows = Some(*rows),
             _ => {}
         }
     }
@@ -81,19 +99,43 @@ impl<'a> Ground<'a> {
             "window" => self.window,
             "terminal" => self.terminal,
             "keyboard" => self.keyboard,
+            "last_row" => self.last_row(),
             name => self.parts.get(name).copied()?.ok(),
+        }
+    }
+
+    /// The last row of the surface that was painted, where the terminal begins at its
+    /// top.
+    fn last_row(&self) -> Option<Rect> {
+        let (area, high, rows) = (self.terminal?, self.cell?, self.rows?);
+        Some(Rect {
+            y: area.y + f32::from(rows.checked_sub(1)?) * high,
+            h: high,
+            ..area
+        })
+    }
+
+    /// Where the part that is asked about lies, or what is wrong with it.
+    fn part(&self, name: &str) -> Result<Rect, Standing> {
+        let wrong = |why: &str| Standing::Wrong(format!("{name} {why}"));
+        if ["window", "terminal", "keyboard", "last_row"].contains(&name) {
+            return self.place(name).ok_or(Standing::Unknown);
+        }
+        match self.parts.get(name) {
+            None => Err(wrong("was never painted")),
+            Some(Err(why)) => Err(wrong(why)),
+            Some(Ok(rect)) => Ok(*rect),
         }
     }
 
     fn standing(&self, wanted: &Wanted<'_>) -> Standing {
         let wrong = |why: String| Standing::Wrong(format!("{} {why}", wanted.part));
-        let part = match self.parts.get(wanted.part) {
-            None => return wrong("was never painted".into()),
-            Some(Err(why)) => return wrong((*why).into()),
-            Some(Ok(rect)) => *rect,
+        let part = match self.part(wanted.part) {
+            Ok(rect) => rect,
+            Err(standing) => return standing,
         };
         let mut unknown = false;
-        for (name, kind) in [(wanted.inside, 0), (wanted.above, 1), (wanted.clear_of, 2)] {
+        for (name, side) in wanted.others {
             let Some(name) = name else { continue };
             let Some(other) = self.place(name) else {
                 unknown = true;
@@ -101,11 +143,22 @@ impl<'a> Ground<'a> {
             };
             let slack = wanted.slack;
             let space = other.y - part.bottom();
-            let why = match kind {
-                0 if !other.holds(&part, slack) => "is not inside",
-                1 if space < -slack => "reaches below the top of",
-                1 if wanted.gap.is_some_and(|gap| space > gap + slack) => "ends too far above",
-                2 if part.overlaps(&other, slack) => "lies over or under",
+            let middle = |rect: &Rect| rect.x + rect.w / 2.0;
+            let why = match side {
+                Side::Inside if !other.holds(&part, slack) => "is not inside",
+                Side::Above if space < -slack => "reaches below the top of",
+                Side::Above if wanted.gap.is_some_and(|gap| space > gap + slack) => {
+                    "ends too far above"
+                }
+                Side::ClearOf if part.overlaps(&other, slack) => "lies over or under",
+                Side::Below if part.y < other.bottom() - slack => "begins above the bottom of",
+                Side::LeftOf if part.right() > other.x + slack => "is not left of",
+                Side::Spans if part.x > other.x + slack || part.right() < other.right() - slack => {
+                    "does not reach from side to side of"
+                }
+                Side::CentredOn if (middle(&part) - middle(&other)).abs() > wanted.off + slack => {
+                    "is not in the middle over"
+                }
                 _ => continue,
             };
             return wrong(format!("{why} {name}: {part:?}, {other:?}"));

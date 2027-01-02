@@ -619,6 +619,8 @@ fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {
     }
 }
 
+#[path = "view_cycle_tests.rs"]
+mod cycle;
 #[path = "view_hour_tests.rs"]
 mod hour;
 #[path = "view_page_tests.rs"]

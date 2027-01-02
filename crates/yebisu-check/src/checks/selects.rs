@@ -1,12 +1,18 @@
 //! What a drag over a printed text selected. The expected cells and text come
 //! from the text and the two touched cells alone, never from what yebisu says it
 //! selected.
-use super::{Lack, Lines, Seen, Verdict, stream::JUST_NOW_MS};
+use super::{
+    Fact, Lack, Lines, Seen, Verdict,
+    facts::before,
+    printed::{
+        grid::{self, Row},
+        spot,
+    },
+    stream::JUST_NOW_MS,
+};
 use crate::event::{Cell, Cells, Event, Pointer, Spot, TouchPhase};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-
-mod grid;
-use grid::Row;
 
 /// The drag that made the last selection.
 struct Drag<'a> {
@@ -62,17 +68,51 @@ fn drag<'a>(seen: &Seen<'a>, wanted: Pointer) -> Option<Drag<'a>> {
     found
 }
 
-/// Where the block was printed last before the drag.
-fn spot<'a>(seen: &Seen<'a>, before: usize) -> Option<&'a Spot> {
-    let all = seen.before.iter().chain(&seen.events[..before]);
-    all.rev().find_map(|event| match &event.event {
-        Event::Host {
-            did,
-            spot: Some(spot),
-            ..
-        } if did == "block" => Some(spot),
-        _ => None,
-    })
+/// A finger that moves sooner than this scrolls, and one that lifts sooner taps.
+const HOLD_MS: u64 = 500;
+
+/// Whether the contact at `began` was none that selects, and no range was selected: a
+/// finger that did not rest before it moved, or a click, which leaves one cell marked.
+/// That is the hand's slip, unless Select text is on.
+pub(super) fn is_a_slip(seen: &Seen<'_>, began: usize, by: Pointer) -> bool {
+    let Some(first) = seen.events.get(began) else {
+        return false;
+    };
+    let mut moved = None;
+    let mut ended = None;
+    let mut ranged = false;
+    for event in &seen.events[began + 1..] {
+        match &event.event {
+            Event::Touch {
+                phase,
+                pointer,
+                cell,
+                ..
+            } if *pointer == by => match phase {
+                TouchPhase::Began => break,
+                TouchPhase::Moved => moved = moved.or(Some(event.ms)),
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    ended = ended.or(Some((event.ms, cell)));
+                }
+                TouchPhase::Hover => {}
+            },
+            Event::Selection { text, range } => ranged |= text.is_some() && *range,
+            _ => {}
+        }
+    }
+    let at_once = Fact::Screen("mode.select_mode".into());
+    if ranged || before(seen, &at_once, began) == Some(json!(true)) {
+        return false;
+    }
+    let Some((ended, last)) = ended else {
+        return false;
+    };
+    match by {
+        Pointer::Trackpad | Pointer::Synthetic => {
+            matches!(&first.event, Event::Touch { cell, .. } if cell == last)
+        }
+        Pointer::Finger | Pointer::Pencil => moved.unwrap_or(ended) < first.ms + HOLD_MS,
+    }
 }
 
 /// What has to be selected: the columns of each row, and its text.
@@ -150,8 +190,21 @@ fn expected(block: &str, spot: &Spot, drag: &Drag<'_>) -> Option<Expected> {
     Some(found)
 }
 
+/// All of `block` as it is copied out of the pane that `spot` names.
+pub(super) fn whole(block: &str, spot: &Spot, lines: Lines) -> String {
+    let rows = grid::rows(block, spot.columns);
+    let mut all = String::new();
+    for (index, row) in rows.iter().enumerate() {
+        if let Some(before) = index.checked_sub(1).and_then(|before| rows.get(before)) {
+            all.push_str(lines.between(before.wrapped));
+        }
+        all.extend(row.glyphs.iter().map(|glyph| glyph.text.as_str()));
+    }
+    all
+}
+
 /// Blanks at the end of a line are not a difference.
-fn trimmed(text: &str) -> String {
+pub(super) fn trimmed(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').map(str::trim_end).collect();
     lines.join("\n")
 }
@@ -197,9 +250,10 @@ fn outcome<'a>(seen: &Seen<'a>, drag: &Drag<'_>) -> Outcome<'a> {
                     found.text = Some((event.seq, text));
                 }
             }
+            // Once it is copied the range may go, and its highlight goes a moment sooner.
             Event::Drawn { part, cells, .. } if part == "highlight" => {
-                vanished = cells.is_empty();
-                if !vanished {
+                vanished = cells.is_empty() && found.copied.is_none();
+                if !cells.is_empty() {
                     found.painted = Some((event.seq, cells));
                 }
             }
@@ -279,6 +333,9 @@ pub(super) fn lack(
     let Some(drag) = drag(seen, pointer) else {
         return Lack::Hand;
     };
+    if is_a_slip(seen, drag.began, pointer) {
+        return Lack::Hand;
+    }
     let Some(spot) = spot(seen, drag.began) else {
         return Lack::Unknown;
     };

@@ -1,7 +1,7 @@
 //! Which function answers which check.
 use super::{
-    Check, Seen, Verdict, composition, during, keys, noted, painted, placed, scrolls, selects,
-    state, stream,
+    Check, Seen, Verdict, arrivals, composition, course, cycle, during, keys, noted, painted,
+    panes, placed, scrolls, selects, shape, state, stream,
 };
 
 impl Check {
@@ -33,6 +33,43 @@ impl Check {
             } => state::kept(seen, fact, across, until.as_ref()),
             Self::Changed { fact, across } => state::changed(seen, fact, across),
             Self::Is { fact, given, .. } => state::is(seen, fact, self.wanted(), given),
+            Self::Was {
+                fact,
+                value,
+                moment,
+            } => course::was(seen, fact, value, moment),
+            Self::Between {
+                fact,
+                at_least,
+                at_most,
+                given,
+                until,
+            } => {
+                let bounds = course::Bounds {
+                    at_least: *at_least,
+                    at_most: *at_most,
+                    given,
+                    until: until.as_ref(),
+                };
+                course::between(seen, fact, bounds)
+            }
+            Self::Grows {
+                fact,
+                gap_ms,
+                given,
+                until,
+            } => course::grows(seen, fact, *gap_ms, given, until),
+            Self::Faster { what, across } => course::faster(seen, what, across),
+            Self::PanesResized { across, gone } => panes::resized(seen, across, gone.as_deref()),
+            Self::OnCells { part, text, given } => panes::on_cells(seen, part, text, given),
+            Self::Aims { on, method } => state::aims(seen, on, method),
+            Self::ImageOfTheScreen => shape::image_of_the_screen(seen),
+            Self::JoinedEmoji { fact, given } => shape::joined_emoji(seen, fact, given),
+            Self::Arrives { what, min, chord } => {
+                arrivals::judge(seen, *what, *min, chord.as_deref())
+            }
+            Self::KeyCycle { press, within } => cycle::keys(seen, press.as_deref(), within),
+            Self::InRound { round, checks } => cycle::in_round(seen, round, checks),
             Self::Moved {
                 fact,
                 fewer,
@@ -173,18 +210,37 @@ impl Check {
                 inside,
                 above,
                 clear_of,
+                below,
+                left_of,
+                spans,
+                centred_on,
+                off,
                 gap,
                 slack,
                 ..
             } => placed::Wanted {
                 part,
-                inside: inside.as_deref(),
-                above: above.as_deref(),
-                clear_of: clear_of.as_deref(),
+                others: [
+                    (inside, placed::Side::Inside),
+                    (above, placed::Side::Above),
+                    (clear_of, placed::Side::ClearOf),
+                    (below, placed::Side::Below),
+                    (left_of, placed::Side::LeftOf),
+                    (spans, placed::Side::Spans),
+                    (centred_on, placed::Side::CentredOn),
+                ]
+                .map(|(name, side)| (name.as_deref(), side)),
+                off: *off,
                 gap: *gap,
                 slack: *slack,
             },
-            _ => placed::Wanted::default(),
+            _ => placed::Wanted {
+                part: "",
+                others: [(None, placed::Side::Inside); placed::SIDES],
+                off: 0.0,
+                gap: None,
+                slack: 0.0,
+            },
         }
     }
 }

@@ -94,7 +94,7 @@ impl SidebarState {
         }
     }
 
-    pub(super) fn reveal_host(&mut self, host: &str) {
+    pub(crate) fn reveal_host(&mut self, host: &str) {
         self.collapsed_hosts.remove(host);
     }
 

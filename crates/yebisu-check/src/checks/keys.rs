@@ -45,7 +45,7 @@ pub(super) fn causal<'a>(seen: &Seen<'a>) -> Vec<&'a Stamped> {
 
 /// Whether the terminal gets this chord as a character or a key, and not the
 /// app or the system; `Some(true)` when only the layout knows the character.
-fn for_terminal(chord: &str, outcome: &Outcome) -> Option<bool> {
+pub(super) fn for_terminal(chord: &str, outcome: &Outcome) -> Option<bool> {
     let held = chord.strip_suffix(base(chord))?;
     if held.contains("cmd-") || held.contains("fn-") {
         return None;
@@ -431,6 +431,7 @@ pub(super) fn modifier_first(seen: &Seen<'_>, name: &str) -> Verdict {
                 alt,
                 shift,
                 cmd,
+                ..
             } => {
                 let held = [
                     ("ctrl-", ctrl),
