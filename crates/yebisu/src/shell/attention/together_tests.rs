@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    super::state::{AttentionState, Chosen},
+    *,
+};
 use crate::{
     core::ask::parse_screen,
     shell::{
@@ -7,7 +10,7 @@ use crate::{
         sidebar_status::SidebarStatus,
     },
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn id(pane: &str) -> AgentIdentity {
     AgentIdentity {
@@ -199,4 +202,33 @@ fn another_place_in_a_row_is_another_card() {
     }
     let same = card(["/srv/staging", "/srv/testing"], ["mini", "mini"]);
     assert_eq!(before.print(false), same.print(false));
+}
+
+/// An answer stays on its card until the others have theirs, but not when its
+/// agent asks the next question: that one takes a tap at once.
+#[test]
+fn who_asks_again_is_not_answered_by_the_last_tap() {
+    let mut state = AttentionState::default();
+    let now = Instant::now();
+    state.arrive(&[id("a"), id("b")], now);
+    let round = state.sharing.round(vec![id("a"), id("b")]);
+    for pane in ["a", "b"] {
+        state.choose(Chosen {
+            key: "1".into(),
+            to: waiting(pane, "make seed"),
+            rank: 1,
+            held: None,
+            lingers: now,
+            failed: None,
+            round: Some(round),
+        });
+    }
+    let on_its_way = |of: &AgentIdentity| *of == id("b");
+    let sent = [(id("a"), Sent::Delivered), (id("b"), Sent::Sending)];
+    state.sharing.hears(&sent);
+    state.prune(now, on_its_way, |_| false);
+    assert!(state.chosen(&id("a")).is_some(), "it waits for b");
+    state.sharing.hears(&sent[1..]);
+    state.prune(now, on_its_way, |of| *of == id("a"));
+    assert!(state.chosen(&id("a")).is_none() && state.chosen(&id("b")).is_some());
 }

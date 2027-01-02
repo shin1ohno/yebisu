@@ -269,13 +269,20 @@ impl AttentionState {
     }
 
     /// Forgets the answers no card shows any more; `sending` tells which are
-    /// on their way.
-    pub(super) fn prune(&mut self, now: Instant, sending: impl Fn(&AgentIdentity) -> bool) {
+    /// on their way, and `asks_again` who has another question by now: that
+    /// one is not answered yet, whatever the others of its last card wait for.
+    pub(super) fn prune(
+        &mut self,
+        now: Instant,
+        sending: impl Fn(&AgentIdentity) -> bool,
+        asks_again: impl Fn(&AgentIdentity) -> bool,
+    ) {
         let first = &self.first;
         let sharing = &self.sharing;
         self.chosen.retain(|id, chosen| {
             let failed = chosen.failed.is_some() && first.contains_key(id);
-            let waits = failed || sending(id) || sharing.is_busy(chosen.round);
+            let others = sharing.is_busy(chosen.round) && !asks_again(id);
+            let waits = failed || sending(id) || others;
             chosen.held.is_some() || chosen.lingers > now || waits
         });
     }

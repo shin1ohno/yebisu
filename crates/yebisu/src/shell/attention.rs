@@ -177,7 +177,13 @@ impl Smoke {
         let news: Vec<(AgentIdentity, Sent)> = news.collect();
         let attention = &mut self.shell.attention;
         attention.sharing.hears(&news);
-        attention.prune(now, sending);
+        // `waiting` is from before the finger came down, `news` is from now.
+        let asks_again = |id: &AgentIdentity| {
+            let asks = |to: &&Waiting| to.line.row.identity == *id && to.sent.is_none();
+            let asks = waiting.iter().find(asks).is_some_and(|to| to.ask.is_some());
+            asks && !news.iter().any(|(of, _)| of == id)
+        };
+        attention.prune(now, sending, asks_again);
         let mut cards: Vec<(u64, CardOf)> = waiting
             .into_iter()
             .filter_map(|to| {

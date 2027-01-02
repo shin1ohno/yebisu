@@ -132,7 +132,7 @@ fn an_answer_waits_for_its_undo_and_is_typed_once() {
     assert_eq!(typed[0].to.line.row.identity, agent("b"));
     assert!(state.due(due).is_empty(), "never twice");
     assert!(!state.undo(&agent("b")), "too late");
-    state.prune(due, |_| false);
+    state.prune(due, |_| false, |_| false);
     assert!(state.chosen(&agent("b")).is_none());
 }
 

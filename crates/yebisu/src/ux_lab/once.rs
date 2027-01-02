@@ -581,3 +581,42 @@ fn no_form_of_the_card_gives_one_folder_for_all() {
         assert!(!says(&mut screen, "Runs in"), "{form:?}");
     }
 }
+
+/// Whoever has its answer and asks again is answered at once, also while the
+/// answer to another of the same tap is still on a slow link.
+#[test]
+#[ignore = "UX lab"]
+fn who_asks_again_does_not_wait_for_the_others_of_the_last_tap() {
+    let ask = || run(TEST, Some(TEST));
+    let next = run("cargo doc --open", Some("cargo doc"));
+    let all = vec![
+        One::asks(vec![ask(), next]),
+        One {
+            host: "mini",
+            ..One::asks(vec![ask()])
+        },
+    ];
+    let mut slow = fleet(all, 0.3);
+    for host in &mut slow.hosts {
+        if host.name == "mini" {
+            host.rtt_ms = 2000;
+        }
+    }
+    let mut screen = boot(once(), &slow, "pro13");
+    while !says(&mut screen, "2 agents ask this") {
+        screen.hands.wait(Duration::from_millis(500));
+        assert!(screen.world.now() < 60.0, "they never shared");
+    }
+    screen.hands.wait(Duration::from_secs(2));
+    press(&mut screen, YES, 0.0);
+    while !says(&mut screen, "cargo doc --open") || names(&mut screen, YES).is_empty() {
+        screen.hands.wait(Duration::from_millis(100));
+        assert!(screen.world.now() < 90.0, "it never asked again");
+    }
+    screen.hands.wait(Duration::from_millis(900));
+    assert_eq!(reached(&screen), ["t2 1"], "the other is still on its way");
+    press(&mut screen, YES, 1.0);
+    assert_eq!(reached(&screen), ["t2 1", "t2 1"], "the first tap counts");
+    screen.hands.wait(Duration::from_secs(15));
+    assert_eq!(reached(&screen).len(), 3);
+}
