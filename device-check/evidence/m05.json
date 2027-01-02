@@ -244,6 +244,11 @@
      "kind": "host-test",
      "name": "handoff::picture::tests::a_picture_cut_off_anywhere_is_never_pasted_with_a_part_missing",
      "shows": "A JPEG, one with a preview in its metadata and one that comes in several scans, a PNG, a GIF and two kinds of WebP, each cut off after every one of its bytes: prepare() refuses it, or what would be sent is the whole picture. The whole file is accepted."
+    },
+    {
+     "kind": "host-test",
+     "name": "handoff::picture::tests::a_damaged_png_is_never_pasted_with_other_pixels",
+     "shows": "A PNG with any one of its bytes changed: prepare() refuses it, or what would be sent is the whole picture. Damage inside a whole JPEG, GIF or WebP cannot be told (docs/p8-contract.md)."
     }
    ],
    "breaks": [

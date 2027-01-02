@@ -97,3 +97,24 @@ fn a_whole_jpeg_is_pasted_whatever_lies_around_its_data() {
         assert!(pasted(&bytes) == good, "{name}");
     }
 }
+
+/// Of the formats the app reads only PNG has checksums. Damage that changes
+/// what would be pasted refuses it, wherever it lies.
+#[test]
+fn a_damaged_png_is_never_pasted_with_other_pixels() {
+    let whole = encoded(ImageFormat::Png);
+    let good = pasted(&whole);
+    let wrong: Vec<usize> = (0..whole.len())
+        .filter(|&at| {
+            let mut damaged = whole.clone();
+            damaged[at] ^= 0x10;
+            let damaged = pasted(&damaged);
+            damaged.is_some() && damaged != good
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} bytes: pasted with a changed byte {wrong:?}",
+        whole.len()
+    );
+}

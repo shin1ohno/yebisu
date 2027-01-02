@@ -153,7 +153,8 @@
   "old": "                return Err(fail(\"image exceeds 128 MiB\"));\n            }\n",
   "new": "                return Err(fail(\"image exceeds 128 MiB\"));\n            }\n            if bytes.len() <= limit {\n                return Ok(Prepared::Image(bytes));\n            }\n",
   "tests": [
-   "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
+   "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
+   "handoff::picture::tests::a_damaged_png_is_never_pasted_with_other_pixels"
   ],
   "items": [
    "dc-log-p8/p8-5.6",
