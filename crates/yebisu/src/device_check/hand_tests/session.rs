@@ -237,8 +237,9 @@ impl<'a> Hand<'a> {
         let control: &'static str = Box::leak(control.to_owned().into_boxed_str());
         self.reads_card();
         for _ in 0..40 {
-            let at = self.ipad.cx.debug_bounds(control);
-            let at = at.unwrap_or_else(|| panic!("{control} is not on the card"));
+            let Some(at) = self.ipad.cx.debug_bounds(control) else {
+                panic!("{control} is not on {:?}", card(&mut self.ipad))
+            };
             let card = self.ipad.cx.debug_bounds("device-check-card");
             // The header and the buttons at the end do not scroll.
             let body = card.map(|card| (card.top() + px(52.), card.bottom() - px(64.)));
@@ -246,7 +247,13 @@ impl<'a> Hand<'a> {
             match body {
                 Some((_, bottom)) if !fixed && at.bottom() > bottom => self.pan(px(-60.)),
                 Some((top, _)) if !fixed && at.top() < top => self.pan(px(60.)),
-                _ => return self.ipad.touch(at.center()),
+                _ => {
+                    self.ipad.touch(at.center());
+                    // The card does what was tapped once no image is on its way any more.
+                    return self.ipad.settles("the button", |ipad| {
+                        ipad.app(|this, _, _| !this.device_check.holds_a_button())
+                    });
+                }
             }
         }
         panic!("{control} stays out of sight");

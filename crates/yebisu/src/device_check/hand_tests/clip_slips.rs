@@ -9,7 +9,7 @@ use crate::{
     edit_menu::EditAction,
 };
 use gpui::{Pixels, Point, TestAppContext};
-use yebisu_check::result::Status;
+use yebisu_check::result::{ClaimResult, Status};
 
 const WORD: &str = "日本語";
 const LINE: &str = "000-abcdefghijk";
@@ -285,6 +285,35 @@ slips! {
         asks_about_the_key(hand, 3);
         taps_keys(hand, &["escape", "escape", "escape", "e"]);
     };
+}
+
+/// The owner begins again while the picture is still on its way: it belongs to the attempt
+/// before, and the next one must not find it.
+#[gpui::test]
+fn a_picture_that_is_on_its_way_spoils_no_new_attempt(cx: &mut TestAppContext) {
+    if alone(concat!(
+        module_path!(),
+        "::a_picture_that_is_on_its_way_spoils_no_new_attempt"
+    )) {
+        let mut results = done("clip.screenshot", cx, |hand| {
+            copies_the_screen(hand);
+            hand.ipad.press("cmd");
+            hand.ipad.press("v");
+            hand.ipad.let_go();
+            hand.finger_on("device-check-again");
+            hand.turn();
+            copies_the_screen(hand);
+            for chord in ["cmd-v", "cmd-shift-v"] {
+                hand.ipad.chord(chord, 66);
+                arrives(hand);
+            }
+        });
+        // Of the first attempt only ⌘V was there, and that came to its end.
+        let failed = |claim: &ClaimResult| claim.status == Status::Fail;
+        assert!(!results.claims.iter().any(failed), "{}", results.log());
+        results.claims.retain(|claim| claim.attempt == 2);
+        holds(&results, &[], &[]);
+    }
 }
 
 /// An owner who sees no letter presses it again. That does not make up for the first one:

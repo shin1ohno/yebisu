@@ -74,6 +74,10 @@ const BREAKS: [Break; 10] = [
 fn again(hand: &mut Hand<'_>) {
     hand.reads_card();
     if matches!(card(&mut hand.ipad), Some(Card::Step(step)) if step.turn != Turn::Preparing) {
+        // Where the settings leave it no room the card is a pill, which opens it.
+        if !hand.offers("device-check-again") && hand.offers("device-check-pill") {
+            hand.finger_on("device-check-pill");
+        }
         hand.finger_on("device-check-again");
     }
 }
