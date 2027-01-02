@@ -81,6 +81,12 @@ class Programs(unittest.TestCase):
         self.assertEqual((set(records), lost, count), ({work.key_of(one) for one in jobs}, 0, 11))
         self.assertTrue(all(one['id'] == jobs[0]['id'] and one['wall'] >= 0 for one in records.values()))
 
+    def test_repeated_questions_are_asked_for_in_every_job_or_in_none(self):
+        fake_lab.install(self.lab)
+        for options, share in (({}, None), ({'repeats': 0.4}, 0.4)):
+            records, _, count = self.run_jobs(plan(3), **options)
+            self.assertEqual(([one.get('repeats') for one in records.values()], count), ([share] * 3, 3))
+
     def test_a_crash_fails_one_design_and_the_rest_goes_on(self):
         fake_lab.install(self.lab, crash=BAD)
         good, bad = plan(6), plan(2, BAD)

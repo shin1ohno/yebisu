@@ -67,7 +67,7 @@ class Truth:
         taps = taps * truth['taps'] * math.exp(own.gauss(0, self.noise / 2))
         wrong = own.random() < truth['errors']
         return {'design': '…', 'task': job['task'], 'device': job['device'], 'person': job['person'],
-                'seed': job['seed'], 'done': True, 'seconds': seconds, 'taps': round(taps * 0.6),
+                'seed': job['seed'], **({'repeats': job['repeats']} if job.get('repeats') else {}), 'done': True, 'seconds': seconds, 'taps': round(taps * 0.6),
                 'keys': round(taps * 0.4), 'scrolls': 0,
                 'errors': {'wrong_answer': int(wrong), 'wrong_agent': 0, 'stray_keys': 0, 'dead_taps': 1, 'wrong_taps': 0},
                 'missed': int(own.random() < truth['missed']), 'notice_seconds': [1.0],

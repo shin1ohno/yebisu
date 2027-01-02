@@ -18,7 +18,7 @@ const WARNING: &str = "This command changes directory before running a version-c
                        which can pick up untrusted hooks or repository configuration from the \
                        target directory. Approve only if you trust it.";
 
-fn shipped() -> Design {
+pub(super) fn shipped() -> Design {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/ux-lab/designs");
     let file = std::fs::read_to_string(format!("{folder}/facts-at-one-place.json"));
     let file = file.unwrap_or_else(|e| panic!("{e}"));
@@ -726,4 +726,57 @@ fn the_tap_that_closes_a_menu_is_not_half_an_answer() {
     closes_over_the_dock("pro11", "sidebar-search");
     closes_over_the_dock("pro11", "shell-more");
     closes_over_the_dock("narrow", "shell-compact-tab-switcher");
+}
+
+/// What decides stands together next to the answers: the folder right above
+/// the command, and what the agent says of it above both. A reason that is too
+/// long to stand still scrolls with the command, as it does without the switch.
+#[test]
+#[ignore = "UX lab"]
+fn a_reason_does_not_come_between_the_folder_and_the_command() {
+    let asks = |why: &str| {
+        let mut ask = run("rm -rf dist", Some("rm -rf dist"));
+        ask.screen[1] = why.into();
+        let end = ask.screen.len() - 1;
+        let runs = "Runs in /home/owner/src/shop";
+        ask.screen.splice(end..end, [runs.into(), String::new()]);
+        ask
+    };
+    let order = |first: bool, why: &str, device: &str| -> Vec<&'static str> {
+        let design = Design {
+            reason_first: first,
+            ..shipped()
+        };
+        let mut screen = boot(design, &alone(asks(why)), device);
+        shot(
+            &mut screen,
+            &format!("reason-{first}-{}-{device}", why.len()),
+        );
+        assert!(answers(&mut screen), "{why}");
+        let card = places(&mut screen, "attention-card")[0];
+        let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
+        let found = ["Because", "/home/owner/src/shop", "rm -rf dist"].map(|words| {
+            let mut texts = look.texts.iter();
+            let on = |text: &&super::sight::SeenText| card.contains(&text.bounds.center());
+            let found = texts.find(|text| on(text) && text.text.contains(words));
+            let found = found.unwrap_or_else(|| panic!("{words} on {device}"));
+            (f32::from(found.bounds.top()), words)
+        });
+        let mut found = found;
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.map(|(_, words)| words).into()
+    };
+    let (why, place, command) = ("Because", "/home/owner/src/shop", "rm -rf dist");
+    let long = "Because the old build is in the way, ".repeat(12);
+    for device in ["pro13", "mini-portrait"] {
+        assert_eq!(
+            order(true, "Because it is old", device),
+            [why, place, command]
+        );
+        assert_eq!(
+            order(false, "Because it is old", device),
+            [place, why, command]
+        );
+    }
+    assert_eq!(order(true, &long, "pro13"), [place, why, command]);
 }

@@ -139,6 +139,7 @@ fn an_answer_waits_for_its_undo_and_is_typed_once() {
         held: Some(due),
         lingers: due,
         failed: None,
+        round: None,
     };
     state.arrive(&[agent("a"), agent("b")], now);
     state.choose(chosen("a"));
@@ -150,7 +151,7 @@ fn an_answer_waits_for_its_undo_and_is_typed_once() {
     assert_eq!(typed[0].to.line.row.identity, agent("b"));
     assert!(state.due(due).is_empty(), "never twice");
     assert!(!state.undo(&agent("b")), "too late");
-    state.prune(due, |_| false);
+    state.prune(due, |_| false, |_| false);
     assert!(state.chosen(&agent("b")).is_none());
 }
 
@@ -167,6 +168,7 @@ fn another_design_starts_over_and_gives_the_terminal_its_keys_back() {
         held: Some(now + Duration::from_secs(9)),
         lingers: now,
         failed: None,
+        round: None,
     });
     state.ask_for_list();
     state.covers = Some((1, Some("a".into())));

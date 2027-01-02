@@ -96,7 +96,7 @@ fn last_words(rows: &[String]) -> String {
 }
 
 fn read(backend: &CoreBackend, address: &str) -> crate::Result<String> {
-    let mut terminal = ask::attach(backend, address, Role::Observer)?;
+    let (mut terminal, _) = ask::attach(backend, address, Role::Observer)?;
     let start = Instant::now();
     while start.elapsed() < ask::PAINT {
         for update in terminal.next(Duration::from_millis(50))? {

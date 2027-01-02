@@ -102,6 +102,9 @@ impl Thing {
     /// Whose it is, as far as it says so: the name, and "space · host".
     /// Nobody when the name is half cut away.
     pub(crate) fn who(&self) -> Who {
+        if let Some(name) = self.shared_name() {
+            return Who { name, place: None };
+        }
         let named = |w: &&Words| knows::state_word(&w.text).is_none();
         if self.words.iter().find(named).is_some_and(|w| !w.whole) || self.headless() {
             return Who::default();
@@ -144,15 +147,30 @@ impl Thing {
     /// A card whose first line lies above the edge of its list: that line ends
     /// with how long the agent has waited, or how far the answer got.
     fn headless(&self) -> bool {
-        let time = |text: &str| match last_word(text) {
-            Some("now" | "Sent" | "Sending…") => true,
-            Some("min" | "h") => {
-                let count = text.split_whitespace().rev().nth(1);
-                count.is_some_and(|count| count.parse::<u32>().is_ok())
-            }
-            _ => false,
-        };
         self.name.starts_with("attention-card-") && !self.words.iter().any(|w| time(&w.text))
+    }
+
+    /// A card for several is nobody's: it is known by what it asks. Each of its
+    /// rows is somebody's.
+    fn shared_name(&self) -> Option<String> {
+        let telling = |w: &&Words| w.text.chars().any(char::is_alphanumeric);
+        match self.does {
+            Does::Card if self.label().ends_with(" agents ask this") => {
+                let words = self.words.iter().filter(|w| !time(&w.text));
+                Some(join(words))
+            }
+            // Its folder stands first and lightest, then the name.
+            Does::Member => {
+                let about = |w: &&Words| telling(w) && !w.text.starts_with("on ");
+                let light = self.words.iter().filter(about).map(|w| w.contrast);
+                let light = light.fold(0.0, f32::max);
+                let first = self.words.iter().find(about)?;
+                let muted = |w: &&Words| about(w) && w.contrast < light * 0.8;
+                let name = self.words.iter().find(muted).unwrap_or(first);
+                Some(name.text.trim().to_owned())
+            }
+            _ => None,
+        }
     }
 
     /// Of "3 waiting · Fix the login page · Next" or "3 left · Fix ..": the
@@ -181,6 +199,18 @@ impl Thing {
 pub(crate) struct Who {
     pub(crate) name: String,
     pub(crate) place: Option<String>,
+}
+
+/// How long somebody has waited, or how far an answer got.
+fn time(text: &str) -> bool {
+    match last_word(text) {
+        Some("now" | "Sent" | "Sending…") => true,
+        Some("min" | "h") => {
+            let count = text.split_whitespace().rev().nth(1);
+            count.is_some_and(|count| count.parse::<u32>().is_ok())
+        }
+        _ => false,
+    }
 }
 
 fn last_word(text: &str) -> Option<&str> {
@@ -424,6 +454,10 @@ impl Picture {
             let mut state = mine.iter().find_map(|w| knows::state_word(&w.text));
             // A card answered a moment ago can keep its place and say "Sent".
             let sent = |w: &Words| matches!(last_word(&w.text), Some("Sent" | "Sending…"));
+            let out = |w: &Words| sent(w) || w.text.trim_end().ends_with("asked alone");
+            if *does == Does::Member && !mine.iter().any(out) {
+                state = Some(State::Waiting);
+            }
             if *does == Does::Next || (*does == Does::Card && !mine.iter().any(sent)) {
                 state = Some(State::Waiting);
             }

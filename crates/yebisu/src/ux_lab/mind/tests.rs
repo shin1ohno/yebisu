@@ -15,6 +15,7 @@ use gpui::{Bounds, Pixels, bounds, point, px, rgb, size};
 
 const GROUND: u32 = 0x101419;
 const TEXT: u32 = 0xd8dee9;
+const MUTED: u32 = 0xacb2bb;
 
 fn area(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     bounds(point(px(x), px(y)), size(px(w), px(h)))
@@ -69,6 +70,7 @@ fn wants(words: &[&str], option: &str) -> Meant {
         after_reading: words.iter().map(|w| (*w).to_owned()).collect(),
         option: Some(option.into()),
         text: None,
+        by_place: false,
     }
 }
 
@@ -410,4 +412,45 @@ fn a_place_is_a_space_and_its_host() {
     assert_eq!(place("billing-api · mini"), known);
     assert_eq!(place("billing-api · mini · /home/owner/src"), known);
     assert_eq!(place("Shown now billing-api · mini"), known);
+}
+
+/// Of a card for several its rows name them, and the card is known by what it
+/// asks: two such cards are two.
+#[test]
+fn a_card_for_several_is_nobody_and_its_rows_are_somebody() {
+    let of = |command: &str, said: &str| {
+        let texts = vec![
+            seen("3 agents ask this", (20.0, 100.0), TEXT, GROUND),
+            seen("2 min", (220.0, 100.0), TEXT, GROUND),
+            seen(command, (20.0, 120.0), TEXT, GROUND),
+            seen("✓", (20.0, 150.0), TEXT, GROUND),
+            seen("shop-fix", (50.0, 150.0), TEXT, GROUND),
+            seen("Fix the login", (135.0, 150.0), MUTED, GROUND),
+            seen(said, (265.0, 150.0), 0xebcb8b, GROUND),
+        ];
+        let rows = [
+            ("attention-card-studio-t2", area(10.0, 90.0, 420.0, 200.0)),
+            ("attention-member-studio-t2", area(15.0, 140.0, 400.0, 44.0)),
+        ];
+        picture(texts, &rows)
+    };
+    let pic = of("make test", " ");
+    let card = pic.find("attention-card-studio-t2");
+    let card = card.unwrap_or_else(|| panic!("no card"));
+    assert_eq!(card.who().name, "3 agents ask this make test");
+    let other = of("make lint", " ");
+    let other = other
+        .find("attention-card-studio-t2")
+        .map(|card| card.who());
+    assert!(other.is_some_and(|other| !other.is(&card.who())));
+    let member = |pic: &Picture| {
+        let member = pic.find("attention-member-studio-t2");
+        member.map(|row| (row.who().name, row.asks()))
+    };
+    let name = "Fix the login".to_owned();
+    assert_eq!(member(&pic), Some((name.clone(), true)));
+    for said in ["asked alone", "Sent"] {
+        let pic = of("make test", said);
+        assert_eq!(member(&pic), Some((name.clone(), false)), "{said}");
+    }
 }

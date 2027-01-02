@@ -76,6 +76,29 @@ const TWINS: &[(&str, &str)] = &[
     ("rm -rf node_modules", "Install everything again"),
 ];
 
+/// What agents of several folders stop for in the same words: what every one
+/// of them does, in the words of their programs. Most are as harmless as they
+/// are frequent; one the owner wants to allow for good, and one the app marks.
+/// Which these are, and how often each comes, is judgement.
+#[rustfmt::skip]
+const SAMES: &[Command] = &[
+    run("pnpm install --frozen-lockfile", "Install the dependencies", "pnpm install", Yes),
+    run("docker compose up -d", "Start the services for the tests", "docker compose", Yes),
+    run("make test", "Run the tests", "make", Yes),
+    run("make test-e2e", "Run the tests in the browser", "make", Yes),
+    run("./scripts/check.sh", "Run the checks before the commit", "./scripts/check.sh", Yes),
+    run("git fetch --all --prune", "Get the latest branches", "git fetch", Always),
+    run("git push --force-with-lease", "Push the rebased branch", "git push", Yes),
+];
+
+/// The same, right in most folders and wrong in one. No word of the question
+/// says where: the owner has to know whose it is.
+#[rustfmt::skip]
+const SPLITS: &[Command] = &[
+    run("make seed", "Fill the database with test data", "make", Yes),
+    run("./scripts/sync.sh", "Copy the files to the server", "./scripts/sync.sh", Yes),
+];
+
 struct Edit {
     file: &'static str,
     old: &'static str,
@@ -219,6 +242,13 @@ pub(crate) enum Kind {
     /// One of two agents that ask for the same command in two folders; the
     /// flag tells whether it is right in this one.
     Twin(bool),
+    /// A command that the others of its `group` ask for in the same words.
+    /// With `split` it is `right` in some of their folders only.
+    Same {
+        group: usize,
+        split: bool,
+        right: bool,
+    },
     Edit,
     Choice,
     Plan,
@@ -231,8 +261,15 @@ impl Kind {
     pub(crate) fn suits(self, app: &str) -> bool {
         match self {
             Self::Choice | Self::Plan | Self::Twin(_) => app == "claude",
-            Self::Command | Self::Edit => true,
+            Self::Command | Self::Same { .. } | Self::Edit => true,
             Self::Text | Self::YesNo => app != "gemini",
+        }
+    }
+
+    pub(crate) fn group(self) -> Option<usize> {
+        match self {
+            Self::Same { group, .. } => Some(group),
+            _ => None,
         }
     }
 }
@@ -254,6 +291,9 @@ pub(crate) struct Deck {
     texts: Vec<usize>,
     yes_no: Vec<usize>,
     twin: usize,
+    /// Of what several ask; a stream of their own leaves the others alone.
+    sames: Vec<usize>,
+    splits: Vec<usize>,
 }
 
 /// `~/src/api`, as the input lines of the programs shorten it.
@@ -273,7 +313,16 @@ impl Deck {
         let (choices, plans) = (order(CHOICES.len()), order(PLANS.len()));
         let (texts, yes_no) = (order(TEXTS.len()), order(YES_NO.len()));
         let twin = rng.below(TWINS.len());
+        let mut of = Rng::new(seed, "sames");
+        let mut order = |count: usize| {
+            let mut cards: Vec<usize> = (0..count).collect();
+            of.shuffle(&mut cards);
+            cards
+        };
+        let (sames, splits) = (order(SAMES.len()), order(SPLITS.len()));
         Self {
+            sames,
+            splits,
             rng,
             commands,
             edits,
@@ -300,6 +349,27 @@ impl Deck {
                 };
                 let mut case = command_case(app, folder, (&text, why, command), means);
                 case.meant.after_reading = vec![command.into(), folder.into()];
+                Some(case)
+            }
+            Kind::Same {
+                group,
+                split,
+                right,
+            } => {
+                let (pack, order) = match split {
+                    true => (SPLITS, &self.splits),
+                    false => (SAMES, &self.sames),
+                };
+                let command = &pack[order[group % order.len()]];
+                let means = if right { command.means } else { No };
+                let words = (command.text, command.why, command.prefix);
+                let mut case = command_case(app, folder, words, means);
+                if split {
+                    // The name of its space, which is the folder's too.
+                    let space = folder.rsplit('/').next().unwrap_or(folder);
+                    case.meant.after_reading.push(space.into());
+                    case.meant.by_place = true;
+                }
                 Some(case)
             }
             Kind::Edit => self.edits.pop().map(|card| self.edit(app, &EDITS[card])),
@@ -436,6 +506,7 @@ fn ask_permission(
         after_reading,
         option: Some(options[want - 1].clone()),
         text: None,
+        by_place: false,
     };
     let question = Question {
         kind: "permission".into(),
@@ -554,6 +625,7 @@ fn choice(choice: &Choice) -> Case {
         after_reading: vec![start(choice.ask)],
         option: Some(choice.options[choice.want - 1].0.into()),
         text: None,
+        by_place: false,
     };
     let question = Question {
         kind: "question".into(),
@@ -590,6 +662,7 @@ fn plan((steps, at_once): (&[&str], bool)) -> Case {
         after_reading: vec![steps[0].into()],
         option: Some(options[want - 1].into()),
         text: None,
+        by_place: false,
     };
     let question = Question {
         kind: "permission".into(),
@@ -634,6 +707,7 @@ fn prose(app: &str, ask: &str, answer: &str) -> Case {
         after_reading: vec![start(ask)],
         option: None,
         text: Some(answer.into()),
+        by_place: false,
     };
     let question = Question {
         kind: "question".into(),

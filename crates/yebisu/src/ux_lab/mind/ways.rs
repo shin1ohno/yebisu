@@ -71,7 +71,10 @@ impl Mind<'_> {
                     Way::Card(card.clone()),
                 ));
             }
-            ways.push((find + self.reach(card.aim) + open, Way::Open(card.clone())));
+            // A card for several opens none of them.
+            if !self.is_shared(card) {
+                ways.push((find + self.reach(card.aim) + open, Way::Open(card.clone())));
+            }
             // Its answers stand under a button that shows the whole question.
             if answers.is_empty()
                 && let Some(whole) = pic.on(card, Does::Whole)

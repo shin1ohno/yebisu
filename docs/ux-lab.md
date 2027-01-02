@@ -93,6 +93,7 @@ One run = one design x task x device x person x seed, one JSON line:
 `YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
 person, seed}` and, when wanted, `name` (what the record calls the design),
 `pictures` (a folder for the first and the last screen), `person_file` (below),
+`repeats` (the share of repeated questions, below),
 `fresh` (the app as a launch leaves it and no practice, as on the comparison page),
 `touches` (adds every touch and step to the record), `film` (`trace.rs`) and
 `measure` (a folder for what the app itself writes down, `measure_check.py`). Each job gets an app
@@ -138,6 +139,19 @@ in English and Japanese. The same seed gives the same fleet.
 | `copy-line` | an identifier in an agent's output | its line is on the clipboard |
 | `open-link` | part of an address in an agent's output | the app opened it |
 | `recover` | the shown host goes away for 8 to 20 s; an agent asks meanwhile | it is answered |
+
+With `repeats` (0 when missing; `tournament.py ... --repeats 0.2`) that share of the
+thirteen questions of `clear-ten` is asked by two or three agents in the very same
+words, all from the start: 3 questions at 0.2, 5 at 0.4, the most there is. They
+take the place of other commands, and the rest of the fleet stays as it is.
+**Nobody knows how many questions of real work are the same**, so results are
+given for several shares and none of them is the result. What agents repeat is
+made up too (`SAMES`, `SPLITS` in `tasks/questions.rs`): of seven commands five are
+harmless, one the owner would allow for good, and one the app marks; in one
+group of four the command is wrong in the folder of its last agent, and only the
+agent's place says so. Real agents often give their own reason for the same
+command; then the questions are not the same, and the share is smaller than
+the share of the commands.
 
 Two agents of `clear-ten` ask for the same command in two folders, right in one
 and wrong in the other. The status report has the words the real integrations
@@ -331,7 +345,28 @@ What a daily user knows beforehand is the same for every design:
 - a name of which a row leaves less than some twelve letters is not enough to
   report an agent: then its place is read too;
 - the page that greets a return is put aside before a task that is no return;
-- a narrow control beside one that closes an agent is left alone if there is another way.
+- a narrow control beside one that closes an agent is left alone if there is another way;
+- whose question it is, where the folder decides and its words do not name it
+  (`Meant::by_place`): from the title, the row that was opened or the card, for one
+  look at it. Who takes the agent for another mostly answers by the command alone;
+- a card for several agents is read from its answers upwards too, every agent on it
+  and then what they ask; who must not have the answer of the others is left out
+  with a tap, and where no answer is for all the card is taken apart. One row in
+  five is taken for the one that was read before it (`overlooks_row`, judgement):
+  this is how a card for several is answered for one that should be refused. On
+  a card of its own nobody overlooks the folder that stands there, so this counts
+  against the shared card alone.
+
+**A question that was answered for another agent a moment ago** costs less in every
+design, and most in those that ask it again and again, as today's app does: it is
+recognised. Its words are passed over 1.9 times as fast as new ones (readers who
+look for something in a text they have just read: 162 and then 85 ms a word; 1.6
+times in ordinary reading), and the thought before the answer is a choice among
+known answers, 0.3 s in place of 1. The last is judgement: judgements of half a
+second get only 12 to 16 % faster the second time, and the keystroke-level model
+drops a thought that the one before has done. The short end is taken, because
+the less the second answer costs, the less a design gains by asking once. Where
+the folder decides, the same command in another folder is no known question.
 
 **What the person does not know** is that a design leaves something out. A card
 that says so ("3 more lines", "…", no answers) is opened. When the folder or the
@@ -353,13 +388,14 @@ the app over (30 s), how many put the software keyboard away before they read
 (0.7), how often the iPad is muted (0.35 to 0.7 by kind; 0.54 of notifications came
 to silent phones), a tone missed (0.05), patience with the screen (1.5 s), the
 fourfold patience with a tap that does nothing, the size a badge must have, the
-slowing of crowded rows, the letters that tell a name, and how many miss what a
-card left out (0.8). A result that turns when one of these is halved or
+slowing of crowded rows, the letters that tell a name, how many miss what a
+card left out (0.8), and a row of a list that is overlooked (0.2). A result that turns when one of these is halved or
 doubled is no result.
 
-**Known failures of every design.** `open-link` cannot be finished where another
+**Known failures of most designs.** `open-link` cannot be finished where another
 agent of the tab prints: the app takes the card of the link away at each change of
-the tab, also of a pane that is not shown, sooner than it can be tapped.
+the tab, also of a pane that is not shown, sooner than it can be tapped. With
+`steady_link` it can.
 
 ## Fitting to the owner
 
@@ -648,6 +684,9 @@ fields of `shell/design.rs`; the others are described there.
 | `risk_mark` | a command that destroys, publishes or runs a download says so in words on red (`core/ask/risk.rs`, which reads it as a shell or PowerShell does: `core/ask/shell.rs`) |
 | `alert`, `status_events` | the request sound, and a flash, when an agent of Herdr 2 begins to wait; its status as soon as the host tells of it |
 | `whole_tab` | an agent opened from a list comes with the other panes of its tab |
+| `same_once` | agents that ask the very same thing share a card (`attention/together.rs`) |
+| `reason_first` | in the facts form the agent's reason stands above the folder, so that the folder is next to the command |
+| `steady_link` | the card of a link stays while its pane shows that link (`terminal_links/steady.rs`) |
 | `agents_first`, `oldest_first`, `by_need`, `host_list`, `ask_on_row` | the sidebar and the rail |
 | `next_bar`, `counts` | who is next, and how many, at every width |
 
@@ -683,6 +722,79 @@ answers stand only beside a question that was shown whole.
 - The mark of `risk_mark` stands on every card and pad, also where the command
   has no room. No mark never means that a command is safe.
 
+### One card for the same question
+
+With `same_once` the card says "3 agents ask this", shows what they ask once, has a
+row for each agent with its folder (and its host, where they differ), and one tap
+on "Yes, for all 3" or "No, for all 3" answers them. The rule is that no wrong answer may
+become easier than with a card for each:
+
+- Only permission prompts share of which every part is known and every row is the
+  same, space for space (`core/ask/together.rs`). In terminals of two widths a short
+  command has the same rows; one that is broken elsewhere is asked alone. The
+  folder may differ and is listed: from the prompt when it names one, else the
+  folder in which the host says the program runs, which a single card does not
+  show at all.
+- Never shared: what has a risk mark, what its program warns of or counts, what a
+  low terminal may have cut, a command that may go on in the next row, a change
+  that is not on the screen (Codex shows none), a folder or a file of which the
+  program cut the path (Claude Code puts "…" in the middle of a long one, and two
+  can look the same), choices, plans and whatever takes words. The lasting
+  answers are never offered.
+- Two hosts can have one short name. Where both are on a card, their rows have
+  the whole address.
+- **Where the folder decides.** `rm -rf dist`, `git clean` and their like are marked, so
+  each is asked for itself. But no list of risks knows `make seed`. So the rows
+  stand between the command and the answers, where no one gets to an answer
+  without passing what tells one folder from the other; what the folders have in
+  common is told once, under the title, where a single card has its place; a tap
+  on a row leaves its agent out, which then asks on a card of its own; and "One by
+  one", at the place of a single card's lasting answers, takes the card apart.
+- Each answer goes the way of a single one: the terminal is read again just before,
+  and one that asks something else by now gets nothing. Its card says so, and how
+  many of the others were answered.
+- A tap never answers an agent that joined the card less than `guard_ms` ago: who
+  joins, leaves or is left out makes the card stand anew, and so does a row that
+  says another folder or host than before.
+- Who was answered and asks the next question is answered at once, also while
+  another agent of the last tap is still on a slow link.
+- A dock over the software keyboard has no room for the list: there each asks for
+  itself. So it does on the dense forms of a card.
+
+What it cannot know: a slip of the finger on such a card is a wrong answer to all
+of them, as likely as one slip and not as three.
+
+**It saves 3 to 4 % of the touches and no time that could be measured.** `clear-ten`,
+four devices and four kinds of person, `facts-at-one-place` with `same_once` against
+the same without it, with the 95 % range; 16 fleets at share 0 and 32 at the
+others. Half of those were new to everybody when they were run, and gave x0.99
+and x1.01 of the time by themselves.
+
+| Share of repeated questions | Time | Touches | Time against 2c5fd08, without it and with it | Touches |
+|---|---|---|---|---|
+| 0 | the same | the same | x0.72 | x0.69 |
+| 0.2 | x0.98 (0.97 to 1.00) | x0.97 (0.96 to 0.99) | x0.71, x0.70 | x0.70, x0.68 |
+| 0.4 | x1.00 (0.97 to 1.02) | x0.96 (0.94 to 0.98) | x0.71, x0.70 | x0.69, x0.66 |
+
+A question known from another agent costs only 2.5 s on the dock (4.3 s in today's
+app), and a shared card for 2.5 agents takes 7.9 s, more than half of it to read
+what they ask and whose folders these are. With a thought that is a sixth shorter
+the second time, in place of two thirds (the other end of what is published), the
+gain is one percent more.
+
+**Its own risk is to allow all without seeing the one that is different.** With a
+person who reads every row no wrong answer came from a shared card, which says
+nothing: such a person cannot make this mistake. With one row in five overlooked,
+15 of these 64 runs had a command that was wrong in one folder, and 2 of the 15
+gave a wrong answer through the shared card: one command was allowed that should
+have been refused, and one the other way round. The same questions on cards of
+their own gave none, where the person never overlooks a folder. How often commands are wrong in one folder (one group in four) and how
+often a row is overlooked are both made up, so this is no rate of errors. It
+does say what the touches are paid with.
+
+`facts-over-the-terminal.json` with it stays behind the dock: x1.02 to x1.06 of its
+time. `reason_first` saves one percent at every share.
+
 The faces of the agents (`face.rs`, `tasks/questions.rs`) are those of Claude
 Code 2.1.358 and Codex 0.180.0, drawn by the programs themselves, and of the
 sources of Gemini CLI, all of December 2026. `core/ask/prompts/` holds the
@@ -717,13 +829,20 @@ that the waiting agents stand in sight below them, and a title with one tap back
 change of the tab's picture (`terminal_links/touch.rs`), so that no link could be
 opened while the other agent of the tab worked.
 
+`designs/facts-once.json` is that design with `same_once`, `reason_first`,
+`steady_link` and `whole_tab`. On 12 fleets where another agent of the tab works, a
+link was opened in 7 runs of `facts-at-one-place`, in 1 with `whole_tab`, and in all
+12 with `steady_link`, with and without `whole_tab`. So `whole_tab` can come back:
+`compare` takes x0.72 of the time and x0.77 of the touches with it, and no other
+task changed.
+
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs`, `ux_lab/facts.rs` and
 `ux_lab/whole.rs` test the cards against hosts, `ux_lab/docked.rs` the design of
-`facts-at-one-place.json` as it is, `ux_lab/switch.rs` the change from one
-screen to the other in the running app, and `ux_lab/measured.rs` what the app
-writes down of itself; `ux_lab::whole::pictures` draws one
-command on a card.
+`facts-at-one-place.json` as it is, `ux_lab/once.rs` the shared card,
+`ux_lab/switch.rs` the change from one screen to the other in the running app, and
+`ux_lab/measured.rs` what the app writes down of itself; `ux_lab::whole::pictures`
+draws one command on a card.
 
 ## In a browser
 

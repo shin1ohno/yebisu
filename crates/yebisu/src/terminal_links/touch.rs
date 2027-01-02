@@ -14,7 +14,8 @@
 //! context of now with it, field by field, and any difference revokes the
 //! card: a stale button or answer can never open a target the screen no
 //! longer shows. The comparison is strict on purpose (plan 3, "Initial
-//! implementation uses strict revision/geometry equality").
+//! implementation uses strict revision/geometry equality"); `steady.rs` says
+//! what of it is enough, for the designs with `steady_link`.
 use super::{
     Link, Refusal, Target, pane_hyperlink_at,
     resolve::{Purpose, Resolved},
@@ -54,6 +55,9 @@ pub(crate) struct Card {
     /// An explicit hyperlink's destination, literal, even when refused.
     pub(crate) destination: Option<String>,
     pub(crate) context: CardContext,
+    /// It stays while its pane shows its link, whatever else changes
+    /// (`steady.rs`); else it goes at every change.
+    pub(crate) steady: bool,
 }
 
 /// Whether the card's destination is proven.
@@ -229,12 +233,16 @@ impl Smoke {
     }
 
     /// Whether `card` may still act: nothing blocks a card, and the context
-    /// read now at its point is the one it was shown in.
+    /// read now at its point is the one it was shown in, or what differs
+    /// does not matter to it.
     fn url_card_current(&self, card: &Card, window: Option<&Window>) -> bool {
         self.url_card_blocker(window).is_none()
-            && self
-                .url_card_context(card.context.point())
-                .is_some_and(|now| now == card.context)
+            && (self.url_card_unchanged(card) || self.url_card_row(card).is_some())
+    }
+
+    fn url_card_unchanged(&self, card: &Card) -> bool {
+        self.url_card_context(card.context.point())
+            .is_some_and(|now| now == card.context)
     }
 
     /// A long press began at `at`: shows a card when a link is there and
@@ -290,6 +298,7 @@ impl Smoke {
             label,
             destination,
             context,
+            steady: crate::shell::design::current().steady_link,
         };
         if card.proof == Proof::Resolving
             && !self.resolve_link(
@@ -403,7 +412,10 @@ impl Smoke {
         let Some(card) = actions.card.take() else {
             return;
         };
-        if !self.url_card_current(&card, Some(window)) {
+        // The menu acts on what is under the press: the link, in its own row.
+        let there =
+            self.url_card_unchanged(&card) || self.url_card_row(&card) == Some(card.context.cell.1);
+        if !self.url_card_current(&card, Some(window)) || !there {
             self.link_status(CHANGED.into());
             self.url_card_receipt("revoked");
             cx.notify();

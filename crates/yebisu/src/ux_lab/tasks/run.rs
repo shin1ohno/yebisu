@@ -45,6 +45,9 @@ pub(crate) struct Job {
     /// owner's; the public ones when missing.
     pub(crate) person_file: Option<String>,
     pub(crate) seed: u64,
+    /// The share of the questions that two agents or more ask in the same
+    /// words (`tasks::make`); 0 when missing.
+    pub(crate) repeats: f64,
     /// The app as a launch leaves it, and no practice with it: so it is on the
     /// comparison page, whose runs the fit of a person is about.
     pub(crate) fresh: bool,
@@ -68,6 +71,8 @@ pub(crate) struct Record {
     device: String,
     person: String,
     seed: u64,
+    #[serde(skip_serializing_if = "is_none")]
+    repeats: f64,
     #[serde(flatten)]
     score: Score,
     /// `trace.rs`; `[ms since the start, what, ms]` for each step.
@@ -75,6 +80,11 @@ pub(crate) struct Record {
     touches: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     did: Option<Value>,
+}
+
+/// A record of a task without repeated questions does not speak of them.
+fn is_none(repeats: &f64) -> bool {
+    *repeats == 0.0
 }
 
 fn failed(what: String) -> crate::Error {
@@ -104,7 +114,7 @@ impl Job {
 
     fn setup(&self) -> crate::Result<Setup> {
         let Some(path) = &self.setup else {
-            let setup = super::make(&self.task, self.seed);
+            let setup = super::make(&self.task, self.seed, self.repeats);
             return setup.ok_or_else(|| failed(format!("no task {}", self.task)));
         };
         serde_json::from_slice(&std::fs::read(path)?).map_err(|e| failed(format!("setup: {e}")))
@@ -335,6 +345,7 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
         device: name,
         person: job.person.clone(),
         seed: job.seed,
+        repeats: job.repeats,
         score,
         touches,
         did,

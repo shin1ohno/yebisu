@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     app::Smoke,
-    core::ask::{Ask, Sent, Shown, names_a_tool},
+    core::ask::{Ask, Choice, Sent, Shown, names_a_tool},
     shell::{
         HerdrKind,
         design::{self, Card, Design, OnScreen, QuestionForm},
@@ -110,11 +110,20 @@ impl CardOf {
         &self.to.line.row.identity
     }
 
+    /// The answers its terminal offers.
+    pub(super) fn choices(&self) -> &[Choice] {
+        self.to.ask.as_ref().map_or(&[], |ask| &ask.choices)
+    }
+
     /// Of all that changes the card's height or what its buttons do.
     pub(super) fn print(&self, expanded: bool) -> u64 {
         let mut hasher = DefaultHasher::new();
         let open = self.phase == Phase::Open;
         (open, &self.refused, &self.to.report, self.words(expanded)).hash(&mut hasher);
+        // Whom a tap would answer.
+        for member in &self.with {
+            member.out.hash(&mut hasher);
+        }
         hasher.finish()
     }
 
@@ -122,6 +131,11 @@ impl CardOf {
     pub(super) fn words(&self, expanded: bool) -> u64 {
         let mut hasher = DefaultHasher::new();
         expanded.hash(&mut hasher);
+        for member in &self.with {
+            control(&member.to.line.row.identity).hash(&mut hasher);
+        }
+        // What the rows say of them: that is what an answer depends on.
+        self.places.hash(&mut hasher);
         if let Some(ask) = &self.to.ask {
             match super::facts::of(&self.to) {
                 Some(facts) => facts.hash(&mut hasher),
@@ -264,11 +278,16 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (id, to) = (card.id(), &card.to);
-        let shown_now = self.shows_agent(id);
+        let shared = card.is_shared();
+        let shown_now = card.is_of(|id| self.shows_agent(id));
         let expanded = look.expanded;
-        let slim = shown_now && design.on_screen == OnScreen::Slim && !expanded;
+        let slim = shown_now && !shared && design.on_screen == OnScreen::Slim && !expanded;
         let form = if expanded { Card::Full } else { design.card };
-        let place = to.line.place(&self.setup.host_name(&id.host));
+        // The rows of a shared card have their places.
+        let place = match shared {
+            true => String::new(),
+            false => to.line.place(&self.setup.host_name(&id.host)),
+        };
         let room = super::inbox::card_room(width);
         let risk = super::facts::risk(to).map(|risk| format!("{}. ", risk.words()));
         let spoken = whole(to).lines.join(" ");
@@ -284,7 +303,7 @@ impl Smoke {
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Group)
-            .aria_label(to.line.shown.clone())
+            .aria_label(card.title())
             .flex()
             .flex_none()
             .flex_col()
@@ -306,7 +325,9 @@ impl Smoke {
             ))
             .children(flash.map(|light| light.rounded(px(radius::CARD))))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.tap_card(&open, line_of_dock, window, cx);
+                if !shared {
+                    this.tap_card(&open, line_of_dock, window, cx);
+                }
             }));
         // VoiceOver reads this part as one button beside the answers; a finger
         // may land anywhere on the card.
@@ -314,17 +335,23 @@ impl Smoke {
         let words = div()
             .id("attention-words")
             .role(Role::Button)
-            .aria_label(format!(
-                "Open {}, {place}, waiting {}: {spoken}",
-                to.line.shown,
-                waited(to.since)
-            ))
+            .aria_label(match shared {
+                true => format!("{}, waiting {}: {spoken}", card.title(), waited(to.since)),
+                false => format!(
+                    "Open {}, {place}, waiting {}: {spoken}",
+                    to.line.shown,
+                    waited(to.since)
+                ),
+            })
             .flex()
             .flex_col()
             .gap(px(metric::TIGHT_GAP))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.tap_card(&open, line_of_dock, window, cx);
+                // Whose terminal it would open nobody can tell.
+                if !shared {
+                    this.tap_card(&open, line_of_dock, window, cx);
+                }
             }));
         let place_line = |words: String| {
             div()
@@ -356,7 +383,7 @@ impl Smoke {
                         .truncate()
                         .text_points(text::NAME)
                         .font_weight(weight::BOLD)
-                        .child(to.line.shown.clone()),
+                        .child(card.title()),
                 )
                 .child(div().flex_1().min_w_0().children(rest.map(place_line)))
                 .child(age)
@@ -437,12 +464,15 @@ impl Smoke {
                 .child(place_in(hidden, super::facts::row(to, design)))
         });
         let wide = room >= super::verbs::WIDE;
+        let members = (form == Card::Full).then(|| self.members(card, design, cx));
+        let members = members.flatten();
         let known = (form == Card::Full).then_some(to);
         let known = known.and_then(|to| super::facts::Form::of(to, design, room, expanded));
         if let Some(form) = known {
             let rest = self.rest(card, &form.shown(), look, cx);
             // The name comes first where both have no room.
             let (beside, below) = match wide {
+                _ if shared => (None, self.common_place(card, design)),
                 true => (Some(place), None),
                 false => (None, Some(place_line(place).flex_none())),
             };
@@ -454,7 +484,7 @@ impl Smoke {
                         .children(below)
                         .child(form.head(design))
                         .children(place_row)
-                        .child(within(form.draw(design))),
+                        .child(within(form.draw(design).children(members))),
                 )
                 .children(rest.map(|rest| div().flex().flex_none().justify_end().child(rest)))
                 .children(refused)
@@ -480,6 +510,7 @@ impl Smoke {
                 };
                 // In the facts form the place is where that form has it.
                 let (beside, above, below) = match design.question_form {
+                    _ if shared => (None, self.common_place(card, design), None),
                     QuestionForm::Whole => (None, None, Some(row(Some(place_line(place))))),
                     QuestionForm::Facts if wide => (Some(place), None, None),
                     QuestionForm::Facts => (None, Some(place_line(place).flex_none()), None),
@@ -498,7 +529,7 @@ impl Smoke {
                             .children(above)
                             .children(mark)
                             .children(place_row)
-                            .child(within(lines(shown.lines).flex_none())),
+                            .child(within(lines(shown.lines).flex_none().children(members))),
                     )
                     .children(below)
                     .children(refused)
@@ -540,7 +571,7 @@ impl Smoke {
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(weight::BOLD)
-                                    .child(to.line.shown.clone()),
+                                    .child(card.title()),
                             )
                             .children(super::facts::marked(to)),
                     )

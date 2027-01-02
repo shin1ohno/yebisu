@@ -25,6 +25,7 @@ mod fitting;
 mod inbox;
 mod label;
 mod state;
+mod together;
 pub(in crate::shell) mod verbs;
 pub(crate) mod view;
 
@@ -73,6 +74,11 @@ struct CardOf {
     phase: Phase,
     /// Why the last answer did not arrive.
     refused: Option<String>,
+    /// All who ask the very same thing; empty for one alone. Then `to` is the
+    /// first of them, and asks without its folder.
+    with: Vec<together::Member>,
+    /// Where they are, as their rows say it.
+    places: together::Places,
 }
 
 impl Smoke {
@@ -149,6 +155,13 @@ impl Smoke {
         blocked.map(|(_, reason)| reason.clone())
     }
 
+    /// How far the last answer to an agent got, also when it waits no more.
+    fn sent_to(&self, id: &AgentIdentity) -> Option<Sent> {
+        let (_, address) = split_pane_identity(&id.pane);
+        let view = self.terminal_for(&id.host, id.kind)?;
+        view.core.as_ref()?.answered(address)
+    }
+
     /// The cards to draw, top to bottom: who waits, and answered cards that
     /// keep their place.
     fn attention_cards(&mut self) -> Vec<CardOf> {
@@ -159,8 +172,18 @@ impl Smoke {
             let of = waiting.iter().find(|to| to.line.row.identity == *id);
             of.is_some_and(|to| to.sent == Some(Sent::Sending))
         };
+        let asked = self.shell.attention.sharing.asked();
+        let news = asked.filter_map(|id| Some((id.clone(), self.sent_to(id)?)));
+        let news: Vec<(AgentIdentity, Sent)> = news.collect();
         let attention = &mut self.shell.attention;
-        attention.prune(now, sending);
+        attention.sharing.hears(&news);
+        // `waiting` is from before the finger came down, `news` is from now.
+        let asks_again = |id: &AgentIdentity| {
+            let asks = |to: &&Waiting| to.line.row.identity == *id && to.sent.is_none();
+            let asks = waiting.iter().find(asks).is_some_and(|to| to.ask.is_some());
+            asks && !news.iter().any(|(of, _)| of == id)
+        };
+        attention.prune(now, sending, asks_again);
         let mut cards: Vec<(u64, CardOf)> = waiting
             .into_iter()
             .filter_map(|to| {
@@ -170,32 +193,49 @@ impl Smoke {
                 let held = chosen.is_some_and(|chosen| chosen.held.is_some());
                 let failed = chosen.and_then(|chosen| chosen.failed.clone());
                 let key = chosen.map(|chosen| chosen.key.clone()).unwrap_or_default();
+                // The others of its card have no answer yet.
+                let busy = chosen.is_some_and(|chosen| attention.sharing.is_busy(chosen.round));
                 let (phase, refused) = match &to.sent {
                     _ if held => (Phase::Held(key), None),
                     _ if failed.is_some() => (Phase::Open, failed),
                     Some(Sent::Refused(why)) => (Phase::Open, Some(why.clone())),
                     // Drawn below while it lingers.
                     _ if chosen.is_some_and(|chosen| chosen.lingers > now) => return None,
-                    Some(Sent::Delivered) => return None,
+                    Some(Sent::Delivered) if !busy || design.leave_at_once => return None,
                     Some(Sent::Sending) if design.leave_at_once => return None,
-                    Some(Sent::Sending) => (Phase::Answered(key), None),
+                    Some(Sent::Sending | Sent::Delivered) => (Phase::Answered(key), None),
                     None => (Phase::Open, None),
                 };
-                Some((rank, CardOf { to, phase, refused }))
+                let card = CardOf {
+                    to,
+                    phase,
+                    refused,
+                    with: Vec::new(),
+                    places: together::Places::default(),
+                };
+                Some((rank, card))
             })
             .collect();
+        for (_, card) in &mut cards {
+            if let Some(why) = card.refused.take() {
+                card.refused = Some(attention.sharing.tells(card.id(), why));
+            }
+        }
         let drawn: Vec<AgentIdentity> = cards
             .iter()
             .map(|(_, card)| card.to.line.row.identity.clone())
             .collect();
         let lingering = attention
             .lingering(now)
+            .filter(|chosen| !design.leave_at_once || chosen.lingers > now)
             .filter(|chosen| !drawn.contains(&chosen.to.line.row.identity));
         cards.extend(lingering.map(|chosen| {
             let card = CardOf {
                 to: chosen.to.clone(),
                 phase: Phase::Answered(chosen.key.clone()),
                 refused: None,
+                with: Vec::new(),
+                places: together::Places::default(),
             };
             (chosen.rank, card)
         }));
@@ -206,11 +246,30 @@ impl Smoke {
     /// Answers a card: the key goes to that agent only, and only while its
     /// terminal still shows the question the card showed (`core/ask.rs`).
     pub(crate) fn answer_waiting(&mut self, to: &Waiting, key: &str, cx: &mut Context<Self>) {
+        if self.takes_tap(&to.line.row.identity) {
+            self.take_answer((to, key), None, cx);
+        }
+    }
+
+    /// Whether the card of `id` stood long enough to be meant, and was read.
+    fn takes_tap(&mut self, id: &AgentIdentity) -> bool {
+        let guard = Duration::from_millis(design::current().guard_ms);
+        let attention = &mut self.shell.attention;
+        attention.finger_up();
+        attention.stands(id, guard, Instant::now()) && !attention.reads_on(id)
+    }
+
+    /// Types the answer, or holds it for an Undo; `round` tells a tap that
+    /// answers others as well.
+    fn take_answer(
+        &mut self,
+        (to, key): (&Waiting, &str),
+        round: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let design = design::current();
         let now = Instant::now();
         let id = &to.line.row.identity;
-        self.shell.attention.finger_up();
-        let guard = Duration::from_millis(design.guard_ms);
         let Some((rank, _)) = self.shell.attention.first(id) else {
             return;
         };
@@ -221,8 +280,7 @@ impl Smoke {
             .attention
             .chosen(id)
             .is_some_and(|chosen| chosen.held.is_some() || (chosen.failed.is_none() && !back));
-        let attention = &self.shell.attention;
-        if answered || !attention.stands(id, guard, now) || attention.reads_on(id) {
+        if answered {
             return;
         }
         self.measure_answer(id);
@@ -236,6 +294,7 @@ impl Smoke {
             held,
             lingers: now + undo + linger,
             failed: None,
+            round,
         });
         match held {
             Some(_) => self.wake_attention(undo, cx),

@@ -23,6 +23,7 @@ struct Job {
     /// Whose fleet to show.
     task: String,
     seed: u64,
+    repeats: f64,
     seconds: f64,
     taps: Vec<String>,
     out: String,
@@ -35,6 +36,7 @@ impl Default for Job {
             device: serde_json::Value::Null,
             task: "clear-ten".into(),
             seed: 1,
+            repeats: 0.0,
             seconds: 6.0,
             taps: Vec::new(),
             out: ".".into(),
@@ -97,7 +99,8 @@ fn look() {
         .map(|text| serde_json::from_str(&text).unwrap_or_else(|e| panic!("job: {e}")))
         .unwrap_or_default();
     super::choose(&job.design).unwrap_or_else(|e| panic!("design: {e}"));
-    let setup = tasks::make(&job.task, job.seed).unwrap_or_else(|| panic!("no task {}", job.task));
+    let setup = tasks::make(&job.task, job.seed, job.repeats)
+        .unwrap_or_else(|| panic!("no task {}", job.task));
     let device = run::device(&job.device).unwrap_or_else(|e| panic!("{e}"));
     let mut screen = Screen::boot(&setup.fleet, device).unwrap_or_else(|e| panic!("{e}"));
     screen.hands.wait(Duration::from_secs_f64(job.seconds));

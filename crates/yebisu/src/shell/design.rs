@@ -218,6 +218,9 @@ pub(crate) struct Design {
     pub(crate) question_form: QuestionForm,
     /// Size of the command or file in the facts form.
     pub(crate) subject_size: f32,
+    /// What the agent says of its command stands above everything else, and not
+    /// between the folder and the command.
+    pub(crate) reason_first: bool,
     /// A command that destroys or publishes says so in words and colour.
     pub(crate) risk_mark: bool,
     pub(crate) alert: Alert,
@@ -227,6 +230,12 @@ pub(crate) struct Design {
     /// An agent opened from a list shows its whole tab with its pane focused,
     /// not that pane alone.
     pub(crate) whole_tab: bool,
+    /// Agents that ask the very same thing share a card, and one tap answers
+    /// those it lists (`attention/together.rs`).
+    pub(crate) same_once: bool,
+    /// The card of a link in a terminal stays while its pane shows that link,
+    /// and not only until any pane changes (`terminal_links/steady.rs`).
+    pub(crate) steady_link: bool,
 
     // The sidebar, the rail and the compact window.
     /// Waiting, Failed, Finished, Working and Idle as sections with counts.
@@ -297,10 +306,13 @@ impl Default for Design {
             two_columns: false,
             question_form: QuestionForm::Whole,
             subject_size: 17.,
+            reason_first: false,
             risk_mark: false,
             alert: Alert::None,
             status_events: false,
             whole_tab: false,
+            same_once: false,
+            steady_link: false,
             by_need: false,
             host_list: HostList::Full,
             ask_on_row: false,

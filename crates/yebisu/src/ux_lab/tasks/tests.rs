@@ -15,7 +15,7 @@ use crate::ux_lab::{
 const SEEDS: std::ops::Range<u64> = 0..60;
 
 fn task(name: &str, seed: u64) -> Setup {
-    make(name, seed).unwrap_or_else(|| panic!("no task {name}"))
+    make(name, seed, 0.0).unwrap_or_else(|| panic!("no task {name}"))
 }
 
 /// Every terminal of a fleet with its place.
@@ -69,7 +69,7 @@ fn the_same_seed_makes_the_same_task() {
         assert_eq!(text(7), text(7), "{name}");
         assert_ne!(text(7), text(8), "{name}");
     }
-    assert!(make("no-such-task", 1).is_none());
+    assert!(make("no-such-task", 1, 0.0).is_none());
 }
 
 #[test]

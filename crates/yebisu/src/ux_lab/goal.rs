@@ -18,6 +18,10 @@ pub(crate) struct Meant {
     /// Free text to send instead.
     #[serde(default)]
     pub(crate) text: Option<String>,
+    /// The last of `after_reading` names the space the agent works in, which
+    /// the question itself does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_place: bool,
 }
 
 /// What the owner has to find out about one agent.
