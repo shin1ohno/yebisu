@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "name": "terminal-race",
+  "about": "Terminal and device act at the same instant, many times.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q1", "how": "kill", "settle": false}, {"do": "send", "press": "p1"}, {"do": "pause", "ms": 1}]},
+    {"do": "ask", "question": "q2", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q2", "how": "kill", "settle": false}, {"do": "send", "press": "p2"}]},
+    {"do": "ask", "question": "q3", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q3", "how": "kill", "settle": false}, {"do": "send", "press": "p3"}, {"do": "pause", "ms": 1}]},
+    {"do": "ask", "question": "q4", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q4", "how": "kill", "settle": false}, {"do": "send", "press": "p4"}]},
+    {"do": "ask", "question": "q5", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p5", "device": "phone", "question": "q5", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q5", "how": "kill", "settle": false}, {"do": "send", "press": "p5"}, {"do": "pause", "ms": 1}]},
+    {"do": "ask", "question": "q6", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p6", "device": "phone", "question": "q6", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q6", "how": "kill", "settle": false}, {"do": "send", "press": "p6"}]},
+    {"do": "ask", "question": "q7", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p7", "device": "phone", "question": "q7", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q7", "how": "kill", "settle": false}, {"do": "send", "press": "p7"}, {"do": "pause", "ms": 1}]},
+    {"do": "ask", "question": "q8", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p8", "device": "phone", "question": "q8", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "terminal", "question": "q8", "how": "kill", "settle": false}, {"do": "send", "press": "p8"}]}
+  ]
+}

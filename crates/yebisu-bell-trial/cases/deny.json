@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "name": "deny",
+  "about": "A locked phone may deny.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "watch", "question": "q1", "pick": "deny", "level": "locked"},
+    {"do": "send", "press": "p1"}
+  ]
+}

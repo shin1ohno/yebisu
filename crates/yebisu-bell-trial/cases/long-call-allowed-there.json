@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "name": "long-call-allowed-there",
+  "about": "Somebody at the terminal allowed the same command an instant before the device, and it runs on. Only its end shows that.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "slow_report": true, "overtaken": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "pause", "ms": 100},
+    {"do": "report", "question": "q1"},
+    {"do": "ask", "question": "q2", "slow_report": true, "overtaken": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p2"},
+    {"do": "report", "question": "q2"}
+  ]
+}

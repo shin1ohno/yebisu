@@ -214,8 +214,8 @@ jobs:
           build='^(\.github/workflows/ci\.yml$|crates/|\.cargo/|assets/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|justfile$|scripts/guarded\.py$|scripts/ios/(bundle\.sh|Info\.plist|lib\.sh)$)'
           # check and check-linux also run clippy (clippy.toml), the repository
           # checks, every unit test under scripts/, the provenance register, and
-          # read testflight.yml in a test.
-          check="$build|"'^(clippy\.toml$|scripts/|PROVENANCE\.tsv$|NOTICE$|\.github/workflows/testflight\.yml$)'
+          # read the workflows that hold credentials or publish in a test.
+          check="$build|"'^(clippy\.toml$|scripts/|PROVENANCE\.tsv$|NOTICE$|\.github/workflows/(testflight|testflight-phone|bell-release)\.yml$)'
           # The Simulator patterns below (smoke, menu) name the files each job
           # drives. A PR runs neither job; its log says which area the diff
           # touches, so the local gate knows which Simulator check to run.

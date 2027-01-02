@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "name": "labels",
+  "about": "Labels that are too long or hold hidden characters are cut and cleaned on the card; the agent gets its own ones back.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "choose", "questions": [{"question": "Which way, {mark}?", "header": "Way", "options": ["long option long option long option long option long option long option long option long option long option long option long option long option one", "long option long option long option long option long option long option long option long option long option long option long option long option two", "Ri​ght ‮side", "Tab\there"]}]}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": {"options": [["long option long option long option long option long option long option long option long option long option long option long option long option two"]]}, "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "choose", "questions": [{"question": "Which way, {mark}?", "header": "Way", "options": ["Ri​ght ‮side", "Tab\there"]}]}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": {"options": [["Ri​ght ‮side"]]}, "level": "needed"},
+    {"do": "send", "press": "p2"}
+  ]
+}
