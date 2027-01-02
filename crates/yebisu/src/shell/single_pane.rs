@@ -24,6 +24,11 @@ use std::{
 
 #[path = "compact/mod.rs"]
 pub(in crate::shell) mod compact;
+mod unzoom;
+
+/// A stacked pane lower than this many rows of text is not worth its frame;
+/// with it, the split is what the person made and stays (#1962).
+const SPLIT_MIN_ROWS: f32 = 5.;
 
 /// How long a sent Zoom or Release may stay unconfirmed before it is sent
 /// again (a request the daemon dropped must not leave two panes in a narrow
@@ -80,6 +85,8 @@ struct Shown {
 pub(crate) struct SinglePaneState {
     compact: compact::CompactState,
     forced: BTreeMap<(String, u64), Forced>,
+    /// The tabs as last shown, for a zoom that a person takes away.
+    seen: BTreeMap<(String, u64), unzoom::Seen>,
     shown: Option<Shown>,
     /// A redraw was asked for because the column had no measured width yet.
     waiting_for_width: bool,
@@ -152,6 +159,8 @@ impl SinglePaneState {
     pub(crate) fn retain_tabs(&mut self, host: &str, tabs: &[u64]) {
         self.forced
             .retain(|(h, tab), _| h != host || tabs.contains(tab));
+        self.seen
+            .retain(|(h, tab), _| h != host || tabs.contains(tab));
     }
 
     /// Notes that a Zoom or Release went out for a tab with `panes` panes.
@@ -184,6 +193,7 @@ impl SinglePaneState {
 ///
 /// - Narrow column, two or more panes, not zoomed: `Zoom`, once (a request
 ///   already out, or given up on, for this pane count is not repeated).
+///   A tab whose zoom a person took away is left split (`unzoom.rs`).
 /// - Wide column, zoomed, and the zoom is the one yebisu set: `Release`,
 ///   once. A zoom the user set stays.
 pub(crate) fn herdr1_zoom_request(
@@ -200,7 +210,8 @@ pub(crate) fn herdr1_zoom_request(
             let asked = entry.is_some_and(|e| {
                 matches!(e.phase, Phase::Zooming | Phase::GaveZoom) && e.panes == pane_count
             });
-            (!zoomed && !asked).then_some(ZoomRequest::Zoom)
+            let theirs = state.unzoomed(host, tab);
+            (!zoomed && !asked && !theirs).then_some(ZoomRequest::Zoom)
         }
         PaneMode::Single => None,
         PaneMode::Split => {
@@ -531,12 +542,14 @@ impl Smoke {
             return;
         };
         let (view, tabs) = (focused_tab(snapshot), tab_keys(snapshot));
+        let boot = snapshot.boot_id.clone();
         let Some(view) = view else {
             return;
         };
         let now = Instant::now();
         let state = &mut self.shell.single_pane;
         state.retain_tabs(&host, &tabs);
+        let ours = state.releases(&host, view.key);
         state.observe(&host, view.key, view.zoomed, now);
         let held_split = state
             .entry(&host, view.key)
@@ -568,6 +581,9 @@ impl Smoke {
         self.shell
             .single_pane
             .column_changed(&host, view.key, mode == PaneMode::Single);
+        self.shell
+            .single_pane
+            .watch_zoom((&host, &boot), view, column_width, ours);
         self.record_layout(&host, view, column_width, mode);
         if self.auto_zoom_would_discard_input() {
             return;
@@ -623,10 +639,10 @@ impl Smoke {
                 .terminal
                 .geometry
                 .minimum_split_width(&surface, TERMINAL_MIN_WIDTH),
-            minimum_height: self
-                .terminal
-                .geometry
-                .minimum_split_height(&surface, TERMINAL_MIN_HEIGHT),
+            minimum_height: self.terminal.geometry.minimum_split_height(
+                &surface,
+                SPLIT_MIN_ROWS * self.terminal.geometry.cell_height,
+            ),
         }
     }
 
