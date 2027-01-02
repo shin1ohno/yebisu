@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "name": "lasting-permission",
+  "about": "A permission that outlives the question needs presence.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow_more", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q1", "pick": "allow_more", "level": "presence", "sign_with": "everyday"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q1", "pick": "allow_more", "level": "presence"},
+    {"do": "send", "press": "p3"}
+  ]
+}

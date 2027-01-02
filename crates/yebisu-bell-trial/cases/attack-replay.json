@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "name": "attack-replay",
+  "about": "A recorded answer is sent again: at once, for the next question, and after a restart.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "send", "press": "p1"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked", "alter": {"question": "q1"}},
+    {"do": "send", "press": "p2"},
+    {"do": "restart", "how": "kill"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q3", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "send", "press": "p1"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p3"}
+  ]
+}

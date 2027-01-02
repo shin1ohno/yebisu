@@ -469,15 +469,17 @@ pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
     app.terminal.open = true;
 }
 
+/// Returns once the view has painted a frame of the size it last asked for.
+/// The inbox can be ahead of the view: input ready by the inbox alone turns
+/// unready at the next paint, which syncs it with the view's older frame, and
+/// stays so until a poll, which the test clock never fires.
 pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         view.update(cx, |app, cx| {
             app.poll_terminal(cx);
-            app.refresh_terminal_input();
+            cx.notify();
         });
-        // Drawing can ask the peer for another size, and the terminal is not
-        // ready again until the peer has it.
         cx.run_until_parked();
         if view.read_with(cx, |app, _| {
             app.terminal.input.ready && !app.row_tabs().is_empty()

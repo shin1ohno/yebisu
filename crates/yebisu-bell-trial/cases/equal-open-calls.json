@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "name": "equal-open-calls",
+  "about": "An agent asks twice about the same command before anybody has answered. Somebody at the terminal lets one of them run, and it runs on: that card goes away, and the other can still be answered, or just stays.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "terminal", "question": "q2", "how": "started", "settle": true},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q3", "agent": "b", "mark": "other", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q4", "agent": "b", "mark": "other", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "terminal", "question": "q3", "how": "started", "settle": true}
+  ]
+}

@@ -1,6 +1,6 @@
 # TestFlight 配布
 
-SH1-170 の TestFlight 経路は `.github/workflows/testflight.yml` です。`main` を選んだ手動実行（`workflow_dispatch`）だけで、Rust の release device bundle をビルドし、App Store 配布署名を付け、App Store Connect にアップロードします。タグの push では動きません。PR、タグ、その他のブランチでは署名ジョブを実行しません。既存の CI workflow は変更していません。
+SH1-170 の TestFlight 経路は `.github/workflows/testflight.yml` です。`main` を選んだ手動実行（`workflow_dispatch`）だけで、Rust の release device bundle をビルドし、App Store 配布署名を付け、App Store Connect にアップロードします。タグの push では動きません。PR、タグ、その他のブランチでは署名ジョブを実行しません。既存の CI workflow は変更していません。iPhone・iPad・Apple Watch の別アプリ（`com.shin1ohno.yebisu.phone`）は [testflight-phone.md](testflight-phone.md) です。
 
 ## 所有者の準備
 

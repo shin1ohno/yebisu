@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "name": "prompt-while-waiting",
+  "about": "The person types a new prompt while the question waits. That answers nothing: the question stays open.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "terminal", "question": "q1", "how": "new_prompt"},
+    {"do": "pause", "ms": 100},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p2"}
+  ]
+}

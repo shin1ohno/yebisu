@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "name": "link-cut",
+  "about": "The way to the linked host is cut. What the device is told then is final, and the terminal goes on alone.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "link", "how": "cut"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q3", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "terminal", "question": "q2", "how": "tool_ran"},
+    {"do": "link", "how": "mend"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q1", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p3"},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "send", "press": "p4"}, {"do": "link", "how": "cut"}]},
+    {"do": "link", "how": "mend"},
+    {"do": "send", "press": "p4"},
+    {"do": "ask", "question": "q4", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p5", "device": "phone", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p5"}
+  ]
+}

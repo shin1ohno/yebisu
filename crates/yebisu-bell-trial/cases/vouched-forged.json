@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "name": "vouched-forged",
+  "about": "Signatures that are none of a person at a known device let nobody in.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "tablet", "kind": "tablet", "late": true},
+    {"name": "other", "kind": "phone", "late": true}
+  ],
+  "steps": [
+    {"do": "pair", "device": "tablet"},
+    {"do": "pair", "device": "other"},
+    {"do": "ask", "question": "q1", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p0", "device": "tablet", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "endorse", "device": "tablet", "by": "phone", "how": "everyday"},
+    {"do": "endorse", "device": "tablet", "by": "phone", "how": "stranger"},
+    {"do": "endorse", "device": "tablet", "by": "phone", "how": "other_hub"},
+    {"do": "endorse", "device": "tablet", "by": "phone", "how": "other_keys"},
+    {"do": "send", "press": "p0"},
+    {"do": "endorse", "device": "tablet", "by": "other", "how": "honest"},
+    {"do": "press", "press": "p1", "device": "tablet", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "restart_linked", "how": "terminate"},
+    {"do": "ask", "question": "q2", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p2", "device": "tablet", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p2"},
+    {"do": "endorse", "device": "other", "by": "phone", "how": "honest"},
+    {"do": "press", "press": "p3", "device": "tablet", "question": "q2", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p3"}
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "about": "sealed = one-time public key (65) || nonce (12) || AES-256-GCM text and tag, in base64url. Nothing under `refused` opens.",
+  "cases": [
+    {
+      "info": "yebisu-bell-alert-v1",
+      "name": "alert",
+      "plaintext": "{\"body\":\"許可しますか？ 🔔\"}",
+      "sealed": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccEAAQIDBAUGBwgJCgvgN4bmrPdo_WHSVbTVQW1Z2rDR7Bw1kvW7tm2jQjsh7OmjhWyJMCLncDSjcIhfYX0qOZDl3A"
+    },
+    {
+      "info": "yebisu-bell-activity-v1",
+      "name": "activity",
+      "plaintext": "{\"body\":\"許可しますか？ 🔔\"}",
+      "sealed": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccEAAQIDBAUGBwgJCguxmhuU0HlvNIzD9ixLNYP-Burzz7wpx_pRYmDq4ISbXtoUFA8N3CMmhQ8o_tcyH5MTI9-U4g"
+    },
+    {
+      "info": "yebisu-bell-alert-v1",
+      "name": "empty",
+      "plaintext": "",
+      "sealed": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccEAAQIDBAUGBwgJCgs_ebVg7ATCpJQK6AMee-GT"
+    }
+  ],
+  "device": {
+    "private_hex": "f0f668bf610e5cf9f11d2aa50f924ada10797100e8f05de085842ddb6370a867",
+    "public": "BOwrCnT1T1naV_UyfjD2FOx6yfyA2ZAMZU-TSvHQN1QM58BYHTmmdQ5DlyrKTZ63gnRw_DNdAXkc9XsRhEDBs7I"
+  },
+  "ephemeral": {
+    "private_hex": "8341425cafede9d24b0599aefdfdeff1c1526ed75b07217eb99bf8c0b7498b81",
+    "public": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccE"
+  },
+  "nonce_hex": "000102030405060708090a0b",
+  "refused": [
+    {
+      "info": "yebisu-bell-alert-v1",
+      "name": "last byte changed",
+      "sealed": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccEAAQIDBAUGBwgJCgvgN4bmrPdo_WHSVbTVQW1Z2rDR7Bw1kvW7tm2jQjsh7OmjhWyJMCLncDSjcIhfYX0qOZDl3Q"
+    },
+    {
+      "info": "yebisu-bell-alert-v1",
+      "name": "one byte short",
+      "sealed": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccEAAQIDBAUGBwgJCgvgN4bmrPdo_WHSVbTVQW1Z2rDR7Bw1kvW7tm2jQjsh7OmjhWyJMCLncDSjcIhfYX0qOZDl"
+    },
+    {
+      "info": "yebisu-bell-activity-v1",
+      "name": "an alert as an activity",
+      "sealed": "BJp4HKbQVafzDQyf-Hk2xzn2gW719ecrS5RkBLChqDsqwZ-EKUXqK_ZaoWSbKwL_eYVMjV7PzUA4YuipfqZsccEAAQIDBAUGBwgJCgvgN4bmrPdo_WHSVbTVQW1Z2rDR7Bw1kvW7tm2jQjsh7OmjhWyJMCLncDSjcIhfYX0qOZDl3A"
+    }
+  ]
+}

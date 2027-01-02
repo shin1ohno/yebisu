@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "name": "pushes-lost",
+  "about": "No push arrives; the person opens the app and answers there.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "hold", "device": "phone"},
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "release", "device": "phone", "order": "lost"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"}
+  ]
+}

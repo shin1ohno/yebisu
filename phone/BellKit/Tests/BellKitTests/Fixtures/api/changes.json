@@ -1,0 +1,48 @@
+{
+ "base": "main",
+ "files": [
+  {
+   "added": 1,
+   "lines": [
+    {
+     "kind": "hunk",
+     "new": null,
+     "old": null,
+     "text": "@@ -1,3 +1,3 @@"
+    },
+    {
+     "kind": "context",
+     "new": 1,
+     "old": 1,
+     "text": "fn main() {"
+    },
+    {
+     "kind": "removed",
+     "new": null,
+     "old": 2,
+     "text": "    old();"
+    },
+    {
+     "kind": "added",
+     "new": 2,
+     "old": null,
+     "text": "\tnew();\u202e"
+    }
+   ],
+   "path": "src/\u8a2d\u5b9a.rs",
+   "removed": 1,
+   "status": "modified",
+   "truncated": false
+  },
+  {
+   "added": 0,
+   "lines": [],
+   "path": "a.png",
+   "removed": 0,
+   "status": "untracked",
+   "truncated": true
+  }
+ ],
+ "total": 4,
+ "truncated": true
+}

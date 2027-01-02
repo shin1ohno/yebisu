@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>手元で答える yebisu</title>
+<meta name="claude:search" content="Try-it page for yebisu-bell: a terminal agent's question appears on an iPhone Lock Screen, an Apple Watch and the phone app, and the person answers it there. The host's real decision program runs in the page. The Apple key steps are at the top; test numbers, open decisions and what is unproven follow. Gold ground, black devices.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;600&family=Zen+Kaku+Gothic+New:wght@400;500;700;900&display=swap">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+
+<header class="band gold">
+  <div class="wide lead">
+    <div>
+      <h1>閉じたiPadの代わりに、手元で答える</h1>
+      <p>エージェントの質問をiPhone、iPad、Apple Watchに届け、その場の答えをホストへ返す仕組みの試用ページです。下の端末は画面だけの模型ですが、質問の封印、署名の確認、古い答えの拒否は、ホストで動くプログラムと同じコードがこのページの中で実行しています。</p>
+      <p id="phase"></p>
+    </div>
+    <nav class="scroll" aria-label="ページ内">
+      <a href="#key">通知用キー</a><a href="#try">試す</a><a href="#screens">アプリの画面</a><a href="#numbers">試験の数字</a><a href="#asks">残りのお願い</a><a href="#unproven">未確認のこと</a>
+    </nav>
+  </div>
+</header>
+
+<section class="band paper" id="key">
+  <div class="wide two">
+    <div>
+      <h2>最初にお願いしたいこと：Appleの通知用キー</h2>
+      <p>所要は約5分です。このキーで、あなたのホストからAppleへ直接通知を送ります。<strong>ファイルの中身を、チャット、リポジトリ、このページのどこにも貼らないでください。</strong></p>
+      <ol class="steps">
+        <li><a href="https://developer.apple.com/account/resources/authkeys/list">developer.apple.com の Keys</a> を開きます（Account Holder か Admin のApple Account）。</li>
+        <li>左上の <b>＋</b> を押し、<b>Key Name</b> に <code>yebisu bell</code> と入れます。</li>
+        <li><b>Apple Push Notifications service (APNs)</b> にチェックを入れ、その横の <b>Configure</b> を押します。</li>
+        <li>環境は <b>Production</b>、キーの種類は <b>Team Scoped</b> を選んで保存します。TestFlight版はProductionの通知を使います。</li>
+        <li><b>Continue</b> を押し、内容を見て <b>Confirm</b>、<b>Download</b>、<b>Done</b> の順に押します。ダウンロードは1回しかできません。画面の <b>Key ID</b>（10文字）を控えます。</li>
+        <li>通知を送る役のホスト1台（ハブ）に置きます。いつも起動しているホストを選んでください。</li>
+      </ol>
+    </div>
+    <div class="code">
+      <p>ハブにするホストで実行します。<code>KEYID12345</code> は控えたKey IDに置き換えます。</p>
+      <div class="copy"><button type="button" data-copy="c1">コピー</button><pre id="c1">d=~/.local/state/yebisu-bell
+mkdir -p -m 700 $d $d/apns
+install -m 600 ~/Downloads/AuthKey_KEYID12345.p8 $d/apns/AuthKey.p8
+printf '{"team_id":"%s","key_id":"%s","topic":"%s","sandbox":false}\n' \
+  AL9567565U KEYID12345 com.shin1ohno.yebisu.phone > $d/apns/config.json
+chmod 600 $d/apns/config.json</pre></div>
+      <p>確認はプログラムの導入後に <code>yebisu-bell apns check</code> で行います。キー、チーム、宛先をAppleが受け付けるかだけを調べ、通知は送りません。</p>
+      <p>キーを失くした、または漏れたかもしれないときは、同じKeysの画面で <b>Revoke</b> すれば止まります。漏れたキーでできるのは中身のない通知を出すことだけで、質問を読むことも答えることもできません。</p>
+    </div>
+  </div>
+</section>
+
+<section class="band ink" id="try">
+  <div class="wide">
+    <h2>試す</h2>
+    <p class="hint">質問を選ぶと、ホストの端末でエージェントが止まり、通知が届きます。どの端末から答えても構いません。質問の内容は試験用です。</p>
+    <div class="scroll picks" id="scenarios" role="group" aria-label="質問を選ぶ"></div>
+
+    <div class="stage">
+      <figure class="term">
+        <figcaption>ホスト pro-dev の端末</figcaption>
+        <pre id="term" aria-live="polite"></pre>
+        <div class="row" id="termkeys"></div>
+      </figure>
+
+      <figure class="phone">
+        <figcaption>iPhone <button type="button" id="lock" aria-pressed="true">ロック中</button></figcaption>
+        <div class="screen" id="phone"></div>
+      </figure>
+
+      <figure class="watch">
+        <figcaption>Apple Watch <button type="button" id="wrist" aria-pressed="true">腕に着けている</button></figcaption>
+        <div class="case"><div class="face" id="watch"></div></div>
+      </figure>
+    </div>
+
+    <div class="under">
+      <div>
+        <h3>わざと間違える</h3>
+        <p>古い質問や別の質問に答えを届けようとしても、ホストが断ることを確かめられます。</p>
+        <div class="row" id="attacks"></div>
+        <p id="verdict" role="status"></p>
+      </div>
+      <div>
+        <h3>ホストの記録</h3>
+        <p>質問の文章も答えの文章も残しません。1週間の実使用では、この記録と端末の受信記録を1件ずつ照合します。</p>
+        <ol id="record"></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band paper" id="screens">
+  <div class="wide">
+    <h2>アプリの画面</h2>
+    <p id="screensnote"></p>
+    <div class="scroll shots" id="shots" tabindex="0" aria-label="アプリの画面。横に動かせます"></div>
+  </div>
+</section>
+
+<section class="band gold" id="numbers">
+  <div class="wide">
+    <h2>試験の数字</h2>
+    <p>ここにあるのは試験の結果で、実使用の成績ではありません。実使用の成績は、1週間の照合が終わってからこの場所に載せます。</p>
+    <div class="figures" id="figures"></div>
+    <div class="storm">
+      <button type="button" id="storm">このページで乱れた順番を10,000回試す</button>
+      <p id="stormout" role="status">重複、入れ替わり、他の端末との同時回答、端末での先回り、期限切れを無作為に混ぜます。</p>
+    </div>
+  </div>
+</section>
+
+<section class="band paper" id="asks">
+  <div class="wide">
+    <h2>残りのお願い</h2>
+    <div id="todo"></div>
+    <h3>決めていただきたいこと</h3>
+    <div id="choices"></div>
+  </div>
+</section>
+
+<section class="band ink" id="unproven">
+  <div class="wide">
+    <h2>まだ確かめていないこと</h2>
+    <ul id="open"></ul>
+    <p class="foot" id="foot"></p>
+  </div>
+</section>
+
+<script src="content.js"></script>
+<script src="bell.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
