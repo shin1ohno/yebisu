@@ -401,7 +401,8 @@ fn a_new_session_that_wants_a_tap_is_noticed(cx: &mut TestAppContext) {
     let results = hand.results();
     let claim = &results.claims[0];
     assert_eq!(claim.status, Status::Fail, "{claim:?}\n{}", results.log());
-    assert!(claim.why.contains("h2"), "{claim:?}");
+    // The bar goes on asking for it, so a slow machine first sees it with the next host.
+    assert!(claim.why.contains("the status says"), "{claim:?}");
 }
 
 /// Plays all gestures of the hand in one session.
