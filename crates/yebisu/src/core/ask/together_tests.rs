@@ -163,3 +163,40 @@ fn programs_do_not_share_with_each_other() {
         &safe.replace("› Push the branch", "› Test it")
     ));
 }
+
+/// The same words in a terminal of another width. What a wider one breaks
+/// elsewhere is read as the same question of one agent, but of two agents
+/// each row has to be the same.
+#[test]
+fn a_space_more_is_another_command_at_any_width() {
+    let at = |command: &str, columns: usize| {
+        let screen = run(command, "/src/a");
+        let rows: Vec<String> = screen.lines().map(str::to_owned).collect();
+        parse_screen(&rows, columns)
+    };
+    let asks = |ask: &Ask| {
+        ask.together
+            .clone()
+            .unwrap_or_else(|| panic!("asked alone"))
+    };
+    for (one, two) in [
+        ("git add .env", "git add . env"),
+        ("cp site/* /srv/www", "cp site/ * /srv/www"),
+        ("npm test -- -u", "npm test ---u"),
+    ] {
+        for columns in [100, 120] {
+            let (one, two) = (asks(&at(one, 100)), asks(&at(two, columns)));
+            assert!(!one.same(&two) && !two.same(&one), "{columns}: {one:?}");
+        }
+    }
+    let (narrow, wide) = (
+        asks(&at("git add .env", 100)),
+        asks(&at("git add .env", 160)),
+    );
+    assert!(narrow.same(&wide));
+    // One agent that was left out stays so when its terminal turns wider.
+    let mut broken = (*narrow).clone();
+    let sides = [" Remove the old", " build"].map(str::to_owned);
+    broken.rows.rows.splice(1..2, sides);
+    assert!(broken.still(&wide) && !broken.same(&wide));
+}

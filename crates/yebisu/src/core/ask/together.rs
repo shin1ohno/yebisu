@@ -30,9 +30,22 @@ pub(crate) struct Together {
 }
 
 impl Together {
-    /// Whether both ask the very same thing.
+    /// Whether two agents ask the very same thing: every row is the same, also
+    /// in terminals of two widths. `Written::same` lets a space go that a
+    /// wider terminal may have broken at; there one agent is read again, and
+    /// here `git add .env` and `git add . env` would be one question.
     pub(crate) fn same(&self, other: &Self) -> bool {
-        self.answers == other.answers && self.keys == other.keys && self.rows.same(&other.rows)
+        self.asks_for(other) && self.rows.rows == other.rows.rows
+    }
+
+    /// Whether one agent still asks what it asked when this was noted, whose
+    /// terminal may have another width by now.
+    pub(crate) fn still(&self, now: &Self) -> bool {
+        self.asks_for(now) && self.rows.same(&now.rows)
+    }
+
+    fn asks_for(&self, other: &Self) -> bool {
+        self.answers == other.answers && self.keys == other.keys
     }
 
     /// Yes, this once; and no.

@@ -391,3 +391,97 @@ fn over_the_software_keyboard_nobody_shares() {
         assert_eq!(reached(&screen), ["t2 1"]);
     }
 }
+
+/// An agent in a terminal and a folder of its own, for what `trees` is too
+/// even for.
+struct One {
+    host: &'static str,
+    folder: &'static str,
+    columns: u16,
+    asks: Vec<Question>,
+}
+
+impl One {
+    fn asks(asks: Vec<Question>) -> Self {
+        Self {
+            host: "studio",
+            folder: "/home/owner/src/shop",
+            columns: 100,
+            asks,
+        }
+    }
+}
+
+/// The agents of `all`, from `t2` on for the first host, each of which asks
+/// its next question `gap` seconds after an answer.
+fn fleet(all: Vec<One>, gap: f64) -> FleetSpec {
+    let mut hosts: Vec<HostSpec> = Vec::new();
+    let space = |name: String, folder: &str, who| SpaceSpec {
+        name,
+        folder: folder.into(),
+        tabs: vec![vec![who]],
+    };
+    for (index, one) in all.into_iter().enumerate() {
+        let mut plan = vec![work(1.0)];
+        for ask in one.asks {
+            plan.extend([Step::Ask(ask), work(gap)]);
+        }
+        plan.push(work(900.));
+        let mut who = agent(&format!("task {index}"), plan);
+        who.size = Some((one.columns, 40));
+        let of = space(format!("space{index}"), one.folder, who);
+        if let Some(host) = hosts.iter_mut().find(|host| host.name == one.host) {
+            host.spaces.push(of);
+            continue;
+        }
+        let mut notes = agent("notes", vec![Step::Idle]);
+        notes.size = Some((100, 40));
+        let notes = space("notes".into(), "/home/owner/src/notes", notes);
+        hosts.push(HostSpec {
+            name: one.host.into(),
+            rtt_ms: 40,
+            down: Vec::new(),
+            spaces: vec![notes, of],
+        });
+    }
+    FleetSpec { hosts }
+}
+
+/// The question of `command` with the row in which Claude Code says where.
+fn runs_in(command: &str, folder: &str) -> Question {
+    let mut ask = run(command, Some(command));
+    let end = ask.screen.len() - 1;
+    let says = [format!("Runs in {folder}"), String::new()];
+    ask.screen.splice(end..end, says);
+    ask
+}
+
+/// A terminal is as wide as its pane, and the rows of one are not broken as
+/// those of another: a space more is another command in both.
+#[test]
+#[ignore = "UX lab"]
+fn another_command_is_not_shared_between_two_widths_and_the_same_is() {
+    let boots = |one: &str, two: &str, columns| {
+        let of = |command: &str, columns| One {
+            columns,
+            ..One::asks(vec![run(command, None)])
+        };
+        let all = vec![of(one, 100), of(two, columns)];
+        boot(once(), &fleet(all, 0.3), "pro13")
+    };
+    for (one, two) in [
+        ("git add .env", "git add . env"),
+        ("cp site/* /srv/www", "cp site/ * /srv/www"),
+        ("npm test -- -u", "npm test ---u"),
+    ] {
+        let mut screen = boots(one, two, 120);
+        assert!(!says(&mut screen, "agents ask this"), "{one} | {two}");
+        assert!(says(&mut screen, "2 waiting"), "{one} | {two}");
+        press(&mut screen, YES, 2.0);
+        assert_eq!(reached(&screen), ["t2 1"], "{one} | {two}");
+    }
+    for columns in [80, 100, 120, 200] {
+        let mut screen = boots("git add .env", "git add .env", columns);
+        assert!(says(&mut screen, "2 agents ask this"), "{columns}");
+    }
+}

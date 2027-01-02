@@ -71,7 +71,7 @@ struct Round {
 
 fn holds(list: &BTreeMap<AgentIdentity, Arc<Together>>, to: &Waiting) -> bool {
     let asks = list.get(&to.line.row.identity).zip(asks(to));
-    asks.is_some_and(|(then, now)| then.same(now))
+    asks.is_some_and(|(then, now)| then.still(now))
 }
 
 fn note(list: &mut BTreeMap<AgentIdentity, Arc<Together>>, to: &Waiting) {
