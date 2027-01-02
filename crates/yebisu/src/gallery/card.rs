@@ -284,7 +284,7 @@ impl Gallery {
                 .into_any_element(),
         );
         // The answer is for these too.
-        let place = setup::Place::Card;
+        let place = setup::Place::Card(setup::Occasion::of(&approval.item));
         body.extend(setup::sections(&approval.facts, &self.host, place, look));
         body.push(parts::heading("WHAT READING ITS FILES TELLS", look));
         body.push(parts::sentences("gallery-card-needs", &approval.needs));

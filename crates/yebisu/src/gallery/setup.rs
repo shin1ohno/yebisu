@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use gpui::{AnyElement, HighlightStyle, Role, StyledText, div, prelude::*, px, rgb};
-use yebisu_scene_wire::{GalleryFacts, GalleryStep, GalleryStepState};
+use yebisu_scene_wire::{GalleryFacts, GalleryItem, GalleryStep, GalleryStepState};
 
 const FONT: &str = "SauceCodePro Nerd Font Mono";
 
@@ -19,9 +19,30 @@ const FONT: &str = "SauceCodePro Nerd Font Mono";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
     /// On the card: nothing that it asks for is done before the answer.
-    Card,
+    Card(Occasion),
     /// On the page, with what came of them.
     Page,
+}
+
+/// What a card comes for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Occasion {
+    /// The entry was never there, or is there no more.
+    First,
+    /// Another version of it takes the place of the one that is installed.
+    Update,
+    /// The version that is installed, once more.
+    Again,
+}
+
+impl Occasion {
+    pub(super) const fn of(item: &GalleryItem) -> Self {
+        match (item.installed, item.update) {
+            (false, _) => Self::First,
+            (true, true) => Self::Update,
+            (true, false) => Self::Again,
+        }
+    }
 }
 
 /// The state of a step in words. Nothing for one that this version does not know.
@@ -35,34 +56,50 @@ pub(super) fn state(state: GalleryStepState) -> Option<&'static str> {
     }
 }
 
+/// Whether nothing of a step is left to do. The host may call one done whose file is
+/// another one by now. With a change to show the answer is for that change, so no
+/// card says that it is over.
+fn is_over(step: &GalleryStep) -> bool {
+    step.state == GalleryStepState::Done && step.difference.is_empty()
+}
+
 /// A heading and the places of the steps below it.
 type Group = (String, Vec<usize>);
 
 /// The steps in the order in which the person needs them. On the card what it asks
 /// for comes first, and what is done already last: the host runs that no more.
 fn groups(steps: &[GalleryStep], host: &str, place: Place) -> Vec<Group> {
-    let of = |is_in: fn(GalleryStepState) -> bool| -> Vec<usize> {
+    let of = |is_in: fn(&GalleryStep) -> bool| -> Vec<usize> {
         let steps = steps.iter().enumerate();
-        let steps = steps.filter(|(_, step)| is_in(step.state));
+        let steps = steps.filter(|(_, step)| is_in(step));
         steps.map(|(at, _)| at).collect()
     };
-    let groups = if place == Place::Page {
-        vec![(format!("WHAT {host} DOES ONCE TO SET IT UP"), of(|_| true))]
-    } else {
-        let asked = of(|state| state == GalleryStepState::Asks);
-        let done = of(|state| state == GalleryStepState::Done);
-        let rest = of(|state| !matches!(state, GalleryStepState::Asks | GalleryStepState::Done));
-        let is_first = rest.len() == steps.len();
-        let still = if is_first {
-            format!("BEFORE IT FIRST OPENS, {host} DOES THIS ONCE")
-        } else {
-            format!("{host} STILL DOES THIS ONCE")
-        };
-        vec![
-            ("IT ASKS FOR THIS NOW".to_owned(), asked),
-            (still, rest),
-            (format!("{host} HAS DONE THIS ALREADY"), done),
-        ]
+    let groups = match place {
+        Place::Page => vec![(format!("WHAT {host} DOES ONCE TO SET IT UP"), of(|_| true))],
+        Place::Card(occasion) => {
+            let rest =
+                of(|step| !matches!(step.state, GalleryStepState::Asks | GalleryStepState::Done));
+            let is_begun = rest.len() < steps.len();
+            let still = match occasion {
+                Occasion::First if !is_begun => {
+                    format!("BEFORE IT FIRST OPENS, {host} DOES THIS ONCE")
+                }
+                Occasion::Update if !is_begun => format!("TO UPDATE IT, {host} DOES THIS ONCE"),
+                _ => format!("{host} STILL DOES THIS ONCE"),
+            };
+            vec![
+                (
+                    "IT ASKS FOR THIS NOW".to_owned(),
+                    of(|step| step.state == GalleryStepState::Asks),
+                ),
+                (
+                    "YOUR ANSWER IS FOR THIS TOO".to_owned(),
+                    of(|step| step.state == GalleryStepState::Done && !is_over(step)),
+                ),
+                (still, rest),
+                (format!("{host} HAS DONE THIS ALREADY"), of(is_over)),
+            ]
+        }
     };
     groups
         .into_iter()
@@ -94,7 +131,7 @@ pub(super) fn sections(
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
     let id = match place {
-        Place::Card => "gallery-card-steps",
+        Place::Card(_) => "gallery-card-steps",
         Place::Page => "gallery-steps",
     };
     let groups = groups(&facts.steps, host, place);
@@ -145,6 +182,17 @@ pub(super) fn sections(
     out
 }
 
+/// Whether the state of a step stands beside it. The heading of a card says what is not
+/// done, and no word may say otherwise.
+fn is_told(step: &GalleryStep, place: Place) -> bool {
+    match (place, step.state) {
+        (Place::Page, _) => true,
+        (_, GalleryStepState::Waiting) => false,
+        (_, GalleryStepState::Done) => is_over(step),
+        (_, GalleryStepState::Failed | GalleryStepState::Asks | GalleryStepState::Unknown) => true,
+    }
+}
+
 /// What came of a step. A change that cannot be shown whole has failed before the
 /// answer, and the person has to know why it is left out.
 fn outcome(step: &GalleryStep, place: Place) -> Option<&str> {
@@ -159,9 +207,7 @@ fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement 
             .text_color(rgb(look.muted))
             .child(words)
     };
-    // Before the first answer nothing is done, which the heading says.
-    let is_told = place == Place::Page || step.state != GalleryStepState::Waiting;
-    let state = state(step.state).filter(|_| is_told);
+    let state = state(step.state).filter(|_| is_told(step, place));
     let ink = match step.state {
         GalleryStepState::Done => look.green,
         GalleryStepState::Failed | GalleryStepState::Asks => look.yellow,
@@ -198,7 +244,7 @@ fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement 
         [Some(muted(what).into_any_element()), lines]
     });
     let id = match place {
-        Place::Card => "gallery-card-step",
+        Place::Card(_) => "gallery-card-step",
         Place::Page => "gallery-step",
     };
     div()
