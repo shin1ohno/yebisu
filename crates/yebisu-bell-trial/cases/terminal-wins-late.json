@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "name": "terminal-wins-late",
+  "about": "The hook has printed its answer, but a key at the terminal was faster: the devices are told that the answer was lost.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "overtaken": true, "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "a", "overtaken": true, "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p3"}
+  ]
+}

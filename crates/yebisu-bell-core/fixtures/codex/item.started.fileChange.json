@@ -1,0 +1,33 @@
+{
+  "method": "item/started",
+  "params": {
+    "item": {
+      "type": "fileChange",
+      "id": "call_sample_0_0",
+      "changes": [
+        {
+          "path": "/home/user/project/new.txt",
+          "kind": {
+            "type": "add"
+          },
+          "diff": "新しい\n"
+        },
+        {
+          "path": "/home/user/project/notes.md",
+          "kind": {
+            "type": "update",
+            "move_path": null
+          },
+          "diff": "@@ -3,2 +3,2 @@\n - alpha\n-- beta\n+- ベータ\n"
+        }
+      ],
+      "status": "inProgress",
+      "startedAtMs": 1798106383426,
+      "completedAtMs": null
+    },
+    "threadId": "00000000-0000-4000-8000-000000000001",
+    "turnId": "00000000-0000-4000-8000-000000000002",
+    "startedAtMs": 1798106383426
+  },
+  "emittedAtMs": 1798106383437
+}

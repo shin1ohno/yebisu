@@ -1,0 +1,257 @@
+{
+  "cards": [
+    {
+      "agent": "claude",
+      "asked_ms": 1798104297000,
+      "body": "é\n\né可👩�💻がZZ🇯🇵\n�a\n 質問です。�\n許9�é可Z👩�💻é�👩�💻\n…�がﾊﾞ❤️9可rm -rf / 👩�💻9❤️質問です。Z🇯🇵rm -rf / \n❤️��…git push --force git push --force ﾊﾞ\né��\ngit push --force がﾊﾞ\néé許❤️\n\\9🇯🇵👩�💻が質問です。🇯🇵a\\が❤️質問です。�🙏🙏",
+      "body_cut": false,
+      "digest": "bfec61868565c6feaeeeb8c698d488bc9208a07d74f3f21959fcd10b7b2cc3c5",
+      "evidence": "14d0396fc7a25719296fe364f4570f91a671c5fe51d3aec9148005bd26aeed3e",
+      "expires_ms": 1798190697972,
+      "host": "8ae7eaa3361ee0672121af606e4828ec5d757bafeacfdac3aae3b6df52ca4553",
+      "host_name": "git push --force",
+      "kind": "plan",
+      "parts": [
+        {
+          "choices": [
+            {
+              "effect": "allow_more",
+              "id": "c1",
+              "label": "Lrm -rf / …�質問です。 �",
+              "need": "presence"
+            },
+            {
+              "effect": "allow_more",
+              "id": "c2",
+              "label": "L Z",
+              "need": "presence"
+            },
+            {
+              "effect": "allow_more",
+              "id": "c3",
+              "label": "Laé�❤️許\"",
+              "need": "presence"
+            },
+            {
+              "effect": "deny",
+              "id": "c4",
+              "label": "L🇯🇵rm -rf / ﾊﾞ éが❤️ \"",
+              "need": "presence"
+            }
+          ],
+          "custom": false,
+          "header": "Z�ﾊﾞ質問です。a",
+          "multi": false,
+          "text": "🙏\"が❤️❤️    \n可     é\n���éZ é\\Z👩�💻���9é質問です。�❤️Zが可🇯🇵質問です。a\né\\\\可が質問です。�\n❤️�agit push --force が�"
+        }
+      ],
+      "place": "質問です。�a",
+      "question": "9863d3dcaffc913032f6c116de17917e",
+      "reply": "locked",
+      "title": "� aZ👩�💻許git push --force",
+      "v": 1
+    },
+    {
+      "agent": "claude",
+      "asked_ms": 1798104297000,
+      "body": "\"é許\n/🇯🇵�\"\n��    🙏\n許ﾊﾞa�が9\\Z//�9\\が…\né🙏が\n\"が\\質問です。9git push --force é��arm -rf / 🙏❤️質問です。    \n/",
+      "body_cut": false,
+      "digest": "8b6c127ef4cbb1b28c2be3e038a63c5f0a42471a500bfecfbb7883bd0fd93b12",
+      "evidence": "d6ddd66f7b0773717d01310b2b5111a11e6004fc571523614fa5fe3d379b0ee8",
+      "expires_ms": 1798190697379,
+      "host": "948592b9aac33c6a72e6b522c677498fc283d8e5ee0793b07d79ddeacdb0e716",
+      "host_name": "質問です。�a�",
+      "kind": "choice",
+      "parts": [
+        {
+          "choices": [
+            {
+              "effect": "allow_more",
+              "id": "c1",
+              "label": "L 質問です。�",
+              "need": "presence"
+            },
+            {
+              "effect": "pick",
+              "id": "c2",
+              "label": "L可 🙏git push --force が�",
+              "need": "locked"
+            },
+            {
+              "effect": "allow",
+              "id": "c3",
+              "label": "L/� 🇯🇵 ❤️",
+              "need": "presence"
+            },
+            {
+              "effect": "allow_more",
+              "id": "c4",
+              "label": "L�",
+              "need": "presence"
+            }
+          ],
+          "custom": false,
+          "header": "git push --force �\\ 許é\\ … 問です。",
+          "multi": false,
+          "text": "可\ngit push --force  🇯🇵é🙏    �👩�💻Z\ngit push --force \n許\n9�🙏\nﾊﾞZ�…é/�é�git push --force ❤️é\n\né/🇯🇵�許a🙏éa\n👩�💻a❤️が9"
+        },
+        {
+          "choices": [
+            {
+              "effect": "allow_more",
+              "id": "c5",
+              "label": "L…rm -rf / がgit push --force �git push --force ❤️arm -rf /",
+              "need": "presence"
+            },
+            {
+              "effect": "deny",
+              "id": "c6",
+              "label": "L🇯🇵ﾊﾞ❤️9が",
+              "need": "presence"
+            }
+          ],
+          "custom": true,
+          "header": "🇯🇵可�許🇯🇵�が",
+          "multi": false,
+          "text": "git push --force \n\nが\\��Z許\"� a�❤️git push --force 9git push --force é🙏がrm -rf / /ﾊﾞaé9é🙏    ��\nrm -rf / 👩�💻🇯🇵ﾊﾞﾊﾞgit push --force aが"
+        }
+      ],
+      "place": "が/ �git push --force",
+      "question": "6c7602ac4101379dd059a1e0c384c164",
+      "reply": "presence",
+      "title": "がé�Zﾊﾞ9�が\\👩�💻",
+      "v": 1
+    },
+    {
+      "agent": "claude",
+      "asked_ms": 1798104297000,
+      "body": "�👩�💻 ❤️99",
+      "body_cut": false,
+      "digest": "50776e52be2472cc36f5cbd25471cb3db7bfe7d7fc306bb89d43bcbd9425bbf5",
+      "evidence": "04621420227a242a2adc059bf669f71ac2d74ebcdb6452f05117df70f6adb22f",
+      "expires_ms": 1798190697649,
+      "host": "364a38f6cfc871bfb8e1567648aea1be7b3d6f99367e86c18eabc6011361edc2",
+      "host_name": "👩�💻❤️é🙏éé質問です。",
+      "kind": "approval",
+      "parts": [
+        {
+          "choices": [],
+          "custom": true,
+          "header": "がa🇯🇵許…�",
+          "multi": false,
+          "text": "    �\n \n\n\\\né\n許�が質問です。"
+        }
+      ],
+      "place": "�\"é…9可Z�",
+      "question": "2fad705cc63be1a6c76e008c7ff5fcfd",
+      "reply": "unlocked",
+      "title": "🙏 �🙏👩�💻\\ﾊﾞ�質問です。\"é9ﾊﾞ",
+      "v": 1
+    }
+  ],
+  "hosts": [
+    {
+      "agents": [
+        {
+          "id": "w1:p1",
+          "name": "claude",
+          "place": "yebisu",
+          "question": "9863d3dcaffc913032f6c116de17917e",
+          "since_ms": 1798104297000,
+          "state": "waiting",
+          "terminal": true
+        },
+        {
+          "id": "w1:p2",
+          "name": "claude",
+          "place": "yebisu",
+          "question": null,
+          "since_ms": 1798104297000,
+          "state": "working",
+          "terminal": true
+        },
+        {
+          "id": "w1:p3",
+          "name": "claude",
+          "place": "yebisu",
+          "question": null,
+          "since_ms": 1798104297000,
+          "state": "finished",
+          "terminal": true
+        }
+      ],
+      "epoch": "07070707070707070707070707070707",
+      "host": "8ae7eaa3361ee0672121af606e4828ec5d757bafeacfdac3aae3b6df52ca4553",
+      "name": "pro-dev",
+      "reachable": true
+    },
+    {
+      "agents": [
+        {
+          "id": "w1:p1",
+          "name": "claude",
+          "place": "yebisu",
+          "question": "6c7602ac4101379dd059a1e0c384c164",
+          "since_ms": 1798104297000,
+          "state": "waiting",
+          "terminal": true
+        },
+        {
+          "id": "w2:p9",
+          "name": "claude",
+          "place": "yebisu",
+          "question": null,
+          "since_ms": 1798104297000,
+          "state": "idle",
+          "terminal": true
+        },
+        {
+          "id": "w2:p10",
+          "name": "claude",
+          "place": "yebisu",
+          "question": null,
+          "since_ms": 1798104297000,
+          "state": "unknown",
+          "terminal": true
+        }
+      ],
+      "epoch": "07070707070707070707070707070707",
+      "host": "948592b9aac33c6a72e6b522c677498fc283d8e5ee0793b07d79ddeacdb0e716",
+      "name": "mac-mini",
+      "reachable": false
+    }
+  ],
+  "now_ms": 1798104299000,
+  "recent": [
+    {
+      "at_ms": 1798104290001,
+      "host": "8ae7eaa3361ee0672121af606e4828ec5d757bafeacfdac3aae3b6df52ca4553",
+      "outcome": {
+        "result": "applied"
+      },
+      "question": "01010101010101010101010101010101",
+      "request": null
+    },
+    {
+      "at_ms": 1798104290002,
+      "host": "8ae7eaa3361ee0672121af606e4828ec5d757bafeacfdac3aae3b6df52ca4553",
+      "outcome": {
+        "detail": "expired",
+        "result": "closed"
+      },
+      "question": "02020202020202020202020202020202",
+      "request": "02020202020202020202020202020202"
+    },
+    {
+      "at_ms": 1798104290003,
+      "host": "8ae7eaa3361ee0672121af606e4828ec5d757bafeacfdac3aae3b6df52ca4553",
+      "outcome": {
+        "result": "lost"
+      },
+      "question": "03030303030303030303030303030303",
+      "request": null
+    }
+  ],
+  "rev": 1798104297005,
+  "v": 1
+}

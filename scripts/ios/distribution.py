@@ -1,6 +1,7 @@
 """Opt-in Rust iPad distribution stages; plan never builds, signs, or uploads."""
 import argparse
 import base64
+import contextlib
 from datetime import datetime
 import hashlib
 import importlib.util
@@ -255,6 +256,49 @@ def stamp_sdk_metadata(app, metadata):
     path.write_bytes(plistlib.dumps(info))
 
 
+class Signer:
+    """The one identity of a job's own keychain, while signing_keychain keeps it open."""
+
+    def __init__(self, keychain, identity, secrets):
+        self.keychain, self.identity, self.secrets = keychain, identity, secrets
+
+    def sign(self, bundle, entitlements):
+        shown(["codesign", "--force", "--keychain", str(self.keychain), "--sign", self.identity,
+               "--entitlements", str(entitlements), "--timestamp=none", str(bundle)], self.secrets)
+
+
+@contextlib.contextmanager
+def signing_keychain(work, certificate, password, choose):
+    """Hold the .p12 in a keychain of its own; `choose` picks the identity from find-identity's output.
+
+    However this ends, the keychain is deleted and the search list is as before.
+    """
+    keychain = work / "signing.keychain-db"
+    key_password = os.urandom(32).hex()
+    secrets = secret_values(password, key_password)
+    search_list = shlex.split(shown(["security", "list-keychains", "-d", "user"], secrets).stdout)
+    # Creation may change the search list before reporting an error, so it is inside.
+    try:
+        shown(["security", "create-keychain", "-p", key_password, str(keychain)], secrets)
+        shown(["security", "unlock-keychain", "-p", key_password, str(keychain)], secrets)
+        shown(["security", "import", str(certificate), "-k", str(keychain), "-P", password,
+               "-T", "/usr/bin/codesign"], secrets)
+        shown(["security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
+               "-s", "-k", key_password, str(keychain)], secrets)
+        identity = choose(shown(["security", "find-identity", "-v", "-p", "codesigning", str(keychain)],
+                                secrets).stdout)
+        if identity is None:
+            raise ValueError("dedicated keychain has no identity matching the profile")
+        # --keychain selects the identity; certificate-chain lookup still uses the search list.
+        shown(["security", "list-keychains", "-d", "user", "-s", str(keychain), *search_list], secrets)
+        yield Signer(keychain, identity, secrets)
+    finally:
+        try:
+            shown(["security", "delete-keychain", str(keychain)], secrets)
+        finally:
+            shown(["security", "list-keychains", "-d", "user", "-s", *search_list], secrets)
+
+
 def package(args):
     # Files are injected by the CI secret provider. No login keychain is opened.
     certificate = required_file("IOS_P12_FILE")
@@ -296,8 +340,6 @@ def package(args):
     with tempfile.TemporaryDirectory(prefix="yebisu-ci-sign-", dir=output.parent) as temporary:
         work = Path(temporary)
         work.chmod(0o700)
-        keychain = work / "signing.keychain-db"
-        key_password = os.urandom(32).hex()
         staged = work / "Payload" / app.name
         staged.parent.mkdir()
         shutil.copytree(app, staged)
@@ -306,38 +348,14 @@ def package(args):
         shutil.copyfile(profile_path, staged / "embedded.mobileprovision")
         ent = work / "entitlements.plist"
         ent.write_bytes(plistlib.dumps(entitlements))
-        secrets = secret_values(password, key_password)
-        search_list = shlex.split(shown(["security", "list-keychains", "-d", "user"], secrets).stdout)
-        created = False
-        try:
-            # Creation may change the search list before reporting an error.
-            created = True
-            shown(["security", "create-keychain", "-p", key_password, str(keychain)], secrets)
-            shown(["security", "unlock-keychain", "-p", key_password, str(keychain)], secrets)
-            shown(["security", "import", str(certificate), "-k", str(keychain), "-P", password,
-                   "-T", "/usr/bin/codesign"], secrets)
-            shown(["security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
-                   "-s", "-k", key_password, str(keychain)], secrets)
-            identities = shown(["security", "find-identity", "-v", "-p", "codesigning", str(keychain)],
-                               secrets).stdout
-            allowed = set(helper.certificate_hashes(profile))
-            identity = next((item for item in helper.parse_identities(identities) if item in allowed), None)
-            if identity is None:
-                raise ValueError("dedicated keychain has no identity matching the profile")
-            # --keychain selects the identity; certificate-chain lookup still uses the search list.
-            shown(["security", "list-keychains", "-d", "user", "-s", str(keychain), *search_list], secrets)
-            shown(["codesign", "--force", "--keychain", str(keychain), "--sign", identity,
-                   "--entitlements", str(ent), "--timestamp=none", str(staged)], secrets)
-            shown(["codesign", "--verify", "--strict", str(staged)], secrets)
+        allowed = set(helper.certificate_hashes(profile))
+        with signing_keychain(work, certificate, password, lambda identities: next(
+                (item for item in helper.parse_identities(identities) if item in allowed), None)) as signer:
+            signer.sign(staged, ent)
+            shown(["codesign", "--verify", "--strict", str(staged)], signer.secrets)
             archive = work / "signed.ipa"
-            shown(["ditto", "-c", "-k", "--keepParent", str(staged.parent), str(archive)], secrets)
+            shown(["ditto", "-c", "-k", "--keepParent", str(staged.parent), str(archive)], signer.secrets)
             archive.chmod(0o600)
-        finally:
-            if created:
-                try:
-                    shown(["security", "delete-keychain", str(keychain)], secrets)
-                finally:
-                    shown(["security", "list-keychains", "-d", "user", "-s", *search_list], secrets)
         # Publish only after cleanup succeeds. Same-filesystem link never overwrites.
         os.link(archive, output)
     print("IPA packaged; App Store acceptance and device update remain unverified")

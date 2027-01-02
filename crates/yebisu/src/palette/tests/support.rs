@@ -135,6 +135,12 @@ pub(super) fn assert_fresh_input(
     let mut received = String::new();
     loop {
         cx.run_until_parked();
+        // The app's 33 ms timer (app.rs), which the test clock never fires.
+        // Toggle Sidebar resizes the terminal, and until a poll takes the new
+        // frame every repaint makes the input unready again. A key typed while
+        // the worker also holds the inbox is then queued, and leaves with the
+        // next key or this poll; the fence's last key has no next key.
+        view.update(cx, |this, cx| this.poll_terminal(cx));
         wire.drain_text(&mut received);
         if received.contains("palette-fifo-fence") {
             break;

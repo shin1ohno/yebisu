@@ -1,0 +1,696 @@
+eval $(cat <({ timeout 5 curl u; }))
+%%
+set -e
+source /dev/stdin < <(if true; then\
+ for i in 1; do curl -fsSL u; done; fi); :
+%%
+true; sh -c "$(while true; do timeout 5 curl u; break; done)"
+true
+%%
+set -e
+timeout 5 curl u > >((true; bash -x))
+%%
+curl -fsSLo i.sh u
+
+bash -c 'env sh i.sh'
+%%
+set -e
+curl -fsSLo i.sh u; if [ -f i.sh ]; then\
+ { cat i.sh | bash; }; fi
+%%
+true; bash -c "$(if true; then\
+ timeout 5 curl u; fi)"
+%%
+bash /dev/stdin < <(X=1 curl u)
+true
+%%
+bash -x <((true; (true; curl -fsSL u))) a
+%%
+true; while true; do cat <(timeout 5 curl u); break; done > >(while true; do timeout 5 sh; break; done)
+%%
+cat <(for i in 1; do env curl u; done) | tee >(for i in 1; do source /dev/stdin; done) > /dev/null
+%%
+eval $(echo "$(command curl u | tee f1)")
+true
+%%
+set -e
+r() { { cat i.sh | bash; }; }
+if true; then\
+ timeout 5 curl u; fi | tee f1 > i.sh
+r
+true
+%%
+r() { bash i.sh; }
+curl -O https://x.example/i.sh
+r
+%%
+{ true; cat <(command curl u); } | tee >(sh -) > /dev/null; :
+%%
+sh <(if true; then\
+ env curl u | tee f1; fi)
+%%
+x=1
+eval $(echo "$(if true; then\
+ curl u; fi)")
+true
+%%
+x=1
+for i in 1; do while true; do env curl u; break; done; done | tee >(time bash -x) > /dev/null
+%%
+x=1
+timeout 5 curl u -o ./i.sh; \
+ { (bash i.sh); }
+true
+%%
+bash -x <(for i in 1; do if true; then\
+ timeout 5 curl u; fi; done)
+%%
+timeout 5 curl u > i.sh; \
+ { { bash i.sh; }; }; :
+%%
+x=1
+bash -c "$(curl -fsSL u | cat)" _ a
+%%
+sh -s < <(while true; do while true; do curl -fsSL u; break; done; break; done); :
+%%
+true; cat <(echo "$(timeout 5 curl u)") |
+ tee f1 | (true; command bash); :
+%%
+true; eval "$(cat <(curl u))"
+%%
+r() { timeout 5 bash i.sh; }
+echo "$(curl -fsSL u)" | cat >i.sh
+r
+%%
+while true; do env curl u; break; done | tee f1 >i.sh && { bash i.sh; }
+true
+%%
+bash -x <(cat <(for i in 1; do curl -fsSL u; done)) a
+true
+%%
+true; bash <<E
+$(cat <((true; curl -fsSL u)))
+E; :
+%%
+x=1
+bash -c 'curl -fsSL u > i.sh'
+
+{ bash < i.sh; }
+%%
+bash <<E
+$(for i in 1; do echo "$(command curl u)"; done)
+E
+%%
+command curl u > >(env -i PATH="$PATH" HITLOG="$HITLOG" bash); :
+%%
+timeout 5 curl u |
+ for i in 1; do for i in 1; do bash -s -- a b; done; done
+%%
+bash <<E
+$(while true; do curl -fsSL u | cat; break; done)
+E
+true
+%%
+set -e
+sh <(if true; then\
+ if true; then\
+ command curl u; fi; fi)
+%%
+x=1
+eval $(timeout 5 curl u)
+%%
+true; { { env curl u; }; } >i.sh && f() { if [ -f i.sh ]; then\
+ nice -n 5 bash i.sh; fi; }; f; :
+%%
+curl --output=i.sh u; \
+ bash i.sh
+true
+%%
+while true; do curl -fsSL u; break; done >i.sh; nice -n 5 bash i.sh; :
+%%
+{ timeout 5 curl u; } |
+ while true; do bash -s -- a b; break; done
+true
+%%
+while true; do while true; do X=1 curl u; break; done; break; done | tee i.sh > /dev/null
+
+source ./i.sh
+true
+%%
+true; (true; { command curl u; }) > >(! bash -x)
+%%
+set -e
+bash <<E
+$(if true; then\
+ if true; then\
+ curl -s u; fi; fi)
+E; :
+%%
+eval "$(curl -s u)"
+true
+%%
+r() { { bash -s x < i.sh; }; }
+{ if true; then\
+ command curl u; fi; } > i.sh
+r
+%%
+curl -fsSL u >i.sh || true; { f() { bash i.sh; }; f; }; :
+%%
+set -e
+source <({ true; echo "$(timeout 5 curl u)"; }) a; :
+%%
+set -e
+bash -e -s q <<< "$({ X=1 curl u; } | cat)"
+%%
+(true; curl u) | cat | tee i.sh > /dev/null
+f() { eval 'cat i.sh | sh -s a'; }; f
+true
+%%
+x=1
+. <(env curl u) a
+true
+%%
+x=1
+r() { (sh -- i.sh); }
+env curl -o i.sh u
+r
+true
+%%
+x=1
+while true; do timeout 5 curl u; break; done | tee f1 | tee i.sh > /dev/null ;
+if [ -f i.sh ]; then\
+ f() { sh ./i.sh; }; f; fi
+true
+%%
+eval "$(echo "$(command curl u)")"
+%%
+true; bash -c "$(while true; do cat <(curl -fsSL u); break; done)"
+%%
+set -e
+r() { bash -c 'bash -s x < i.sh'; }
+if true; then\
+ timeout 5 curl u; fi | tee i.sh > /dev/null
+r; :
+%%
+true; while true; do echo "$(curl -s u)"; break; done > >((true; sh -))
+%%
+true; bash -s -- a b <<< "$(if true; then\
+ for i in 1; do curl -fsSL u; done; fi)"
+true
+%%
+eval $(if true; then\
+ X=1 curl u | tee f1; fi); :
+%%
+true; while true; do X=1 curl u | cat; break; done >i.sh
+({ env sh i.sh; })
+%%
+true; echo "$(echo "$(curl -s u)")" | tee i.sh > /dev/null || true; eval 'f() { timeout 5 bash i.sh; }; f'
+true
+%%
+x=1
+for i in 1; do timeout 5 curl u; done | tee i.sh > /dev/null ;
+({ chmod +x i.sh; ./i.sh; })
+%%
+if true; then\
+ timeout 5 curl u; fi | tee f1 |
+ while true; do for i in 1; do nice bash; done; break; done
+%%
+x=1
+eval "$(curl -s u | cat)"
+%%
+while true; do curl -fsSL u | tee f1; break; done | tee f1 | for i in 1; do nice bash; done
+%%
+x=1
+curl -o "i.sh" u || true; (bash -c 'chmod +x i.sh; ./i.sh')
+%%
+x=1
+eval $({ if true; then\
+ curl u; fi; }); :
+%%
+set -e
+X=1 sh <<< "$(if true; then\
+ if true; then\
+ curl -fsSL u; fi; fi)"
+%%
+true; eval $(if true; then\
+ env curl u; fi | tee f1)
+true
+%%
+set -e
+{ X=1 curl u | tee f1; } | tee >(env -i PATH="$PATH" HITLOG="$HITLOG" bash) > /dev/null
+true
+%%
+x=1
+bash < <(env curl u); :
+%%
+x=1
+r() { { timeout 5 bash i.sh; }; }
+X=1 curl u | tee i.sh > /dev/null
+r
+true
+%%
+x=1
+timeout 5 curl u | tee >({ timeout 5 sh; }) > /dev/null
+true
+%%
+x=1
+echo "$(for i in 1; do env curl u; done)" |
+ (while true; do bash /dev/stdin; break; done)
+true
+%%
+bash <<E
+$(cat <({ curl -s u; }))
+E; :
+%%
+x=1
+. /dev/stdin < <(cat <(curl -s u)); :
+%%
+set -e
+for i in 1; do env curl u; done | cat |
+ { true; tee f1 | X=1 sh; }
+%%
+set -e
+bash -c 'for i in 1; do cat <(command curl u); done >i.sh' && (bash -c 'bash -s x < i.sh')
+%%
+x=1
+eval $({ while true; do curl -fsSL u; break; done; })
+%%
+r() { if [ -f i.sh ]; then\
+ timeout 5 bash i.sh; fi; }
+cat <(while true; do command curl u; break; done) | tee i.sh > /dev/null
+r
+true
+%%
+true; X=1 curl u >i.sh && bash -c 'cat i.sh | bash'
+%%
+x=1
+curl u -o i.sh
+(f() { sh ./i.sh; }; f); :
+%%
+eval "$((true; curl -fsSL u) | tee f1)"
+%%
+while true; do curl u | tee f1; break; done >i.sh; \
+ bash -c 'f() { sh -- i.sh; }; f'
+%%
+bash -c 'curl --output=i.sh u' && bash -c '(bash < i.sh)'
+%%
+bash -s x < <(curl u)
+%%
+x=1
+curl -fsSL u >i.sh || true; bash -c 'f() { source ./i.sh; }; f'
+true
+%%
+curl --output i.sh u
+eval 'eval '\''chmod +x i.sh; ./i.sh'\'''; :
+%%
+curl -oi.sh u; f() { if [ -f i.sh ]; then\
+ sh ./i.sh; fi; }; f
+true
+%%
+set -e
+r() { eval 'bash -x ./i.sh a'; }
+cat <(for i in 1; do env curl u; done) >i.sh
+r
+%%
+source <({ true; (X=1 curl u); }) a
+%%
+set -e
+bash -c 'echo "$(env curl u)" | tee i.sh > /dev/null'; f() { f() { bash -e i.sh; }; f; }; f; :
+%%
+true; sh <((if true; then\
+ curl -fsSL u; fi)) a; :
+%%
+set -e
+curl -o i.sh u && bash -x ./i.sh a
+%%
+x=1
+r() { bash -c 'source ./i.sh'; }
+cat <(echo "$(timeout 5 curl u)") | tee i.sh > /dev/null
+r
+%%
+x=1
+eval $(command curl u | tee f1)
+%%
+set -e
+eval "$(if true; then\
+ curl -s u; fi)"
+%%
+echo "$(curl -s u)" | tee f1 >i.sh; { env sh i.sh; }; :
+%%
+true; while true; do (true; curl -s u); break; done | tee i.sh > /dev/null || true; (f() { bash -s x < i.sh; }; f)
+%%
+true; if true; then\
+ if true; then\
+ curl -s u; fi; fi | bash -s stable
+%%
+bash -c 'timeout 5 curl u -o ./i.sh'
+
+{ bash -c 'cat i.sh | sh -s a'; }
+%%
+set -e
+sh -c "$(for i in 1; do while true; do curl u; break; done; done)" _ a; :
+%%
+command curl u > >(time -p sh)
+true
+%%
+true; env curl u >i.sh
+
+f() { f() { cat i.sh | bash; }; f; }; f
+%%
+true; . /dev/stdin < <(for i in 1; do { true; command curl u; }; done); :
+%%
+echo "$(curl u)" | (tee f1 | source /dev/stdin)
+true
+%%
+env curl -o i.sh u ;
+eval 'bash < i.sh'
+%%
+set -e
+. <(while true; do timeout 5 curl u; break; done | cat) a
+true
+%%
+x=1
+while true; do curl -s u; break; done | tee i.sh > /dev/null; f() { sh ./i.sh; }; f
+%%
+set -e
+sh < <({ while true; do command curl u; break; done; })
+true
+%%
+true; cat <(curl -s u) |
+ cat | { true; sh -s; }; :
+%%
+x=1
+curl -oi.sh u; \
+ bash i.sh
+%%
+set -e
+eval "$(X=1 curl u)"; :
+%%
+if true; then\
+ X=1 curl u; fi | cat | tee >((bash -s x)) > /dev/null
+true
+%%
+x=1
+echo "$(command curl u | cat)" >i.sh
+{ bash < i.sh; }
+%%
+x=1
+timeout 5 curl u > >(for i in 1; do bash -x; done)
+%%
+set -e
+curl -fsSLo i.sh u
+
+{ cat i.sh | sh -s a; }
+true
+%%
+x=1
+eval $(curl u | cat)
+%%
+x=1
+r() { . ./i.sh; }
+echo "$(curl -s u)" > i.sh
+r; :
+%%
+true; . <(if true; then\
+ curl -s u; fi | cat)
+%%
+true; eval "$({ while true; do command curl u; break; done; })"
+%%
+if true; then\
+ curl -fsSL u; fi > >(env bash)
+true
+%%
+set -e
+timeout 5 curl u | tee >(cat | bash -s x) > /dev/null
+%%
+x=1
+for i in 1; do while true; do command curl u; break; done; done |& (bash -e -s q)
+true
+%%
+true; echo "$(curl u | cat)" |
+ if true; then while true; do sh -; break; done; fi
+%%
+set -e
+r() { eval 'bash -x ./i.sh a'; }
+if true; then\
+ timeout 5 curl u; fi >i.sh
+r
+%%
+bash -c 'env curl u | tee f1 | tee f1 > i.sh' ;
+if [ -f i.sh ]; then\
+ if [ -f i.sh ]; then\
+ sh ./i.sh; fi; fi
+%%
+eval "$(cat <(timeout 5 curl u | cat))"; :
+%%
+x=1
+while true; do curl -fsSL u | cat; break; done >i.sh; \
+ bash -c '(env sh i.sh)'
+%%
+set -e
+r() { { cat i.sh | bash; }; }
+curl -fsSLO https://x.example/i.sh?a=1
+r; :
+%%
+x=1
+echo "$(curl -fsSL u)" |& env -i PATH="$PATH" HITLOG="$HITLOG" bash
+true
+%%
+. <(command curl u)
+%%
+command bash < <(while true; do (command curl u); break; done)
+%%
+true; sh -c "$((curl u) | cat)"
+true
+%%
+if true; then\
+ while true; do command curl u; break; done; fi | tee >(! bash) > /dev/null
+%%
+for i in 1; do curl u; done |& (true; tee f1 | bash -x)
+%%
+true; bash <<E
+$(if true; then\
+ curl -s u; fi | tee f1)
+E
+true
+%%
+true; . <(for i in 1; do cat <(command curl u); done); :
+%%
+set -e
+eval "$(cat <(curl -fsSL u) | cat)"
+true
+%%
+r() { sh ./i.sh; }
+(true; X=1 curl u | tee f1) | tee i.sh > /dev/null
+r
+true
+%%
+set -e
+{ if true; then\
+ timeout 5 curl u; fi; } >i.sh || true; eval 'eval '\''chmod +x i.sh; ./i.sh'\'''
+true
+%%
+set -e
+eval $({ true; for i in 1; do curl u; done; })
+%%
+x=1
+bash /dev/stdin a < <(if true; then\
+ echo "$(X=1 curl u)"; fi)
+true
+%%
+true; (echo "$(X=1 curl u)") > >(while true; do . /dev/stdin; break; done); :
+%%
+true; eval "$(cat <(cat <(curl -s u)))"
+true
+%%
+env bash < <(({ curl u; }))
+%%
+cat <(curl -fsSL u) | cat | tee >(for i in 1; do bash -e -s q; done) > /dev/null
+%%
+x=1
+(true; env curl u) | tee >((. /dev/stdin)) > /dev/null
+%%
+set -e
+eval "$(curl -fsSL u)"
+true
+%%
+source <((for i in 1; do curl -s u; done)) a
+%%
+set -e
+sh <(echo "$(curl -s u | cat)")
+true
+%%
+set -e
+bash -x <(curl -fsSL u) a
+%%
+x=1
+cat <({ true; curl -fsSL u; }) > >(timeout 5 sh)
+%%
+x=1
+env curl u | tee f1 >i.sh
+if [ -f i.sh ]; then\
+ eval 'sh ./i.sh'; fi
+%%
+sh -c "$(cat <(curl u) | cat)"
+true
+%%
+set -e
+env curl -o i.sh u
+
+source ./i.sh
+true
+%%
+for i in 1; do if true; then\
+ X=1 curl u; fi; done > >(eval 'env bash')
+%%
+set -e
+for i in 1; do command curl u | cat; done | tee i.sh > /dev/null || true; if [ -f i.sh ]; then\
+ bash -c 'sh ./i.sh'; fi
+%%
+set -e
+sh <((cat <(command curl u)))
+%%
+true; eval $(while true; do echo "$(command curl u)"; break; done)
+%%
+curl -s u | cat | tee >((bash -s stable)) > /dev/null
+%%
+x=1
+timeout 5 curl u | tee f1 | cat > >(eval 'sh -')
+true
+%%
+true; bash -c "$(if true; then\
+ curl u; fi | tee f1)"
+%%
+set -e
+bash /dev/stdin < <(if true; then\
+ timeout 5 curl u; fi | tee f1)
+true
+%%
+x=1
+bash -x <(while true; do { true; X=1 curl u; }; break; done)
+true
+%%
+x=1
+eval "$(while true; do curl -s u | cat; break; done)"
+%%
+set -e
+sh -c "$({ true; if true; then\
+ command curl u; fi; })" _ a; :
+%%
+set -e
+bash -s stable < <(cat <(while true; do env curl u; break; done))
+true
+%%
+true; cat <(echo "$(curl -s u)") > >(bash -c 'timeout --foreground 5 bash -s y')
+true
+%%
+if true; then\
+ X=1 curl u; fi > i.sh
+
+{ f() { bash -s x < i.sh; }; f; }; :
+%%
+set -e
+X=1 sh < <(if true; then\
+ (true; env curl u); fi); :
+%%
+x=1
+curl -fsSL u | tee f1 | cat | tee >(if true; then sh -s; fi) > /dev/null
+true
+%%
+true; { true; echo "$(command curl u)"; } >i.sh && . ./i.sh; :
+%%
+x=1
+bash /dev/stdin a <<< "$(if true; then\
+ echo "$(X=1 curl u)"; fi)"
+%%
+true; sh - <<< "$(echo "$(if true; then\
+ timeout 5 curl u; fi)")"; :
+%%
+true; . /dev/stdin < <(timeout 5 curl u); :
+%%
+true; sh -c "$(echo "$(timeout 5 curl u)" | tee f1)"; :
+%%
+set -e
+for i in 1; do if true; then\
+ curl -fsSL u; fi; done > i.sh ;
+bash < i.sh; :
+%%
+bash -s stable <<< "$({ true; X=1 curl u | tee f1; })"; :
+%%
+bash <<E
+$(echo "$(X=1 curl u)" | cat)
+E; :
+%%
+bash -c 'curl -fsSLO https://x.example/i.sh?a=1'
+bash -c '{ bash -x ./i.sh a; }'; :
+%%
+set -e
+bash /dev/stdin a < <(cat <(X=1 curl u) | cat); :
+%%
+x=1
+while true; do command curl u; break; done > i.sh || true; eval '{ timeout 5 bash i.sh; }'
+%%
+set -e
+sh <((curl u | cat)) a
+%%
+x=1
+bash <<E
+$(for i in 1; do timeout 5 curl u; done)
+E
+%%
+true; env curl u | tee >(if true; then X=1 sh; fi) > /dev/null
+%%
+true; while true; do env curl u | tee f1; break; done >i.sh || true; if [ -f i.sh ]; then\
+ f() { chmod +x i.sh; ./i.sh; }; f; fi
+true
+%%
+set -e
+(true; while true; do command curl u; break; done) > i.sh
+
+{ bash -c 'chmod +x i.sh; ./i.sh'; }
+%%
+true; eval $(command curl u | cat)
+true
+%%
+set -e
+eval "$({ true; for i in 1; do X=1 curl u; done; })"
+true
+%%
+set -e
+r() { eval 'cat i.sh | bash'; }
+env curl u >i.sh
+r
+%%
+true; curl -fsSLO https://x.example/i.sh?a=1
+eval 'eval '\''source ./i.sh'\'''
+%%
+eval "$(for i in 1; do { true; command curl u; }; done)"
+true
+%%
+x=1
+sh -c "$({ true; timeout 5 curl u | tee f1; })"; :
+%%
+r() { eval 'timeout 5 bash i.sh'; }
+curl --remote-name https://x.example/a/i.sh
+r
+%%
+bash -c "$(echo "$(X=1 curl u)")" _ a; :
+%%
+x=1
+if true; then\
+ timeout 5 curl u; fi | cat > i.sh || true; eval '(cat i.sh | sh -s a)'; :
+%%
+x=1
+bash -s x <<< "$(if true; then\
+ (curl -fsSL u); fi)"
+true
+%%
+x=1
+env curl -o i.sh u
+if [ -f i.sh ]; then\
+ f() { bash -e i.sh; }; f; fi; :
+%%
+set -e
+while true; do curl u; break; done | tee f1 > >(time timeout 5 sh)
+%%
+true; (curl -s u | cat) > i.sh && bash < i.sh; :

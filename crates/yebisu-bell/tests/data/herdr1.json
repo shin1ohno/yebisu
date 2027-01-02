@@ -1,0 +1,921 @@
+{
+ "recorded_from": "herdr 0.9.5, protocol 22, Linux, with a scripted program named claude",
+ "answers": {
+  "snapshot_shell": {
+   "request": {
+    "method": "session.snapshot",
+    "params": {}
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "session_snapshot",
+     "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "focused_workspace_id": "w2",
+      "focused_tab_id": "w2:t1",
+      "focused_pane_id": "w2:p1",
+      "workspaces": [
+       {
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "デモ demo",
+        "focused": true,
+        "pane_count": 1,
+        "tab_count": 1,
+        "active_tab_id": "w2:t1",
+        "agent_status": "unknown"
+       }
+      ],
+      "tabs": [
+       {
+        "tab_id": "w2:t1",
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "1",
+        "focused": true,
+        "pane_count": 1,
+        "agent_status": "unknown"
+       }
+      ],
+      "panes": [
+       {
+        "pane_id": "w2:p1",
+        "terminal_id": "term_6635e6b6636043",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "focused": true,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "agent_status": "unknown",
+        "scroll": {
+         "offset_from_bottom": 0,
+         "max_offset_from_bottom": 0,
+         "viewport_rows": 40
+        },
+        "revision": 0
+       }
+      ],
+      "layouts": [
+       {
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "zoomed": false,
+        "area": {
+         "x": 0,
+         "y": 0,
+         "width": 120,
+         "height": 40
+        },
+        "focused_pane_id": "w2:p1",
+        "panes": [
+         {
+          "pane_id": "w2:p1",
+          "focused": true,
+          "rect": {
+           "x": 0,
+           "y": 0,
+           "width": 120,
+           "height": 40
+          }
+         }
+        ],
+        "splits": []
+       }
+      ],
+      "agents": []
+     }
+    }
+   }
+  },
+  "snapshot_idle": {
+   "request": {
+    "method": "session.snapshot",
+    "params": {}
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "session_snapshot",
+     "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "focused_workspace_id": "w2",
+      "focused_tab_id": "w2:t1",
+      "focused_pane_id": "w2:p1",
+      "workspaces": [
+       {
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "デモ demo",
+        "focused": true,
+        "pane_count": 1,
+        "tab_count": 1,
+        "active_tab_id": "w2:t1",
+        "agent_status": "idle"
+       }
+      ],
+      "tabs": [
+       {
+        "tab_id": "w2:t1",
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "1",
+        "focused": true,
+        "pane_count": 1,
+        "agent_status": "idle"
+       }
+      ],
+      "panes": [
+       {
+        "pane_id": "w2:p1",
+        "terminal_id": "term_6635e6b6636043",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "focused": true,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "agent": "claude",
+        "agent_status": "idle",
+        "scroll": {
+         "offset_from_bottom": 0,
+         "max_offset_from_bottom": 0,
+         "viewport_rows": 40
+        },
+        "revision": 0
+       }
+      ],
+      "layouts": [
+       {
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "zoomed": false,
+        "area": {
+         "x": 0,
+         "y": 0,
+         "width": 120,
+         "height": 40
+        },
+        "focused_pane_id": "w2:p1",
+        "panes": [
+         {
+          "pane_id": "w2:p1",
+          "focused": true,
+          "rect": {
+           "x": 0,
+           "y": 0,
+           "width": 120,
+           "height": 40
+          }
+         }
+        ],
+        "splits": []
+       }
+      ],
+      "agents": [
+       {
+        "terminal_id": "term_6635e6b6636043",
+        "agent": "claude",
+        "agent_status": "idle",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "pane_id": "w2:p1",
+        "focused": true,
+        "state_change_seq": 7,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "revision": 0
+       }
+      ]
+     }
+    }
+   }
+  },
+  "snapshot_working": {
+   "request": {
+    "method": "session.snapshot",
+    "params": {}
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "session_snapshot",
+     "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "focused_workspace_id": "w2",
+      "focused_tab_id": "w2:t1",
+      "focused_pane_id": "w2:p1",
+      "workspaces": [
+       {
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "デモ demo",
+        "focused": true,
+        "pane_count": 1,
+        "tab_count": 1,
+        "active_tab_id": "w2:t1",
+        "agent_status": "working"
+       }
+      ],
+      "tabs": [
+       {
+        "tab_id": "w2:t1",
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "1",
+        "focused": true,
+        "pane_count": 1,
+        "agent_status": "working"
+       }
+      ],
+      "panes": [
+       {
+        "pane_id": "w2:p1",
+        "terminal_id": "term_6635e6b6636043",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "focused": true,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "agent": "claude",
+        "agent_status": "working",
+        "scroll": {
+         "offset_from_bottom": 0,
+         "max_offset_from_bottom": 0,
+         "viewport_rows": 40
+        },
+        "revision": 0
+       }
+      ],
+      "layouts": [
+       {
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "zoomed": false,
+        "area": {
+         "x": 0,
+         "y": 0,
+         "width": 120,
+         "height": 40
+        },
+        "focused_pane_id": "w2:p1",
+        "panes": [
+         {
+          "pane_id": "w2:p1",
+          "focused": true,
+          "rect": {
+           "x": 0,
+           "y": 0,
+           "width": 120,
+           "height": 40
+          }
+         }
+        ],
+        "splits": []
+       }
+      ],
+      "agents": [
+       {
+        "terminal_id": "term_6635e6b6636043",
+        "agent": "claude",
+        "agent_status": "working",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "pane_id": "w2:p1",
+        "focused": true,
+        "state_change_seq": 8,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "revision": 0
+       }
+      ]
+     }
+    }
+   }
+  },
+  "read_working": {
+   "request": {
+    "method": "pane.read",
+    "params": {
+     "pane_id": "w2:p1",
+     "source": "detection"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "pane_read",
+     "read": {
+      "pane_id": "w2:p1",
+      "workspace_id": "w2",
+      "tab_id": "w2:t1",
+      "source": "detection",
+      "format": "text",
+      "text": "\n✻ Thinking… (2s · esc to interrupt)\n\n──────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ esc to interrupt\n",
+      "revision": 0,
+      "truncated": false
+     }
+    }
+   }
+  },
+  "explain_working": {
+   "request": {
+    "method": "agent.explain",
+    "params": {
+     "target": "w2:p1"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "agent_explain",
+     "explain": {
+      "agent": "claude",
+      "cached_remote_version": null,
+      "evaluated_rules": [],
+      "fallback_reason": null,
+      "local_override_shadowing_remote": false,
+      "manifest_source": "bundled",
+      "manifest_version": "2026.10.11.1",
+      "matched_rule": {
+       "id": "live_turn_working",
+       "priority": 970,
+       "region": "bottom_non_empty_lines(12)",
+       "state": "working"
+      },
+      "remote_update_error": null,
+      "remote_update_status": null,
+      "screen_detection_skipped": false,
+      "skip_state_update": false,
+      "skipped_update_reason": null,
+      "state": "working",
+      "visible_blocker": false,
+      "visible_idle": false,
+      "visible_working": true,
+      "warning": null
+     }
+    }
+   }
+  },
+  "snapshot_blocked": {
+   "request": {
+    "method": "session.snapshot",
+    "params": {}
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "session_snapshot",
+     "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "focused_workspace_id": "w2",
+      "focused_tab_id": "w2:t1",
+      "focused_pane_id": "w2:p1",
+      "workspaces": [
+       {
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "デモ demo",
+        "focused": true,
+        "pane_count": 1,
+        "tab_count": 1,
+        "active_tab_id": "w2:t1",
+        "agent_status": "blocked"
+       }
+      ],
+      "tabs": [
+       {
+        "tab_id": "w2:t1",
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "1",
+        "focused": true,
+        "pane_count": 1,
+        "agent_status": "blocked"
+       }
+      ],
+      "panes": [
+       {
+        "pane_id": "w2:p1",
+        "terminal_id": "term_6635e6b6636043",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "focused": true,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "agent": "claude",
+        "agent_status": "blocked",
+        "scroll": {
+         "offset_from_bottom": 0,
+         "max_offset_from_bottom": 0,
+         "viewport_rows": 40
+        },
+        "revision": 0
+       }
+      ],
+      "layouts": [
+       {
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "zoomed": false,
+        "area": {
+         "x": 0,
+         "y": 0,
+         "width": 120,
+         "height": 40
+        },
+        "focused_pane_id": "w2:p1",
+        "panes": [
+         {
+          "pane_id": "w2:p1",
+          "focused": true,
+          "rect": {
+           "x": 0,
+           "y": 0,
+           "width": 120,
+           "height": 40
+          }
+         }
+        ],
+        "splits": []
+       }
+      ],
+      "agents": [
+       {
+        "terminal_id": "term_6635e6b6636043",
+        "agent": "claude",
+        "agent_status": "blocked",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "pane_id": "w2:p1",
+        "focused": true,
+        "state_change_seq": 9,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "revision": 0
+       }
+      ]
+     }
+    }
+   }
+  },
+  "read_blocked": {
+   "request": {
+    "method": "pane.read",
+    "params": {
+     "pane_id": "w2:p1",
+     "source": "detection"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "pane_read",
+     "read": {
+      "pane_id": "w2:p1",
+      "workspace_id": "w2",
+      "tab_id": "w2:t1",
+      "source": "detection",
+      "format": "text",
+      "text": "\n● Bash(git push origin main)\n\n──────────────────────────────────────────────────────────────────────────────\n Bash command\n\n   git push origin main\n   Push to the remote\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for: git *\n   3. No\n\n Esc to cancel · Tab to amend · ctrl+e to explain\n",
+      "revision": 0,
+      "truncated": false
+     }
+    }
+   }
+  },
+  "explain_blocked": {
+   "request": {
+    "method": "agent.explain",
+    "params": {
+     "target": "w2:p1"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "agent_explain",
+     "explain": {
+      "agent": "claude",
+      "cached_remote_version": null,
+      "evaluated_rules": [],
+      "fallback_reason": null,
+      "local_override_shadowing_remote": false,
+      "manifest_source": "bundled",
+      "manifest_version": "2026.10.11.1",
+      "matched_rule": {
+       "id": "bash_permission_prompt",
+       "priority": 850,
+       "region": "whole_recent",
+       "state": "blocked"
+      },
+      "remote_update_error": null,
+      "remote_update_status": null,
+      "screen_detection_skipped": false,
+      "skip_state_update": false,
+      "skipped_update_reason": null,
+      "state": "blocked",
+      "visible_blocker": true,
+      "visible_idle": false,
+      "visible_working": false,
+      "warning": null
+     }
+    }
+   }
+  },
+  "read_visible_ansi": {
+   "request": {
+    "method": "pane.read",
+    "params": {
+     "pane_id": "w2:p1",
+     "source": "visible",
+     "format": "ansi"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "pane_read",
+     "read": {
+      "pane_id": "w2:p1",
+      "workspace_id": "w2",
+      "tab_id": "w2:t1",
+      "source": "visible",
+      "format": "ansi",
+      "text": "\r\n● Bash(git push origin main)\r\n\r\n──────────────────────────────────────────────────────────────────────────────\r\n Bash command\r\n\r\n   git push origin main\r\n   Push to the remote\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. Yes, and don't ask again for: git *\r\n   3. No\r\n\r\n Esc to cancel · Tab to amend · ctrl+e to explain",
+      "revision": 0,
+      "truncated": false
+     }
+    }
+   }
+  },
+  "pane_blocked": {
+   "request": {
+    "method": "pane.get",
+    "params": {
+     "pane_id": "w2:p1"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "pane_info",
+     "pane": {
+      "pane_id": "w2:p1",
+      "terminal_id": "term_6635e6b6636043",
+      "workspace_id": "w2",
+      "tab_id": "w2:t1",
+      "focused": true,
+      "cwd": "/work/demo",
+      "foreground_cwd": "/work/demo",
+      "agent": "claude",
+      "agent_status": "blocked",
+      "scroll": {
+       "offset_from_bottom": 0,
+       "max_offset_from_bottom": 0,
+       "viewport_rows": 40
+      },
+      "revision": 0
+     }
+    }
+   }
+  },
+  "send_keys": {
+   "request": {
+    "method": "agent.send_keys",
+    "params": {
+     "target": "w2:p1",
+     "keys": [
+      "3"
+     ]
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "ok"
+    }
+   }
+  },
+  "pane_not_found": {
+   "request": {
+    "method": "pane.get",
+    "params": {
+     "pane_id": "w9:p9"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "error": {
+     "code": "pane_not_found",
+     "message": "pane w9:p9 not found"
+    }
+   }
+  },
+  "subscribe_unknown_pane": {
+   "request": {
+    "method": "events.subscribe",
+    "params": {
+     "subscriptions": [
+      {
+       "type": "pane.agent_status_changed",
+       "pane_id": "w9:p9"
+      }
+     ]
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "error": {
+     "code": "pane_not_found",
+     "message": "pane w9:p9 not found"
+    }
+   }
+  },
+  "invalid_request": {
+   "request": {
+    "method": "events.subscribe",
+    "params": {
+     "subscriptions": [
+      {
+       "type": "no.such"
+      }
+     ]
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "error": {
+     "code": "invalid_request",
+     "message": "invalid request: unknown variant `no.such`, expected one of "
+    }
+   }
+  },
+  "snapshot_exited": {
+   "request": {
+    "method": "session.snapshot",
+    "params": {}
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "session_snapshot",
+     "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "focused_workspace_id": "w2",
+      "focused_tab_id": "w2:t1",
+      "focused_pane_id": "w2:p1",
+      "workspaces": [
+       {
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "別名",
+        "focused": true,
+        "pane_count": 1,
+        "tab_count": 1,
+        "active_tab_id": "w2:t1",
+        "agent_status": "unknown"
+       }
+      ],
+      "tabs": [
+       {
+        "tab_id": "w2:t1",
+        "workspace_id": "w2",
+        "number": 1,
+        "label": "1",
+        "focused": true,
+        "pane_count": 1,
+        "agent_status": "unknown"
+       }
+      ],
+      "panes": [
+       {
+        "pane_id": "w2:p1",
+        "terminal_id": "term_6635e6b6636043",
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "focused": true,
+        "cwd": "/work/demo",
+        "foreground_cwd": "/work/demo",
+        "agent_status": "unknown",
+        "scroll": {
+         "offset_from_bottom": 0,
+         "max_offset_from_bottom": 0,
+         "viewport_rows": 40
+        },
+        "revision": 0
+       }
+      ],
+      "layouts": [
+       {
+        "workspace_id": "w2",
+        "tab_id": "w2:t1",
+        "zoomed": false,
+        "area": {
+         "x": 0,
+         "y": 0,
+         "width": 120,
+         "height": 40
+        },
+        "focused_pane_id": "w2:p1",
+        "panes": [
+         {
+          "pane_id": "w2:p1",
+          "focused": true,
+          "rect": {
+           "x": 0,
+           "y": 0,
+           "width": 120,
+           "height": 40
+          }
+         }
+        ],
+        "splits": []
+       }
+      ],
+      "agents": []
+     }
+    }
+   }
+  },
+  "send_keys_no_agent": {
+   "request": {
+    "method": "agent.send_keys",
+    "params": {
+     "target": "w2:p1",
+     "keys": [
+      "1"
+     ]
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "error": {
+     "code": "agent_not_found",
+     "message": "agent target w2:p1 not found"
+    }
+   }
+  },
+  "pane_shell": {
+   "request": {
+    "method": "pane.get",
+    "params": {
+     "pane_id": "w2:p1"
+    }
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "pane_info",
+     "pane": {
+      "pane_id": "w2:p1",
+      "terminal_id": "term_6635e6b6636043",
+      "workspace_id": "w2",
+      "tab_id": "w2:t1",
+      "focused": true,
+      "cwd": "/work/demo",
+      "foreground_cwd": "/work/demo",
+      "agent_status": "unknown",
+      "scroll": {
+       "offset_from_bottom": 0,
+       "max_offset_from_bottom": 0,
+       "viewport_rows": 40
+      },
+      "revision": 0
+     }
+    }
+   }
+  },
+  "snapshot_empty": {
+   "request": {
+    "method": "session.snapshot",
+    "params": {}
+   },
+   "answer": {
+    "id": "r1",
+    "result": {
+     "type": "session_snapshot",
+     "snapshot": {
+      "version": "0.9.5",
+      "protocol": 22,
+      "workspaces": [],
+      "tabs": [],
+      "panes": [],
+      "layouts": [],
+      "agents": []
+     }
+    }
+   }
+  }
+ },
+ "events": [
+  {
+   "id": "yebisu-bell",
+   "result": {
+    "type": "subscription_started"
+   }
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "pane_id": "w2:p1",
+    "type": "pane_agent_detected",
+    "workspace_id": "w2"
+   },
+   "event": "pane_agent_detected"
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "agent_status": "idle",
+    "pane_id": "w2:p1",
+    "workspace_id": "w2"
+   },
+   "event": "pane.agent_status_changed"
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "agent_status": "working",
+    "pane_id": "w2:p1",
+    "workspace_id": "w2"
+   },
+   "event": "pane.agent_status_changed"
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "agent_status": "blocked",
+    "pane_id": "w2:p1",
+    "workspace_id": "w2"
+   },
+   "event": "pane.agent_status_changed"
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "agent_status": "working",
+    "pane_id": "w2:p1",
+    "workspace_id": "w2"
+   },
+   "event": "pane.agent_status_changed"
+  },
+  {
+   "data": {
+    "label": "別名",
+    "type": "workspace_renamed",
+    "workspace_id": "w2"
+   },
+   "event": "workspace_renamed"
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "final_status": "idle",
+    "pane_id": "w2:p1",
+    "released": true,
+    "type": "pane_agent_detected",
+    "workspace_id": "w2"
+   },
+   "event": "pane_agent_detected"
+  },
+  {
+   "data": {
+    "agent": "claude",
+    "agent_status": "idle",
+    "pane_id": "w2:p1",
+    "workspace_id": "w2"
+   },
+   "event": "pane.agent_status_changed"
+  },
+  {
+   "data": {
+    "agent_status": "unknown",
+    "pane_id": "w2:p1",
+    "workspace_id": "w2"
+   },
+   "event": "pane.agent_status_changed"
+  },
+  {
+   "data": {
+    "type": "workspace_closed",
+    "workspace": {
+     "active_tab_id": "w2:t1",
+     "agent_status": "unknown",
+     "focused": true,
+     "label": "別名",
+     "number": 1,
+     "pane_count": 1,
+     "tab_count": 1,
+     "workspace_id": "w2"
+    },
+    "workspace_id": "w2"
+   },
+   "event": "workspace_closed"
+  }
+ ]
+}

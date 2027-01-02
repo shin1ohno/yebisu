@@ -1,0 +1,64 @@
+{
+  "about": "content_hex is SHA-256 of receipts_json, which stands in body byte for byte; body.signature is over framed_hex. record is what the hub writes; offset_ms = hub_ms - (sent_ms + round_trip_ms / 2), error_ms = round_trip_ms / 2; the first half is rounded down, the second up.",
+  "cases": [
+    {
+      "body": "{\"v\":1,\"device\":\"82caed2779b88165098ef5fe6280e546\",\"receipts\":[],\"clock\":{\"sent_ms\":1798104300000,\"hub_ms\":1798104298520,\"round_trip_ms\":41},\"signature\":\"iZqud69RtiFOvkWrFxu2JdL5c_BVhgen5OD3OR8qJVTn_6hCMTjJUBwR0CqdmIW4wu-WqsdtsKkoUl7DRdORLg\"}",
+      "content_hex": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "framed_hex": "7965626973752d62656c6c2d726563656970742d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e546000000204f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "name": "none",
+      "receipts_json": "[]",
+      "record": []
+    },
+    {
+      "body": "{\"v\":1,\"device\":\"82caed2779b88165098ef5fe6280e546\",\"receipts\":[{\"push\":\"01010101010101010101010101010101\",\"question\":null,\"event\":\"received\",\"at_ms\":1798104297001,\"opened\":false,\"surface\":\"phone\"},{\"push\":\"02020202020202020202020202020202\",\"question\":\"02020202020202020202020202020202\",\"event\":\"received\",\"at_ms\":1798104297002,\"opened\":true,\"surface\":\"phone\"},{\"push\":\"02020202020202020202020202020202\",\"question\":\"02020202020202020202020202020202\",\"event\":\"pressed\",\"at_ms\":1798104297002,\"opened\":true,\"surface\":\"watch\"}],\"clock\":{\"sent_ms\":1798104300000,\"hub_ms\":1798104298520,\"round_trip_ms\":41},\"signature\":\"h278oIrG9Qkl5vUgzx0YC0vueJTRbteu9LHcZNnCxTbMpHbAfFn7y81XVVq1O6DdTS6_RyZPWIMUbE-3Wwz0hA\"}",
+      "content_hex": "50818bf3bf75ef3b61a832bbddf8f28a64bca51a501796fc32b0e06f27111252",
+      "framed_hex": "7965626973752d62656c6c2d726563656970742d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e5460000002050818bf3bf75ef3b61a832bbddf8f28a64bca51a501796fc32b0e06f27111252",
+      "name": "one that did not open, then two of another push",
+      "receipts_json": "[{\"push\":\"01010101010101010101010101010101\",\"question\":null,\"event\":\"received\",\"at_ms\":1798104297001,\"opened\":false,\"surface\":\"phone\"},{\"push\":\"02020202020202020202020202020202\",\"question\":\"02020202020202020202020202020202\",\"event\":\"received\",\"at_ms\":1798104297002,\"opened\":true,\"surface\":\"phone\"},{\"push\":\"02020202020202020202020202020202\",\"question\":\"02020202020202020202020202020202\",\"event\":\"pressed\",\"at_ms\":1798104297002,\"opened\":true,\"surface\":\"watch\"}]",
+      "record": [
+        {
+          "device": "82caed2779b88165098ef5fe6280e546",
+          "device_ms": 1798104297001,
+          "error_ms": 21,
+          "event": "receipt",
+          "offset_ms": -1500,
+          "opened": false,
+          "push": "01010101010101010101010101010101",
+          "question": null,
+          "seen": "received",
+          "surface": "phone"
+        },
+        {
+          "device": "82caed2779b88165098ef5fe6280e546",
+          "device_ms": 1798104297002,
+          "error_ms": 21,
+          "event": "receipt",
+          "offset_ms": -1500,
+          "opened": true,
+          "push": "02020202020202020202020202020202",
+          "question": "02020202020202020202020202020202",
+          "seen": "received",
+          "surface": "phone"
+        },
+        {
+          "device": "82caed2779b88165098ef5fe6280e546",
+          "device_ms": 1798104297002,
+          "error_ms": 21,
+          "event": "receipt",
+          "offset_ms": -1500,
+          "opened": true,
+          "push": "02020202020202020202020202020202",
+          "question": "02020202020202020202020202020202",
+          "seen": "pressed",
+          "surface": "watch"
+        }
+      ]
+    }
+  ],
+  "device": "82caed2779b88165098ef5fe6280e546",
+  "everyday": {
+    "private_hex": "7716affb9aaf78511aca113b3563c70dc076723a85e1269ac3342f20bed9c719",
+    "public": "BL-HVLaIkSc0CrHmyIBEsLn6YfvVdCRNwofVaFV-JAT9Gu-d2Ejh1mlJFwzq6SEZS1NMwC28yL6B0jhLNhiVE10"
+  },
+  "hub": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145"
+}

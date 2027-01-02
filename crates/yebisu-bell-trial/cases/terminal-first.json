@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "name": "terminal-first",
+  "about": "The terminal is faster in four ways, one of them seen in the transcript only; late answers are refused and no hook is left waiting.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "terminal", "question": "q1", "how": "tool_ran"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "b", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "terminal", "question": "q2", "how": "kill"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "agent": "c", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "terminal", "question": "q3", "how": "refuse"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q4", "agent": "d", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "terminal", "question": "q4", "how": "started"},
+    {"do": "send", "press": "p4"}
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "name": "watch-out-of-reach",
+  "about": "A press on the watch travels only when it meets the phone again.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "w1", "device": "watch", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "ask", "question": "q2", "agent": "b", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "w2", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "deny", "level": "locked"},
+    {"do": "send", "press": "p1"},
+    {"do": "pause", "ms": 100},
+    {"do": "send", "press": "w1"},
+    {"do": "send", "press": "w2"},
+    {"do": "send", "press": "w1"}
+  ]
+}
