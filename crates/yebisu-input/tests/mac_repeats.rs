@@ -2,7 +2,8 @@
 //! that may be a dead one, and works on a Delete in a composition, and goes on
 //! doing so for as long as the key is down.
 use yebisu_input::{
-    Answer, Arrival, Core, Dest, Effect, Item, Mods, Native, NoKeys, Options, Phase, Stroke, World,
+    Answer, Arrival, Core, Dest, Effect, Field, FieldId, Item, Layer, LayerId, Mods, Native,
+    NoKeys, Options, Phase, Stroke, World,
 };
 
 type Effects = Vec<Effect<&'static str, ()>>;
@@ -146,4 +147,39 @@ fn a_letter_behind_a_dead_key_repeats_once_the_source_composes() {
     assert_eq!(mac.insert("^k"), ["b:^k"]);
     mac.0.mark(None, "k", None, &mut NoKeys);
     assert!(mac.0.composing(), "UIKit repeats it as a word");
+}
+
+/// A letter is still held that was typed in a field that closed by now. The
+/// next key ends its repeats, so what UIKit does then is for the field here.
+#[test]
+fn a_delete_works_where_the_place_of_a_held_korean_letter_was_left() {
+    let find = Layer::with_field(LayerId(1), Field::line(FieldId(1), 64));
+    let name = Layer::with_field(LayerId(2), Field::line(FieldId(2), 64));
+    let world = |layers| World {
+        layers,
+        ..terminal("a")
+    };
+    let mut mac = Mac::new();
+    mac.0.sync(world(vec![find.clone()]), &mut NoKeys);
+    mac.block();
+    assert!(mac.0.ime_press(false, &mut NoKeys).0);
+    mac.keys(1);
+    mac.insert("ㄱ");
+    mac.0.key_up::<()>("r");
+    mac.keys(0);
+    mac.0.sync(world(vec![find.clone(), name]), &mut NoKeys);
+    mac.block();
+    assert!(mac.0.ime_press(false, &mut NoKeys).0);
+    mac.keys(1);
+    mac.insert("ㄴ");
+    mac.0.sync(world(vec![find]), &mut NoKeys);
+    mac.block();
+    mac.keys(2);
+    let delete = Stroke::new("backspace", Mods::NONE);
+    let (answer, _) = mac.0.key_down(&delete, false, &mut NoKeys);
+    if answer == Answer::Pass {
+        mac.0.insert(Some(0..1), "", &mut NoKeys);
+    }
+    let text = mac.0.field(FieldId(1)).map(|document| document.text());
+    assert_eq!(text, Some(""));
 }
