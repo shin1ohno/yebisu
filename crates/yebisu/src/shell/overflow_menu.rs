@@ -1,5 +1,7 @@
 //! The tab row's … menu. Herdr 2 puts tab and split commands first, then
-//! clipboard and connection actions (Herdr2.dc.html:123–132).
+//! clipboard and connection actions (Herdr2.dc.html:123–132). A row keeps its
+//! place: a new one comes after the group it belongs to, and one that comes
+//! and goes stands at the end, so that it moves no other under the finger.
 use super::{
     ChromeState, HerdrKind,
     herdr2_frame::panes,
@@ -157,9 +159,9 @@ fn entry(item: OverflowItem, enabled: bool, reason: &'static str) -> OverflowEnt
 pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
     let online = state.connected;
     let paste = [
-        entry(OverflowItem::Compose, online, NOT_CONNECTED),
         entry(OverflowItem::Paste, online, NOT_CONNECTED),
         entry(OverflowItem::PasteImage, online, NOT_CONNECTED),
+        entry(OverflowItem::Compose, online, NOT_CONNECTED),
     ];
     let reconnect = entry(
         OverflowItem::Reconnect,
@@ -217,10 +219,8 @@ pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
             }
         }
     }
-    if state.quotes
-        && let Some(copy) = items.iter().position(|row| row.item == OverflowItem::Copy)
-    {
-        items.insert(copy + 1, entry(OverflowItem::Quote, true, NOT_CONNECTED));
+    if state.quotes {
+        items.push(entry(OverflowItem::Quote, true, NOT_CONNECTED));
     }
     items
 }
@@ -243,6 +243,42 @@ fn menu_entries_for_frame(state: &ChromeState, compact: bool) -> Vec<OverflowEnt
         ));
     }
     items
+}
+
+/// What the frame on the screen adds for as long as it lasts.
+#[derive(Clone, Copy, Debug, Default)]
+struct Passing {
+    /// Herdr 1: the tab has another pane, so one can be closed (F26).
+    close_pane: bool,
+    /// Herdr 2: the tab has the computer's size.
+    fit: bool,
+    /// An agent that a host restart ended can go on.
+    resume: bool,
+}
+
+/// Every row in the order it is drawn.
+fn frame_rows(state: &ChromeState, compact: bool, passing: Passing) -> Vec<OverflowEntry> {
+    let own = |item| entry(item, state.connected, NOT_CONNECTED);
+    let herdr2 = state.kind == HerdrKind::Herdr2;
+    let (quote, mut rows): (Vec<_>, Vec<_>) = menu_entries_for_frame(state, compact)
+        .into_iter()
+        .partition(|row| row.item == OverflowItem::Quote);
+    rows.push(own(OverflowItem::PaneMap));
+    if herdr2 {
+        rows.push(own(OverflowItem::KeepSize));
+    }
+    rows.push(own(OverflowItem::SwipeArrows));
+    rows.extend(quote);
+    if passing.close_pane && !herdr2 {
+        rows.push(own(OverflowItem::ClosePane));
+    }
+    if passing.fit && herdr2 {
+        rows.push(own(OverflowItem::FitTab));
+    }
+    if passing.resume {
+        rows.push(entry(OverflowItem::Resume, true, NOT_CONNECTED));
+    }
+    rows
 }
 
 impl Smoke {
@@ -268,37 +304,13 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
-        if let Some((label, command)) = self.resume_row() {
-            let offer = entry(OverflowItem::Resume, true, NOT_CONNECTED);
-            rows.push(overflow_row(0, offer, label, None, None, cx));
-            // Whole, over as many lines as it takes.
-            let line = div()
-                .debug_selector(|| "resume-command".into())
-                .flex_none()
-                .px(px(metric::SIDE))
-                .pb(px(metric::TIGHT_GAP))
-                .text_points(text::SECONDARY)
-                .text_color(rgb(color::MUTED))
-                .child(command);
-            rows.push(line.into_any_element());
-            rows.push(menu_divider().into_any_element());
-        }
-        let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
-        let entries = menu_entries_for_frame(&state, compact_top.is_some());
-        let own = |item| entry(item, state.connected, NOT_CONNECTED);
-        let fit = (herdr2 && self.terminal.live.watching).then(|| own(OverflowItem::FitTab));
-        // Rarely used, so it moves no other row.
-        let keep = herdr2.then(|| own(OverflowItem::KeepSize));
-        let swipe = own(OverflowItem::SwipeArrows);
-        // Beside Next pane, with the other pane controls.
-        let at = entries
-            .iter()
-            .position(|row| row.item == OverflowItem::NextPane)
-            .map_or(0, |next| next + 1);
-        let mut entries = entries;
-        entries.insert(at, map);
-        let entries = fit.into_iter().chain(entries).chain(keep).chain([swipe]);
-        for mut menu_entry in entries {
+        let mut resume = self.resume_row();
+        let passing = Passing {
+            close_pane: !herdr2 && self.herdr1_tab_split(),
+            fit: self.terminal.live.watching,
+            resume: resume.is_some(),
+        };
+        for mut menu_entry in frame_rows(&state, compact_top.is_some(), passing) {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
                 menu_entry.enabled = !self.input_modal()
@@ -308,18 +320,13 @@ impl Smoke {
                         .any(|row| row.info.command == Command::Palette && row.available);
                 menu_entry.reason = (!menu_entry.enabled).then_some(COMMAND_UNAVAILABLE);
             }
-            // The panes only the computer shows, by name, before what
-            // follows the pane rows (#1210).
-            if item == OverflowItem::NextPane
-                && let Some(tab) = &current
-            {
-                let others = &tab.blocks.others;
-                rows.extend(
-                    others
-                        .iter()
-                        .enumerate()
-                        .map(|(n, pane)| other_row(n, pane)),
-                );
+            if item == OverflowItem::Resume {
+                if let Some((label, command)) = resume.take() {
+                    rows.push(menu_divider().into_any_element());
+                    rows.push(overflow_row(rows.len(), menu_entry, label, None, None, cx));
+                    rows.push(resume_command(command).into_any_element());
+                }
+                continue;
             }
             if herdr2 && !split && pane_item(item) {
                 continue;
@@ -367,7 +374,7 @@ impl Smoke {
             if let Some(catalog) = &catalog {
                 if matches!(
                     item,
-                    OverflowItem::Compose | OverflowItem::Reconnect | OverflowItem::SelectText
+                    OverflowItem::Paste | OverflowItem::Reconnect | OverflowItem::SelectText
                 ) {
                     rows.push(menu_divider().into_any_element());
                 }
@@ -400,12 +407,6 @@ impl Smoke {
                     continue;
                 }
             }
-            // Herdr 1's Close pane, while the tab has another one (F26).
-            if !herdr2 && item == OverflowItem::CloseTab && self.herdr1_tab_split() {
-                let entry = entry(OverflowItem::ClosePane, state.connected, NOT_CONNECTED);
-                let label = OverflowItem::ClosePane.label();
-                rows.push(overflow_row(rows.len(), entry, label, None, None, cx));
-            }
             let label = if item == OverflowItem::Detach {
                 DETACH_LABEL
             } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
@@ -423,6 +424,14 @@ impl Smoke {
                 _ => None,
             };
             rows.push(overflow_row(rows.len(), menu_entry, label, None, keys, cx));
+            // The panes only the computer shows, by name (#1210): they come
+            // and go with what it has open.
+            if item == OverflowItem::SwipeArrows
+                && let Some(tab) = &current
+            {
+                let others = tab.blocks.others.iter().enumerate();
+                rows.extend(others.map(|(n, pane)| other_row(n, pane)));
+            }
         }
         Some(
             div()
@@ -609,6 +618,18 @@ impl Smoke {
             self.connect_terminal(cx);
         }
     }
+}
+
+/// What Resume types, whole, over as many lines as it takes.
+fn resume_command(command: impl IntoElement) -> gpui::Div {
+    div()
+        .debug_selector(|| "resume-command".into())
+        .flex_none()
+        .px(px(metric::SIDE))
+        .pb(px(metric::TIGHT_GAP))
+        .text_points(text::SECONDARY)
+        .text_color(rgb(color::MUTED))
+        .child(command)
 }
 
 /// The items shown only while the tab has two panes or more.

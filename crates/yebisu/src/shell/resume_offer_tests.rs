@@ -11,7 +11,10 @@ use crate::{
         sidebar_status::SidebarStatus,
     },
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Entity, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
+    VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
@@ -49,6 +52,22 @@ fn open_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
         cx.notify();
     });
     cx.run_until_parked();
+}
+
+/// The offer comes and goes, so its row is the menu's last: a finger pulls
+/// the menu up to it.
+fn to_the_end(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let menu = cx.debug_bounds("shell-overflow-menu");
+    cx.simulate_event(ScrollEvent {
+        position: menu.unwrap_or_else(|| panic!("no menu")).center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Touch,
+    });
+    for _ in 0..2 {
+        open_menu(view, cx);
+    }
 }
 
 fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, Probe, &mut VisualTestContext) {
@@ -312,6 +331,7 @@ fn issue_1568_a_tap_types_the_agents_command_once(cx: &mut TestAppContext) {
     let at = loop {
         shared.until(cx, "the terminal", |this| this.terminal.input.ready);
         open_menu(&shared.view, cx);
+        to_the_end(&shared.view, cx);
         let row = cx.debug_bounds(ROW);
         let at = row.unwrap_or_else(|| panic!("no Resume row")).center();
         cx.simulate_click(at, Modifiers::none());

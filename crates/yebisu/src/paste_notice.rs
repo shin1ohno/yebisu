@@ -6,7 +6,7 @@ use crate::{
     app::Smoke,
     host_text::excerpt,
     layout::TOAST_SIZE,
-    notification_view::overlay_bottom,
+    notification_view::{HELD, overlay_bottom},
     shell::style::{color, metric, radius},
 };
 use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px, rgb};
@@ -39,6 +39,12 @@ impl Smoke {
 
     /// Every poll.
     pub(crate) fn poll_paste_notice(&mut self, now: Instant, cx: &mut Context<Self>) {
+        // The open … menu may have its place (`toast_aside`).
+        if self.shell.frame.overflow_open
+            && let Some(notice) = &mut self.paste_notice
+        {
+            notice.until = notice.until.max(now + HELD);
+        }
         if self
             .paste_notice
             .take_if(|notice| notice.until <= now)
@@ -61,6 +67,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let notice = self.paste_notice.as_ref()?;
+        let aside = self.toast_aside(window)?;
         // The notification overlay has the same place.
         let above = if self.notifications.toast.is_some() {
             TOAST_SIZE.height
@@ -84,7 +91,7 @@ impl Smoke {
                 .bottom(
                     overlay_bottom(&window.insets()) + self.toast_lift(window) + px(above + strip),
                 )
-                .right(px(metric::INLINE_GAP))
+                .right(aside + px(metric::INLINE_GAP))
                 .max_w(self.toast_max_width(window))
                 .p(px(metric::INSET))
                 .rounded(radius::of(radius::CONTROL))
