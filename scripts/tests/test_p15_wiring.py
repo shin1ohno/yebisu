@@ -134,8 +134,15 @@ class WiringTests(unittest.TestCase):
         wiring = text("p15_settings_view/editor_view.rs")
         self.assertIn("self.open_host_entry(cx);", sheet)
         self.assertIn("self.retire_host_entry(cx);", sheet)
-        self.assertRegex(view, r"if page == Page::Appearance \{\s*this\.open_host_entry\(cx\);")
-        self.assertIn("this.retire_host_entry(cx);", view)
+        # A tap on a section and the session's own act show a page by the same function.
+        self.assertIn("this.show_settings_page(page, cx);", view)
+        shown = sheet[sheet.index("pub(crate) fn show_settings_page("):]
+        self.assertRegex(
+            shown,
+            r"if page == crate::settings_pages::Page::Appearance \{\s*self\.open_host_entry\(cx\);\s*"
+            r"\} else \{\s*self\.retire_host_entry\(cx\);",
+        )
+        self.assertNotIn("host_entry", shown[:shown.index("if page ==")])
         self.assertEqual(wiring.count("Service::global().begin("), 1)
         dispatch = wiring.index("fn dispatch_host_entry_read(")
         self.assertGreater(wiring.index("Service::global().begin("), dispatch)
