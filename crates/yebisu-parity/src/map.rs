@@ -135,6 +135,16 @@ pub struct TabMap {
     reach: (f32, f32),
 }
 
+impl TabMap {
+    /// How many panes the tab has, drawn or only counted.
+    pub fn panes(&self) -> usize {
+        match &self.drawn {
+            Drawn::Panes(panes) => panes.len(),
+            Drawn::TooMany { count, .. } | Drawn::Unknown { count, .. } => *count,
+        }
+    }
+}
+
 /// Draws the map of a tab. `mark` gives the mark of a pane by its id.
 pub fn tab_map(source: &MapSource<'_>, mark: &dyn Fn(&str) -> Mark, spec: MapSpec) -> TabMap {
     let (ids, rects, focused, zoomed) = match *source {
