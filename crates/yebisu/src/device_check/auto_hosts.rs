@@ -164,15 +164,11 @@ fn trusted(root: &Path, host: Option<prepared::Prepared>, first: bool) -> Findin
     let store = hosts::Store {
         root: root.to_owned(),
     };
-    // Each line is an algorithm and a fingerprint. A reason may name the host.
-    let Ok(trusted) = store.fingerprints(&address) else {
-        return Finding::Open("no key is trusted for it yet".into());
-    };
-    let mut keys = trusted.lines().map(|line| line.split_whitespace().last());
-    if !made.is_empty() && keys.all(|key| key == Some(made.trim())) {
-        Finding::Good("the key that the host was made with".into())
-    } else {
-        Finding::Bad("another key is trusted for it".into())
+    // A reason may name the host.
+    match store.pins_only(&address, made.trim()) {
+        Err(_) => Finding::Open("no key is trusted for it yet".into()),
+        Ok(true) => Finding::Good("the key that the host was made with".into()),
+        Ok(false) => Finding::Bad("another key is trusted for it".into()),
     }
 }
 

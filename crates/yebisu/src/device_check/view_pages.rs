@@ -25,7 +25,14 @@ pub(super) fn start_page(app: &Smoke, start: &Start, cx: &mut Context<Smoke>) ->
     let failures = start.unfinished.as_ref().map(|rest| &rest.failures);
     column()
         .child(title("yebisu 実機確認"))
-        .child(div().child(start.about.clone()))
+        // Nothing handles a touch on it, so a UI test touches it first. It stays in
+        // sight, however long the lists below get.
+        .child(
+            div()
+                .relative()
+                .child(start.about.clone())
+                .children(qa_ax::mark(ids::CHECK_ABOUT, start.about.clone())),
+        )
         .children(
             start
                 .unfinished
@@ -42,12 +49,7 @@ pub(super) fn start_page(app: &Smoke, start: &Start, cx: &mut Context<Smoke>) ->
         .children(paused.then(|| muted("画面の端に出る「確認を続ける」で、ここに戻れます。")))
         .children(failures.map(|failures| redo_lists(failures, start.ready, cx)))
         .children(start.unfinished.is_some().then(|| ends(start.ready, cx)))
-        // Nothing handles a touch on it, so a UI test touches it first.
-        .child(
-            muted(BORROWS)
-                .relative()
-                .children(qa_ax::mark(ids::CHECK_ABOUT, BORROWS)),
-        )
+        .child(muted(BORROWS))
         .into_any_element()
 }
 

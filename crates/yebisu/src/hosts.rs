@@ -123,6 +123,15 @@ impl Store {
                 .join("\n")),
         }
     }
+
+    /// Whether `fingerprint` is the only key pinned for the saved `target`. For
+    /// the checks of a session, which say so and never show a pin.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn pins_only(&self, target: &str, fingerprint: &str) -> Result<bool> {
+        let pinned = self.fingerprints(target)?;
+        let mut keys = pinned.lines().map(|line| line.split_whitespace().last());
+        Ok(!fingerprint.is_empty() && keys.all(|key| key == Some(fingerprint)))
+    }
 }
 
 pub(crate) fn authentication_gate(scan: &sheprd_client::ssh::HostKeyScan) -> Result<()> {
