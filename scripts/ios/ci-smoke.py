@@ -12,13 +12,16 @@ wait grew by about the time the install saved.
 
 With --oldest it runs the same smoke check on the oldest installed runtime that
 the app supports (MinimumOSVersion of Info.plist), so a launch that only works
-on the newest iPadOS is seen before a release.
+on the newest iPadOS is seen before a release. That run has a limit of its own,
+and says every minute which processes load the machine: twice it did not end, and
+the job was cancelled without a log (runs 51772702143 and 53215829720).
 """
 import importlib.util
 import json
 import os
 from pathlib import Path
 import plistlib
+import signal
 import subprocess
 import sys
 import time
@@ -31,6 +34,9 @@ ROOT = Path(__file__).resolve().parents[2]
 HANDOVER = ROOT / 'target' / 'ci-smoke-simulator.txt'
 # Inside the uploaded simulator-smoke-evidence; its own directory for each of the job's two runs.
 EVIDENCE = ROOT / 'target' / 'ios-smoke'
+# The workflow stops the step after 20 minutes; what is left is for the evidence and the cleanup.
+OLDEST_SECONDS = 14 * 60
+REPORT_SECONDS = 60
 
 
 def candidates_of(devices):
@@ -102,6 +108,61 @@ def oldest_template(devices):
     return device_type, runtime
 
 
+def processes():
+    """Every process as (pid, parent, %cpu, MiB resident, age, name)."""
+    listing = subprocess.run(['ps', '-axo', 'pid=,ppid=,pcpu=,rss=,etime=,comm='], capture_output=True, text=True,
+                             timeout=20, check=False).stdout
+    rows = [line.split(None, 5) for line in listing.splitlines()]
+    return [(int(pid), int(parent), float(cpu), int(resident) // 1024, age, Path(name).name)
+            for pid, parent, cpu, resident, age, name in (row for row in rows if len(row) == 6)]
+
+
+def report_load(label):
+    """The busiest and the largest processes, in the job log."""
+    try:
+        rows = processes()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'CI SMOKE {label}: no process list: {type(error).__name__}: {error}', flush=True)
+        return
+    busiest = sorted(rows, key=lambda row: -row[2])[:6]
+    largest = sorted(rows, key=lambda row: -row[3])[:6]
+    print(f'CI SMOKE {label} processes={len(rows)}', *(f'{name}[{pid}]={cpu:.0f}%' for pid, _, cpu, _, _, name in busiest),
+          '|', *(f'{name}[{pid}]={size}MiB' for pid, _, _, size, _, name in largest), flush=True)
+
+
+def family(rows, root):
+    """`root` and every process below it, children before their parents."""
+    found = [root]
+    for pid in found:
+        found += [row[0] for row in rows if row[1] == pid and row[0] not in found]
+    return found[::-1]
+
+
+def run_limited(command, env, limit=OLDEST_SECONDS, every=REPORT_SECONDS):
+    """`subprocess.run(check=True)` that says what loads the machine and ends by itself. What the
+    command started ends with it: an xcodebuild that is left keeps the Simulator busy."""
+    started = time.monotonic()
+    child = subprocess.Popen(command, env=env)
+    while True:
+        left = limit - (time.monotonic() - started)
+        try:
+            code = child.wait(timeout=max(0.0, min(every, left)))
+        except subprocess.TimeoutExpired:
+            report_load(f'{time.monotonic() - started:.0f} s')
+            if time.monotonic() - started < limit:
+                continue
+            for pid in family(processes(), child.pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            child.wait()
+            raise subprocess.TimeoutExpired(command, limit) from None
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+        return
+
+
 def main(p9=False, oldest=False):
     listing = subprocess.check_output(['xcrun', 'simctl', 'list', '--json', 'devices', 'available'], text=True)
     devices = json.loads(listing)['devices']
@@ -118,10 +179,12 @@ def main(p9=False, oldest=False):
     try:
         # smoke-check.py builds, boots, installs, launches and calls smoke_oracle.
         # It uses ad-hoc simulator signing and the local P0 screen, with no peer.
-        subprocess.run(
-            [sys.executable, str(Path(__file__).with_name('smoke-check.py'))],
-            env={**os.environ, 'HERDR_IOS_SIMULATOR': device}, check=True,
-        )
+        command = [sys.executable, str(Path(__file__).with_name('smoke-check.py'))]
+        environment = {**os.environ, 'HERDR_IOS_SIMULATOR': device}
+        if oldest:
+            run_limited(command, environment)
+        else:
+            subprocess.run(command, env=environment, check=True)
         if p9:
             subprocess.run(
                 [sys.executable, str(Path(__file__).with_name('p9-check.py'))],
@@ -139,9 +202,12 @@ def main(p9=False, oldest=False):
         else:
             # Delete only our disposable device, including after a failed smoke check.
             # shutdown may fail if the build failed before booting; delete must succeed.
-            shutdown = subprocess.run(['xcrun', 'simctl', 'shutdown', device], check=False)
-            subprocess.run(['xcrun', 'simctl', 'delete', device], check=True)
-            print(f'CI SMOKE cleanup simulator={device} shutdown_exit={shutdown.returncode} deleted', flush=True)
+            try:
+                exit_code = subprocess.run(['xcrun', 'simctl', 'shutdown', device], check=False, timeout=90).returncode
+            except subprocess.TimeoutExpired:
+                exit_code = 'none in 90 s'
+            subprocess.run(['xcrun', 'simctl', 'delete', device], check=True, timeout=90)
+            print(f'CI SMOKE cleanup simulator={device} shutdown_exit={exit_code} deleted', flush=True)
 
 
 if __name__ == '__main__':
