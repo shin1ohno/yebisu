@@ -273,7 +273,7 @@ impl Render for Smoke {
         self.sync_text_scale(window);
         self.input_port.frames = self.input_port.frames.wrapping_add(1);
         // What opened since the last event is told before it is drawn.
-        self.sync_input(Some(window), cx);
+        self.sync_frame(window, cx);
         // #229: where the keyboard is, and the terminal keys on its bar.
         self.sync_keyboard_keys(window, cx);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]

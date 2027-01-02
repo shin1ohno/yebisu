@@ -70,6 +70,13 @@ pub(crate) struct InputPort {
     /// And for the system that knows the input source.
     #[cfg(test)]
     pub(crate) language: usize,
+    /// GPUI draws a host test's window at the end of every update, where an
+    /// iPad draws 8 or 16 ms later. With this the core hears nothing from it.
+    #[cfg(test)]
+    pub(crate) no_frame: bool,
+    /// The command of UIKit's menu that a host test's next presses are.
+    #[cfg(test)]
+    pub(crate) command: Option<crate::edit_menu::EditAction>,
 }
 
 impl InputPort {
@@ -97,6 +104,10 @@ impl InputPort {
             view: None,
             #[cfg(test)]
             language: 0,
+            #[cfg(test)]
+            no_frame: false,
+            #[cfg(test)]
+            command: None,
         }
     }
 }
@@ -176,9 +187,22 @@ impl Smoke {
         }
     }
 
+    /// As a frame begins: the core is told what it is going to show.
+    pub(crate) fn sync_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.input_port.no_frame {
+            return;
+        }
+        self.sync_input(Some(window), cx);
+    }
+
     /// Once per frame, when what is drawn is known: the core is told, the
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if self.input_port.no_frame {
+            return;
+        }
         self.sync_input(Some(window), cx);
         if self.input_port.core.accent_waits() {
             self.hear_source(window, cx);

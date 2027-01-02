@@ -320,8 +320,10 @@ fn document_space_rows_open_their_space(cx: &mut TestAppContext) {
             .unwrap_or_else(|e| panic!("start: {e}")),
         );
     });
+    // The worker publishes the tabs just before the screen that says it is
+    // connected, and a host that is not has no rows.
     wait_for(&view, cx, "the first document space", |this| {
-        tab_labels(this) == ["1", "logs"]
+        tab_labels(this) == ["1", "logs"] && this.terminal.live.connected
     });
     view.update(cx, |this, cx| {
         let row = herdr2_hosts(&this.shell.sidebar, &this.terminal, &this.board.hidden)

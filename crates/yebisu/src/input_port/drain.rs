@@ -101,8 +101,16 @@ pub(super) mod test {
 
     type Text = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+    type Reads = Box<dyn FnMut(&mut Window, &mut App)>;
+
     thread_local! {
         static HELD: RefCell<VecDeque<Text>> = const { RefCell::new(VecDeque::new()) };
+        static READS: RefCell<Option<Reads>> = const { RefCell::new(None) };
+    }
+
+    /// UIKit reads the text anew each time it was told and has delivered.
+    pub(in crate::input_port) fn reads(reads: impl FnMut(&mut Window, &mut App) + 'static) {
+        READS.set(Some(Box::new(reads)));
     }
 
     /// Holds the callback back until the app asks for what is pending.
@@ -115,6 +123,11 @@ pub(super) mod test {
             if cx.update(text).is_err() {
                 return;
             }
+        }
+        if let Some(mut reads) = READS.take()
+            && cx.update(&mut reads).is_ok()
+        {
+            READS.set(Some(reads));
         }
     }
 }

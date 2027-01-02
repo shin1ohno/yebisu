@@ -439,3 +439,36 @@ fn a_path_nobody_waits_for_any_more_is_not_typed(cx: &mut TestAppContext) {
     wait(&view, cx, |_| !inputs(&probe).is_empty());
     assert_eq!(inputs(&probe), [b"fresh".to_vec()]);
 }
+
+/// The same while the image is still made smaller: nothing of it leaves the
+/// iPad.
+#[gpui::test]
+fn an_image_nobody_waits_for_any_more_is_not_uploaded(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    connect(&view, cx, probe.clone(), Control::default(), "given-up");
+    let gate = preparation_gate(&view, cx);
+    clipboard(cx, false);
+    admit(&view, cx, true);
+    key(&view, cx, "lost");
+    view.update(cx, |this, cx| {
+        this.terminal.live.connected = false;
+        this.sync_input(None, cx);
+        assert!(!this.typing_waits(), "it waits for a terminal that is gone");
+        assert!(this.actions.key_status.is_some(), "nobody was told");
+        this.terminal.live.connected = true;
+        this.sync_input(None, cx);
+    });
+    {
+        let mut gate = gate.lock().unwrap_or_else(|e| e.into_inner());
+        gate.0 = true;
+        if let Some(waker) = gate.1.take() {
+            waker.wake();
+        }
+    }
+    wait(&view, cx, |this| this.input_port.pastes.running == 0);
+    type_when_ready(&view, cx, "fresh");
+    wait(&view, cx, |_| !inputs(&probe).is_empty());
+    assert_eq!(inputs(&probe), [b"fresh".to_vec()]);
+    assert!(probe.lock().puts.is_empty());
+}

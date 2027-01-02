@@ -7,10 +7,13 @@ use gpui::{
 use sheprd_client::{
     Client,
     protocol::{
-        ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent, ClientShellPopupSurface,
+        ClientClipboardImageTarget as Image, ClientKeyCode, ClientKeyKind, ClientMessage,
+        ClientPaneInputEvent, ClientShellPopupSurface,
     },
 };
 use std::{
+    cell::RefCell,
+    rc::Rc,
     sync::{Arc, PoisonError, mpsc::Receiver},
     time::{Duration, Instant},
 };
@@ -226,6 +229,35 @@ impl<'a> Desk<'a> {
             .update(|window, cx| view.update(cx, |this, cx| run(this, window, cx)));
         self.cx.run_until_parked();
         result
+    }
+
+    /// What UIKit reads each time it is told that the text changed: the text
+    /// of the document it works on from then on.
+    pub(crate) fn uikit_reads(&mut self) -> Rc<RefCell<Vec<String>>> {
+        let all = Rc::new(RefCell::new(Vec::new()));
+        let (view, read) = (self.view.clone(), all.clone());
+        super::super::drain::test::reads(move |window, cx| {
+            let text = view.update(cx, |this, cx| {
+                let length = this.text_length_utf16(window, cx)?;
+                this.text_for_range(0..length, &mut None, window, cx)
+            });
+            read.borrow_mut()
+                .push(text.unwrap_or_else(|| "none".into()));
+        });
+        all
+    }
+
+    /// Runs `run` up to the next frame. Without this GPUI draws the window at
+    /// the end of each update, and a frame tells the core what the app forgot
+    /// to.
+    pub(crate) fn before_a_frame(&mut self, run: impl FnOnce(&mut Self)) {
+        self.view
+            .update(self.cx, |this, _| this.input_port.no_frame = true);
+        run(self);
+        self.update(|this, _, cx| {
+            this.input_port.no_frame = false;
+            cx.notify();
+        });
     }
 
     /// The next frames, for what the app does after them.
@@ -466,6 +498,10 @@ impl<'a> Desk<'a> {
                         .map(|event| format!("{terminal_id}:{}", describe(event))),
                 ),
                 Ok(ClientMessage::ClientShellResize { .. }) => self.sizes += 1,
+                Ok(ClientMessage::ClipboardImage {
+                    target: Image::Pane(id) | Image::Popup(id),
+                    ..
+                }) => all.push(format!("{id}:image")),
                 Ok(_) => {}
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }
@@ -495,7 +531,7 @@ pub(crate) fn popup(live: &mut Live, id: Option<&str>) {
 }
 
 /// How many keys of a hardware keyboard UIKit's view knows to be down.
-fn keys_down(view: &Entity<Smoke>, cx: &mut VisualTestContext, keyed: usize) {
+pub(super) fn keys_down(view: &Entity<Smoke>, cx: &mut VisualTestContext, keyed: usize) {
     let known = view.update(cx, |this, _| {
         this.shell.fit.hardware_keyboard_attached = true;
         this.input_port.view.is_some()
@@ -593,7 +629,7 @@ pub(crate) fn retype(
 }
 
 /// GPUI's name for a press, with the text a US keyboard types.
-fn keystroke(key: &'static str) -> Keystroke {
+pub(super) fn keystroke(key: &'static str) -> Keystroke {
     let mut chars = key.chars();
     if let (Some(char), None) = (chars.next(), chars.next())
         && !char.is_ascii_lowercase()

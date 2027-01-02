@@ -3,6 +3,8 @@
 //! callback, not which callbacks UIKit makes.
 mod access;
 mod band;
+mod block;
+mod chords;
 mod fields;
 mod gaps;
 mod keys;
@@ -15,4 +17,5 @@ mod recovery;
 mod shortcuts;
 pub(crate) mod support;
 mod switches;
+mod taken;
 mod terminal;
