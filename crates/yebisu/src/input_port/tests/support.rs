@@ -7,7 +7,8 @@ use gpui::{
 use sheprd_client::{
     Client,
     protocol::{
-        ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent, ClientShellPopupSurface,
+        ClientClipboardImageTarget as Image, ClientKeyCode, ClientKeyKind, ClientMessage,
+        ClientPaneInputEvent, ClientShellPopupSurface,
     },
 };
 use std::{
@@ -497,6 +498,10 @@ impl<'a> Desk<'a> {
                         .map(|event| format!("{terminal_id}:{}", describe(event))),
                 ),
                 Ok(ClientMessage::ClientShellResize { .. }) => self.sizes += 1,
+                Ok(ClientMessage::ClipboardImage {
+                    target: Image::Pane(id) | Image::Popup(id),
+                    ..
+                }) => all.push(format!("{id}:image")),
                 Ok(_) => {}
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }
