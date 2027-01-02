@@ -200,3 +200,18 @@ fn a_space_more_is_another_command_at_any_width() {
     broken.rows.rows.splice(1..2, sides);
     assert!(broken.still(&wide) && !broken.same(&wide));
 }
+
+/// What a program cut out of a path may be what tells two of them apart.
+#[test]
+fn a_path_that_was_cut_is_asked_about_alone() {
+    let folder = "/home/owner/work/…/services/shop";
+    let ask = read(&run("cargo test", folder));
+    let place = ask.facts().and_then(|facts| facts.place);
+    assert_eq!(place.as_deref(), Some(folder));
+    assert_eq!(ask.together, None);
+    let file = EDIT.replacen("session.toml", "src/…/session.toml", 1);
+    assert!(read(&file).facts().is_some());
+    assert_eq!(read(&file).together, None);
+    // In a command it is a word like any other.
+    assert!(read(&run("echo …", "/src/a")).together.is_some());
+}

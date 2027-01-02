@@ -6,7 +6,8 @@
 //! compared one by one, and the folder, the one row that may differ, is told
 //! apart for each agent. A question that is marked for its risk, that its
 //! program warns of, that a terminal may not show whole, whose change is not
-//! on the screen, or that takes words is asked by each agent for itself.
+//! on the screen, whose path was cut, or that takes words is asked by each
+//! agent for itself.
 use super::{
     dialog::Layout,
     facts::{Facts, Note},
@@ -70,6 +71,17 @@ fn shows_change(facts: &Facts) -> bool {
     !changes || facts.notes.iter().any(change)
 }
 
+/// Whether a program cut a path that says where something happens, as Claude
+/// Code does in the middle of a long one: what it left out may be what tells
+/// one folder from another. Where the host says that the program runs is no
+/// help, for a command can run elsewhere.
+fn cuts_path(facts: &Facts) -> bool {
+    let is_cut = |path: &String| path.contains('…') || path.contains("...");
+    // In a command it is a word like any other.
+    let named = facts.verb != "Run" && facts.subject.iter().any(is_cut);
+    named || facts.place.iter().any(is_cut)
+}
+
 /// An answer for this one question.
 fn once(choice: &Choice, word: &str) -> bool {
     let plain = |short: Short| short.word == word && short.scope.is_empty();
@@ -86,6 +98,9 @@ impl Ask {
             return None;
         }
         let facts = self.facts().filter(is_plain).filter(shows_change)?;
+        if cuts_path(&facts) {
+            return None;
+        }
         let (first, last) = (self.choices.first()?, self.choices.last()?);
         if !once(first, "Allow") || !once(last, "Deny") {
             return None;

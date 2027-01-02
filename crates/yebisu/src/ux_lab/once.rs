@@ -485,3 +485,23 @@ fn another_command_is_not_shared_between_two_widths_and_the_same_is() {
         assert!(says(&mut screen, "2 agents ask this"), "{columns}");
     }
 }
+
+/// Claude Code cuts a long path in its middle: what it leaves out may be what
+/// tells two folders apart.
+#[test]
+#[ignore = "UX lab"]
+fn a_folder_that_was_cut_is_asked_about_alone() {
+    let of = |folder| One {
+        folder,
+        ..One::asks(vec![runs_in("make seed", "/home/owner/…/services/shop")])
+    };
+    let all = vec![
+        of("/home/owner/work/staging/eu/services/shop"),
+        of("/home/owner/work/production/eu/services/shop"),
+    ];
+    let mut screen = boot(once(), &fleet(all, 0.3), "pro13");
+    assert!(!says(&mut screen, "agents ask this"));
+    assert!(says(&mut screen, "2 waiting"));
+    press(&mut screen, YES, 2.0);
+    assert_eq!(reached(&screen), ["t2 1"]);
+}
