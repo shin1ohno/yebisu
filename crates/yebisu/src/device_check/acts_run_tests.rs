@@ -17,17 +17,17 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::{cell::Cell, sync::Arc, time::Instant};
 use yebisu_check::catalog::{Act, Catalog};
 
-type View = Entity<Smoke>;
+pub(in crate::device_check) type View = Entity<Smoke>;
 
 /// The app, with an attempt that does acts as the runner does them.
-struct Stage {
-    rig: Rig,
+pub(in crate::device_check) struct Stage {
+    pub(in crate::device_check) rig: Rig,
     turn: Turn,
     alive: Cell<Option<Arc<()>>>,
 }
 
 impl Stage {
-    fn new() -> Self {
+    pub(in crate::device_check) fn new() -> Self {
         let rig = Rig::start();
         let (turn, alive) = turn();
         let alive = Cell::new(Some(alive));
@@ -36,12 +36,17 @@ impl Stage {
 
     /// Does `act` and waits for what the runner waits for.
     #[track_caller]
-    fn act(&self, view: &View, cx: &mut VisualTestContext, act: &str) {
+    pub(in crate::device_check) fn act(&self, view: &View, cx: &mut VisualTestContext, act: &str) {
         let done = self.try_act(view, cx, act);
         done.unwrap_or_else(|error| panic!("{act}: {error}"));
     }
 
-    fn try_act(&self, view: &View, cx: &mut VisualTestContext, text: &str) -> Result<()> {
+    pub(in crate::device_check) fn try_act(
+        &self,
+        view: &View,
+        cx: &mut VisualTestContext,
+        text: &str,
+    ) -> Result<()> {
         let act: Act = serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         let waits = match self.rig.practice.act(&act)? {
             true => None,
@@ -63,7 +68,7 @@ impl Stage {
     }
 }
 
-fn launch(cx: &mut TestAppContext) -> (View, &mut VisualTestContext) {
+pub(in crate::device_check) fn launch(cx: &mut TestAppContext) -> (View, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.update(|window, _| window.activate_window());
     (view, cx)
@@ -71,7 +76,7 @@ fn launch(cx: &mut TestAppContext) -> (View, &mut VisualTestContext) {
 
 /// Polls as the app does, its host's config included, until `ready`.
 #[track_caller]
-fn wait(
+pub(in crate::device_check) fn wait(
     view: &View,
     cx: &mut VisualTestContext,
     what: &str,
@@ -89,6 +94,8 @@ fn wait(
             return;
         }
         assert!(Instant::now() < end, "timeout: {what}");
+        // An act may wait for the next frame.
+        cx.executor().advance_clock(Duration::from_millis(33));
         std::thread::sleep(Duration::from_millis(3));
     }
 }
@@ -261,6 +268,10 @@ fn the_catalog_knows_the_commands_of_one_herdr_only(cx: &mut TestAppContext) {
                     .filter(|name| name.starts_with("focus_pane_"))
                     .map(|name| (*name, other)),
             );
+        }
+        let turn = r#"{"do":"run","command":"toggle_split_direction"}"#;
+        if stage.try_act(&view, cx, turn).is_err() {
+            found.push(("toggle_split_direction", other));
         }
     }
     found.sort_by_key(|(name, _)| *name);

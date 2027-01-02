@@ -118,6 +118,8 @@ impl Hosts for Double {
             | Act::CopyText { .. }
             | Act::CopyImage { .. }
             | Act::Run { .. }
+            | Act::CallBack { .. }
+            | Act::StayHere
             | Act::Auto { .. } => Ok(false),
             Act::Refuse { host } => Err(crate::Error::DeviceCheck(format!("{host} is away"))),
             act => {

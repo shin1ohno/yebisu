@@ -21,7 +21,7 @@ use yebisu_check::event::Event;
 
 /// Fixed, so a gesture can name the address it expects.
 const PORT: u16 = 47156;
-pub(super) const BASE: &str = "http://127.0.0.1:47156";
+pub(crate) const BASE: &str = "http://127.0.0.1:47156";
 /// A browser opens a few connections ahead and leaves some idle.
 const AT_ONCE: usize = 8;
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -126,6 +126,7 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
     // Any app on this device can connect, and say anything.
     let method = (["GET", "HEAD"].into_iter()).find(|known| *known == method);
     let (method, page) = (method.unwrap_or("other"), page(path));
+    let asked = decoded(path).unwrap_or_default();
     // The rest of the head; a browser that sees its request cut off would
     // call the page broken.
     while head.read_line(&mut String::new())? > 2 {}
@@ -135,7 +136,7 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
             host: "pages".to_owned(),
             method: method.to_owned(),
             // Any other path may be somebody's own text.
-            target: Some(page.map_or("other", |_| path).to_owned()),
+            target: Some(page.map_or("other", |_| asked.as_str()).to_owned()),
             args: serde_json::Map::new(),
         });
     }
@@ -159,9 +160,29 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
 
 /// The kind of link that leads to `path`.
 fn page(path: &str) -> Option<&'static str> {
-    ["plain", "osc8", "wide", "long"]
+    let path = decoded(path)?;
+    let address = format!("{BASE}{path}");
+    if print::long_of(address.len()).is_some_and(|link| link == address) {
+        return Some("long");
+    }
+    ["plain", "kana", "osc8", "wide"]
         .into_iter()
-        .find(|kind| print::link(kind).is_some_and(|link| link.strip_prefix(BASE) == Some(path)))
+        .find(|kind| print::link(kind).is_some_and(|link| link == address))
+}
+
+/// A browser writes every letter that is no ASCII as the bytes of its UTF-8.
+fn decoded(path: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.bytes();
+    while let Some(byte) = rest.next() {
+        bytes.push(if byte == b'%' {
+            let digits = [rest.next()?, rest.next()?];
+            u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
+        } else {
+            byte
+        });
+    }
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]

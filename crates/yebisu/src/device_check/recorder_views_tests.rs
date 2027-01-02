@@ -19,6 +19,7 @@ use crate::{
     },
 };
 use gpui::{Modifiers, TestAppContext, TouchPhase, point, px, size};
+use sheprd_client::protocol::{PaneSurfacePane, PaneSurfaceScrollMetrics, SurfaceRect};
 use yebisu_check::event::Event;
 
 impl Rig<'_> {
@@ -64,10 +65,12 @@ fn agent(kind: HerdrKind, rig: &mut Rig<'_>) -> AgentMenu {
 fn the_parts_of_the_sidebar_and_its_menus_are_missed(cx: &mut TestAppContext) {
     let _turn = turn();
     let files = [
+        "shell/footer.rs",
         "shell/frame.rs",
         "shell/rail/menu.rs",
         "shell/rail/view.rs",
         "shell/sidebar/agent_menu.rs",
+        "shell/sidebar/icons.rs",
         "shell/sidebar/long_press.rs",
         "shell/sidebar/view.rs",
         "shell/space_close.rs",
@@ -237,6 +240,8 @@ fn the_parts_of_the_sheets_are_missed(cx: &mut TestAppContext) {
         "shell/overflow_menu.rs",
     ];
     let elsewhere = [
+        // What it finds is never recorded: `auto_hosts_tests` looks for it.
+        ("shell/hosts_sheet/view.rs", "host_row"),
         ("shell/overflow_menu.rs", "Pane {}"),
         ("shell/overflow_menu.rs", "&label"),
     ];
@@ -358,5 +363,83 @@ fn the_answer_about_a_notification_is_missed() {
         crate::notification_view::tests::answer(Ok(()));
         let events = tape.take().into_iter().map(|(_, event)| event);
         events.collect::<Vec<Event>>()
+    });
+}
+
+#[gpui::test]
+fn the_themes_are_missed(cx: &mut TestAppContext) {
+    let _turn = turn();
+    prove(&["p15_settings_view.rs"], &[], || {
+        let mut rig = Rig::in_turn(cx, &h1());
+        rig.events();
+        let root = crate::device_check::bench_tests::scratch("themes");
+        rig.ui(|this, window, cx| {
+            let host = crate::settings::SettingsHost::open(root);
+            this.settings = Some(host.unwrap_or_else(|e| panic!("settings: {e}")));
+            this.settings_page = Page::Appearance;
+            this.begin_settings_modal(window, cx);
+        });
+        rig.frame();
+        rig.leave()
+    });
+}
+
+/// A new text client, asked for and given, and one that was refused.
+#[gpui::test]
+fn the_replacement_of_a_text_client_is_missed(cx: &mut TestAppContext) {
+    let _turn = turn();
+    prove(&["input_retirement.rs"], &[], || {
+        let mut rig = Rig::in_turn(cx, &h1());
+        rig.events();
+        rig.ui(|this, _, _| {
+            this.terminal.input.reject_mark("に");
+            this.controlled_text_retirement();
+            this.terminal.input.reject_mark("に");
+            let ticket = this.begin_text_retirement(41);
+            let ticket = ticket.unwrap_or_else(|| panic!("no ticket"));
+            this.refuse_text_retirement(&ticket, "refused");
+        });
+        rig.leave()
+    });
+}
+
+/// The way back to the newest row, which is there while the history is scrolled.
+#[gpui::test]
+fn the_way_to_the_bottom_is_missed(cx: &mut TestAppContext) {
+    let _turn = turn();
+    prove(&["terminal_jump.rs"], &[], || {
+        let mut rig = Rig::in_turn(cx, &h1());
+        rig.events();
+        rig.change(|this| {
+            let live = &mut this.terminal.live;
+            let surface = live.surface.as_deref().cloned();
+            let mut surface = surface.unwrap_or_else(|| panic!("no surface"));
+            let all = SurfaceRect {
+                x: 0,
+                y: 0,
+                width: surface.frame.width,
+                height: surface.frame.height,
+            };
+            surface.panes = vec![PaneSurfacePane {
+                pane_id: "w1:p1".into(),
+                content_revision: 1,
+                rect: all,
+                inner_rect: all,
+                scrollbar_rect: None,
+                scroll: Some(PaneSurfaceScrollMetrics {
+                    offset_from_bottom: 3,
+                    max_offset_from_bottom: 9,
+                    viewport_rows: u64::from(all.height),
+                }),
+                focused: true,
+                mouse_reporting: false,
+                sgr_pixel_mouse: false,
+                alternate_screen_active: false,
+                pixel_width: 0,
+                pixel_height: 0,
+            }];
+            live.surface = Some(std::sync::Arc::new(surface));
+        });
+        rig.leave()
     });
 }

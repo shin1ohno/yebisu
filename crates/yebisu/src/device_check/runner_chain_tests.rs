@@ -73,6 +73,71 @@ fn a_gesture_goes_on_without_arranging_anything(cx: &mut TestAppContext) {
     assert_eq!(statuses(&bench.results()), passed);
 }
 
+/// What a gesture kept yebisu from doing, and its call back, are over with it, also
+/// when the next one goes on from there. That one has what its own preparation says, as
+/// when it is repeated alone.
+#[gpui::test]
+fn a_chain_keeps_no_guard_of_the_gesture_before(cx: &mut TestAppContext) {
+    use crate::device_check::guard;
+    let bench = Bench::new("chain-guards");
+    let (stays, calls) = (
+        json!({"do": "stay_here"}),
+        json!({"do": "call_back", "after_ms": 25000}),
+    );
+    let link = |id: &str, acts: Value| {
+        let mut link = word(id);
+        link["prepare"] = acts;
+        link["goes_on"] = json!(id != "a");
+        link
+    };
+    let chain = catalog_of(json!([
+        link("a", json!([stays, calls])),
+        link("b", json!([])),
+        link("c", json!([stays])),
+        link("d", json!([calls])),
+    ]));
+    let (view, cx) = bench.launch(chain, cx);
+    press(&view, cx, Press::Begin);
+    owners_turn(&view, cx);
+    let called = || {
+        guard::tests::CALLED.take();
+        guard::lifecycle(true);
+        guard::tests::CALLED.take().len() == 1
+    };
+    for (id, stays, calls) in [
+        ("a", true, true),
+        ("b", false, false),
+        ("c", true, false),
+        ("d", false, true),
+    ] {
+        assert_eq!(gesture(&view, cx).0, id);
+        assert_eq!((guard::stays_here(), called()), (stays, calls), "{id}");
+        types(&view, cx, id);
+    }
+}
+
+/// On a Mac the window can be closed in the middle of a gesture, and another one comes up
+/// in the same process with the start page. Nobody is called back from there.
+#[gpui::test]
+fn another_window_keeps_no_call_of_the_gesture_in_the_first(cx: &mut TestAppContext) {
+    use crate::device_check::guard;
+    let bench = Bench::new("window-guards");
+    let mut second = cx.clone();
+    let mut away = word("a");
+    away["prepare"] = json!([{"do": "call_back", "after_ms": 25000}, {"do": "stay_here"}]);
+    let away = || catalog_of(json!([away.clone()]));
+    let (first, cx) = bench.launch(away(), cx);
+    press(&first, cx, Press::Begin);
+    owners_turn(&first, cx);
+    assert!(guard::stays_here());
+    first.update(cx, |this, _| this.device_check = DeviceCheck::default());
+    bench.launch(away(), &mut second);
+    assert!(!guard::stays_here());
+    guard::tests::CALLED.take();
+    guard::lifecycle(true);
+    assert_eq!(guard::tests::CALLED.take(), []);
+}
+
 /// What did not pass leaves the app in a state that nobody knows.
 #[gpui::test]
 fn behind_a_failure_a_chain_is_arranged_anew(cx: &mut TestAppContext) {
@@ -161,38 +226,64 @@ fn asks(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<(String, usi
         .map(|round| (round.sign, round.left, round.ready))
 }
 
+/// The round that the session is at, without a poll: how many are behind it, and whether
+/// the card asks for it. Between two rounds there is none.
+fn round(this: &Smoke) -> Option<(usize, bool)> {
+    let session = &this.device_check.run()?.session;
+    let over = session.saved()?.record;
+    let over = over
+        .iter()
+        .filter(|event| matches!(event.event, Event::Round { over: true, .. }));
+    let (behind, asked) = (over.count(), session.asked_round()?);
+    // A round that was just decided is the last one still.
+    (behind + asked.left == 4).then_some((behind, asked.ready))
+}
+
 #[gpui::test]
 fn a_cycle_sets_the_app_and_the_host_between_two_presses(cx: &mut TestAppContext) {
+    /// Between two presses of a quick hand.
+    const HAND: Duration = Duration::from_millis(80);
     let bench = Bench::new("cycle");
     let (view, cx) = bench.launch(cycle(), cx);
     press(&view, cx, Press::Begin);
     owners_turn(&view, cx);
-    let mut settings = Vec::new();
+    let (mut settings, mut pressed) = (Vec::new(), Instant::now());
     for left in (1..=4).rev() {
-        // The settings of the owner are kept on the disk before the first change.
         wait(&view, cx, "the next round", |this| {
-            let run = this.device_check.run();
-            run.and_then(|run| run.session.asked_round())
-                .is_some_and(|asked| asked.left == left)
+            round(this).is_some_and(|(behind, _)| behind + left == 4)
         });
-        poll_ahead(&view, cx, Duration::ZERO);
         let acts = host_acts();
         settings.push((option_key(&view, cx), acts.len()));
         // The card does not ask before the settings are in the record. The app's own
-        // are there with the next frame; the host's the bench has to tell.
+        // are there with the next frame; the host's the bench has to tell. It does so
+        // before the next poll: a setting that is late by then is waited for no longer.
         if !acts.is_empty() {
-            assert_eq!(asks(&view, cx), Some(("↑".to_owned(), left, false)));
+            assert_eq!(
+                view.read_with(cx, |this, _| round(this)),
+                Some((4 - left, false))
+            );
         }
         tell(&view, cx, acts);
+        // The settings of the owner are kept on the disk before the first change.
+        wait(&view, cx, "the key on the card", |this| {
+            round(this) == Some((4 - left, true))
+        });
         assert_eq!(asks(&view, cx), Some(("↑".to_owned(), left, true)));
+        // No hand presses the next key within the time that a receipt may be early or
+        // late by, and the judge would take it for the first one's.
+        std::thread::sleep(HAND.saturating_sub(pressed.elapsed()));
+        pressed = Instant::now();
         key(KeyPhase::Down);
         arrives(KeyPhase::Down);
         key(KeyPhase::Up);
         if left <= 2 {
             arrives(KeyPhase::Up);
         }
-        poll_ahead(&view, cx, Duration::ZERO);
     }
+    wait(&view, cx, "the end of the cycle", |this| {
+        let run = this.device_check.run();
+        run.is_some_and(|run| run.session.asked_round().is_none())
+    });
     assert_eq!(settings, [(false, 1), (true, 0), (false, 1), (true, 0)]);
     assert_eq!(asks(&view, cx), None);
     let claims = step(&view, cx).claims;

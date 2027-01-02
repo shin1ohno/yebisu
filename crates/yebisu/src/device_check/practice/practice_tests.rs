@@ -669,6 +669,7 @@ fn a_slow_dial_ends_with_its_gesture_and_with_the_session() {
         let open = Act::Open {
             host: host.into(),
             prefix: None,
+            away: false,
         };
         assert!(rig.practice.act(&open).is_ok());
     }

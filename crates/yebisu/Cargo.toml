@@ -15,11 +15,25 @@ device-check = [
     "dep:yebisu-check",
     # Whether the blob of a public key holds a point of P-256 (auto_key.rs).
     "dep:p256",
+    # The iPad's Wi-Fi (recorder_system.rs).
+    "dep:libc",
     # The screenshot notice and the places of UIKit's own views
     # (recorder_system.rs, recorder_native.rs).
     "objc2-foundation/NSGeometry",
     "objc2-foundation/NSNotification",
+    "objc2-foundation/NSSet",
     "objc2-foundation/objc2-core-foundation",
+    # A recogniser that looks at touches and presses (recorder_observer.rs).
+    "objc2-ui-kit/UIEvent",
+    "objc2-ui-kit/UIGestureRecognizer",
+    "objc2-ui-kit/UIKey",
+    "objc2-ui-kit/UIKeyConstants",
+    "objc2-ui-kit/UIPress",
+    "objc2-ui-kit/UIPressesEvent",
+    "objc2-ui-kit/UITouch",
+    "objc2-ui-kit/UIGeometry",
+    "objc2-ui-kit/UIView",
+    "objc2-ui-kit/UIViewLayoutRegion",
 ]
 
 [lints]
@@ -73,6 +87,7 @@ dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", 
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+libc = "0.2"
 yebisu-check = { path = "../yebisu-check" }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }

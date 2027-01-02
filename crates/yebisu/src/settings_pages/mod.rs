@@ -32,8 +32,9 @@ pub(crate) enum Page {
 }
 
 impl Page {
-    // The sheet walks sections::GROUPS since L1; only tests list every page.
-    #[cfg(test)]
+    // The sheet walks sections::GROUPS since L1; only tests and the device session
+    // list every page.
+    #[cfg(any(test, feature = "device-check"))]
     pub(crate) const ALL: [Self; 9] = [
         Self::Fonts,
         Self::Appearance,

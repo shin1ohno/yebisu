@@ -6,6 +6,7 @@
 //! and in `app.rs` the field, launch, poll and draw of the session itself
 //! ([`runner`], [`view`]).
 mod acts;
+mod acts_fill;
 mod acts_run;
 mod auto;
 #[cfg(target_os = "ios")]
@@ -14,9 +15,11 @@ mod auto_native;
 mod bench_tests;
 #[cfg(test)]
 mod catalog_tests;
+pub(crate) mod guard;
 #[cfg(test)]
 mod hand_tests;
 pub(crate) mod practice;
+mod prepared;
 pub(crate) mod recorder;
 pub(crate) mod runner;
 mod runner_catalog;

@@ -5,8 +5,9 @@
 //! is compared with the one before when it is whole ([`frame_done`]): only then
 //! is it known what lies over a part, and what is gone.
 use super::{State, place, state::WITHHELD, tap, with};
-use crate::{device_check::practice, terminal_painter::Tint};
+use crate::{device_check::prepared, terminal_painter::Tint};
 use gpui::{AnyElement, Bounds, Pixels, Point, Window, canvas, div, point, prelude::*, px, size};
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -24,10 +25,16 @@ const MOVING: &[&str] = &[
     "palette.row:",
     "row:",
     "setting:",
+    "settings.key_",
     "settings.last",
+    "settings.path",
+    "settings.section:",
     "tab:",
     // keep-sorted end
 ];
+/// The one part that scrolls inside a panel of its own: its rectangle is what can be
+/// seen of it, which is the same at its beginning and at its end.
+const SCROLLED: &str = "link_card.address";
 /// A search for one letter colours thousands of cells.
 const MOST_CELLS: usize = 400;
 const LONGEST: usize = 400;
@@ -83,8 +90,60 @@ pub(crate) mod words {
     pub(crate) fn hosts_part(kind: &str, address: &str, rest: &str) -> String {
         practice_part(kind, address, rest).unwrap_or_default()
     }
+    /// The part that the button `id` of yebisu's is; one that no gesture asks about
+    /// has no name, and is left out.
+    pub(crate) fn button_part(id: &str) -> String {
+        const NAMES: [(&str, &str); 23] = [
+            // keep-sorted start
+            ("font-minus", "setting:font-smaller"),
+            ("font-plus", "setting:font-larger"),
+            ("host-reject", "dialog:add_host.reject"),
+            ("host-scan", "dialog:add_host.scan"),
+            ("host-trust", "dialog:add_host.trust"),
+            ("hosts-add", "dialog:hosts.add"),
+            ("hosts-add-cancel", "dialog:add_host.cancel"),
+            ("hosts-add-connect", "dialog:add_host.connect"),
+            ("hosts-close", "dialog:hosts.close"),
+            ("open-settings", "hosts_screen.settings"),
+            ("pane-close-cancel", "dialog:close_pane.cancel"),
+            ("pane-close-confirm", "dialog:close_pane.confirm"),
+            ("settings-board", "setting:board"),
+            ("settings-key-cancel", "settings.key_cancel"),
+            ("settings-key-confirm", "settings.key_confirm"),
+            ("settings-key-copy", "settings.key_copy"),
+            ("settings-key-replace", "settings.key_replace"),
+            ("shell-compact-close-menu", "sidebar.collapse"),
+            ("shell-compact-menu", "compact_menu"),
+            ("shell-footer-hosts", "sidebar.hosts"),
+            ("shell-footer-settings", "sidebar.settings"),
+            ("shell-sidebar-toggle", "sidebar.collapse"),
+            ("sidebar-search", "sidebar.search"),
+            // keep-sorted end
+        ];
+        for (kind, part) in [
+            ("settings-page-", "settings.section:"),
+            ("settings-zoom-", "setting:zoom-"),
+            ("font-family-", "setting:font-family-"),
+        ] {
+            if let Some(rest) = id.strip_prefix(kind) {
+                return format!("{part}{rest}");
+            }
+        }
+        let known = NAMES.iter().find(|(known, _)| *known == id);
+        known.map_or_else(String::new, |(_, part)| (*part).to_owned())
+    }
+    /// The row of a saved host in the Hosts sheet ([`super::listed_hosts`]).
+    pub(crate) fn host_row(address: &str) -> String {
+        format!("{}{address}", super::HOST_ROW)
+    }
+    /// The line `index` of the row or column of panes at `path`, in Resize mode:
+    /// `resize_line:0`, or `resize_line:1.0` inside the second of two.
+    pub(crate) fn divider_part(path: &[usize], index: usize) -> String {
+        let places = path.iter().chain([&index]).map(usize::to_string);
+        format!("resize_line:{}", places.collect::<Vec<_>>().join("."))
+    }
     fn practice_part(kind: &str, address: &str, rest: &str) -> Option<String> {
-        let host = super::practice::name(address)?;
+        let host = super::prepared::named(address)?;
         // Herdr 2's rows are `default\0<id>`.
         let rest = rest.rsplit('\0').next().unwrap_or(rest);
         Some(if rest.is_empty() {
@@ -96,7 +155,7 @@ pub(crate) mod words {
 }
 
 /// A part's name, and the field it belongs to when several have one.
-type Key = (String, Option<Field>);
+pub(super) type Key = (String, Option<Field>);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Part {
@@ -148,6 +207,12 @@ pub(super) struct Picture {
     /// The parts of the frame that is being painted, in that order.
     painting: Vec<(Key, Part)>,
     fills: Vec<Fill>,
+    /// The saved hosts of which the Hosts sheet painted a row, in that frame and in the
+    /// last whole one. They never leave the app (`listed_hosts`).
+    rows: Vec<String>,
+    listed: Vec<String>,
+    /// How much of an address longer than its card is cut off above and below.
+    cut: Option<(f32, f32)>,
     /// The last whole frame.
     now: Vec<(Key, Part)>,
     /// UIKit's own views, which change without a frame and lie over it.
@@ -160,6 +225,8 @@ impl Picture {
     pub(super) fn begin(&mut self) {
         self.painting.clear();
         self.fills.clear();
+        self.cut = None;
+        self.rows.clear();
     }
 
     /// Forgets what is in the record, so that everything is recorded again.
@@ -264,7 +331,7 @@ impl State {
                 (text, may)
             }
             Words::Of(address, text) => {
-                let may = practice::name(&address).is_some() && !self.names_saved(&text);
+                let may = prepared::named(&address).is_some() && !self.names_saved(&text);
                 (text, may)
             }
             Words::Typed(field, text) => {
@@ -279,7 +346,7 @@ impl State {
         })
     }
 
-    fn add(
+    pub(super) fn add(
         &mut self,
         key: Key,
         text: Option<String>,
@@ -289,8 +356,21 @@ impl State {
     ) {
         // A part of a saved host, or its terminal: where its caret goes tells
         // how much the owner types there.
-        if key.0.is_empty() || (key.1 == Some(Field::Terminal) && !self.practises()) {
+        if let Some(address) = key.0.strip_prefix(HOST_ROW) {
+            self.parts.rows.push(address.to_owned());
             return;
+        }
+        // The name of a button may be that of a saved host.
+        if key.0.is_empty()
+            || (key.1 == Some(Field::Terminal) && !self.practises())
+            || self.names_saved(&key.0)
+        {
+            return;
+        }
+        if key.0 == SCROLLED {
+            let cut = |points: Pixels| (f32::from(points) * self.scale).max(0.0).round();
+            let (above, below) = (clip.top() - place.top(), place.bottom() - clip.bottom());
+            self.parts.cut = Some((cut(above), cut(below)));
         }
         let part = Part {
             text,
@@ -305,7 +385,7 @@ impl State {
 
     /// Whether the terminal on the screen is a practice host's.
     fn practises(&self) -> bool {
-        practice::name(&self.target).is_some()
+        prepared::named(&self.target).is_some()
     }
 
     /// The coloured cells of the frame, one part for each colour.
@@ -385,11 +465,31 @@ impl State {
         });
     }
 
+    /// A part that is painted twice in one frame, such as two edit bars, is two parts:
+    /// the later one is `edit_bar#2`.
+    fn number_twins(&mut self) {
+        let mut seen: BTreeMap<Key, usize> = BTreeMap::new();
+        for (key, _) in &mut self.parts.painting {
+            let count = seen.entry(key.clone()).or_default();
+            *count += 1;
+            if *count > 1 {
+                key.0 = format!("{}#{count}", key.0);
+            }
+        }
+    }
+
     pub(super) fn frame_done(&mut self, now: Instant) {
         self.gather_fills();
         self.cover();
+        self.number_twins();
         self.parts.now = std::mem::take(&mut self.parts.painting);
+        self.parts.listed = std::mem::take(&mut self.parts.rows);
         self.settle_parts(now);
+        let (above, below) = self.parts.cut.unzip();
+        self.facts(vec![
+            ("link_card.cut_above".into(), json!(above)),
+            ("link_card.cut_below".into(), json!(below)),
+        ]);
     }
 
     /// Records what differs from the record. Called again between two frames,
@@ -465,6 +565,16 @@ impl State {
         });
         self.parts.native = parts.collect();
     }
+}
+
+/// A row of the Hosts sheet, by the address of its host: no part, and never recorded.
+const HOST_ROW: &str = "host-row\0";
+
+/// The hosts in the rows of the Hosts sheet, as it was painted last, for the check
+/// that compares them with the saved ones and says only whether they are equal. `None`
+/// while the sheet shows none.
+pub(crate) fn listed_hosts() -> Option<Vec<String>> {
+    with(|state| state.parts.listed.clone()).filter(|listed| !listed.is_empty())
 }
 
 /// Whether a part has to say where it is painted.

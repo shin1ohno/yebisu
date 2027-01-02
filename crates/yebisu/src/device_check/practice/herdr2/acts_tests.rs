@@ -344,3 +344,53 @@ fn an_arrangement_looks_the_same_however_often_it_is_made() {
         assert_eq!(shown(&core), first);
     }
 }
+
+/// An image whose answer is held back, until the session lets it go, and one that is
+/// never answered, while everything else goes on.
+#[test]
+fn an_image_waits_for_its_answer_and_nothing_else_does() {
+    let rig = Rig::start();
+    let core = dial();
+    let image = super::super::super::tests::png(4, 3);
+    rig.act(r#"{"do":"fault","host":"h2","kind":{"hold_upload":60000}}"#);
+    std::thread::scope(|scope| {
+        let upload = scope.spawn(|| core.core().put("p1", "paste.png", &image).map(|_| ()));
+        rig.wait_did("h2", "fault hold_upload");
+        assert!(core.terminals().is_ok(), "the host answers the rest");
+        assert!(!upload.is_finished());
+        rig.act(r#"{"do":"let_go","host":"h2"}"#);
+        assert!(upload.join().is_ok_and(|done| done.is_ok()));
+    });
+    rig.act(r#"{"do":"fault","host":"h2","kind":"lose_upload"}"#);
+    std::thread::scope(|scope| {
+        let upload = scope.spawn(|| core.core().put("p1", "paste.png", &image).map(|_| ()));
+        rig.wait_did("h2", "fault lose_upload");
+        assert!(!upload.is_finished());
+        // The next one is answered, also over the same link.
+        assert!(core.core().put("p1", "paste.png", &image).is_ok());
+        // Its end ends the one that waits.
+        rig.act(r#"{"do":"drop","host":"h2"}"#);
+        assert!(upload.join().is_ok_and(|done| done.is_err()));
+    });
+}
+
+/// A host that hangs: its link stands and says nothing, and a new one works.
+#[test]
+fn a_silent_host_keeps_its_link_and_answers_a_new_one() {
+    let rig = Rig::start();
+    let hangs = dial();
+    assert!(hangs.terminals().is_ok());
+    rig.act(r#"{"do":"fault","host":"h2","kind":"silent"}"#);
+    rig.wait_did("h2", "fault silent");
+    std::thread::scope(|scope| {
+        let asks = scope.spawn(|| hangs.spawn(&Spawn::default()).map(|_| ()));
+        // The host did it and wrote its answer to nobody. One that came would be read
+        // before the end of the link.
+        rig.wait_did("h2", "answered terminal.run");
+        assert!(dial().terminals().is_ok(), "a new link is as ever");
+        rig.act(r#"{"do":"drop","host":"h2"}"#);
+        assert!(asks.join().is_ok_and(|asked| asked.is_err()));
+    });
+    open(&rig);
+    assert!(crate::device_check::practice::was_silent("h2"));
+}

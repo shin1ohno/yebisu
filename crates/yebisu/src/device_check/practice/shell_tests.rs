@@ -504,3 +504,140 @@ fn no_number_ends_the_host() {
     shell.run("echo on");
     assert!(shell.lines().contains(&"on".to_owned()));
 }
+
+fn at(row: Row, column: Column) -> Where {
+    Where {
+        row,
+        column,
+        keep: false,
+    }
+}
+
+/// The rows of the view, from the first one.
+fn view(typist: &Typist) -> Vec<String> {
+    let mut lines = typist.0.screen.text();
+    lines.split_off(typist.0.screen.history())
+}
+
+/// A text to be selected lies where the gesture needs it, the host names that place,
+/// and the judge's grid of the same text is what the terminal shows.
+#[test]
+fn a_text_is_printed_at_the_place_that_was_asked_for() {
+    let mut typist = Typist::new(40, 20);
+    let cases = [
+        (Row::Middle, Column::Centre, "word", (9, 18)),
+        (Row::Middle, Column::Right, "端まで", (9, 34)),
+        (Row::First, Column::Left, "word", (0, 0)),
+        (Row::Free, Column::Centre, "ab", (print::ROOM, 19)),
+        (Row::At(3), Column::Left, "word", (3, 0)),
+        // Two lines and the prompt below them.
+        (Row::Last, Column::Left, "one\ntwo\n", (17, 0)),
+    ];
+    for (row, column, text, place) in cases {
+        let place_of = at(row, column);
+        assert!(typist.0.has_room(&place_of));
+        typist.0.print_at(text, &place_of);
+        let told = typist.0.moved_block();
+        assert_eq!(told, Some((place.0, place.1, 40 - place.1)), "{text}");
+        let first = text.lines().next().unwrap_or_default();
+        let line = &view(&typist)[usize::from(place.0)];
+        assert_eq!(line.trim_start(), first);
+        let blank: usize = line.len() - line.trim_start().len();
+        assert_eq!(blank, usize::from(place.1));
+    }
+    // More output moves a text at the bottom, and the host says so.
+    typist.0.print("three\nmore\nlines\n");
+    typist
+        .0
+        .print_at("one\ntwo\n", &at(Row::Last, Column::Left));
+    assert_eq!(typist.0.moved_block(), Some((17, 0, 40)));
+    typist.text("echo x").keys(&["enter"]);
+    assert_eq!(typist.0.moved_block(), Some((15, 0, 40)));
+}
+
+/// Marks and other words beside a text leave the text, its place and what is being
+/// typed alone.
+#[test]
+fn marks_beside_a_text_do_not_move_it() {
+    let mut typist = Typist::new(40, 20);
+    typist.0.print_at("日本語 ABC", &Where::default());
+    let place = typist.0.moved_block();
+    typist.text("half a line");
+    let cursor = typist.cursor();
+    let marks = Where {
+        row: Row::At(2),
+        column: Column::Left,
+        keep: true,
+    };
+    typist.0.print_at("^   ^", &marks);
+    assert_eq!(
+        typist.0.moved_block(),
+        None,
+        "it is where it was: {place:?}"
+    );
+    assert_eq!(typist.0.block_text().as_deref(), Some("日本語 ABC"));
+    assert_eq!(typist.cursor(), cursor);
+    assert_eq!(view(&typist)[2], "^   ^");
+    // Other words over the row that shows the text.
+    let over = Where {
+        row: Row::Over("日本語".into()),
+        ..marks
+    };
+    assert!(typist.0.has_room(&over));
+    typist.0.print_at("gone", &over);
+    assert_eq!(view(&typist)[usize::from(print::ROOM)], "gone");
+    assert!(!typist.0.has_room(&over), "nothing shows it any more");
+}
+
+/// A terminal shows Option as an Escape before the key, so the two settings of the
+/// Option key look different to the owner.
+#[test]
+fn cat_shows_option_as_a_terminal_does() {
+    let mut typist = Typist::new(40, 10);
+    typist.run("cat").keys(&["alt-p", "alt-left", "left"]);
+    assert_eq!(
+        typist.lines().last().map(String::as_str),
+        Some("^[p^[[1;3D^[[D")
+    );
+}
+
+#[test]
+fn a_flood_ends_after_its_time() {
+    let mut shell = Shell::new("h/p", 80, 24, &Greeting::default());
+    shell.run("flood 30s");
+    let start = Instant::now();
+    shell.step(start + Duration::from_secs(29));
+    assert_eq!(shell.program(), "flood");
+    shell.step(start + Duration::from_secs(31));
+    assert_eq!(shell.program(), "zsh");
+    shell.run("flood 1000s");
+    assert_eq!(shell.program(), "zsh", "longer than any gesture");
+}
+
+/// An address as long as the iPad at hand needs, one with Japanese in its path, and
+/// two in a row, far enough apart for the card.
+#[test]
+fn addresses_have_the_form_that_a_gesture_needs() {
+    let mut typist = Typist::new(120, 30);
+    typist.run("links long 150");
+    let lines = typist.lines();
+    let long = print::long_of(150).unwrap_or_default();
+    assert_eq!(long.len(), 150);
+    assert!(lines.concat().contains(&long));
+    assert_eq!(print::long_of(10), None);
+    typist.run("links kana");
+    assert!(
+        typist
+            .lines()
+            .iter()
+            .any(|line| line.contains("/かな/練習 この文"))
+    );
+    typist.run("lines 6 links2");
+    let plain = print::link("plain").unwrap_or_default();
+    let twice = typist.lines();
+    let twice = twice.iter().rev().find(|line| line.starts_with("00006"));
+    let places: Vec<usize> = twice
+        .map(|line| line.match_indices(&plain).map(|(at, _)| at).collect())
+        .unwrap_or_default();
+    assert_eq!(places, [6, 60]);
+}

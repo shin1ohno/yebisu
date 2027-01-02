@@ -9,6 +9,7 @@ fn arranged(panes: u8) -> Docs {
         panes,
         agents: 0,
         lines: 0,
+        names: Default::default(),
     };
     let plan = Plan::of(&act).and_then(Result::ok);
     let mut docs = Docs::new(&["p1", "p2"], 1);

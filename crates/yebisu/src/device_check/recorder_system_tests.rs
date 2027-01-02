@@ -638,3 +638,40 @@ fn the_carets_place_is_gpuis_question(cx: &mut TestAppContext) {
     assert!(offered < 10.0 && painted > 30.0, "{offered} {painted}");
     assert_eq!(shape, Some(Shape::Caret));
 }
+
+/// Only iPadOS's own Wi-Fi counts, whatever else has an address, and it is told when
+/// it changes and once to each new tape.
+#[test]
+fn the_wifi_is_told_when_it_changes() {
+    let _turn = tap::tests::turn();
+    let tape = tap::Tape::start();
+    let told = |tape: &tap::Tape| -> Vec<Value> {
+        let events = tape.take().into_iter();
+        let facts = events.filter_map(|(_, event)| match event {
+            Event::Screen { key, value } if key == "system.wifi" => Some(value),
+            _ => None,
+        });
+        facts.collect()
+    };
+    let up = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        system::network::tell(names.into_iter());
+    };
+    system::network::afresh();
+    up(&["lo0", "en0"]);
+    up(&["en0", "lo0"]);
+    up(&["lo0", "en2", "pdp_ip0"]);
+    up(&["lo0"]);
+    assert_eq!(told(&tape), [json!(true), json!(false)]);
+    system::network::afresh();
+    up(&["lo0"]);
+    assert_eq!(told(&tape), [json!(false)]);
+    system::locked(true);
+    let locked = tape.take().into_iter().any(|(_, event)| {
+        matches!(event, Event::Screen { key, value } if key == "system.locked" && value == true)
+    });
+    assert!(locked);
+    // This machine has an address on some interface, and its list can be read.
+    let loops = system::network::interfaces();
+    assert!(loops.iter().any(|name| name.starts_with("lo")), "{loops:?}");
+}

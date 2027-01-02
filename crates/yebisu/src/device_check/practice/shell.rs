@@ -12,11 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 use unicode_width::UnicodeWidthChar;
-use yebisu_check::event::{KeyPhase, Received};
+use yebisu_check::{
+    catalog::{Column, Row, Where},
+    event::{KeyPhase, Received},
+};
 
 mod editor;
 mod full;
-pub(super) mod print;
+pub(crate) mod print;
 mod table;
 use editor::Editor;
 use full::Full;
@@ -26,6 +29,8 @@ use table::Table;
 /// lines a second, more than the app draws, without filling every queue.
 const FLOOD_LINES: u64 = 64;
 const FLOOD_REST: Duration = Duration::from_millis(10);
+/// The seconds that `flood 30s` may have.
+const FLOOD_LONGEST: u64 = 120;
 
 /// Where a pasted image is stored, as far as the owner can see.
 pub(super) const IMAGE_PATH: &str = "/practice/paste.png";
@@ -40,7 +45,7 @@ const HELP: &str =
   lines    lines 300 のように行数を付けると番号の行を出します（links を足すとリンク入り）
   full     full 2 のように秒数を付けると画面全体を描き続けます（大きさが変わって2秒たつと止まる）
   count    count 60 のように秒数を付けると1秒に1行ずつ出します（Ctrl-C で終わり）
-  flood    flood 10000 のように行数を付けると続けて出力します（Ctrl-C で終わり）
+  flood    flood 10000 の行数か flood 30s の秒数だけ続けて出力します（Ctrl-C で終わり）
 ";
 
 /// How often `count` prints.
@@ -63,6 +68,8 @@ enum Program {
         next: u64,
         last: u64,
         at: Instant,
+        /// It ends by itself then, whatever the app drew of it.
+        until: Option<Instant>,
     },
     Count {
         next: u64,
@@ -91,8 +98,9 @@ pub(super) struct Shell {
     out: String,
     /// The last program left its last line open, so the prompt starts below.
     open: bool,
-    /// A text to be selected that was printed since [`Shell::take_block`].
-    block: Option<String>,
+    /// A text to be selected that was printed since [`Shell::take_block`], and the
+    /// column its lines begin in.
+    block: Option<(String, u16)>,
 }
 
 impl Shell {
@@ -119,7 +127,7 @@ impl Shell {
             .out
             .push_str("練習用の端末です。help でコマンドの一覧を表示します。\r\n");
         if greeting.lines > 0 {
-            shell.say(&print::numbered(greeting.lines, false));
+            shell.say(&print::numbered(greeting.lines, print::Linked::default()));
         }
         if !greeting.marks.is_empty() {
             shell.say(&format!("{}\n", greeting.marks));
@@ -133,7 +141,7 @@ impl Shell {
         std::mem::take(&mut self.out).into_bytes()
     }
 
-    pub(super) fn take_block(&mut self) -> Option<String> {
+    pub(super) fn take_block(&mut self) -> Option<(String, u16)> {
         self.block.take()
     }
 
@@ -178,14 +186,19 @@ impl Shell {
             return;
         }
         let done = match &mut self.program {
-            Program::Flood { next, last, at } => {
+            Program::Flood {
+                next,
+                last,
+                at,
+                until,
+            } => {
                 let end = last.saturating_add(1).min(*next + FLOOD_LINES);
                 for number in *next..end {
                     self.out
                         .push_str(&format!("{number:08} 続けて出力しています flood\r\n"));
                 }
                 (*next, *at) = (end, now + FLOOD_REST);
-                *next > *last
+                *next > *last || until.is_some_and(|until| now >= until)
             }
             Program::Count {
                 next,
@@ -251,7 +264,7 @@ impl Shell {
     /// Prints `text` as a job in the background would; a prompt moves below.
     /// The judge may be asked what was selected of it.
     pub(super) fn print(&mut self, text: &str) {
-        self.block = (!text.contains('\u{1b}')).then(|| text.to_owned());
+        self.block = (!text.contains('\u{1b}')).then(|| (text.to_owned(), 0));
         if !matches!(self.program, Program::Prompt) {
             return self.say(text);
         }
@@ -262,6 +275,69 @@ impl Shell {
         self.out.push_str("\r\x1b[J");
         self.say(text);
         self.show_prompt();
+    }
+
+    /// Prints `text` at a place of its own. `over` is the row that
+    /// [`Row::Over`] names.
+    pub(super) fn print_at(&mut self, text: &str, at: &Where, over: Option<u16>) {
+        self.place(text, at, over);
+        if !at.keep && matches!(self.program, Program::Prompt) {
+            self.show_prompt();
+        }
+    }
+
+    fn place(&mut self, text: &str, at: &Where, over: Option<u16>) {
+        let lines: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+        let (mut rows, mut width) = (0, 0);
+        for line in &lines {
+            let end = Place::new(self.cols).after(line);
+            rows += end.row + 1;
+            width = width.max(if end.row > 0 {
+                usize::from(self.cols)
+            } else {
+                end.column
+            });
+        }
+        let rows = u16::try_from(rows).unwrap_or(u16::MAX);
+        let free = self
+            .cols
+            .saturating_sub(u16::try_from(width).unwrap_or(u16::MAX));
+        let column = match at.column {
+            Column::Left => 0,
+            Column::Centre => free / 2,
+            Column::Right => free,
+        };
+        let first = match &at.row {
+            Row::First => 0,
+            // `practice` asks the app where its keyboard is.
+            Row::Free | Row::BesideKeyboard => print::ROOM,
+            Row::Middle => self.rows.saturating_sub(rows) / 2,
+            Row::Last => self.rows.saturating_sub(rows.saturating_add(1)),
+            Row::At(row) => *row,
+            Row::Over(_) => over.unwrap_or(print::ROOM),
+        };
+        self.out.push_str(if at.keep {
+            "\x1b7"
+        } else {
+            "\x1b[0m\x1b[H\x1b[2J"
+        });
+        let mut row = first + 1;
+        for line in &lines {
+            self.out.push_str(&format!("\x1b[{row}H"));
+            if at.keep {
+                self.out.push_str("\x1b[2K");
+            }
+            self.out
+                .push_str(&format!("\x1b[{row};{}H{line}", column + 1));
+            let taken = Place::new(self.cols).after(line).row + 1;
+            row = row.saturating_add(u16::try_from(taken).unwrap_or(u16::MAX));
+        }
+        if at.keep {
+            self.out.push_str("\x1b8");
+            return;
+        }
+        self.block = (!text.contains('\u{1b}')).then(|| (text.to_owned(), column));
+        self.open = true;
     }
 
     /// `bytes` is what `what` came as, where it came as bytes.
@@ -493,12 +569,30 @@ impl Shell {
                 let after = Duration::from_secs(seconds.unwrap_or(2));
                 self.program = Program::Full(Full::new(after));
             }
-            "links" => match print::links(arguments.first().map(String::as_str)) {
-                Some(links) => self.say(&links),
-                None => self.say("links: plain osc8 wide mailto long のどれかです\n"),
-            },
+            "links" => {
+                let length = arguments.get(1).map(|length| length.parse::<usize>());
+                let links = match (arguments.first().map(String::as_str), length) {
+                    (Some("long"), Some(Ok(length))) => {
+                        print::long_of(length).map(|link| link + "\n")
+                    }
+                    (_, Some(_)) => None,
+                    (kind, None) => print::links(kind),
+                };
+                match links {
+                    Some(links) => self.say(&links),
+                    None => self.say("links: plain kana osc8 wide mailto long のどれかです（long 150 は150字）\n"),
+                }
+            }
             "lines" => {
-                let linked = arguments.get(1).is_some_and(|word| word == "links");
+                let linked = match arguments.get(1).map(String::as_str) {
+                    Some("links") => 1,
+                    Some("links2") => 2,
+                    _ => 0,
+                };
+                let linked = print::Linked {
+                    links: linked,
+                    cols: self.cols,
+                };
                 match arguments.first().and_then(|count| count.parse().ok()) {
                     Some(count) if count <= super::arrange::LINES => {
                         self.say(&print::numbered(count, linked));
@@ -508,14 +602,22 @@ impl Shell {
             }
             "block" => {
                 let name = arguments.first().map_or("", String::as_str);
+                let last = arguments.get(1).is_some_and(|word| word == "last");
                 match print::block(name) {
+                    Some(text) if last => {
+                        let at = Where {
+                            row: Row::Last,
+                            ..Where::default()
+                        };
+                        self.place(&text, &at, None);
+                    }
                     Some(text) => {
                         let row = print::ROOM + 1;
                         self.out.push_str(&format!("\x1b[H\x1b[2J\x1b[{row}H"));
                         self.say(&text);
-                        self.block = Some(text);
+                        self.block = Some((text, 0));
                     }
-                    None => self.say("block: numbers wide path emoji mixed のどれかです\n"),
+                    None => self.say("block: numbers wide path emoji mixed all のどれかです\n"),
                 }
             }
             "count" => match arguments.first().map(|count| count.parse::<u64>()) {
@@ -529,16 +631,26 @@ impl Shell {
                 }
                 _ => self.say("count: 秒数を付けてください（例: count 60）\n"),
             },
-            "flood" => match arguments.first().map(|count| count.parse::<u64>()) {
-                Some(Ok(count)) if count > 0 => {
-                    self.program = Program::Flood {
-                        next: 1,
-                        last: count,
-                        at: Instant::now(),
-                    };
+            "flood" => {
+                let amount = arguments.first().map_or("", String::as_str);
+                let (number, timed) = match amount.strip_suffix('s') {
+                    Some(seconds) => (seconds, true),
+                    None => (amount, false),
+                };
+                let now = Instant::now();
+                match number.parse::<u64>() {
+                    Ok(number) if number > 0 && (!timed || number <= FLOOD_LONGEST) => {
+                        self.program = Program::Flood {
+                            next: 1,
+                            last: if timed { u64::MAX } else { number },
+                            at: now,
+                            until: timed.then(|| now + Duration::from_secs(number)),
+                        };
+                    }
+                    _ => self
+                        .say("flood: 行数か秒数を付けてください（例: flood 10000、flood 30s）\n"),
                 }
-                _ => self.say("flood: 行数を付けてください（例: flood 10000）\n"),
-            },
+            }
             "clear" => {
                 self.out.push_str("\x1b[H\x1b[2J\x1b[3J");
                 self.open = false;
@@ -615,7 +727,7 @@ impl Shell {
                     line.extend(chord.chars());
                     echo.push_str(chord);
                 }
-                chord => echo.push_str(print::caret(chord)),
+                chord => echo.push_str(&print::caret(chord)),
             },
         }
         if !echo.is_empty() {

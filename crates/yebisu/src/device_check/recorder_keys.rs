@@ -89,6 +89,8 @@ pub(super) struct Pressed {
     dispatched: bool,
     /// Who pressed the same key, which was not released since.
     began: Option<Origin>,
+    /// Its usage and characters, as UIKit has them.
+    press: Option<(u16, String)>,
     /// [`down`] heard whether it repeats. An interceptor that takes the key
     /// keeps it from there; then a key that is still down repeats.
     heard: bool,
@@ -166,6 +168,7 @@ impl State {
             serial: self.keys.serial,
             dispatched: false,
             began: None,
+            press: self.pressed_as(phase, &keystroke.key),
             heard: false,
         });
         self.keys.serial
@@ -198,13 +201,16 @@ impl State {
             );
         }
         if key.recorded {
+            // Only a press has them: a key that the app sends has none of its own.
+            let press = key.press.filter(|_| key.origin == Origin::Hardware);
+            let (usage, characters) = press.unzip();
             self.emit(Event::Key {
                 phase: key.phase,
                 chord: key.chord,
                 origin: key.origin,
                 outcome,
-                characters: None,
-                usage: None,
+                characters,
+                usage,
             });
         }
         self.release_waiting();
@@ -268,6 +274,11 @@ pub(crate) fn by_the_app(send: impl FnOnce()) {
     BY_THE_APP.set(true);
     send();
     BY_THE_APP.set(false);
+}
+
+/// Whether the session itself sends what comes in now.
+pub(super) fn by_the_app_now() -> bool {
+    BY_THE_APP.get()
 }
 
 /// Whose the key is now: the app may have changed since its last frame.

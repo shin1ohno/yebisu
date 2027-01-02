@@ -3,7 +3,7 @@
 //! 33 ms poll and from the card's buttons.
 use super::{
     acts::{self, Copying, Turn},
-    acts_run, auto, recorder,
+    acts_run, auto, guard, recorder,
     runner_catalog::{marks, opened_hosts, option, parts, set_options, touched},
     store::{self, At, Store},
 };
@@ -268,10 +268,11 @@ impl Run {
                 }
             }
             // The recorder is new as well.
-            if let Act::CopyText { text } = &act {
+            if let Act::CopyText { text } | Act::Fill { text, .. } = &act {
                 recorder::shows(text);
             }
         }
+        run.guard_anew();
         run.tell_prompt();
         if run.launched(store, now) {
             run.record(store, Event::Reopened, now);
@@ -626,6 +627,7 @@ impl Run {
         self.waiting = None;
         self.undone = None;
         self.new_turn(now);
+        self.guard_anew();
         self.tell_prompt();
         let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
         let autos = prepare.into_iter().flatten();
@@ -637,12 +639,28 @@ impl Run {
         self.save(store);
     }
 
+    /// What the running gesture keeps yebisu from doing, where nothing else of its
+    /// preparation is done: nothing of the gesture before holds any more.
+    fn guard_anew(&self) {
+        guard::lift();
+        let acts = self.gesture().map(|gesture| gesture.prepare.iter());
+        for act in acts.into_iter().flatten() {
+            match act {
+                // The owner was asked for it when the gesture was arranged.
+                Act::CallBack { after_ms } => drop(guard::call_back(*after_ms)),
+                Act::StayHere => guard::stay(),
+                _ => {}
+            }
+        }
+    }
+
     /// The session put another gesture (or the same one again) up.
     fn arrive(&mut self, store: &mut Store, now: Instant) {
         self.acts.clear();
         self.waiting = None;
         self.told.clear();
         self.undone = None;
+        guard::lift();
         self.revert.append(&mut self.touched);
         self.untidy |= std::mem::take(&mut self.ran);
         self.new_turn(now);

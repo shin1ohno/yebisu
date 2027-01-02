@@ -1,7 +1,7 @@
 //! What goes between yebisu and the system: addresses and notifications handed
 //! over, the pasteboard, a screenshot, and the time of day.
 use super::{State, parts::Words, state, with};
-use crate::handoff::Payload;
+use crate::{device_check::guard, handoff::Payload};
 use std::time::{SystemTime, UNIX_EPOCH};
 use yebisu_check::event::{By, Event, Found, Opening};
 
@@ -20,7 +20,8 @@ pub(crate) fn opened(host: &str, url: &str) {
         state.emit(Event::Opened {
             to: Opening::Browser,
             address,
-            accepted: None,
+            // Kept back by the session: iPadOS never got it.
+            accepted: guard::stays_here().then_some(false),
         });
     });
 }
@@ -115,13 +116,109 @@ pub(super) fn public_types(types: impl IntoIterator<Item = String>) -> Vec<Strin
     named
 }
 
-/// Listens for iPadOS's notice of a screenshot, once for the process.
+/// Listens for iPadOS's notices of a screenshot and of the lock, and looks for its
+/// Wi-Fi, once for the process.
 #[cfg(target_os = "ios")]
 pub(super) fn listen() {
     uikit::listen();
+    static LOOKS: std::sync::Once = std::sync::Once::new();
+    LOOKS.call_once(|| {
+        let started = std::thread::Builder::new()
+            .name("yebisu-check-network".into())
+            .spawn(network::watch);
+        if let Err(error) = started {
+            tracing::warn!(%error, "nobody looks for the network");
+        }
+    });
 }
 #[cfg(not(target_os = "ios"))]
 pub(super) const fn listen() {}
+
+/// The iPad was locked, or unlocked, as its protected files say it: some ten seconds
+/// after the lock, and only with a passcode. Home sends the same phases and not this.
+#[cfg(any(test, target_os = "ios"))]
+pub(super) fn locked(locked: bool) {
+    with(|state| {
+        state.emit(Event::Screen {
+            key: "system.locked".into(),
+            value: locked.into(),
+        });
+    });
+}
+
+/// Whether the iPad's own Wi-Fi has an address, which no address is told of: a hand
+/// that did not turn it off must not look like an app that noticed nothing.
+#[cfg(any(test, target_os = "ios"))]
+pub(super) mod network {
+    use crate::device_check::tap;
+    use std::sync::{Mutex, PoisonError};
+    use yebisu_check::event::Event;
+
+    /// The Wi-Fi of every iPad and iPhone.
+    const WIFI: &str = "en0";
+    static LAST: Mutex<Option<bool>> = Mutex::new(None);
+
+    /// A new tape wants to know it again.
+    pub(in super::super) fn afresh() {
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// `up` are the interfaces with an address of their own.
+    pub(in super::super) fn tell(mut up: impl Iterator<Item = String>) {
+        if !tap::recording() {
+            return;
+        }
+        let now = up.any(|name| name == WIFI);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.replace(now) != Some(now) {
+            tap::record(|| Event::Screen {
+                key: "system.wifi".into(),
+                value: now.into(),
+            });
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(super) fn watch() {
+        const OFTEN: std::time::Duration = std::time::Duration::from_millis(500);
+        loop {
+            if tap::recording() {
+                tell(interfaces().into_iter());
+            }
+            std::thread::sleep(OFTEN);
+        }
+    }
+
+    /// The names of the interfaces that have an IPv4 address and run.
+    #[cfg(any(test, target_os = "ios"))]
+    #[allow(
+        unsafe_code,
+        reason = "reads the list that getifaddrs allocates, and frees it"
+    )]
+    pub(in super::super) fn interfaces() -> Vec<String> {
+        let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
+        let mut names = Vec::new();
+        // SAFETY: getifaddrs fills `first` or fails; every entry is valid until
+        // freeifaddrs, its name is a C string, and an address may be null.
+        unsafe {
+            if libc::getifaddrs(&raw mut first) != 0 {
+                return names;
+            }
+            let mut next = first;
+            while let Some(entry) = next.as_ref() {
+                let runs = entry.ifa_flags & (libc::IFF_RUNNING as u32) != 0;
+                let family = entry.ifa_addr.as_ref().map(|address| address.sa_family);
+                if runs && family.is_some_and(|family| i32::from(family) == libc::AF_INET) {
+                    let name = std::ffi::CStr::from_ptr(entry.ifa_name);
+                    names.push(name.to_string_lossy().into_owned());
+                }
+                next = entry.ifa_next;
+            }
+            libc::freeifaddrs(first);
+        }
+        names
+    }
+}
 
 #[cfg(target_os = "ios")]
 mod uikit {
@@ -145,6 +242,14 @@ mod uikit {
             fn taken(&self, _: &NSNotification) {
                 super::screenshot();
             }
+            #[unsafe(method(locked:))]
+            fn locked(&self, _: &NSNotification) {
+                super::locked(true);
+            }
+            #[unsafe(method(unlocked:))]
+            fn unlocked(&self, _: &NSNotification) {
+                super::locked(false);
+            }
         }
 
         unsafe impl NSObjectProtocol for Listener {}
@@ -167,16 +272,31 @@ mod uikit {
         LISTENER.with(|listener| {
             listener.get_or_init(|| {
                 let listener = Listener::new();
-                // SAFETY: the selector is the method above with its one
-                // argument; UIKit posts the notification on the main thread,
-                // and the observer lives as long as that thread.
+                // SAFETY: each selector is a method above with its one argument;
+                // UIKit posts the notifications on the main thread, and the
+                // observer lives as long as that thread.
                 unsafe {
-                    NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
-                        &listener,
-                        sel!(taken:),
-                        Some(objc2_ui_kit::UIApplicationUserDidTakeScreenshotNotification),
-                        None,
-                    );
+                    for (selector, name) in [
+                        (
+                            sel!(taken:),
+                            objc2_ui_kit::UIApplicationUserDidTakeScreenshotNotification,
+                        ),
+                        (
+                            sel!(locked:),
+                            objc2_ui_kit::UIApplicationProtectedDataWillBecomeUnavailable,
+                        ),
+                        (
+                            sel!(unlocked:),
+                            objc2_ui_kit::UIApplicationProtectedDataDidBecomeAvailable,
+                        ),
+                    ] {
+                        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                            &listener,
+                            selector,
+                            Some(name),
+                            None,
+                        );
+                    }
                 }
                 listener
             });

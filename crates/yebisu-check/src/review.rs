@@ -25,6 +25,7 @@ mod results;
 mod rows;
 mod runs;
 pub mod scope;
+mod told;
 
 /// A session as its files tell it.
 #[derive(Clone, Copy)]
@@ -84,9 +85,14 @@ const CHECKS: &[(&str, Judge, Reads)] = &[
     ("arranged", arranged::judge, arranged::reads),
     ("commit", |files, of| rows::each(files, of, rows::commit), items),
     ("composed", |files, of| rows::each(files, of, rows::composed), items),
+    ("copies", |files, of| rows::each(files, of, told::copies), items),
     ("date", |files, of| rows::each(files, of, rows::date), items),
     ("delays", delays::judge, delays::reads),
+    ("destinations", |files, of| rows::each(files, of, told::destinations), items),
+    ("devices", |files, of| rows::each(files, of, told::devices), items),
     ("empty_start", |files, of| rows::each(files, of, rows::empty_start), items),
+    ("facts", told::facts, told::reads),
+    ("first_screen", told::first_screen, told::is_launch),
     ("herdr2", |files, of| rows::each(files, of, rows::herdr2), items),
     ("hold_kind", |files, of| rows::each(files, of, rows::hold_kind), items),
     ("hold_size", |files, of| rows::each(files, of, rows::hold_size), items),

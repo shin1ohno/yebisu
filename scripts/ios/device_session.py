@@ -56,6 +56,10 @@ OLD_KEY = "old-key.pub"
 LOG = ("target", "ios-device", "yebisu", "yebisu.jsonl")
 
 
+# What scripts/device_check/host.sh puts beside a session.
+HOSTS = ("host_keys", "host_log.json")
+
+
 def sessions(copy):
     """The session directories in COPY, oldest first: their names are start times."""
     inner = copy / "device-check"
@@ -87,6 +91,10 @@ def collect(copy, target):
         pending = target / f".{session.name}.pending"
         shutil.rmtree(pending, ignore_errors=True)
         shutil.copytree(session, pending, ignore=shutil.ignore_patterns(OWNER, "*.pending"))
+        # What the prepared host saw is on this Mac only (`host.sh log --into`).
+        for name in HOSTS:
+            if (target / session.name / name).is_file():
+                shutil.copy2(target / session.name / name, pending / name)
         shutil.rmtree(target / session.name, ignore_errors=True)
         pending.rename(target / session.name)
     return [target / session.name for session in found]

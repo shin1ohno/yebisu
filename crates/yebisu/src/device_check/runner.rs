@@ -339,6 +339,7 @@ impl DeviceCheck {
     /// Gives back what the session borrowed.
     fn leave(&mut self, app: &mut Smoke, cx: &mut Context<Smoke>) {
         self.tape = None;
+        super::guard::lift();
         acts::leave(app, self.owners_view.take().as_ref(), cx);
         practice::end();
         if let Owner::Kept { values, .. } = std::mem::take(&mut self.owner) {
@@ -581,6 +582,7 @@ impl Smoke {
             }
         };
         let device = auto::this_device();
+        super::guard::start();
         self.device_check = DeviceCheck {
             mode: if store.is_some() {
                 Mode::Loading { launch: true }

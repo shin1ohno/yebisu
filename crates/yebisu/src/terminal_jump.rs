@@ -103,7 +103,8 @@ impl Smoke {
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TERMINAL_JUMP_BOTTOM,
                         JUMP_TO_BOTTOM,
-                    ));
+                    ))
+                    .children(check_part!("jump_bottom", own(JUMP_TO_BOTTOM), None));
                 div()
                     .absolute()
                     .right(canvas_bounds.right() - body.right() + px(RIGHT))

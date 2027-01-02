@@ -104,6 +104,11 @@ impl Smoke {
                         cx.listener(move |this, _, _, cx| this.choose_local_theme(palette, cx)),
                     )
                     .children(theme_mark(palette))
+                    .children(check_part!(
+                        format!("setting:theme-{}", palette.key()),
+                        own(palette.label()),
+                        palette == self.local_theme
+                    ))
             }));
         } else {
             content = content.child("Local settings unavailable");

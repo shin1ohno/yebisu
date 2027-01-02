@@ -139,7 +139,7 @@ fn free(at: Point<Pixels>, window: &Window) -> bool {
 /// GPUI turns UIKit's touches into gestures before a view sees them: a tap is
 /// a press and a release at the lift, a pan is a scroll, and every contact is
 /// first offered as a drag, at once. It does not say whether a finger or a
-/// Pencil touched, so a Pencil is recorded as a finger here.
+/// Pencil touched; `observer` heard that just before.
 fn contacts(window: &mut Window) {
     use DispatchPhase::Capture;
     window.on_mouse_event(|event: &TouchDragEvent, phase, window, _| {
@@ -224,7 +224,8 @@ fn pointer(window: &Window) -> Pointer {
     let uikit = cfg!(target_os = "ios");
     #[cfg(test)]
     let uikit = uikit || keys::pretend::has_ipad();
-    pointer_of(uikit, window.last_input_was_touch())
+    let pointer = pointer_of(uikit, window.last_input_was_touch());
+    with(|state| state.touching(pointer)).unwrap_or(pointer)
 }
 
 /// Every contact is offered as a drag once, when it begins. One still open
@@ -309,6 +310,11 @@ fn scrolled(event: &ScrollEvent, window: &Window) {
 }
 
 impl super::State {
+    /// Whether something touches the app now.
+    pub(super) fn touches(&self) -> bool {
+        self.contact.pointer.is_some()
+    }
+
     /// `free`: nothing lies over the terminal there.
     fn touch(
         &mut self,

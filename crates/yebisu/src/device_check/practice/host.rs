@@ -42,7 +42,7 @@ impl Gate {
     /// What a dial waits for that comes now.
     pub(super) fn hold(&self, rest: Duration) -> Slow {
         Slow {
-            rest,
+            until: Instant::now() + rest,
             gate: self.0.clone(),
         }
     }
@@ -58,7 +58,7 @@ impl Drop for Gate {
 
 /// A dial that takes longer.
 pub(super) struct Slow {
-    rest: Duration,
+    until: Instant,
     gate: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -66,10 +66,18 @@ impl Slow {
     fn wait(&self) {
         let (open, waits) = &*self.gate;
         let open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        let rest = self.until.saturating_duration_since(Instant::now());
         // A poisoned lock ends the wait as well: the host is gone.
-        drop(waits.wait_timeout_while(open, self.rest, |open| !*open));
+        drop(waits.wait_timeout_while(open, rest, |open| !*open));
+    }
+    fn is_over(&self) -> bool {
+        let open = self.gate.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *open || Instant::now() >= self.until
     }
 }
+
+/// How often a dial of the app looks whether it may go on.
+const LOOK: Duration = Duration::from_millis(20);
 
 /// The app's end of a connection that the host took.
 pub(super) struct Dialed {
@@ -82,6 +90,15 @@ impl Dialed {
     /// the host goes on meanwhile, and ends when the session does.
     pub(super) fn wait(self) -> UnixStream {
         self.slow.wait();
+        self.app
+    }
+
+    /// The same for the app itself: no thread waits, so in a test, where there is only
+    /// one, the hand goes on meanwhile.
+    pub(super) async fn ready(self, executor: &gpui::BackgroundExecutor) -> UnixStream {
+        while !self.slow.is_over() {
+            executor.timer(LOOK).await;
+        }
         self.app
     }
 }
@@ -118,6 +135,8 @@ pub(super) struct Link {
     stream: UnixStream,
     /// What waits for [`Link::release`].
     held: Option<Vec<u8>>,
+    /// Nothing more goes out, as from a machine that hangs.
+    mute: bool,
 }
 
 impl Link {
@@ -125,15 +144,24 @@ impl Link {
     /// write to an app that does not read would never return.
     pub(super) fn new(id: LinkId, stream: UnixStream) -> io::Result<Self> {
         stream.set_write_timeout(Some(WRITE_LIMIT))?;
-        let held = None;
-        Ok(Self { id, stream, held })
+        Ok(Self {
+            id,
+            stream,
+            held: None,
+            mute: false,
+        })
     }
     pub(super) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         match &mut self.held {
+            _ if self.mute => {}
             Some(held) => held.extend_from_slice(bytes),
             None => self.stream.write_all(bytes)?,
         }
         Ok(())
+    }
+    /// Keeps the connection and sends nothing on it any more.
+    pub(super) fn silence(&mut self) {
+        self.mute = true;
     }
     /// Collects what is written from here on.
     pub(super) fn hold(&mut self) {

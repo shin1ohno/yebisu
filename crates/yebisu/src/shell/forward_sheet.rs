@@ -253,7 +253,9 @@ impl Smoke {
         let Some((url, hint)) = self.forwards.open(host, remote) else {
             return false;
         };
-        cx.open_url(&url);
+        if !check_guard!(stays_here()) {
+            cx.open_url(&url);
+        }
         check_tap!(@opened(host, &url));
         crate::qa_ax::count("forward_open");
         if let Some(hint) = hint {

@@ -250,7 +250,12 @@ impl Smoke {
                                 div()
                                     .min_w_0()
                                     .debug_selector(|| "palette-touch-hint".into())
-                                    .child(TOUCH_LINK_HINT),
+                                    .child(TOUCH_LINK_HINT)
+                                    .children(check_part!(
+                                        "palette.hint",
+                                        own(TOUCH_LINK_HINT),
+                                        None
+                                    )),
                             ),
                     ),
             )
@@ -285,6 +290,11 @@ impl Smoke {
                             .children(crate::qa_ax::mark(
                                 crate::qa_ax::ids::PALETTE_SETTINGS,
                                 "Change in Settings › Input",
+                            ))
+                            .children(check_part!(
+                                "palette.settings",
+                                own("Change in Settings › Input"),
+                                None
                             ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.retire_palette_in_window(cx);

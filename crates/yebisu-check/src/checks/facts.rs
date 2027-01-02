@@ -86,9 +86,10 @@ pub struct Moment {
     pub until: Option<Pattern>,
 }
 
-/// A screen fact that only reads back what the session or the owner set.
-pub(super) fn is_option(key: &str) -> bool {
-    key.starts_with("mode.options.") || key == "mode.attached"
+/// A screen fact that only reads back what the session or the owner set, or that iPadOS
+/// says of the iPad (`system.wifi`): yebisu cannot spoil it.
+pub(super) fn is_given(key: &str) -> bool {
+    key.starts_with("mode.options.") || key == "mode.attached" || key.starts_with("system.")
 }
 
 impl Fact {
@@ -109,7 +110,7 @@ impl Fact {
             // The gesture that kept it says itself what was wrong then; whether it
             // may be a condition is the catalog's to refuse.
             | Self::Kept(_) => true,
-            Self::Screen(key) => is_option(key),
+            Self::Screen(key) => is_given(key),
             _ => false,
         }
     }

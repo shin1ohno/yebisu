@@ -5,6 +5,7 @@
 //! space and tab has one pane. Panes are numbered in that order: those of the
 //! first tab, then one for each further tab, then one for each further space.
 use super::{Error, marks};
+use std::collections::BTreeMap;
 use yebisu_check::catalog::Act;
 
 /// More than this no plan of the device checks asks for, and an iPad shows no
@@ -33,18 +34,25 @@ pub(super) struct Plan {
     pub(super) agents: Vec<Agent>,
     /// Numbered lines above the prompt of every pane in front.
     pub(super) lines: u32,
+    /// The panes that have a name.
+    pub(super) pane_names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Space {
     pub(super) name: String,
+    /// The gesture named it, as a hand does: it is no automatic name.
+    pub(super) own: bool,
     pub(super) tabs: Vec<Tab>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Tab {
-    /// `t1`, which is also its name.
+    /// `t1`.
     pub(super) id: String,
+    pub(super) name: String,
+    /// As of a space.
+    pub(super) own: bool,
     pub(super) panes: Vec<String>,
 }
 
@@ -65,6 +73,7 @@ impl Plan {
             panes,
             agents,
             lines,
+            names,
             ..
         } = act
         else {
@@ -87,7 +96,39 @@ impl Plan {
         if lines > LINES {
             return refuse("at most 12000 lines");
         }
-        Some(Ok(Self::new(spaces, tabs, panes, agents, lines)))
+        let mut plan = Self::new(spaces, tabs, panes, agents, lines);
+        for (id, name) in names {
+            if !plan.rename(id, name) {
+                return refuse("names for the spaces, tabs and panes it has");
+            }
+        }
+        Some(Ok(plan))
+    }
+
+    /// Gives `id` (`s1`, `t2`, `p3`) another name; `false` when it has none such.
+    fn rename(&mut self, id: &str, name: &str) -> bool {
+        let mut tabs = self.spaces.iter_mut().flat_map(|space| &mut space.tabs);
+        let found = match id.strip_prefix('s').map(str::parse::<usize>) {
+            Some(Ok(number)) => {
+                let space = number.checked_sub(1);
+                let space = space.and_then(|index| self.spaces.get_mut(index));
+                space.map(|space| (&mut space.name, &mut space.own))
+            }
+            _ if id.starts_with('p') && tabs.any(|tab| tab.panes.iter().any(|pane| pane == id)) => {
+                self.pane_names.insert(id.to_owned(), name.to_owned());
+                return true;
+            }
+            _ => (self.spaces.iter_mut())
+                .flat_map(|space| &mut space.tabs)
+                .find(|tab| tab.id == id)
+                .map(|tab| (&mut tab.name, &mut tab.own)),
+        };
+        found
+            .map(|(old, own)| {
+                name.clone_into(old);
+                *own = true;
+            })
+            .is_some()
     }
 
     fn new(spaces: u8, tabs: u8, panes: u8, agents: u8, lines: u32) -> Self {
@@ -96,6 +137,8 @@ impl Plan {
             tab += 1;
             Tab {
                 id: format!("t{tab}"),
+                name: format!("t{tab}"),
+                own: false,
                 panes: (0..panes)
                     .map(|_| {
                         pane += 1;
@@ -111,6 +154,7 @@ impl Plan {
                 } else {
                     format!("練習 {number} 端まで入りきらない長い名前のスペース")
                 },
+                own: false,
                 tabs: if number == 1 {
                     (1..=tabs)
                         .map(|tab| next_tab(if tab == 1 { panes } else { 1 }))
@@ -131,6 +175,7 @@ impl Plan {
             spaces,
             agents,
             lines,
+            pane_names: BTreeMap::new(),
         }
     }
 

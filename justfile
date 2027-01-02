@@ -60,6 +60,19 @@ ipad-session:
 ipad-session-results:
     bash scripts/ios/device.sh --session-results "$PWD/target/device-check" --device M5
 
+# The throw-away host of the visit with a prepared host: made on this Mac and told to the iPad.
+ipad-session-host *args:
+    bash scripts/device_check/host.sh prepare --out "$PWD/target/device-check/host.json" {{args}}
+    bash scripts/ios/device.sh --session-host "$PWD/target/device-check/host.json" --device M5
+
+# What the prepared host received, into the newest collected session, and then all of it away.
+ipad-session-host-end:
+    bash scripts/device_check/host.sh log --into "$(ls -d "$PWD"/target/device-check/*/ | tail -1)"
+    bash scripts/device_check/host.sh remove
+    echo '{}' >"$PWD/target/device-check/host.json"
+    bash scripts/ios/device.sh --session-host "$PWD/target/device-check/host.json" --device M5
+    rm -f "$PWD/target/device-check/host.json"
+
 # Once: the identifier of the app that yebisu replaces, and its last signed bundle. Kept in target/ only.
 ipad-session-old-app id bundle="":
     python3 -I -B scripts/ios/device_session.py old-app "$PWD/target/device-check" {{id}} {{bundle}}

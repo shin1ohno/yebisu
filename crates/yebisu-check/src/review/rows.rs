@@ -28,7 +28,7 @@ pub(super) struct Row<'a, 'b> {
 }
 
 /// Has `row` say something of every attempt about the items `of`.
-pub(super) fn each(files: &Files<'_>, of: &str, row: fn(&Row<'_, '_>) -> Found) -> Finding {
+pub(super) fn each(files: &Files<'_>, of: &str, row: impl Fn(&Row<'_, '_>) -> Found) -> Finding {
     Finding::of(files.about(of).and_then(|attempts| {
         let mut lines = Vec::new();
         let mut unknown = None;
@@ -58,11 +58,12 @@ pub(super) fn each(files: &Files<'_>, of: &str, row: fn(&Row<'_, '_>) -> Found) 
     }))
 }
 
-/// The Herdr a practice host speaks, from its name.
+/// The Herdr a host of the session speaks, from its name. `x1` and `x2` are the two
+/// of the prepared visit.
 pub(super) fn kind_of(host: &str) -> Option<Kind> {
     match host {
-        "h1" | "h1b" => Some(Kind::Herdr1),
-        "h2" | "h2b" => Some(Kind::Herdr2),
+        "h1" | "h1b" | "h1c" | "x1" => Some(Kind::Herdr1),
+        "h2" | "h2b" | "x2" => Some(Kind::Herdr2),
         _ => None,
     }
 }
@@ -131,7 +132,7 @@ pub(super) fn prefix(row: &Row<'_, '_>) -> Found {
     let acts = row.attempt.gesture.prepare.iter();
     let started = acts
         .filter_map(|act| match act {
-            Act::Open { host, prefix } if *host == row.header.host => Some(prefix.as_deref()),
+            Act::Open { host, prefix, .. } if *host == row.header.host => Some(prefix.as_deref()),
             _ => None,
         })
         .next_back();

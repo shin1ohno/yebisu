@@ -5,7 +5,7 @@
 //! The owner's hosts and settings are only borrowed. A practice host is an
 //! entry of the list in memory, never of the saved hosts' file; the options
 //! are given back when the session ends or the app starts without it.
-use super::{acts_run, practice};
+use super::{acts_fill, acts_run, guard, practice};
 use crate::{
     Error, Result,
     actions::current_core_session,
@@ -70,7 +70,8 @@ impl Turn {
     }
 }
 
-/// Answers once a picture is on the pasteboard, or a command of yebisu ran.
+/// Answers once a picture is on the pasteboard, a command of yebisu ran, or iPadOS said
+/// whether it does its part.
 pub(super) type Copying = Receiver<Result<()>>;
 
 /// The Herdr a practice host speaks, from its name (`h1`, `h1b`, `h2`, `h2b`).
@@ -92,6 +93,11 @@ pub(super) fn unable(act: &Act) -> Option<Error> {
         Act::Run { command, .. } if !acts_run::known(command) => {
             format!("yebisu has no command {command} to run by itself")
         }
+        Act::CallBack { after_ms } if !(1000..=guard::LONGEST_CALL).contains(after_ms) => {
+            format!("nobody is called back after {after_ms} ms")
+        }
+        Act::Fill { .. } | Act::CallBack { .. } | Act::StayHere => return None,
+        Act::Select { host, .. } => return kind(host).err(),
         // The pixels of another size would fit, and the app would refuse it.
         Act::CopyImage { width, height, .. } if !is_size(*width, *height) => {
             format!("no image {width} x {height}")
@@ -117,7 +123,10 @@ pub(super) fn perform(
         return Err(error);
     }
     match act {
-        Act::Open { host, .. } => open(app, host, turn, cx)?,
+        Act::Open { host, .. } => {
+            open(app, host, turn, cx)?;
+            acts_run::resume(cx);
+        }
         Act::Set { option, value } => {
             let mut values = app.settings_values();
             set(&mut values, option, value)?;
@@ -151,6 +160,14 @@ pub(super) fn perform(
             return Ok(Some(acts_run::start(command, *after_ms, turn, cx)));
         }
         Act::Auto { name } => super::auto::start(app, name, turn, cx)?,
+        Act::Fill { field, text } => {
+            return Ok(Some(acts_fill::fill(*field, text, turn, cx)?));
+        }
+        Act::Select { host, text } => {
+            return Ok(Some(acts_fill::select(host, text, turn, cx)));
+        }
+        Act::CallBack { after_ms } => return Ok(Some(guard::call_back(*after_ms))),
+        Act::StayHere => guard::stay(),
         other => return Err(Error::DeviceCheck(format!("no host did {}", name(other)))),
     }
     Ok(None)
@@ -164,6 +181,11 @@ pub(super) fn undone(act: &Act) -> &'static str {
         Act::CopyText { .. } | Act::CopyImage { .. } => "クリップボードに入れられませんでした",
         Act::Auto { .. } => "アプリだけの確認を始められませんでした",
         Act::Run { .. } => "アプリの画面やコマンドを自動で開けませんでした",
+        Act::Fill { .. } => "入力欄に文字を入れられませんでした",
+        Act::Select { .. } => "端末の文字を自動で選べませんでした",
+        Act::CallBack { .. } => {
+            "通知で呼び戻せません。iPad の設定で yebisu の通知を許可してください"
+        }
         _ => "練習用のホストが動きませんでした",
     }
 }
@@ -177,7 +199,8 @@ pub(super) fn name(act: &Act) -> String {
 }
 
 /// Shows the host the way a tap on its row and Reconnect do, but dials it
-/// alone: Reconnect would also dial the owner's own hosts.
+/// alone: Reconnect would also dial the owner's own hosts. What the host's view then
+/// asks of the owner, such as a tap before he types, stays.
 pub(super) fn open(
     app: &mut Smoke,
     host: &str,
@@ -199,7 +222,9 @@ pub(super) fn open(
     // after one about that must not find the host as it was left there.
     let view = app.terminal_for(&address, kind);
     let stopped = view.is_some_and(|view| view.link.stop_reason.get().is_some());
-    if stopped || kind == HerdrKind::Herdr2 && !at_start(app, host) {
+    // A host that hangs, and one that yebisu must never have been connected to.
+    let strange = practice::was_silent(host) || practice::is_away(host);
+    if stopped || strange || kind == HerdrKind::Herdr2 && !at_start(app, host) {
         forget_view(app, &address, kind);
     }
     if kind == HerdrKind::Herdr2 && app.terminal_for(&address, kind).is_none() {
@@ -229,7 +254,10 @@ fn at_start(app: &Smoke, host: &str) -> bool {
         .and_then(current_core_session);
     let first = session.as_ref().and_then(|session| session.tabs.first());
     !practice::starts_again(host)
-        && first.is_some_and(|tab| tab.active && tab.focused_pane == 0 && !tab.zoomed)
+        && first.is_some_and(|tab| {
+            // The direction of the next split is the app's own too.
+            tab.active && tab.focused_pane == 0 && !tab.zoomed && !tab.vertical
+        })
 }
 
 /// Dials a Herdr 2 host as for the first time: what the app saved of its tabs
@@ -321,9 +349,12 @@ pub(super) fn shown(app: &Smoke, host: &str) -> bool {
     // Until its config is read, a prefix of its own would be a plain key.
     let keys = &app.actions.host_keys;
     let keys_known = !app.actions.herdr_prefix || keys.is_read(&app.terminal);
-    app.terminal.open
-        && app.terminal.reconnect.target == practice::address(host)
-        && (live.connected && live.surface.is_some() && current && keys_known || refused)
+    let here = app.terminal.open && app.terminal.reconnect.target == practice::address(host);
+    if practice::is_away(host) {
+        // Nobody answered, and the app says so.
+        return here && !live.connected && super::recorder::gave_up(&app.terminal);
+    }
+    here && (live.connected && live.surface.is_some() && current && keys_known || refused)
 }
 
 /// The board of a Herdr 1 host: as it is drawn, or as the sidebar has it while

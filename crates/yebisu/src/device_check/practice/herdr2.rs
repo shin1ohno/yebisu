@@ -438,7 +438,13 @@ impl Herdr2 {
             if CHANGES.iter().any(|change| change.as_str() == method) {
                 self.shared.set_changed(true);
             }
-            self.orders.queue(Command { link, request });
+            let upload = method == Method::TerminalPut.as_str();
+            let command = Command { link, request };
+            if upload {
+                self.orders.queue_upload(command);
+            } else {
+                self.orders.queue(command);
+            }
         }
     }
 

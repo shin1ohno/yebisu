@@ -305,3 +305,42 @@ fn a_session_misses_a_silent_tap_in_the_port(cx: &mut TestAppContext) {
         events
     });
 }
+
+/// In a gesture with `stay_here` the page of a forward is recorded and not opened, as
+/// every other address, and the record says which of the two it was.
+#[gpui::test]
+fn a_session_can_keep_the_page_of_a_forward_to_itself(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        guard,
+        tap::{Tape, tests::turn},
+    };
+    use yebisu_check::event::Event;
+    let _turn = turn();
+    let port = free_port();
+    let (view, cx) = sheet_window(cx, b"");
+    let tape = Tape::start();
+    view.update(cx, |this, _| {
+        let remote = port.try_into().unwrap_or_else(|e| panic!("port: {e}"));
+        let started = this.forwards.start(HOST, remote);
+        started.unwrap_or_else(|e| panic!("forward: {e}"));
+    });
+    for stays in [true, false] {
+        let kept = stays.then(guard::tests::stay_here);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !view.update(cx, |this, cx| {
+            this.poll_forwards(cx);
+            this.open_forward(HOST, port, cx)
+        }) {
+            assert!(Instant::now() < deadline, "no forward");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let told = tape.take().into_iter().find_map(|(_, event)| match event {
+            Event::Opened { accepted, .. } => Some(accepted),
+            _ => None,
+        });
+        assert_eq!(told, Some(stays.then_some(false)));
+        assert_eq!(cx.opened_url().is_none(), stays);
+        drop(kept);
+    }
+    view.update(cx, |this, _| this.forwards.stop(HOST, port));
+}
