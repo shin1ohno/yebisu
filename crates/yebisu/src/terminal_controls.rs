@@ -189,6 +189,11 @@ impl Smoke {
     }
 
     pub(crate) fn refresh_terminal_input(&mut self) {
+        self.read_terminal_input();
+    }
+    /// As `refresh_terminal_input`. False when the mailbox was busy, so the
+    /// state is the last one seen and not the present one.
+    pub(crate) fn read_terminal_input(&mut self) -> bool {
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
         let modal = self.input_modal();
@@ -199,7 +204,7 @@ impl Smoke {
             || self.actions.palette.is_open()
         {
             terminal.input.detach();
-            return;
+            return true;
         }
         // A busy mailbox means the reader or the core worker is publishing.
         // Keep the last observed state, as sync_handoff does: input generated
@@ -207,11 +212,13 @@ impl Smoke {
         // (Link::send_verified, the core worker's destination check). Marking
         // input unready here held it behind later requests (P13 D5) and made
         // start_paste refuse a paste during a publication (L14).
-        if let Ok(live) = terminal.link.inbox.try_lock() {
-            terminal
-                .input
-                .sync(&live, terminal.link.generation, terminal.size);
-        }
+        let Ok(live) = terminal.link.inbox.try_lock() else {
+            return false;
+        };
+        terminal
+            .input
+            .sync(&live, terminal.link.generation, terminal.size);
+        true
     }
     pub(crate) fn send_terminal(&mut self, event: GeneratedInput) {
         if self.find.is_some() || self.find_handoff.paused {

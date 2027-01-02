@@ -135,24 +135,55 @@ impl Smoke {
         self.terminal.needs_focus = false;
     }
 
+    /// Gives a terminal that can take input the focus and the keyboard when
+    /// the sheet over it has closed, and says whether it did. Present state
+    /// decides; what was so when the sheet opened does not.
+    ///
+    /// The sheet took the input state away, so a busy mailbox leaves nothing
+    /// to decide from. The terminal then gets the keys with the next render
+    /// that can read it (`restore_pending_terminal_keys`). Without that the
+    /// keys went nowhere until a tap when a frame came in at that moment
+    /// (hosted CI, 6802173a).
+    pub(crate) fn terminal_takes_keys(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+    ) -> bool {
+        let read = self.read_terminal_input();
+        if !self.terminal.open || !self.terminal.input.ready {
+            self.terminal.restore_keys |= self.terminal.open && !read;
+            return false;
+        }
+        self.terminal_focus.focus(window, cx);
+        // GPUI focus alone did not give the native text responder back:
+        // after Settings closed, keys typed without touching the terminal
+        // were lost until a tap (owner device check of 153c583, R7/R8).
+        // Ask for it as a tap does (handoff_view.rs).
+        self.request_terminal_keyboard(window, reason);
+        // The sheet's fence waits for a fresh key press, which a software
+        // keyboard never sends; native retirement releases it without a
+        // tap (TerminalInput::fence, native_retirement.rs).
+        self.request_text_retirement();
+        true
+    }
+
     /// The Hosts sheet over a terminal closed: the terminal gets the focus
     /// and the keyboard back, as after `end_settings_modal` (A6 item 3).
     pub(crate) fn return_keys_to_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.return_keys_to_remote(window, cx) || self.key_owner() != KeyOwner::Terminal {
             return;
         }
-        self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
-            self.terminal_focus.focus(window, cx);
-            self.request_terminal_keyboard(window, "hosts-close");
-            self.request_text_retirement();
-        } else if let Some(bar) = &self.find {
-            // The find bar was open under the sheet: its field takes the keys
-            // again, as when the bar opened (find_view.rs; review 87cd S1).
-            bar.focus_handle().focus(window, cx);
-            window.request_virtual_keyboard();
-        } else {
-            self.focus.focus(window, cx);
+        if !self.terminal_takes_keys(window, cx, "hosts-close") {
+            if let Some(bar) = &self.find {
+                // The find bar was open under the sheet: its field takes the
+                // keys again, as when the bar opened (find_view.rs; review
+                // 87cd S1).
+                bar.focus_handle().focus(window, cx);
+                window.request_virtual_keyboard();
+            } else {
+                self.focus.focus(window, cx);
+            }
         }
         window.notify_text_input_changed(self.active_focus());
         cx.notify();

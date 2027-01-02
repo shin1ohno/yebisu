@@ -4,7 +4,7 @@
 //! The pointer goes through GPUI's real mouse dispatch to the terminal element
 //! (terminal_view.rs), keys and text through the real adapters. These prove app
 //! routing only, not physical UIKit delivery or native first-responder state.
-use crate::{app::Smoke, mock_peer};
+use crate::{app::Smoke, mock_peer, shell::footer::FooterItem};
 use gpui::{
     Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     TestAppContext, VisualTestContext, point, px, size,
@@ -25,6 +25,7 @@ fn connected(
     mpsc::Receiver<ClientMessage>,
 ) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(1200.), px(1000.)));
     let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
     view.update(cx, |this, _| {
@@ -46,6 +47,8 @@ fn connected(
         std::thread::sleep(Duration::from_millis(5));
     }
     cx.run_until_parked();
+    // The choice of the host asked for the keys too; that is not tested here.
+    view.update(cx, |this, _| this.terminal.restore_keys = false);
     (view, cx, wire)
 }
 
@@ -269,13 +272,71 @@ fn settings_sheet_round_trip(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
             this.refresh_terminal_input();
             this.begin_settings_modal(window, cx);
             this.end_settings_modal(window, cx);
-            assert!(
-                this.terminal_focus.is_focused(window),
-                "the sheet closed onto the terminal"
-            );
         })
     });
-    cx.run_until_parked();
+    await_terminal_focus(view, cx, "settings");
+}
+
+/// The terminal has the focus again after a sheet. The peer's thread may be
+/// publishing just when the sheet closes; then a later render gives it back.
+fn await_terminal_focus(view: &Entity<Smoke>, cx: &mut VisualTestContext, sheet: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window)) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{sheet}: the sheet did not close onto the terminal"
+        );
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A frame comes in just when a sheet closes: the mailbox is busy, and the
+/// input state is the empty one of the open sheet. The keys must come back
+/// without a tap all the same, once.
+#[gpui::test]
+fn a_sheet_that_closes_while_a_frame_comes_in_returns_the_keys(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx);
+    for sheet in ["settings", "hosts"] {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal_focus.focus(window, cx);
+                this.terminal.size = None;
+                this.refresh_terminal_input();
+                let inbox = this.terminal.link.inbox.clone();
+                if sheet == "settings" {
+                    this.begin_settings_modal(window, cx);
+                } else {
+                    this.footer_tap(FooterItem::Hosts, window, cx);
+                }
+                assert!(this.input_modal(), "{sheet}: no sheet");
+                assert!(!this.terminal.input.ready, "{sheet}: input kept");
+                let busy = inbox.lock().unwrap_or_else(|e| panic!("inbox: {e}"));
+                if sheet == "settings" {
+                    this.end_settings_modal(window, cx);
+                } else {
+                    this.hosts_close(cx);
+                    this.return_keys_to_terminal(window, cx);
+                }
+                drop(busy);
+            })
+        });
+        await_terminal_focus(&view, cx, sheet);
+        view.update(cx, |this, _| {
+            assert!(!this.terminal.restore_keys, "{sheet}: still pending");
+        });
+        typed(&view, cx, "a");
+        assert_eq!(
+            text(&received(&view, cx, &wire)),
+            ["a"],
+            "{sheet}: first letter after the sheet"
+        );
+    }
+    view.update(cx, |this, _| this.terminal.link.pause());
 }
 
 /// Review F1: the settings sheet fences late native commits, but that fence
@@ -384,10 +445,10 @@ fn sh1_156_settings_close_returns_keyboard_focus_to_the_terminal(cx: &mut TestAp
         .filter(|record| record["kind"] == "keyboard-request")
         .map(|record| record["reason"].as_str().unwrap_or_default().to_owned())
         .collect();
-    assert_eq!(
-        requests,
-        ["settings-close"],
-        "closing Settings did not ask for the keyboard"
+    // Once: at the close, or with the next render if a frame came in just then.
+    assert!(
+        requests == ["settings-close"] || requests == ["switch-restore"],
+        "closing Settings did not ask for the keyboard once: {requests:?}"
     );
     typed(&view, cx, "k");
     assert_eq!(
