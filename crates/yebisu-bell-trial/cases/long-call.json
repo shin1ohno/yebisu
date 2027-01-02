@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "name": "long-call",
+  "about": "An allowed command runs on. The device hears soon that it has begun, the record later who had allowed it.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "slow_report": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "deny", "level": "needed"},
+    {"do": "pause", "ms": 700},
+    {"do": "send", "press": "p1"},
+    {"do": "pause", "ms": 300},
+    {"do": "send", "press": "p2"},
+    {"do": "send", "press": "p1"},
+    {"do": "report", "question": "q1"},
+    {"do": "send", "press": "p1"}
+  ]
+}

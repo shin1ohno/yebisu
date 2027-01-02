@@ -1,0 +1,15 @@
+# Written by `xcodegen` from project.yml.
+/YebisuPhone.xcodeproj/
+/App/Info.plist
+/App/YebisuPhone.entitlements
+/Notifications/Info.plist
+/Notifications/YebisuPhoneNotifications.entitlements
+/Widgets/Info.plist
+/Widgets/YebisuPhoneWidgets.entitlements
+/Watch/Info.plist
+
+# Build output.
+/build/
+DerivedData/
+.swiftpm/
+xcuserdata/

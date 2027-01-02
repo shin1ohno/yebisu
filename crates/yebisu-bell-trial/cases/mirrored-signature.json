@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "name": "mirrored-signature",
+  "about": "The other valid form of an ECDSA signature, as Apple's keys may give it, is accepted.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked", "mirrored": true},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "deny", "level": "locked", "mirrored": true},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q4", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q4", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p4"}
+  ]
+}

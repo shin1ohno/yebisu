@@ -176,7 +176,8 @@ class WorkflowSelectionTests(unittest.TestCase):
 
     def test_check_linux_is_selected_with_check_ios_on_a_pull_request(self):
         for path, expected in (("crates/yebisu/src/find/search.rs", True), ("clippy.toml", True),
-                               ("scripts/tests/test_guarded.py", True), ("docs/ci-simulator.md", False)):
+                               ("scripts/tests/test_guarded.py", True), (".github/workflows/testflight-phone.yml", True),
+                               (".github/workflows/bell-release.yml", True), ("docs/ci-simulator.md", False)):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("pull_request", [path], tmp)
                 self.assertEqual((selected["check-ios"], selected["check-linux"], selected["check-mac-tests"]),

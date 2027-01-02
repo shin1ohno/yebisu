@@ -1,0 +1,37 @@
+{
+  "method": "item/commandExecution/requestApproval",
+  "id": 0,
+  "params": {
+    "kind": "command",
+    "threadId": "00000000-0000-4000-8000-000000000001",
+    "turnId": "00000000-0000-4000-8000-000000000002",
+    "itemId": "call_sample_0_0",
+    "startedAtMs": 1798106346977,
+    "environmentId": "local",
+    "reason": "Create a file?",
+    "command": "/bin/bash -lc 'touch same.txt && echo base'",
+    "cwd": "/home/user/project",
+    "commandActions": [
+      {
+        "type": "unknown",
+        "command": "touch same.txt && echo base"
+      }
+    ],
+    "proposedExecpolicyAmendment": [
+      "touch",
+      "same.txt"
+    ],
+    "availableDecisions": [
+      "accept",
+      {
+        "acceptWithExecpolicyAmendment": {
+          "execpolicy_amendment": [
+            "touch",
+            "same.txt"
+          ]
+        }
+      },
+      "cancel"
+    ]
+  }
+}

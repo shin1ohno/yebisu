@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "name": "attack-sessions",
+  "about": "Calls without a session, with an invented one, and sessions of a stranger.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "probe", "how": "no_session", "device": "phone"},
+    {"do": "probe", "how": "stranger_session", "device": "phone"},
+    {"do": "probe", "how": "challenge_twice", "device": "phone"},
+    {"do": "probe", "how": "input_without_presence", "device": "phone"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"}
+  ]
+}

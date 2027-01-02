@@ -1,12 +1,14 @@
-"""Pin the credential-bearing TestFlight job: triggers, ref checks and step order."""
+"""Pin the credential-bearing TestFlight jobs: triggers, ref checks and step order.
+
+The iPad app and the phone app have a workflow each and obey the same rules."""
 from pathlib import Path
 import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / '.github/workflows/testflight.yml'
-# Commands that run third-party or build code (build.rs, Homebrew formulae).
-THIRD_PARTY = re.compile(r'\b(brew|cargo|rustup|guarded|distribution\.py build)\b')
+WORKFLOWS = ROOT / '.github/workflows'
+# Commands that run third-party or build code (build.rs, Homebrew formulae, a project's build phases).
+THIRD_PARTY = re.compile(r'\b(brew|cargo|rustup|guarded|xcodegen|xcodebuild(?! -version)|(?:phone_)?distribution\.py build)\b')
 
 
 def top_level_block(text, key):
@@ -28,9 +30,11 @@ def index(found, predicate, what):
     return matches[0]
 
 
-class TestFlightWorkflowTests(unittest.TestCase):
+class TestFlightRules:
+    """What a subclass names: its file, its two scripts, and its own secrets."""
+
     def setUp(self):
-        self.workflow = WORKFLOW.read_text()
+        self.workflow = (WORKFLOWS / self.FILE).read_text()
         self.steps = steps(self.workflow)
         self.assertGreater(len(self.steps), 8, 'positive control: steps were parsed')
 
@@ -67,18 +71,18 @@ class TestFlightWorkflowTests(unittest.TestCase):
         self.assertLess(check, first_secret)
 
     def test_validate_precedes_third_party_code_and_files_follow_the_build(self):
-        validate = index(self.steps, lambda text: 'testflight-secrets.py validate' in text, 'validate')
-        materialize = index(self.steps, lambda text: 'testflight-secrets.py materialize' in text, 'materialize')
-        build = index(self.steps, lambda text: 'distribution.py build' in text, 'build')
-        package = index(self.steps, lambda text: 'distribution.py package' in text, 'package')
-        upload = index(self.steps, lambda text: 'distribution.py upload' in text, 'upload')
+        validate = index(self.steps, lambda text: f'{self.INPUTS} validate' in text, 'validate')
+        materialize = index(self.steps, lambda text: f'{self.INPUTS} materialize' in text, 'materialize')
+        build = index(self.steps, lambda text: f'{self.STAGES} build' in text, 'build')
+        package = index(self.steps, lambda text: f'{self.STAGES} package' in text, 'package')
+        upload = index(self.steps, lambda text: f'{self.STAGES} upload' in text, 'upload')
         third_party = [position for position, step in enumerate(self.steps) if THIRD_PARTY.search(step['text'])]
-        self.assertGreaterEqual(len(third_party), 4, 'positive control: rustup, brew, cargo and build found')
+        self.assertGreaterEqual(len(third_party), self.THIRD_PARTY_STEPS, 'positive control: brew and the build were found')
         self.assertLess(validate, min(third_party))
         self.assertLess(build, materialize)
         self.assertLess(materialize, package)
         self.assertLess(package, upload)
-        self.assertEqual(len(re.findall(r'testflight-secrets\.py', self.workflow)), 2)
+        self.assertEqual(len(re.findall(rf'{re.escape(self.INPUTS)} (?:validate|materialize)', self.workflow)), 2)
 
     def test_no_secret_reaches_a_step_that_runs_build_or_third_party_code(self):
         for step in self.steps:
@@ -88,13 +92,48 @@ class TestFlightWorkflowTests(unittest.TestCase):
 
     def test_materialize_receives_only_the_file_inputs(self):
         materialize = self.steps[index(self.steps, lambda text: 'materialize' in text, 'materialize')]['text']
-        self.assertEqual(sorted(re.findall(r'secrets\.([A-Z0-9_]+)', materialize)),
-                         ['ASC_KEY_P8', 'IOS_P12_BASE64', 'IOS_PROFILE_BASE64'])
+        self.assertEqual(sorted(re.findall(r'secrets\.([A-Z0-9_]+)', materialize)), self.FILE_SECRETS)
+
+    def test_every_run_waits_for_the_owner_and_for_the_other_app(self):
+        self.assertIn('\n    environment: testflight\n', self.workflow)
+        self.assertIn('\nconcurrency:\n  group: testflight\n  cancel-in-progress: false\n', self.workflow)
+        self.assertIn('\npermissions:\n  contents: read\n', self.workflow)
+        self.assertEqual(self.workflow.count('permissions:'), 1)
+
+    def test_the_signed_entitlements_are_checked_between_signing_and_upload(self):
+        order = [index(self.steps, lambda text, stage=stage: f'{self.STAGES} {stage}' in text, stage)
+                 for stage in ('package', 'entitlements', 'upload')]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn('secrets.', self.steps[order[1]]['text'])
 
     def test_private_files_are_removed_always(self):
         last = self.steps[-1]['text']
         self.assertIn('if: always()', last)
-        self.assertIn('rm -rf -- "$RUNNER_TEMP/yebisu-testflight"', last)
+        self.assertIn(f'rm -rf -- "$RUNNER_TEMP/{self.DIRECTORY}"\n', last + '\n')
+
+
+class PadWorkflowTests(TestFlightRules, unittest.TestCase):
+    FILE = 'testflight.yml'
+    INPUTS, STAGES = 'testflight-secrets.py', 'scripts/ios/distribution.py'
+    DIRECTORY = 'yebisu-testflight'
+    THIRD_PARTY_STEPS = 4
+    FILE_SECRETS = ['ASC_KEY_P8', 'IOS_P12_BASE64', 'IOS_PROFILE_BASE64']
+
+
+class PhoneWorkflowTests(TestFlightRules, unittest.TestCase):
+    FILE = 'testflight-phone.yml'
+    INPUTS = STAGES = 'phone_distribution.py'
+    DIRECTORY = 'yebisu-testflight-phone'
+    THIRD_PARTY_STEPS = 2
+    # The key reads the profiles once more, because validate may write nothing.
+    FILE_SECRETS = ['ASC_ISSUER_ID', 'ASC_KEY_ID', 'ASC_KEY_P8', 'IOS_P12_BASE64', 'PHONE_PROFILES_BASE64']
+
+    def test_the_paths_are_those_of_the_script(self):
+        script = (ROOT / 'scripts/ios/phone_distribution.py').read_text()
+        self.assertIn(f'DIRECTORY = "{self.DIRECTORY}"', script)
+        self.assertIn('SCHEME = "YebisuPhone"', script)
+        self.assertIn('--app "$RUNNER_TEMP/phone/YebisuPhone.xcarchive/Products/Applications/YebisuPhone.app"', self.workflow)
+        self.assertIn('--output "$RUNNER_TEMP/phone"', self.workflow)
 
 
 if __name__ == '__main__':

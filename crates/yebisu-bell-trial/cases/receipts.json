@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "name": "receipts",
+  "about": "Receipts are recorded once, however often they come, and only with the device's signature.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "receipts", "device": "phone", "how": "send"},
+    {"do": "receipts", "device": "phone", "how": "again"},
+    {"do": "receipts", "device": "phone", "how": "again"},
+    {"do": "receipts", "device": "watch", "how": "forged"},
+    {"do": "press", "press": "p1", "device": "watch", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "receipts", "device": "watch", "how": "send"},
+    {"do": "restart", "how": "kill"},
+    {"do": "receipts", "device": "watch", "how": "again"}
+  ]
+}

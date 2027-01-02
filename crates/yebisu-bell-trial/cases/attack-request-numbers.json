@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "name": "attack-request-numbers",
+  "about": "A stranger uses up a request number; a device uses its own number for two questions.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "x1", "device": "phone", "question": "q1", "pick": "deny", "level": "locked", "sign_with": "stranger", "request_of": "p1"},
+    {"do": "send", "press": "x1"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "b", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked", "request_of": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p3"}
+  ]
+}
