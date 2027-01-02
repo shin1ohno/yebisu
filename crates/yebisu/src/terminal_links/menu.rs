@@ -91,6 +91,21 @@ pub(crate) fn drawn(target: &str) -> String {
     shown
 }
 
+/// Names the site before the user name, which may look like another site.
+fn signing_in(who: super::plain::SignIn) -> String {
+    /// More would push nothing away, but the card is small.
+    const MOST: usize = 60;
+    let host = drawn(who.host);
+    if who.user.is_empty() {
+        return format!("Opens {host}, with a password");
+    }
+    let mut user: String = drawn(who.user).chars().take(MOST).collect();
+    if who.user.chars().count() > MOST {
+        user.push('…');
+    }
+    format!("Opens {host}, signed in as {user}")
+}
+
 /// The card's heading for its phase.
 pub(crate) fn heading(card: &Card) -> String {
     match (&card.proof, card.phase()) {
@@ -104,6 +119,13 @@ pub(crate) fn heading(card: &Card) -> String {
             .file_problem()
             .unwrap_or("Show this file of the host?")
             .into(),
+        (Proof::Refused(Refusal::Credentials), phase) => match card.signs_in() {
+            Some(_) if phase == Phase::Holding => {
+                "Lift your finger, then tap Open in Browser".into()
+            }
+            Some(who) => signing_in(who),
+            None => Refusal::Credentials.reason(),
+        },
         (Proof::Refused(refusal), _) => refusal.reason(),
         (Proof::Proven(_), Phase::Holding) => "Lift your finger, then tap Open in Browser".into(),
         (Proof::Proven(_), _) => "Open this address in the browser?".into(),

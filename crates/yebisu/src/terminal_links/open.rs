@@ -80,7 +80,13 @@ impl Smoke {
             Some(Link {
                 target: Target::Refused(refusal),
                 ..
-            }) => self.refuse_link(&refusal),
+            }) => {
+                self.refuse_link(&refusal);
+                // The card names the site first and can open it.
+                if refusal == Refusal::Credentials {
+                    self.url_card_show(event.position, false, window, cx);
+                }
+            }
             // An explicit hyperlink whose target is not in the frame's table.
             None if pane_hyperlink_at(&surface, cell.0, cell.1) => {
                 self.refuse_link(&Refusal::Malformed)
@@ -161,7 +167,9 @@ impl Smoke {
         cx.open_url(url);
         let host = plain::host(url).unwrap_or_default().to_owned();
         self.link_status(status);
-        let digest = digest(url);
+        // No log gets a user name or a password, nor a digest of them.
+        let url = plain::loggable(url);
+        let digest = digest(&url);
         // The app's own receipt of the request it made, for the Simulator
         // XCTest; the log names the host only, as the path may hold a token.
         crate::qa_ax::count("url_open");
