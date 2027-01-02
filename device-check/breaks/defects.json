@@ -85,6 +85,16 @@
   "items": []
  },
  {
+  "id": "defect-early-read-takes-the-split-back",
+  "file": "crates/yebisu/src/core/herdr_doc_sync.rs",
+  "old": "        snapshot.stats.finished < self.sent.load(Ordering::Acquire)\n",
+  "new": "        snapshot.stats.finished > self.sent.load(Ordering::Acquire)\n",
+  "tests": [
+   "core_act_tests::a_split_stays_when_the_document_is_read_before_it_has_it"
+  ],
+  "items": []
+ },
+ {
   "id": "defect-shown-space-is-drawn-anew",
   "file": "crates/yebisu/src/core/worker/acts.rs",
   "old": "                if before == shown(workspace) {\n",

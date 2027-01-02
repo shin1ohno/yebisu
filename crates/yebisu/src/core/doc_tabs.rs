@@ -181,6 +181,12 @@ impl DocTabs {
         }
     }
 
+    /// Takes what became of the intents from a read that is not drawn.
+    pub(super) fn hear(&mut self, stats: WriteStats) -> Option<String> {
+        self.stats = stats;
+        self.notice()
+    }
+
     /// The notice of an intent that was not saved, once per intent.
     pub(super) fn notice(&mut self) -> Option<String> {
         if self.stats.finished == self.told {

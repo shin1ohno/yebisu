@@ -220,10 +220,17 @@ pub(super) fn run(
         if again.due(Instant::now()) {
             doc_seen = 0;
         }
-        if let Some(snapshot) = doc_mailbox
+        let mut read = doc_mailbox
             .as_ref()
-            .and_then(|mailbox| mailbox.since(&mut doc_seen))
+            .and_then(|mailbox| mailbox.since(&mut doc_seen));
+        // A change made here is not in this read yet, but on the screen.
+        if let (Some(writer), Some(early)) = (&doc_writer, &read)
+            && writer.is_ahead_of(early)
         {
+            command_error = doc.hear(early.stats.clone());
+            read = None;
+        }
+        if let Some(snapshot) = read {
             let (before, view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
             let migrated = workspace.migrated;
             let what = "Could not show the changed Herdr 2 layout";

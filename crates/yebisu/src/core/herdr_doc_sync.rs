@@ -105,12 +105,27 @@ pub(crate) struct WriteStats {
 
 /// The worker's end of the write queue.
 #[derive(Clone)]
-pub(crate) struct DocWriter(mpsc::SyncSender<Intent>);
+pub(crate) struct DocWriter {
+    queue: mpsc::SyncSender<Intent>,
+    /// The intents this connection has finished or still will.
+    sent: Arc<AtomicU64>,
+}
 
 impl DocWriter {
     /// Queues `intent`; `Err` when the queue is full or the reader ended.
     pub(crate) fn send(&self, intent: Intent) -> crate::Result<()> {
-        self.0.try_send(intent).map_err(|_| crate::Error::CoreQueue)
+        self.queue
+            .try_send(intent)
+            .map_err(|_| crate::Error::CoreQueue)?;
+        self.sent.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
+
+    /// Whether `snapshot` was read before every intent was finished. It can
+    /// lack a pane that a split shows already, and drawing it would give the
+    /// keys back to the pane before. Each finished intent brings a new read.
+    pub(crate) fn is_ahead_of(&self, snapshot: &DocSnapshot) -> bool {
+        snapshot.stats.finished < self.sent.load(Ordering::Acquire)
     }
 }
 
@@ -267,7 +282,12 @@ impl DocSync {
             #[cfg(test)]
             DocSource::Off => return Ok(None),
         }
-        let (writer, writes) = mpsc::sync_channel(WRITE_QUEUE);
+        let (queue, writes) = mpsc::sync_channel(WRITE_QUEUE);
+        let sent = Arc::new(AtomicU64::new(0));
+        let writer = DocWriter {
+            queue,
+            sent: sent.clone(),
+        };
         let boot = format!(
             "{}#{}",
             backend.core().hello().core.id,
@@ -337,6 +357,9 @@ impl DocSync {
                                 unsent = self::unsent().remove(&reader.host);
                                 unsent_taken = true;
                             }
+                            if unsent.is_some() {
+                                sent.fetch_add(1, Ordering::Release);
+                            }
                             if let Some(intent) = unsent.take().or_else(|| writes.try_recv().ok()) {
                                 reader.write(intent, &stopped);
                             }
@@ -352,7 +375,7 @@ impl DocSync {
                 ended,
                 thread: Some(thread),
             },
-            DocWriter(writer),
+            writer,
         )))
     }
 }

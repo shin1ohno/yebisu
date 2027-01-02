@@ -5,6 +5,7 @@
 use crate::{
     app::Smoke,
     core::{Command as Core, TabInfo},
+    core_mock::doc::startup_probe,
     handoff_switch_tests::rig::Rig,
 };
 use gpui::{EntityInputHandler, TestAppContext};
@@ -338,6 +339,50 @@ fn a_tab_that_cannot_be_written_leaves_no_terminal(cx: &mut TestAppContext) {
         });
         rig.end();
     }
+}
+
+/// The document is read again between a split and its entry in the document:
+/// the new pane stays and keeps the keys.
+#[gpui::test]
+fn a_split_stays_when_the_document_is_read_before_it_has_it(cx: &mut TestAppContext) {
+    // Its own host, as the gate stops every reader of a host of this name.
+    const HOST: &str = "split-before-the-write";
+    const PHASE: &str = "doc-before-write";
+    let mut rig = Rig::arranged(cx, &[(HOST, true)], true);
+    rig.row = "a read before the write".into();
+    let peer = rig.connections[0].peer().clone();
+    peer.doc().hold_doc_get();
+    assert!(peer.doc().wait_for_doc_get(), "no read");
+    act(&mut rig, Run(Command::SplitRight));
+    rig.shows(HOST, "t4");
+    let split = state(&mut rig).tabs;
+    let gate = startup_probe::install(HOST, PHASE, true);
+    peer.doc().release_doc_get();
+    assert!(gate.wait(), "the read does not end");
+    // What is drawn first can be older than that read, and the worker's next
+    // pass can have begun before it. The third one takes the read.
+    let revision = |this: &Smoke| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.map(|surface| surface.projection_revision)
+    };
+    for _ in 0..3 {
+        let before = rig.view.update(rig.cx, |this, _| {
+            let size = this.terminal.size.take();
+            let size = size.unwrap_or_else(|| panic!("no size was sent"));
+            this.terminal.resize_if_ready(size);
+            revision(this)
+        });
+        rig.wait("nothing is drawn", |this| revision(this) > before);
+    }
+    assert_eq!(state(&mut rig).tabs, split);
+    assert_eq!(rig.types(0, "word"), "t4");
+    gate.release();
+    startup_probe::remove(HOST, PHASE);
+    rig.wait("the split is not written", |_| {
+        peer.doc().sets().len() == 1 && peer.doc().named_terminals().len() == 5
+    });
+    assert_eq!(rig.types(0, "after"), "t4");
+    rig.end();
 }
 
 /// Only the link's own end ends the connection, also in the middle of an act.
