@@ -424,6 +424,13 @@ fn clipboard() -> Vec<Table> {
                 ),
                 ("nothing", Fail, press(app(), 0, "cmd-c", &|t| t).wait(2000)),
                 (
+                    "once more when the card has gone on",
+                    Fail,
+                    press(app(), 0, "cmd-c", &|t| t.clipboard(2, word))
+                        .round(0, "cmd-c", true)
+                        .clipboard(3, word),
+                ),
+                (
                     "a key beside it",
                     Fail,
                     press(app(), 0, "cmd-c", &|t| {
@@ -455,6 +462,22 @@ fn clipboard() -> Vec<Table> {
                     press(terminal(), 1, "cmd-c", &|t| {
                         t.got_key("ctrl-c", KeyPhase::Down).clipboard(2, word)
                     }),
+                ),
+                (
+                    "a copy that iPadOS makes by itself",
+                    Fail,
+                    press(terminal(), 1, "cmd-c", &|t| {
+                        t.got_key("ctrl-c", KeyPhase::Down).puts(2, false)
+                    }),
+                ),
+                (
+                    "what the session puts there for the next round",
+                    Pass,
+                    press(terminal(), 1, "cmd-c", &|t| {
+                        t.got_key("ctrl-c", KeyPhase::Down)
+                    })
+                    .round(1, "cmd-c", true)
+                    .puts(2, true),
                 ),
                 ("not asked for", Pending, terminal()),
             ],

@@ -16,9 +16,10 @@
 //! | `moves` | each of those on a small catalog |
 //! | `eyes` | what the hand sees |
 //! | `session` | the card, and the results the session writes |
-//! | `keys`, `ime` | the plays, one function a gesture |
+//! | `native` | UIKit's own menus and pictures, and the key of this iPad |
+//! | `keys`, `ime`, `clip` | the plays, one function a gesture |
 //! | `app_alone` | nothing: the app does those gestures without a hand |
-//! | `faults` | what goes wrong on purpose, one row a fault |
+//! | `faults`, `clip_faults` | what goes wrong on purpose, one row a fault |
 //! | `interrupted` | an hour in which the owner keeps breaking off |
 //! | `linked` | the same with chains, cycles, kept answers and words of an attempt |
 //! | `alone` | a process for each test |
@@ -32,19 +33,43 @@
 //! 3. Add rows to `faults!`, until every claim has one that fails it
 //!    (`every_gesture_is_played_and_every_claim_can_fail`).
 //!
+//! A new stage has both lists in files of its own, as `clip` and `clip_faults`, and a
+//! line in `STAGES` and `STAGE_FAULTS`.
+//!
 //! Wait for what the hand would wait for with `ipad.until`, for a cue of the
 //! gesture with `ipad.cue`, and rest with `ipad.wait`; the last two cost no real
 //! time. A failed test prints the session's log;
-//! `cargo test -p yebisu hand_tests::keys_cat` runs one gesture.
+//! `cargo test -p yebisu stages::keys_cat` runs one gesture.
 use gpui::TestAppContext;
 use std::{collections::BTreeSet, process::Command};
 use yebisu_check::{
     catalog::{Catalog, Gesture, Program},
-    checks::Check,
+    checks::{Check, Fact},
     result::{ClaimResult, Environment, Status},
 };
 
+/// Plays one gesture.
+type Play = fn(&mut Hand<'_>);
+
+/// A test for each gesture, and the list of all plays of a stage.
+macro_rules! plays {
+    ($($test:ident: $id:literal => $play:expr,)*) => {
+        pub(super) const PLAYS: &[(&str, super::Play)] = &[$(($id, $play),)*];
+        $(
+            #[gpui::test]
+            fn $test(cx: &mut gpui::TestAppContext) {
+                if super::alone(concat!(module_path!(), "::", stringify!($test))) {
+                    super::holds(&super::play(&[$id], super::Player::default(), cx), &[], &[]);
+                }
+            }
+        )*
+    };
+}
+
 mod alone;
+mod clip;
+mod clip_faults;
+mod clip_slips;
 mod eyes;
 mod faults;
 mod glass;
@@ -55,81 +80,25 @@ mod keyboard;
 mod keys;
 mod linked;
 mod moves;
+mod native;
 mod session;
+mod stages;
 use alone::alone;
 use ipad::{Bends, Moment};
 use keyboard::Confirms;
 use session::{Hand, Player, Results};
 
-/// The app does all of it, in its own time: its workers and the practice hosts
-/// cannot be hurried by a clock that skips.
-fn app_alone(hand: &mut Hand<'_>) {
-    hand.watch();
+/// The plays of every stage.
+const STAGES: &[&[(&str, Play)]] = &[clip::PLAYS, stages::PLAYS];
+/// What goes wrong in them.
+const STAGE_FAULTS: &[&[(&str, faults::Fault)]] = &[clip_faults::FAULTS, faults::FAULTS];
+
+fn plays() -> impl Iterator<Item = &'static (&'static str, Play)> {
+    STAGES.iter().copied().flatten()
 }
 
-/// Plays one gesture.
-type Play = fn(&mut Hand<'_>);
-
-/// A test for each gesture, and the list of all plays.
-macro_rules! plays {
-    ($($test:ident: $id:literal => $play:expr,)*) => {
-        const PLAYS: &[(&str, Play)] = &[$(($id, $play),)*];
-        $(
-            #[gpui::test]
-            fn $test(cx: &mut TestAppContext) {
-                if alone(concat!(module_path!(), "::", stringify!($test))) {
-                    holds(&play(&[$id], Player::default(), cx), &[], &[]);
-                }
-            }
-        )*
-    };
-}
-
-plays! {
-    start_build: "start.build" => |_| {},
-    alone_launch: "alone.launch" => app_alone,
-    alone_quiet: "alone.quiet" => app_alone,
-    alone_memory: "alone.memory" => app_alone,
-    alone_first_start: "alone.first_start" => app_alone,
-    alone_key: "alone.key" => app_alone,
-    alone_h1: "alone.h1" => app_alone,
-    alone_h2: "alone.h2" => app_alone,
-    alone_four: "alone.four" => app_alone,
-    alone_prefix_h1: "alone.prefix_h1" => app_alone,
-    alone_prefix_h2: "alone.prefix_h2" => app_alone,
-    alone_cat_h1: "alone.cat_h1" => app_alone,
-    alone_cat_h2: "alone.cat_h2" => app_alone,
-    alone_other_hand: "alone.other_hand" => app_alone,
-    alone_tabs: "alone.tabs" => app_alone,
-    alone_agent: "alone.agent" => app_alone,
-    alone_options: "alone.options" => app_alone,
-    alone_reports: "alone.reports" => app_alone,
-    alone_returns: "alone.returns" => app_alone,
-    alone_widths: "alone.widths" => app_alone,
-    alone_widths_compact: "alone.widths_compact" => app_alone,
-    alone_row_two: "alone.row_two" => app_alone,
-    alone_row_one: "alone.row_one" => app_alone,
-    alone_board: "alone.board" => app_alone,
-    alone_image: "alone.image" => app_alone,
-    keys_printf: "keys.printf" => keys::printf,
-    keys_text: "keys.text" => keys::text,
-    keys_emoji: "keys.emoji" => keys::emoji,
-    keys_arrow_held: "keys.arrow_held" => keys::arrow_held,
-    keys_ctrl_held: "keys.ctrl_held" => keys::ctrl_held,
-    keys_cat: "keys.cat" => keys::cat,
-    keys_escape: "keys.escape" => keys::escape,
-    ime_sentence: "ime.sentence" => ime::sentence,
-    ime_rotate: "ime.rotate" => ime::rotate,
-    ime_emoji_clause: "ime.emoji_clause" => ime::emoji_clause,
-    ime_escape: "ime.escape" => ime::escape,
-    ime_pane_switch: "ime.pane_switch" => ime::pane_switch,
-    ime_right_edge: "ime.right_edge" => ime::right_edge,
-    end_runs: "end.runs" => app_alone,
-    end_sequences: "end.sequences" => app_alone,
-    end_hosts: "end.hosts" => app_alone,
-    end_trips: "end.trips" => app_alone,
-    end_key: "end.key" => app_alone,
-    end_results: "end.results" => app_alone,
+fn faults() -> impl Iterator<Item = &'static (&'static str, faults::Fault)> {
+    STAGE_FAULTS.iter().copied().flatten()
 }
 
 /// Items whose claim fails although nobody made a mistake.
@@ -182,6 +151,11 @@ const ON_THIS_MACHINE: &[&str] = &["dc-log-p8/p8-5.3"];
 /// once the hand has played them.
 const AFTER_THE_HAND: &[&str] = &[
     // keep-sorted start
+    "dc-152-p15/pre.1",
+    "dc-152-p15/pre.3",
+    "dc-152-p15/pre.4",
+    "dc-152-p15/pre.5",
+    "dc-152-p15/pre.6",
     "dc-p4/4.2",
     "dc-r3r4/r3-1.3",
     "s156/ev-1.1",
@@ -209,15 +183,35 @@ fn hands() -> Catalog {
 }
 
 fn act(hand: &mut Hand<'_>, gesture: &Gesture) {
-    let play = PLAYS.iter().find(|(named, _)| *named == gesture.id);
+    let play = plays().find(|(named, _)| *named == gesture.id);
     play.unwrap_or_else(|| panic!("nobody plays {}", gesture.id))
         .1(hand);
 }
 
-/// Plays the gestures `ids` in one session, to the end of it.
+/// The gestures that left something for the claims of `gesture`.
+fn read_by(gesture: &Gesture) -> impl Iterator<Item = &str> {
+    let conditions = gesture.claims.iter().flat_map(|claim| &claim.only_if);
+    conditions.filter_map(|check| match check {
+        Check::Is {
+            fact: Fact::Kept(name),
+            ..
+        } => Some(name.rsplit_once('/')?.0),
+        _ => None,
+    })
+}
+
+/// Plays the gestures `ids` in one session, to the end of it, each behind those that it
+/// reads something from. The results are theirs alone.
 #[track_caller]
 fn play(ids: &[&str], player: Player, cx: &mut TestAppContext) -> Results {
-    let catalog = shipped().select(|gesture| ids.contains(&gesture.id.as_str()));
+    let all = shipped();
+    let asked = all
+        .gestures
+        .iter()
+        .filter(|one| ids.contains(&one.id.as_str()));
+    let first: BTreeSet<&str> = asked.flat_map(read_by).collect();
+    let wanted = |id: &str| ids.contains(&id) || first.contains(id);
+    let catalog = all.clone().select(|gesture| wanted(&gesture.id));
     let mut hand = Hand::begin(catalog, player, cx);
     while let Some(gesture) = hand.turn() {
         // Of many gestures only those of the hand are waited for.
@@ -226,7 +220,10 @@ fn play(ids: &[&str], player: Player, cx: &mut TestAppContext) -> Results {
         }
         hand.close(&gesture);
     }
-    hand.results()
+    let mut results = hand.results();
+    let mine = |claim: &ClaimResult| ids.contains(&claim.gesture.as_str());
+    results.claims.retain(mine);
+    results
 }
 
 /// Every claim passed, except that those about the items `fails` failed and
@@ -281,7 +278,7 @@ fn holds(results: &Results, fails: &[&str], open: &[&str]) {
 /// The fault of the row `name` fails what it names and nothing else.
 #[track_caller]
 fn fails(name: &str, cx: &mut TestAppContext) {
-    let row = faults::FAULTS.iter().find(|(named, _)| *named == name);
+    let row = faults().find(|(named, _)| *named == name);
     let (_, fault) = row.unwrap_or_else(|| panic!("no fault {name}"));
     let player = Player {
         bends: fault.bends,
@@ -296,11 +293,13 @@ fn gestures() -> Vec<Gesture> {
 
 #[test]
 fn every_gesture_is_played_and_every_claim_can_fail() {
-    let played: Vec<&str> = PLAYS.iter().map(|(id, _)| *id).collect();
+    let mut played: Vec<&str> = plays().map(|(id, _)| *id).collect();
     let catalog = gestures();
-    let ids: Vec<&str> = catalog.iter().map(|gesture| gesture.id.as_str()).collect();
+    let mut ids: Vec<&str> = catalog.iter().map(|gesture| gesture.id.as_str()).collect();
+    played.sort_unstable();
+    ids.sort_unstable();
     assert_eq!(played, ids);
-    let rows = faults::FAULTS.iter().map(|(_, fault)| fault);
+    let rows = faults().map(|(_, fault)| fault);
     let failed: BTreeSet<(&str, &str)> = rows
         .flat_map(|row| row.fails.iter().map(|item| (row.gesture, *item)))
         .collect();
@@ -479,8 +478,10 @@ fn input_that_no_hand_made_proves_no_hand(cx: &mut TestAppContext) {
     };
     // The picker's emoji has no key, so nothing in the record tells it from a
     // test's: there only the results' environment does.
-    let ids = PLAYS.iter().map(|(id, _)| *id).filter(|id| !is_alone(id));
-    let results = play(&ids.collect::<Vec<_>>(), player, cx);
+    let catalog = gestures();
+    let ids = catalog.iter().map(|gesture| gesture.id.as_str());
+    let ids: Vec<&str> = ids.filter(|id| !is_alone(id)).collect();
+    let results = play(&ids, player, cx);
     let passed: BTreeSet<&str> = results
         .claims
         .iter()

@@ -138,7 +138,8 @@ pub(super) fn perform(
         }
         Act::CopyText { text } => {
             super::recorder::shows(text);
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            let item = ClipboardItem::new_string(text.clone());
+            super::recorder::puts_on_the_pasteboard(|| cx.write_to_clipboard(item));
         }
         Act::CopyImage {
             width,
@@ -642,7 +643,7 @@ fn copy_image(
                 let text = text.map(ClipboardItem::new_string);
                 item.entries
                     .extend(text.into_iter().flat_map(|text| text.entries));
-                cx.write_to_clipboard(item);
+                super::recorder::puts_on_the_pasteboard(|| cx.write_to_clipboard(item));
             });
             let _ = sender.try_send(copied);
         });

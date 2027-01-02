@@ -7,7 +7,7 @@ use support::{Tape, tape};
 use yebisu_check::{
     catalog::Claim,
     checks::{Seen, Verdict},
-    event::{Event, KeyPhase, LinkState, Outcome, Phase},
+    event::{Event, KeyPhase, LinkState, Origin, Outcome, Phase},
 };
 
 /// How long yebisu has in these tests.
@@ -608,6 +608,40 @@ fn refused_marks_are_not_waited_for() {
         &typed().up("enter").wait(SETTLE + 1),
         "refused the marked text",
     );
+}
+
+/// Shift with 9 types `(` on a US keyboard and `)` on a Japanese one. A record without the
+/// places of the keys tells no layout, and must not pass as if it did.
+#[test]
+fn the_layout_is_told_by_two_keys() {
+    let noted = claim(
+        json!([]),
+        json!([{"check":"noted","name":"n","what":"layout","given":{"is":"any_key","origin":"hardware"}}]),
+    );
+    let press = |tape: Tape, sign: &str, place: Option<u16>| {
+        tape.add(Event::Key {
+            phase: KeyPhase::Down,
+            chord: sign.into(),
+            origin: Origin::Hardware,
+            outcome: Outcome::InputMethod,
+            usage: place,
+            characters: place.map(|_| sign.to_owned()),
+        })
+        .up(sign)
+    };
+    for (open, close, kind) in [
+        (0x26, 0x27, "US"),
+        (0x25, 0x26, "Japanese"),
+        (0x26, 0x2d, "another"),
+    ] {
+        let tape = press(press(start(), "(", Some(open)), ")", Some(close)).wait(2000);
+        passes(&noted, &tape);
+        let seen = Seen::new(&tape.events, tape.start).at(tape.ms());
+        let value = json!({"(": open, ")": close, "layout": kind});
+        assert_eq!(noted.notes(&seen)[0].value, value);
+    }
+    let unknown = press(press(start(), "(", None), ")", None).wait(2000);
+    stays_open(&noted, &unknown);
 }
 
 #[test]

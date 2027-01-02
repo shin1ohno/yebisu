@@ -164,7 +164,10 @@ export class Ipad {
     const chord = ctrl ? `ctrl-${name}` : name;
     const phase = up ? "up" : repeat ? "repeat" : "down";
     const printable = [...key].length === 1 && !ctrl;
-    const say = outcome => this.record({ k: "key", phase, chord, origin, outcome });
+    // Where the two signs lie on a US keyboard, as UIKit would say it.
+    const usage = { "(": 0x26, ")": 0x27 }[key];
+    const press = usage && phase === "down" ? { usage, characters: key } : {};
+    const say = outcome => this.record({ k: "key", phase, chord, origin, outcome, ...press });
     if (up) {
       if (!this.held.delete(name)) return false;
       // The host is told about the key it saw pressed, whatever is still held.

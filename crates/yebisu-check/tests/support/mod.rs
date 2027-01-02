@@ -226,10 +226,14 @@ impl Tape {
     }
     /// The card asks for a round of a cycle, or takes it as done.
     pub fn round(self, step: usize, what: &str, over: bool) -> Self {
+        self.round_of(step, what, over, 1)
+    }
+    /// The same with how many are still to do.
+    pub fn round_of(self, step: usize, what: &str, over: bool, left: usize) -> Self {
         self.wait(10).add(Event::Round {
             step,
             what: what.into(),
-            left: 1,
+            left,
             over,
         })
     }
@@ -239,6 +243,17 @@ impl Tape {
             text: Some(text.into()),
             types: Vec::new(),
             own: Some(true),
+            put: Some(false),
+        })
+    }
+    /// Somebody else put something there: the session, or iPadOS and the other apps.
+    pub fn puts(self, change: i64, session: bool) -> Self {
+        self.add(Event::Clipboard {
+            change,
+            text: None,
+            types: vec!["public.utf8-plain-text".into()],
+            own: Some(false),
+            put: Some(session),
         })
     }
 

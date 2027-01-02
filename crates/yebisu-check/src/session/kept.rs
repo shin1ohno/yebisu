@@ -52,7 +52,7 @@ impl Session {
     }
 
     /// What `claim` asks for and no gesture left, with the condition in words.
-    fn not_left<'a>(&self, claim: &'a Claim) -> Option<(&'a str, String)> {
+    pub(super) fn not_left<'a>(&self, claim: &'a Claim) -> Option<(&'a str, String)> {
         let began = [Stamped {
             ms: 0,
             seq: 0,

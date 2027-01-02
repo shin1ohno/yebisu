@@ -42,6 +42,13 @@ pub(super) enum Moment<'a> {
     Released(&'a str),
     /// A held key repeated so often.
     Repeated(usize),
+    /// A finger rested for long enough to be a hold, and is about to move.
+    Held,
+    /// The Edit menu opens, and the hand looks at its entries.
+    Looking,
+    /// Copy or Paste of UIKit's own is about to be picked, or was: `copy`, `paste`.
+    Picking(&'a str),
+    Picked(&'a str),
     /// UIKit is about to hand a text over, or did: a letter it types or a
     /// confirmation, counted from 1 within the gesture.
     BeforeText(usize),
@@ -89,6 +96,8 @@ pub(super) struct Ipad<'a> {
     /// Something may be on its way, and what was given up as lost before.
     pub(super) busy: bool,
     lost: usize,
+    /// Where the finger is that lies on the glass.
+    finger: Option<Point<Pixels>>,
     /// So many moves of the hand from now it breaks off ([`Stopped`]).
     pub(super) stops_in: Option<usize>,
 }
@@ -114,6 +123,7 @@ impl<'a> Ipad<'a> {
             deaf: false,
             busy: false,
             lost: 0,
+            finger: None,
             stops_in: None,
         }
     }
@@ -194,8 +204,9 @@ impl<'a> Ipad<'a> {
         }
     }
 
-    /// The app's own loop runs once.
+    /// The app's own loop runs once, and what a Herdr 2 said of an image goes on.
     fn tick(&mut self) {
+        crate::core::paste_test_support::pump();
         self.cx.executor().advance_clock(FRAME);
         self.cx.run_until_parked();
         self.look();
@@ -305,7 +316,16 @@ impl<'a> Ipad<'a> {
         self.contact(TouchPhase::Ended, at);
     }
 
+    /// The hand breaks off: the finger goes up where it is.
+    pub(super) fn lifts_the_finger(&mut self) {
+        if let Some(at) = self.finger {
+            self.contact(TouchPhase::Ended, at);
+        }
+    }
+
     pub(super) fn contact(&mut self, phase: TouchPhase, position: Point<Pixels>) {
+        let down = matches!(phase, TouchPhase::Started | TouchPhase::Moved);
+        self.finger = down.then_some(position);
         self.cx.simulate_event(TouchEvent {
             id: TouchId(1),
             phase,
@@ -354,9 +374,16 @@ impl<'a> Ipad<'a> {
     /// The owner turns the iPad's Wi-Fi off or on in Control Center, which takes the
     /// front away for a moment.
     pub(super) fn wifi(&mut self, on: bool) {
+        self.away_for_a_moment(|ipad| {
+            says::wifi(on);
+            ipad.wait(500);
+        });
+    }
+
+    /// Something of iPadOS's lies over the app while `does` happens.
+    pub(super) fn away_for_a_moment(&mut self, does: impl FnOnce(&mut Self)) {
         self.lifecycle(&[AppLifecyclePhase::Inactive]);
-        says::wifi(on);
-        self.wait(500);
+        does(self);
         self.lifecycle(&[AppLifecyclePhase::Active]);
     }
 

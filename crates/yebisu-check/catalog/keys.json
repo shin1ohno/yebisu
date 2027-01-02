@@ -124,6 +124,16 @@
             { "check": "lands_in", "at": "h1/p1" },
             { "check": "answer", "question": "typed", "is": ["each_once"], "unsure": ["unseen"] }
           ]
+        },
+        {
+          "items": ["dc-log-p8/p8mod.33"],
+          "say": "外付けキーボードの配列", "source": "hand",
+          "checks": [
+            {
+              "check": "noted", "name": "「(」と「)」のキー", "what": "layout",
+              "given": { "is": "any_key", "origin": "hardware" }
+            }
+          ]
         }
       ],
       "questions": [

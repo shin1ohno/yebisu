@@ -97,7 +97,7 @@ pub(crate) use state::{
     accepts, diagnostic, edit_menu, edit_menu_over, edits, gate, geometry, key_kept, lifecycle,
     menu_row, picked, pulse, whose,
 };
-pub(crate) use system::{notified, opened, pasted, pasted_text, put_on_the_pasteboard};
+pub(crate) use system::{notified, opened, pasted, pasted_text, puts_on_the_pasteboard};
 pub(crate) use text::{
     because, client_asked, client_kept, client_replaced, copying, destination_change, discarded,
     dropped, marked, marking, typed, typing,

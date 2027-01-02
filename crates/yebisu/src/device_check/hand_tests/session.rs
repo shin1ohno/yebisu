@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 use yebisu_check::{
-    catalog::{Catalog, Gesture},
+    catalog::{Catalog, Gesture, Need},
     result::{Build, ClaimResult},
     session::Standing,
 };
@@ -64,6 +64,10 @@ fn open<'a>(
     cx.update(|window, _| window.activate_window());
     let mut ipad = Ipad::new(view, cx, player.bends);
     ipad.keyboard.synthetic = player.synthetic;
+    if player.synthetic {
+        // The card goes on for a hand only, so much of what is waited for never comes.
+        ipad.patience = Duration::from_secs(2);
+    }
     ipad.keyboard.confirms = player.confirms;
     ipad.ledger();
     ipad.keyboard.yen = player.own_ways;
@@ -85,6 +89,7 @@ fn open<'a>(
         this.setup.loaded = true;
         this.start_device_check_in(sessions, Some(catalog), None, cx);
     });
+    ipad.has_a_key();
     ipad
 }
 
@@ -157,6 +162,9 @@ impl<'a> Hand<'a> {
             doing(ipad) || matches!(card(ipad), Some(Card::Setup(_) | Card::Summary(_)))
         });
         if matches!(card(&mut self.ipad), Some(Card::Setup(_))) {
+            if self.stage_needs(Need::HardwareKeyboard) {
+                self.ipad.attach_keyboard();
+            }
             self.finger_on("device-check-ready");
             self.ipad.settles("the hand's turn", doing);
         }
@@ -166,6 +174,21 @@ impl<'a> Hand<'a> {
         // The card is read before a hand moves.
         self.ipad.wait(700);
         Some(gesture)
+    }
+
+    /// Whether the page on the screen asks the owner for this.
+    fn stage_needs(&mut self, need: Need) -> bool {
+        let gesture = gesture(&mut self.ipad);
+        let stage = gesture.and_then(|gesture| self.catalog.stage(&gesture.stage));
+        stage.is_some_and(|stage| stage.needs.contains(&need))
+    }
+
+    /// Whether the card asks this now.
+    pub(super) fn is_asked(&mut self, question: &str) -> bool {
+        match card(&mut self.ipad) {
+            Some(Card::Step(step)) => step.questions.iter().any(|asked| asked.id == question),
+            _ => false,
+        }
     }
 
     /// Answers a question of the card with a finger on the choice.
@@ -214,8 +237,15 @@ impl<'a> Hand<'a> {
         let control: &'static str = Box::leak(control.to_owned().into_boxed_str());
         self.reads_card();
         for _ in 0..40 {
-            let at = self.ipad.cx.debug_bounds(control);
-            let at = at.unwrap_or_else(|| panic!("{control} is not on the card"));
+            let Some(at) = self.ipad.cx.debug_bounds(control) else {
+                // Where the settings leave it no room the card is a pill, which opens it.
+                let pill = self.ipad.cx.debug_bounds("device-check-pill");
+                let pill = pill
+                    .unwrap_or_else(|| panic!("{control} is not on {:?}", card(&mut self.ipad)));
+                self.ipad.touch(pill.center());
+                self.reads_card();
+                continue;
+            };
             let card = self.ipad.cx.debug_bounds("device-check-card");
             // The header and the buttons at the end do not scroll.
             let body = card.map(|card| (card.top() + px(52.), card.bottom() - px(64.)));
@@ -223,7 +253,13 @@ impl<'a> Hand<'a> {
             match body {
                 Some((_, bottom)) if !fixed && at.bottom() > bottom => self.pan(px(-60.)),
                 Some((top, _)) if !fixed && at.top() < top => self.pan(px(60.)),
-                _ => return self.ipad.touch(at.center()),
+                _ => {
+                    self.ipad.touch(at.center());
+                    // The card does what was tapped once no image is on its way any more.
+                    return self.ipad.settles("the button", |ipad| {
+                        ipad.app(|this, _, _| !this.device_check.holds_a_button())
+                    });
+                }
             }
         }
         panic!("{control} stays out of sight");

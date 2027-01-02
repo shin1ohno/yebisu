@@ -96,6 +96,10 @@ pub struct Gives {
     /// `{repeats}` and what follows the release.
     #[serde(default)]
     pub input: String,
+    /// The width and height of the image that `input` names, in pixels. Left out, any
+    /// image will do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<(u32, u32)>,
     /// The one text that goes onto the pasteboard; without it none does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copies: Option<Copies>,
@@ -151,6 +155,11 @@ pub struct Ask {
     pub say: String,
     /// What the hand does: a touch on the control. After that the rest is yebisu's.
     pub hand: Pattern,
+    /// The same done twice, or something else that brings `done` about too, such as the
+    /// Paste of another menu. The round is asked for again then, and says nothing of
+    /// yebisu, unless the first time had given nothing before the second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slip: Option<Pattern>,
     /// The round is over with this, such as the control drawn as chosen.
     pub done: Pattern,
     /// As for a text.

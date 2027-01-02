@@ -1,5 +1,7 @@
 //! The shipped catalog, done by a good hand on a good app: every gesture
 //! settles. Then the same with one thing wrong each time: it does not.
+#[path = "shipped_good/clip.rs"]
+mod clip;
 mod support;
 
 use serde_json::json;
@@ -26,6 +28,26 @@ fn whole() -> Catalog {
     }
 }
 
+/// UIKit said where the keys of the two signs lie: on 9 and 0.
+fn us_keys(mut tape: Tape) -> Tape {
+    for event in &mut tape.events {
+        let Event::Key {
+            chord,
+            usage,
+            characters,
+            ..
+        } = &mut event.event
+        else {
+            continue;
+        };
+        if let Some(place) = ["(", ")"].iter().position(|sign| sign == chord) {
+            *usage = Some([0x26, 0x27][place]);
+            *characters = Some(chord.clone());
+        }
+    }
+    tape
+}
+
 /// What a correct app and a careful hand leave behind for a gesture.
 fn good(id: &str) -> Tape {
     let start = || tape().window(1032.0, 1376.0, 60).begin().wait(2000);
@@ -37,9 +59,9 @@ fn good(id: &str) -> Tape {
             .presses("backspace")
             .presses("enter")
             .answer("lines", "one_each"),
-        "keys.text" => start()
-            .types("fresh-156; Kilo (maru), ok?")
-            .answer("typed", "each_once"),
+        "keys.text" => {
+            us_keys(start().types("fresh-156; Kilo (maru), ok?")).answer("typed", "each_once")
+        }
         "keys.emoji" => start().commit("🍊", false, true).got_text("🍊"),
         "keys.cat" => ["left", "right", "up", "down", "ctrl-c"]
             .into_iter()
@@ -147,6 +169,7 @@ fn good(id: &str) -> Tape {
                 .answer("candidates", "clause")
                 .answer("text", "whole")
         }
+        id if id.starts_with("clip.") => clip::good(id),
         id => panic!("{id} has no good record: add one, and its breaks"),
     }
 }
@@ -664,7 +687,8 @@ fn the_catalog_keeps_its_promises() {
     let catalog = whole();
     let alone = catalog.seconds_alone();
     let planned: u32 = catalog.seconds() - alone;
-    assert!((540..=620).contains(&planned), "{planned} s");
+    // The two sittings of the hour, which has not all of its stages yet.
+    assert!((540..=4900).contains(&planned), "{planned} s");
     assert!(alone <= 300, "the owner waits for {alone} s");
     for gesture in &catalog.gestures {
         let id = &gesture.id;
@@ -723,7 +747,17 @@ fn an_app_that_does_nothing_fails_every_gesture() {
     let gestures = shipped().gestures;
     let hand = |gesture: &&Gesture| gesture.claims.iter().any(|c| c.source != Source::Auto);
     for gesture in gestures.iter().filter(hand) {
-        let silent = good(&gesture.id).without(|event| matches!(event, Event::Received { .. }));
+        let gives = |event: &Event| {
+            matches!(
+                event,
+                Event::Received { .. }
+                    | Event::Clipboard {
+                        own: Some(true),
+                        ..
+                    }
+            )
+        };
+        let silent = good(&gesture.id).without(gives);
         let mut refusing = silent.clone();
         for event in &mut refusing.events {
             if let Event::Mark { accepted, .. } | Event::Commit { accepted, .. } = &mut event.event

@@ -416,6 +416,10 @@ pub enum Event {
         /// Whether yebisu wrote it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own: Option<bool>,
+        /// Whether the session itself did, for a gesture. With neither it was iPadOS or
+        /// another app; an older record does not say so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        put: Option<bool>,
     },
     /// A menu opened (`items`) or closed (no items).
     Menu {

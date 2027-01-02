@@ -17,7 +17,11 @@ use super::{
 };
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
 use gpui::{AppLifecyclePhase, Context};
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use yebisu_check::{
     catalog::{Catalog, Device, Planned, Program},
     event::Event,
@@ -140,13 +144,36 @@ pub(crate) struct DeviceCheck {
     pub(super) card: Option<Card>,
     revision: Option<u64>,
     pub(super) look: super::view::Look,
+    waits: Option<Waits>,
 }
+
+/// A button that ends the attempt or says that nothing came, tapped while an image was
+/// still on its way to a host. It is that attempt's: in the next one nobody would have
+/// asked for it.
+struct Waits {
+    drawn: Drawn,
+    press: Press,
+    /// At the latest then.
+    until: Instant,
+    /// When yebisu had last something to send. What it sent takes a moment to arrive.
+    busy: Instant,
+}
+
+/// So long an image may keep a button of the card waiting, and what comes behind it.
+const IMAGE: Duration = Duration::from_secs(3);
+const BEHIND: Duration = Duration::from_millis(100);
 
 impl DeviceCheck {
     /// Whether the launch restore has to wait: only the session knows if a
     /// practice host is among what was open.
     pub(crate) fn deciding(&self) -> bool {
         matches!(self.mode, Mode::Loading { launch: true })
+    }
+
+    /// A button waits for an image that is on its way.
+    #[cfg(test)]
+    pub(super) fn holds_a_button(&self) -> bool {
+        self.waits.is_some()
     }
 
     /// A page lies over the whole app, or is about to. What is typed then is meant
@@ -644,7 +671,21 @@ impl Smoke {
     pub(super) fn poll_device_check_at(&mut self, now: Instant, cx: &mut Context<Self>) {
         let mut check = std::mem::take(&mut self.device_check);
         check.poll(self, now, cx);
+        if let Some(mut waits) = check.waits.take() {
+            if self.sends_an_image() {
+                waits.busy = now;
+            }
+            if now >= waits.until || now >= waits.busy + BEHIND {
+                check.press(self, (waits.drawn, waits.press), now, cx);
+            } else {
+                check.waits = Some(waits);
+            }
+        }
         self.device_check = check;
+    }
+
+    fn sends_an_image(&self) -> bool {
+        self.handoff.preparing || self.handoff.workers > 0
     }
 
     /// A button of the card that showed the gesture `drawn`.
@@ -658,7 +699,21 @@ impl Smoke {
         let now = tap::now();
         let mut check = std::mem::take(&mut self.device_check);
         check.poll(self, now, cx);
-        check.press(self, (drawn, press), now, cx);
+        let ends = matches!(
+            press,
+            Press::Again | Press::Cannot(_) | Press::Keep | Press::Nothing
+        );
+        if ends && self.sends_an_image() {
+            check.waits = Some(Waits {
+                drawn,
+                press,
+                until: now + IMAGE,
+                busy: now,
+            });
+        } else {
+            check.waits = None;
+            check.press(self, (drawn, press), now, cx);
+        }
         self.device_check = check;
     }
 }

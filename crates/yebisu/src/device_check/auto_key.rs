@@ -7,7 +7,11 @@ use crate::{Error, Result, app::Smoke, settings::key_ops::Provider};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui::Context;
 use sha2::{Digest as _, Sha256};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use yebisu_check::event::{Event, Stamped};
 
 /// The tag of the key item (`key_ops::provider::IDENTITY`).
@@ -17,6 +21,8 @@ const KIND: &str = "ecdsa-sha2-nistp256";
 const OLD_KEY: &str = "old-key.pub";
 /// This installation's own, for the Mac.
 const OWN_KEY: &str = "key.pub";
+/// The session and the mark of the key when a gesture began that could replace it.
+static BEFORE: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// The key owner has read the key and the sheet shows it within this time.
 pub(super) const READ: Duration = Duration::from_secs(10);
 
@@ -168,6 +174,19 @@ fn about(name: &str, reading: &Reading, place: Option<&files::Place>) -> Finding
         "key_comment" => comment(reading),
         "key_enclave" => enclave(reading),
         "key_group" => group(reading),
+        "key_mark" => match marked(reading, &session) {
+            Ok(now) => {
+                *BEFORE.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some((session, now.clone()));
+                Finding::Good(format!("mark {now}"))
+            }
+            Err(why) => why,
+        },
+        "key_kept" => {
+            let before = BEFORE.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = before.as_ref().filter(|(of, _)| *of == session);
+            kept(reading, &session, before.map(|(_, mark)| mark.as_str()))
+        }
         "key_apart" => match old() {
             Ok(old) => apart(reading, &old),
             Err(why) => Finding::Open(why.into()),
@@ -353,6 +372,33 @@ fn same(reading: &Reading, session: &str, events: &[Stamped]) -> Finding {
     Finding::Good("the same key before and after the app was started again".into())
 }
 
+/// The mark of the key behind the line that yebisu shows. Where that key lies is for
+/// `key_line` to say.
+fn marked(reading: &Reading, session: &str) -> std::result::Result<String, Finding> {
+    let line = reading
+        .line
+        .as_ref()
+        .map_err(|why| Finding::Bad(format!("the key could not be read: {why}")))?;
+    let parsed = parse(line).map_err(|error| Finding::Bad(error.to_string()))?;
+    Ok(mark(session, &parsed.blob))
+}
+
+/// The key is still the one that `key_mark` read in this process.
+fn kept(reading: &Reading, session: &str, before: Option<&str>) -> Finding {
+    match (marked(reading, session), before) {
+        (_, None) => Finding::Open("the key was not read before".into()),
+        (Err(why), _) => why,
+        (Ok(now), Some(before)) => judged(
+            now == before,
+            if now == before {
+                "the same key as before"
+            } else {
+                "the key is another one than before"
+            },
+        ),
+    }
+}
+
 /// Copies the line as the button of the Add host sheet does, once the key owner
 /// has read it, and reads yebisu's own pasteboard back.
 fn copied(label: Label, provider: Arc<dyn Provider>, cx: &mut Context<Smoke>) {
@@ -453,4 +499,4 @@ fn take_old_key(reading: &Reading, text: Option<&str>, dir: &Path) -> Finding {
 
 #[cfg(test)]
 #[path = "auto_key_tests.rs"]
-mod tests;
+pub(in crate::device_check) mod tests;

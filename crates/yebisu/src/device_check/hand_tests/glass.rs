@@ -3,7 +3,7 @@
 //! Places are those of what was drawn ([`Ipad::text`], [`Ipad::part`]), so a play says
 //! what it aims at and not where that is.
 use super::{
-    ipad::Ipad,
+    ipad::{Ipad, Moment},
     keyboard::Route,
     session::{Hand, card},
 };
@@ -15,6 +15,7 @@ use gpui::{
     Bounds, Edges, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, WindowInsets,
     point, px, size,
 };
+use unicode_width::UnicodeWidthStr as _;
 use yebisu_check::{
     catalog::cycle::{Round, Target},
     checks::Pattern,
@@ -76,7 +77,13 @@ impl Ipad<'_> {
                         .iter()
                         .enumerate()
                         .filter(|(column, _)| inside(*column));
+                    // A wide character covers the cell behind it.
+                    let mut covered = 0;
                     for (column, cell) in drawn {
+                        if column < covered {
+                            continue;
+                        }
+                        covered = column + cell.symbol.width();
                         for letter in cell.symbol.chars() {
                             line.push(letter);
                             columns.push(column);
@@ -146,6 +153,9 @@ impl Ipad<'_> {
         self.moves();
         self.contact(TouchPhase::Started, *first);
         self.wait(stays);
+        if stays >= HOLD {
+            self.bend(Moment::Held);
+        }
         for (from, to) in along.iter().zip(along.iter().skip(1)) {
             // A finger is seen on its way, not only where it stops.
             for step in 1..=4_u8 {
@@ -284,6 +294,16 @@ impl Ipad<'_> {
         }
         self.wait(66);
         route
+    }
+
+    /// A hardware keyboard is attached, and the one on the screen goes.
+    pub(super) fn attach_keyboard(&mut self) {
+        self.app(|this, _, cx| {
+            let fit = &mut this.shell.fit;
+            (fit.hardware_keyboard_attached, fit.hardware_keyboard) = (true, true);
+            fit.keyboard_placement = Placement::Hidden;
+            cx.notify();
+        });
     }
 
     /// iPadOS shows its keyboard, moves it or puts it away, and lays the window out.
@@ -436,5 +456,13 @@ fn asked_round(ipad: &mut Ipad<'_>) -> Option<(Asked, Wanted)> {
             },
         };
         Some((asked, wanted))
+    })
+}
+
+/// The chord that the card asks for now, whether the hand may press it, and how many are left.
+pub(super) fn asked_chord(ipad: &mut Ipad<'_>) -> Option<(String, bool, usize)> {
+    asked_round(ipad).and_then(|(asked, wanted)| match wanted {
+        Wanted::Key(chord, _) => Some((chord, asked.ready, asked.left)),
+        _ => None,
     })
 }

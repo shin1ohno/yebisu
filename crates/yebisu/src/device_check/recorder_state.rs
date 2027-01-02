@@ -918,11 +918,14 @@ impl State {
     /// and [`copying`](super::copying) allowed it. Its content is never read:
     /// iPadOS would ask the owner first.
     pub(super) fn pasteboard(&mut self, now: Instant) {
-        let copied = self.copying.take();
         let fresh = |read: Instant| now.duration_since(read) < PASTEBOARD;
-        if copied.is_none() && self.last.pasteboard_read.is_some_and(fresh) {
-            return;
+        if self.copying.is_some() || !self.last.pasteboard_read.is_some_and(fresh) {
+            self.look_at_the_pasteboard(now);
         }
+    }
+
+    pub(super) fn look_at_the_pasteboard(&mut self, now: Instant) {
+        let copied = self.copying.take();
         self.last.pasteboard_read = Some(now);
         let Some(change) = pasteboard_count() else {
             return;
@@ -938,6 +941,7 @@ impl State {
             change,
             text,
             own: Some(own),
+            put: Some(!own && self.put == Some(change)),
             types: pasteboard_types(),
         });
     }

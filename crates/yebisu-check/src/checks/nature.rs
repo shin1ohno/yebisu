@@ -213,8 +213,12 @@ impl Check {
             },
             Self::ImageOfTheScreen => matches!(what, Received::Image { .. }),
             Self::KeyCycle { .. } => cycle::explains(seen, index),
-            Self::InRound { round, checks } => cycle::inside(seen, round, index)
-                .is_some_and(|(part, index)| checks.iter().any(|c| c.covers(&part, index))),
+            Self::InRound { round, checks } => {
+                cycle::is_unfinished(seen, round, index)
+                    || cycle::is_between(seen, round, index)
+                    || cycle::inside(seen, round, index)
+                        .is_some_and(|(part, index)| checks.iter().any(|c| c.covers(&part, index)))
+            }
             Self::RepeatsUntilRelease { chord, .. } => {
                 let wanted = event::chord(chord);
                 matches!(what, Received::Key { chord: got, .. } if {

@@ -5,9 +5,7 @@
 //! is judged in every round, so a fault of yebisu's is never asked away.
 use super::{Check, LOST_MS, Lack, Seen, Verdict, facts, keys, printed, selects, stream};
 use crate::{
-    catalog::cycle::{
-        Ask, Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds,
-    },
+    catalog::cycle::{Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds},
     event::{
         Button, Cell, Event, KeyPhase, Origin, Outcome, Received, Spot, Stamped, TouchPhase, base,
         chord,
@@ -15,6 +13,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap};
+
+mod asked;
+use asked::{asked_for, slipped};
 
 /// A repeat that left before the release may still arrive this long after it.
 const IN_FLIGHT_MS: u64 = 250;
@@ -338,7 +339,7 @@ fn pressed(
         }
     }
     if standing == Standing::Clean
-        && let Some(wrong) = beside(part, &mine, presses, gives, seen.now)
+        && let Some(wrong) = beside(seen, part, (&mine, presses), gives)
     {
         standing = wrong;
     }
@@ -387,6 +388,24 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
             at: vec![press.down.seq, late.seq],
         };
     }
+    let other = events.iter().find_map(|event| match &event.event {
+        Event::Received {
+            what: Received::Image { width, height, .. },
+            ..
+        } if gives
+            .image
+            .is_some_and(|wanted| wanted != (*width, *height)) =>
+        {
+            Some((event.seq, *width, *height))
+        }
+        _ => None,
+    });
+    if let Some((seq, width, height)) = other {
+        return Standing::Wrong {
+            why: format!("{} gave an image of {width} x {height}", press.chord),
+            at: vec![press.down.seq, seq],
+        };
+    }
     match stream::gave(&events, &gives.input, repeats) {
         stream::Gave::All => Standing::Clean,
         stream::Gave::Some if now <= up + LOST_MS => Standing::Open,
@@ -409,28 +428,34 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
 }
 
 /// What the presses of the key did to the pasteboard, when that is not what each of
-/// them has to do. What another key did behind them is that one's.
+/// them has to do. What another key did behind them is that one's, and what comes when
+/// the card has gone on already is still theirs, as the input of a host is.
 fn beside(
+    seen: &Seen<'_>,
     part: &Seen<'_>,
-    mine: &[&Press<'_>],
-    presses: &[Press<'_>],
+    (mine, presses): (&[&Press<'_>], &[Press<'_>]),
     gives: &Gives,
-    now: u64,
 ) -> Option<Standing> {
+    let now = seen.now;
     let press = mine.last()?;
     let times = mine.len();
     let of_mine = |seq: u64| {
         let by = presses.iter().rev().find(|press| press.down.seq < seq);
         by.is_some_and(|by| mine.iter().any(|press| press.down.seq == by.down.seq))
     };
-    let after = part.events.iter().filter(|event| of_mine(event.seq));
+    let after = seen.events.iter().filter(|event| of_mine(event.seq));
     let mut copied = Vec::new();
     let mut read = Vec::new();
+    let mut foreign = None;
     for event in after {
         match &event.event {
             Event::Clipboard { text, own, .. } if *own != Some(false) => {
                 copied.push((event.seq, text.as_deref()));
             }
+            // iPadOS has commands of its own on these chords.
+            Event::Clipboard {
+                put: Some(false), ..
+            } => foreign = foreign.or(Some(event.seq)),
             Event::PasteboardRead { .. } => read.push(event.seq),
             _ => {}
         }
@@ -449,6 +474,12 @@ fn beside(
         }
     };
     let chord = &press.chord;
+    if let Some(seq) = foreign {
+        return wrong(
+            format!("{chord} changed the pasteboard without yebisu"),
+            vec![press.down.seq, seq],
+        );
+    }
     match (&wanted, copied.as_slice()) {
         (None, []) => {}
         (None, [(seq, text), ..]) => {
@@ -484,20 +515,6 @@ fn beside(
             vec![press.down.seq],
         ),
         _ => None,
-    }
-}
-
-/// The same for a motion that the card names.
-fn asked_for(part: &Seen<'_>, now: u64, ask: &Ask) -> (Standing, bool, bool) {
-    let Some(hand) = part.first(&ask.hand) else {
-        return (Standing::Open, false, false);
-    };
-    let done = part.hits(&ask.done).into_iter().find(|done| *done >= hand);
-    let done = done.and_then(|done| part.events.get(done));
-    if done.is_some_and(|done| now >= done.ms + ask.rest_ms) {
-        (Standing::Clean, true, true)
-    } else {
-        (Standing::Open, false, true)
     }
 }
 
@@ -735,11 +752,37 @@ pub(super) fn part<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
 }
 
 pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict {
+    if let Some(wrong) = wrong(seen, name, checks) {
+        return wrong;
+    }
     match done(seen, name) {
         None => given_up(seen, name, checks).unwrap_or(Verdict::Pending),
         Some((part, true)) => super::during::closed(&part, checks),
         Some((part, false)) => Verdict::all(checks.iter().map(|check| check.judge(&part))),
     }
+}
+
+/// What went wrong in a round `name` although it was asked for again or never ended well:
+/// that takes nothing back.
+fn wrong(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Option<Verdict> {
+    let cycle = seen.cycle()?;
+    let rounds = cycle.rounds();
+    let mine = |window: &&Window| rounds.get(window.step).map(Round::name) == Some(name);
+    windows(seen, cycle).iter().filter(mine).find_map(|window| {
+        match (&window.standing, rounds.get(window.step)) {
+            (Standing::Wrong { why, at }, _) => Some(Verdict::fail(why.clone(), at.clone())),
+            // What the hand did right before it did it again.
+            (Standing::Spoiled(_), Some(Round::Do(ask))) => {
+                let part = seen.part(window.from, window.to);
+                let slip = slipped(&part, ask)?;
+                part.first(&ask.hand).filter(|hand| *hand < slip)?;
+                let first = part.part(0, Some(slip));
+                let found = Verdict::all(checks.iter().map(|check| check.judge(&first)));
+                Some(found).filter(|found| matches!(found, Verdict::Fail { .. }))
+            }
+            _ => None,
+        }
+    })
 }
 
 /// The hand did the motion, nothing came of it, and the card went on: what is missing
@@ -790,9 +833,15 @@ fn missing_in(part: &Seen<'_>, checks: &[Check], ended: bool, said: bool) -> Lac
         }),
         check => Cow::Borrowed(check),
     });
-    let pending: Vec<Cow<'_, Check>> = checks
-        .filter(|check| check.judge(&part) == Verdict::Pending)
-        .collect();
+    let mut pending: Vec<Cow<'_, Check>> = Vec::new();
+    for check in checks {
+        match check.judge(&part) {
+            // Something else came, so what the round waits for does not.
+            Verdict::Fail { why, .. } => return Lack::Effect(why),
+            Verdict::Pending => pending.push(check),
+            _ => {}
+        }
+    }
     let mut found = Lack::Unknown;
     for lack in pending.iter().map(|check| check.lack(&part)) {
         match lack {
@@ -812,6 +861,59 @@ fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
     let last = windows.last()?;
     let named = rounds.get(last.step)?.name() == name;
     (named && last.reached).then(|| seen.part(last.from, last.to))
+}
+
+/// Whether `index` lies in the round `name`, and that is not over, or ended without what
+/// it waited for, or behind what the hand did in one that it slipped in. What came in the
+/// first is judged later, what came in the second failed it, and the third is asked for
+/// again: no claim about another round has to fail for that.
+pub(super) fn is_unfinished(seen: &Seen<'_>, name: &str, index: usize) -> bool {
+    let Some(cycle) = seen.cycle() else {
+        return false;
+    };
+    let rounds = cycle.rounds();
+    windows(seen, cycle).iter().any(|window| {
+        let round = rounds.get(window.step);
+        let inside = (window.from..window.to.unwrap_or(usize::MAX)).contains(&index);
+        inside
+            && round.map(Round::name) == Some(name)
+            && match (&window.standing, round) {
+                (Standing::Open, _) => window.to.is_none() || window.reached,
+                (Standing::Wrong { .. }, Some(Round::Do(_))) => true,
+                (Standing::Spoiled(_), Some(Round::Do(ask))) => {
+                    let part = seen.part(window.from, window.to);
+                    let acts = [part.first(&ask.hand), slipped(&part, ask)];
+                    let first = acts.into_iter().flatten().min();
+                    first.is_some_and(|first| window.from + first <= index)
+                }
+                _ => false,
+            }
+    })
+}
+
+/// Whether the input at `index` came of what the hand did in the way of the round `name`
+/// while the card asked for nothing: between two rounds, or behind the last one.
+pub(super) fn is_between(seen: &Seen<'_>, name: &str, index: usize) -> bool {
+    let Some(cycle) = seen.cycle() else {
+        return false;
+    };
+    let mut asks = cycle.asks.iter();
+    let slip = asks
+        .find(|ask| ask.name == name)
+        .and_then(|ask| ask.slip.as_ref());
+    let Some(slip) = slip else {
+        return false;
+    };
+    let last = seen.events[..index]
+        .iter()
+        .rposition(|event| matches!(event.event, Event::Round { .. }));
+    let over =
+        last.filter(|last| matches!(seen.events[*last].event, Event::Round { over: true, .. }));
+    over.is_some_and(|over| {
+        seen.hits(slip)
+            .iter()
+            .any(|slip| (over..index).contains(slip))
+    })
 }
 
 /// The part of the gesture that `in_round` looks at, with the position of `index` in

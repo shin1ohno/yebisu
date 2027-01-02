@@ -22,7 +22,7 @@ fn blob(point: &[u8]) -> Vec<u8> {
     [field(KIND.as_bytes()), field(b"nistp256"), field(point)].concat()
 }
 
-fn key_line(seed: u8, comment: &str) -> String {
+pub(in crate::device_check) fn key_line(seed: u8, comment: &str) -> String {
     format!("{KIND} {} {comment}", STANDARD.encode(blob(&point(seed))))
 }
 
@@ -270,6 +270,21 @@ fn the_key_outlives_the_process() {
     bad(&of(&[launch(1), read(2), launch(2)]), "another one");
     // The mark says nothing outside its session.
     assert_ne!(mark("s", b"k"), mark("t", b"k"));
+}
+
+/// A key that was replaced meanwhile is found, also where no Keychain is asked; without
+/// a first reading nothing is said.
+#[test]
+fn a_replaced_key_is_noticed() {
+    let of = |seed: u8| with(|r| r.line = Ok(format!("restrict {}", key_line(seed, "yebisu"))));
+    let before = marked(&of(1), "s").unwrap_or_else(|why| panic!("{why:?}"));
+    assert!(kept(&of(1), "s", Some(&before)).is_good());
+    bad(&kept(&of(2), "s", Some(&before)), "another one");
+    bad(
+        &kept(&with(|r| r.line = Err("Locked".into())), "s", Some(&before)),
+        "could not be read",
+    );
+    open(&kept(&of(1), "s", None), "not read before");
 }
 
 /// The gesture is over before the key is read. A copy after that would take away

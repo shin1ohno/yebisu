@@ -144,11 +144,13 @@ fn steady(events: Vec<Event>) -> Vec<Event> {
                 text,
                 types,
                 own,
+                put,
             } => Event::Clipboard {
                 change: change - *copies.get_or_insert(change),
                 text,
                 types,
                 own,
+                put,
             },
             Event::Lifecycle { phase, utc } => Event::Lifecycle {
                 phase,

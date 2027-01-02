@@ -229,7 +229,7 @@ fn the_pasteboard_is_told_apart_from_what_the_session_put_there(cx: &mut TestApp
         [("paste".into(), got("text", 6, true))]
     );
     // An image says nothing of itself, so the pasteboard's count tells.
-    put_on_the_pasteboard();
+    puts_on_the_pasteboard(|| ());
     let image = Payload::Image(vec![0; 64]);
     pasted(true, Some(&image));
     rig::wrote_pasteboard();
@@ -259,6 +259,30 @@ fn the_pasteboard_is_told_apart_from_what_the_session_put_there(cx: &mut TestApp
     rig.ui(|this, _, cx| this.copy_selection(cx));
     rig.frame();
     assert_eq!(copies(rig.events()), [(Some(true), types)]);
+}
+
+/// Between two looks iPadOS copied something, and then the session did: both are in the
+/// record, each with its own.
+#[gpui::test]
+fn a_copy_that_nobody_of_ours_made_is_told_from_the_sessions(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.frame();
+    rig.events();
+    rig::wrote_pasteboard();
+    puts_on_the_pasteboard(|| ());
+    let whose = |events: Vec<Event>| -> Vec<(Option<bool>, Option<bool>)> {
+        let copies = events.into_iter().filter_map(|event| match event {
+            Event::Clipboard { own, put, .. } => Some((own, put)),
+            _ => None,
+        });
+        copies.collect()
+    };
+    let (no, yes) = (Some(false), Some(true));
+    assert_eq!(whose(rig.events()), [(no, no), (no, yes)]);
+    rig.select_first_word();
+    rig.ui(|this, _, cx| this.copy_selection(cx));
+    rig.frame();
+    assert_eq!(whose(rig.events()), [(yes, no)]);
 }
 
 #[gpui::test]

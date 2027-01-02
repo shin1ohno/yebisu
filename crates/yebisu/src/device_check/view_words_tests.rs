@@ -168,11 +168,15 @@ fn a_round_of_a_cycle_has_words_of_its_own() {
     assert!(words.contains("起きませんでした"), "{why}");
     let (words, why) = told(&[arrow("down")]);
     assert!(words.contains("届いたもの"), "{why}");
-    let (words, why) = told(&[Event::Clipboard {
+    let copy = |text: Option<&str>| Event::Clipboard {
         change: 2,
-        text: Some("ab".into()),
+        text: text.map(str::to_owned),
         types: Vec::new(),
-        own: Some(true),
-    }]);
+        own: Some(text.is_some()),
+        put: Some(false),
+    };
+    let (words, why) = told(&[copy(Some("ab"))]);
     assert!(words.contains("コピーされたもの"), "{why}");
+    let (words, why) = told(&[copy(None)]);
+    assert!(words.contains("コピーしていないのに"), "{why}");
 }

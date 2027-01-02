@@ -10,7 +10,10 @@ use super::{
     eyes::Sight,
     ipad::{Ipad, Moment},
 };
-use crate::{actions::herdr_keys::TerminalInputHandler, device_check::recorder::pretend};
+use crate::{
+    actions::herdr_keys::TerminalInputHandler,
+    device_check::recorder::{pretend, says},
+};
 use gpui::{
     App, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
     PlatformInput, Window,
@@ -147,6 +150,11 @@ impl Ipad<'_> {
         self.view
             .update(self.cx, |this, _| this.terminal.ipad_keys = true);
         let key = keystroke(name, self.keyboard.modifiers);
+        if let Some(digit) = ["(", ")"].iter().position(|sign| *sign == name) {
+            // On a US keyboard these are 9 and 0, on a Japanese one 8 and 9.
+            let digit = digit + if self.keyboard.yen { 0 } else { 1 };
+            says::presses([0x25, 0x26, 0x27][digit], name, ["8", "9", "0"][digit]);
+        }
         self.keyboard.repeat = None;
         if self.uikit_first(&key) {
             return Route::InputMethod;
@@ -220,8 +228,9 @@ impl Ipad<'_> {
         }
     }
 
-    /// The hand leaves the keyboard: no key stays down.
+    /// The hand leaves the keyboard and the glass: no key stays down, and no finger.
     pub(super) fn let_go(&mut self) {
+        self.lifts_the_finger();
         for name in self.keyboard.down.clone() {
             self.lift(&name);
         }
@@ -235,7 +244,7 @@ impl Ipad<'_> {
         });
     }
 
-    fn dispatch(&mut self, event: PlatformInput) -> bool {
+    pub(super) fn dispatch(&mut self, event: PlatformInput) -> bool {
         let done = self
             .cx
             .update(|window, cx| window.dispatch_event(event, cx));

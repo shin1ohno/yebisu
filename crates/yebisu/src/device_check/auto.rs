@@ -36,7 +36,7 @@ mod files;
 #[path = "auto_hosts.rs"]
 mod hosts;
 #[path = "auto_key.rs"]
-mod key;
+pub(super) mod key;
 #[path = "auto_log.rs"]
 mod log;
 #[path = "auto_look.rs"]
@@ -105,7 +105,9 @@ const NAMES: &[&str] = &[
     "key_enclave",
     "key_file",
     "key_group",
+    "key_kept",
     "key_line",
+    "key_mark",
     "key_same",
     "local_network",
     "log",

@@ -710,6 +710,16 @@ pub(crate) mod pretend {
         IPAD.set(keyed.is_some());
     }
 
+    /// UIKit makes the next key of its own Copy or Paste.
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn native_edit(made: bool) {
+        let press = PRESS.get();
+        PRESS.set(press.map(|press| Press {
+            native_edit: made,
+            ..press
+        }));
+    }
+
     pub(in super::super) fn has_ipad() -> bool {
         IPAD.get()
     }

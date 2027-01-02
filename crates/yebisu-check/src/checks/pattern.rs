@@ -210,11 +210,15 @@ pub enum Pattern {
     Relaunched,
     /// The window was closed, and the same process opened another.
     Reopened,
-    /// The card asks for this round of a cycle; with `over`, it is done.
+    /// The card asks for this round of a cycle; with `over`, it is done. A `*` stands
+    /// for any.
     Round {
         what: String,
         #[serde(default)]
         over: bool,
+        /// So many are still to do: none when the cycle is over.
+        #[serde(default)]
+        left: Option<usize>,
     },
     /// A range of cells was selected.
     Selected,
@@ -226,6 +230,9 @@ pub enum Pattern {
         /// yebisu wrote it, or another app did.
         #[serde(default)]
         own: Option<bool>,
+        /// It holds an image, and no text that a paste would take instead.
+        #[serde(default)]
+        image_only: bool,
     },
     /// The menu opened; with `picked` or `ended` it closed in that way.
     Menu {
