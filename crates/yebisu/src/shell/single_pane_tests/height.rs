@@ -165,3 +165,101 @@ fn issue_1962_panes_of_one_row_or_two_columns_are_never_drawn(cx: &mut TestAppCo
         assert_eq!(zoom_requests(&peer).len(), 1, "{what}");
     }
 }
+
+/// A 70/30 stack in a column of 700 points: 21 and 9 rows. The lower pane has
+/// room for text, though not for a terminal of its own.
+const UNEVEN: Rects = &[(0, 0, 120, 21), (0, 21, 120, 9)];
+
+#[gpui::test]
+fn start_6_an_uneven_stack_stays_split(cx: &mut TestAppContext) {
+    let peer = connected(cx);
+    peer.view
+        .update(cx, |this, _| enforce(this, UNEVEN, 1200., 700.));
+    assert!(zoom_requests(&peer).is_empty(), "nine rows are text");
+}
+
+/// Six panes below the minimum, the tab zoomed by yebisu, and the zoom taken
+/// away by a person: the split stays until there is something new to decide.
+#[gpui::test]
+fn start_6_a_persons_unzoom_is_not_undone(cx: &mut TestAppContext) {
+    let peer = connected(cx);
+    let show = |this: &mut crate::app::Smoke, zoomed: bool, width: f32, height: f32| {
+        enforce(this, REPEATED, width, height);
+        this.terminal.live.pending_snapshot = None;
+        this.terminal.live.snapshot = Some(Arc::new(snapshot(REPEATED.len(), zoomed)));
+        this.enforce_herdr1(width);
+    };
+    peer.view
+        .update(cx, |this, _| enforce(this, REPEATED, 1200., 1000.));
+    assert_eq!(zoom_requests(&peer).len(), 1, "the six panes of #1962");
+    ready(&peer.view, cx);
+    peer.view.update(cx, |this, _| {
+        this.terminal.live.pending_snapshot = None;
+        this.terminal.live.snapshot = Some(Arc::new(snapshot(REPEATED.len(), true)));
+        this.enforce_herdr1(1200.);
+        // The person's Unzoom, and the keyboard over the lower half of it.
+        show(this, false, 1200., 1000.);
+        show(this, false, 1200., 600.);
+        show(this, false, 1200., 1000.);
+    });
+    assert!(zoom_requests(&peer).is_empty(), "the Unzoom is undone");
+    // Another tab in between changes nothing (its frames are its own), and
+    // the person's own zoom and Unzoom leave it as it is.
+    peer.view.update(cx, |this, _| {
+        this.terminal.live.snapshot = Some(Arc::new(snapshot(REPEATED.len(), true)));
+        this.enforce_herdr1(1200.);
+        show(this, false, 1200., 1000.);
+    });
+    assert!(
+        zoom_requests(&peer).is_empty(),
+        "the second Unzoom is undone"
+    );
+    peer.view
+        .update(cx, |this, _| show(this, false, 1100., 1000.));
+    assert_eq!(zoom_requests(&peer).len(), 1, "another width decides anew");
+}
+
+/// A pane closed or split takes the zoom with it: nobody asked for the split.
+#[gpui::test]
+fn start_6_another_pane_count_decides_anew(cx: &mut TestAppContext) {
+    let peer = connected(cx);
+    peer.view
+        .update(cx, |this, _| enforce(this, REPEATED, 1200., 1000.));
+    assert_eq!(zoom_requests(&peer).len(), 1);
+    ready(&peer.view, cx);
+    peer.view.update(cx, |this, _| {
+        this.terminal.live.pending_snapshot = None;
+        this.terminal.live.snapshot = Some(Arc::new(snapshot(REPEATED.len(), true)));
+        this.enforce_herdr1(1200.);
+        enforce(this, &REPEATED[..5], 1200., 1000.);
+    });
+    assert_eq!(zoom_requests(&peer).len(), 1);
+}
+
+/// The Unzoom outlives a keyboard that goes, with which the split fits, and a
+/// frame that comes after the list it belongs to.
+#[gpui::test]
+fn start_6_an_unzoom_outlives_the_keyboard_and_a_late_frame(cx: &mut TestAppContext) {
+    for late in [false, true] {
+        let peer = connected(cx);
+        peer.view
+            .update(cx, |this, _| enforce(this, UNEVEN, 1200., 350.));
+        assert_eq!(zoom_requests(&peer).len(), 1, "fixture: too low for two");
+        ready(&peer.view, cx);
+        peer.view.update(cx, |this, _| {
+            this.terminal.live.pending_snapshot = None;
+            this.terminal.live.snapshot = Some(Arc::new(snapshot(UNEVEN.len(), true)));
+            this.enforce_herdr1(1200.);
+            if late {
+                this.terminal.live.snapshot = Some(Arc::new(snapshot(UNEVEN.len(), false)));
+                let frame = this.terminal.live.surface.take();
+                this.enforce_herdr1(1200.);
+                this.terminal.live.surface = frame;
+            }
+            enforce(this, UNEVEN, 1200., 350.);
+            enforce(this, UNEVEN, 1200., 700.);
+            enforce(this, UNEVEN, 1200., 350.);
+        });
+        assert!(zoom_requests(&peer).is_empty(), "late {late}");
+    }
+}
