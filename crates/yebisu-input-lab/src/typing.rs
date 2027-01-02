@@ -609,11 +609,13 @@ impl<M: Machine> Sim<M> {
                 }
                 if down.key == Key::Delete {
                     let back = down.began.is_some() && down.began == cursor;
+                    let before = self.ghost.undone();
                     if expected {
                         self.expect_delete(cursor, down.control);
                     } else if back {
                         self.either(|sim| sim.expect_delete(cursor, down.control));
                     }
+                    self.uikit.undid = self.ghost.undone() > before;
                     self.uikit.queue.push_back(Job::Again);
                 } else {
                     self.uikit.repeated = down.key.is_letter();
