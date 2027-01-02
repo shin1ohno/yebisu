@@ -128,6 +128,8 @@ struct Luck {
     slips: Rng,
     away: Rng,
     hearing: Rng,
+    /// Apart from `slips`: a list takes nothing from the luck of the rest.
+    rows: Rng,
 }
 
 #[derive(Clone, Debug)]
@@ -195,6 +197,7 @@ impl Person {
                 slips: stream("slips"),
                 away: stream("away"),
                 hearing: stream("hearing"),
+                rows: stream("rows"),
             },
             muted: stream("muted").chance(of.p_muted.value),
             hides_keyboard: stream("keyboard").chance(shared.hides_keyboard.value),
@@ -308,6 +311,12 @@ impl Person {
     pub(crate) fn sees_wrong_name(&mut self) -> bool {
         let p = self.shared.notices_wrong_name.value;
         self.luck.slips.chance(p)
+    }
+
+    /// Whether a row of a list that was passed over just now is taken for
+    /// another like the one before it, whatever it says.
+    pub(crate) fn overlooks_row(&mut self) -> bool {
+        self.luck.rows.chance(self.shared.overlooks_row.value)
     }
 
     /// Whether the eyes, already on the target, see it move away in time: a

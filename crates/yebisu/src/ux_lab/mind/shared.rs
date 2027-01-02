@@ -1,5 +1,6 @@
 //! A card for several agents that ask the same: everybody on it is looked at,
-//! and whoever must not have the answer of the others is left out.
+//! and whoever must not have the answer of the others is left out, if the row
+//! was not taken for one like the others.
 use super::{
     Go, Mind,
     act::Touched,
@@ -32,6 +33,19 @@ fn label(answer: &Thing) -> String {
     join(answer.words.iter().filter(|w| w.size > size - 0.5))
 }
 
+/// For each row, from top to bottom, the one it is taken for: itself, or the
+/// one below it, which was read just before, where it was `overlooked`. The
+/// row that is read first is like no other yet.
+fn taken_for(overlooked: &[bool]) -> Vec<usize> {
+    let mut taken: Vec<usize> = (0..overlooked.len()).collect();
+    for at in (0..overlooked.len().saturating_sub(1)).rev() {
+        if overlooked[at] {
+            taken[at] = taken[at + 1];
+        }
+    }
+    taken
+}
+
 impl Mind<'_> {
     /// What tells this card from the one that takes its place: a card for
     /// several goes, and one of its agents can ask alone where it stood.
@@ -61,16 +75,18 @@ impl Mind<'_> {
         for member in all.iter().rev() {
             self.read(&about(member, false), "read")?;
         }
+        let overlooked: Vec<bool> = all.iter().map(|_| self.person.overlooks_row()).collect();
+        let taken = taken_for(&overlooked);
         let mut read = String::new();
         let mut decisions = Vec::new();
         for line in lines.iter().rev() {
             self.read(std::slice::from_ref(line), "read")?;
             read = format!("{} {read}", line.text.trim());
-            let of = |member: &Thing| {
-                let text = format!("{read} {}", member.text());
+            let of = |row: &usize| {
+                let text = format!("{read} {}", all[*row].text());
                 self.decide(&text, options.iter().copied(), meant)
             };
-            decisions = all.iter().map(of).collect();
+            decisions = taken.iter().map(of).collect();
             let unclear = |d: &Decision| matches!(d, Decision::Unclear);
             if !decisions.iter().any(unclear) {
                 break;
@@ -95,6 +111,13 @@ impl Mind<'_> {
         let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty()) else {
             return self.one_by_one(&card);
         };
+        for (at, member) in all.iter().enumerate() {
+            let says = format!("{read} {}", member.text());
+            let says = option(&self.decide(&says, options.iter().copied(), meant));
+            if says != Some(chosen[at]) {
+                self.note("overlooked", member.text());
+            }
+        }
         // What most of them get; the others are left out.
         let count = |index: &usize| chosen.iter().filter(|other| *other == index).count();
         let index = chosen.iter().copied().max_by_key(count).unwrap_or(0);
@@ -169,3 +192,7 @@ fn option(decision: &Decision) -> Option<usize> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "shared_tests.rs"]
+mod tests;

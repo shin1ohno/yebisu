@@ -95,6 +95,7 @@ pub(crate) struct Shared {
     pub(crate) notice_far_s: Prior,
     pub(crate) notice_size_deg: Prior,
     pub(crate) notices_wrong_name: Prior,
+    pub(crate) overlooks_row: Prior,
     pub(crate) patience_s: Prior,
     pub(crate) popout_s_per_item: Prior,
     pub(crate) reaction_s: Prior,

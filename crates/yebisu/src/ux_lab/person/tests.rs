@@ -580,3 +580,21 @@ fn a_question_known_from_another_agent_is_read_and_decided_sooner() {
         "{known}"
     );
 }
+
+/// One in five, and it takes nothing from the luck of anything else.
+#[test]
+fn rows_of_a_list_are_overlooked_at_their_own_rate() {
+    let priors = Priors::public().unwrap_or_else(|e| panic!("{e}"));
+    let person = |seed| {
+        let person = Person::new(&priors, "desk_expert", seed);
+        person.unwrap_or_else(|| panic!("no person"))
+    };
+    let mut reader = person(1);
+    let count = (0..4000).filter(|_| reader.overlooks_row()).count();
+    assert!((700..900).contains(&count), "{count}");
+    let mut other = person(1);
+    for _ in 0..200 {
+        assert_eq!(reader.slips(2, false), other.slips(2, false));
+        assert_eq!(reader.sees_wrong_name(), other.sees_wrong_name());
+    }
+}

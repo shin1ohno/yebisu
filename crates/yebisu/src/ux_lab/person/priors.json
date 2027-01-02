@@ -29,6 +29,7 @@
   "notice_far_s": {"value": 4.6, "source": "S18"},
   "notice_size_deg": {"value": 1.0, "source": "judgement: a 70 x 21 pt badge, the size p_miss_colour is taken to hold for"},
   "notices_wrong_name": {"value": 0.8, "source": "judgement: chance to see another name than the one meant"},
+  "overlooks_row": {"value": 0.2, "source": "judgement: how often a row of a list that is not like the others is taken for one of them, as often as a wrong name is not seen (notices_wrong_name)"},
   "patience_s": {"value": 1.5, "sd": 0.4, "source": "judgement: how long a person waits for an answer of the screen before doubting"},
   "popout_s_per_item": {"value": 0.01, "sd": 0.004, "source": "S12"},
   "reaction_s": {"value": 0.231, "sd": 0.03, "source": "S35"},
