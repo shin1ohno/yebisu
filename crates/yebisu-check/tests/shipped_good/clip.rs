@@ -164,7 +164,7 @@ fn chords(id: &str) -> Tape {
             let Round::Press(key, state) = round else {
                 panic!("{id} has keys only")
             };
-            press(set(tape, state), step, key, &given(key, state), &text)
+            press(set(tape, state), step, key, given(key, state), &text)
         })
 }
 

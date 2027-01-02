@@ -2,11 +2,8 @@
 //! menu bar, the menu of a long press, a picture of the screen, and this iPad's key.
 use super::ipad::{Ipad, Moment};
 use crate::{
-    device_check::{
-        auto::key::tests::key_line,
-        recorder::{pretend, says},
-    },
-    edit_menu::{self, Availability, EditAction, MenuPresenter, MenuToken},
+    device_check::{auto::key::tests::key_line, recorder::says},
+    edit_menu::{Availability, EditAction, MenuPresenter, MenuToken},
     observation::Observation,
     settings::key_ops::{Failure, Owner, Provider},
 };
@@ -191,17 +188,15 @@ impl Ipad<'_> {
 /// chord that it looks like.
 pub(super) fn is_taken_for_a_chord(_: &mut Ipad<'_>) {
     #[cfg(not(target_os = "ios"))]
-    edit_menu::PICKED.set(None);
+    crate::edit_menu::PICKED.set(None);
 }
 
 /// The next key is the one that herdr-uikit makes of this command, or none.
 #[cfg(not(target_os = "ios"))]
 fn uikit_makes(command: Option<(EditAction, Option<MenuToken>)>) {
-    edit_menu::PICKED.set(command);
-    pretend::native_edit(command.is_some());
+    crate::edit_menu::PICKED.set(command);
+    crate::device_check::recorder::pretend::native_edit(command.is_some());
 }
 /// On iPadOS UIKit says so itself. These tests only compile there.
 #[cfg(target_os = "ios")]
-fn uikit_makes(_: Option<(EditAction, Option<MenuToken>)>) {
-    let _ = (edit_menu::native_edit(), pretend::get());
-}
+fn uikit_makes(_: Option<(EditAction, Option<MenuToken>)>) {}
