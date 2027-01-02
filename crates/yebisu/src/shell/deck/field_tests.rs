@@ -177,3 +177,33 @@ fn the_caret_moves_and_deletes_whole_characters(cx: &mut TestAppContext) {
     });
     assert_eq!(text(cx), "");
 }
+
+/// The empty field draws what it is for. That is no text, wherever it is
+/// pressed or asked about, and however it wraps.
+#[gpui::test]
+fn the_words_of_an_empty_field_have_no_places(cx: &mut TestAppContext) {
+    for width in [400., 60.] {
+        let (_, field, cx) = field(cx, width);
+        let says = "Your own words, 自分の言葉で";
+        edit(&field, cx, |field, _, cx| {
+            field.set_placeholder(says.into(), cx)
+        });
+        let bounds = cx.debug_bounds("answer-deck-field");
+        let bounds = bounds.unwrap_or_else(|| panic!("not drawn"));
+        let corners = [bounds.origin, bounds.center(), bounds.bottom_right()];
+        for at in corners {
+            edit(&field, cx, |field, window, cx| {
+                assert_eq!(field.character_index_for_point(at, window, cx), Some(0));
+            });
+        }
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.simulate_keystrokes("down up left right");
+        cx.run_until_parked();
+        edit(&field, cx, |field, window, cx| {
+            let caret = field.selected_text_range(false, window, cx);
+            assert_eq!(caret.map(|caret| caret.range), Some(0..0));
+            field.replace_text_in_range(None, "lint", window, cx);
+            assert_eq!(field.text(), "lint");
+        });
+    }
+}

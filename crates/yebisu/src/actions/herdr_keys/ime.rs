@@ -152,7 +152,10 @@ impl InputHandler for TerminalInputHandler {
     }
 
     fn prefers_ime_for_printable_keys(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        !self.view.read(cx).actions.host_keys.armed()
+        // In the deck's pause as well: text would go past it, a key does not.
+        let app = self.view.read(cx);
+        !app.actions.host_keys.armed()
+            && !app.deck_holds_keys()
             && self.element.prefers_ime_for_printable_keys(window, cx)
     }
 

@@ -1,7 +1,7 @@
 //! Presses for an answer that did nothing. Each was meant for something, and
 //! what follows it was meant to follow that (docs/answer-deck-screen.md, 6.2a).
 use super::{
-    Deck, Item,
+    Deck,
     press::{Armed, Press},
 };
 use crate::ask::model::RELEASE;
@@ -47,17 +47,15 @@ impl Deck {
         }
     }
 
-    /// Whether `press` takes a tick of the recommendation away, where several
-    /// can be ticked. A digit may have meant the opposite.
-    pub(crate) fn takes_tick_away(&self, press: &Press) -> bool {
+    /// Whether `press` is a tick, where several can be set, that meets what
+    /// stands there from somebody else or from before (`Draft::turns_over`).
+    /// A digit may have meant the opposite.
+    pub(crate) fn turns_over(&self, press: &Press) -> bool {
         let Press::Option { ask, option } = press else {
             return false;
         };
-        let made = self.current().and_then(Item::recommendation);
-        let given = made.and_then(|made| made.answers.get(*ask));
-        self.asked(*ask).is_some_and(|ask| ask.multi)
-            && self.draft.picked(*ask, *option)
-            && given.is_some_and(|given| given.options.contains(option))
+        let several = self.asked(*ask).is_some_and(|ask| ask.multi);
+        several && self.draft.turns_over(*ask, *option)
     }
 
     /// Whether what `press` sends is spelled out although it stands on the

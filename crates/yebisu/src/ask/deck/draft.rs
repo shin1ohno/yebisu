@@ -33,6 +33,8 @@ pub(crate) struct Draft {
     been: BTreeSet<usize>,
     /// He had begun to answer when the card left the screen.
     begun: bool,
+    /// The options he ticked since the card came on the screen.
+    fresh: BTreeSet<(usize, usize)>,
 }
 
 impl Draft {
@@ -89,8 +91,17 @@ impl Draft {
             active: 0,
             typing: None,
             own: BTreeSet::new(),
+            fresh: BTreeSet::new(),
             ..self
         }
+    }
+
+    /// Whether ticking `option` turns over what the owner did not say since
+    /// the card came: it takes away a tick of the recommendation or of an
+    /// answer before, or goes beside words of one.
+    pub(super) fn turns_over(&self, ask: usize, option: usize) -> bool {
+        let old = self.picked(ask, option) && !self.fresh.contains(&(ask, option));
+        old || (self.own(ask).is_some() && !self.own.contains(&ask))
     }
 
     pub(super) fn is_touched(&self) -> bool {
@@ -140,7 +151,10 @@ impl Draft {
             Ok(at) => {
                 given.options.remove(at);
             }
-            Err(at) => given.options.insert(at, option),
+            Err(at) => {
+                given.options.insert(at, option);
+                self.fresh.insert((place, option));
+            }
         }
     }
 

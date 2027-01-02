@@ -239,3 +239,26 @@ fn words_outlive_an_app_that_goes_away(cx: &mut TestAppContext) {
     assert_eq!(test.field(), "  lint first");
     assert_eq!(test.written(), Vec::<Value>::new());
 }
+
+/// A tap into the field that is still empty, by finger and by trackpad. The
+/// answer given just before goes out, and the words that follow are there.
+#[gpui::test]
+fn a_tap_into_the_empty_field_is_only_a_tap(cx: &mut TestAppContext) {
+    for finger in [true, false] {
+        let mut test = two(cx);
+        test.keys("1");
+        test.rest(600);
+        test.keys("r");
+        assert!(test.types());
+        let at = test.center("answer-deck-field");
+        if finger {
+            test.finger(gpui::TouchPhase::Started, at);
+            test.finger(gpui::TouchPhase::Ended, at);
+        } else {
+            test.cx.simulate_click(at, Modifiers::none());
+        }
+        test.cx.simulate_input("lint first");
+        assert_eq!(test.field(), "lint first");
+        assert_eq!(test.sent(1)[0]["answer"]["choice"], "allow", "{finger}");
+    }
+}

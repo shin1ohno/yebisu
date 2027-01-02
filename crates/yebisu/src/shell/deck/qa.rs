@@ -472,6 +472,7 @@ impl Smoke {
                 .and_then(|front| Some(suggested(&front.item, front.item.card()?))),
             "phase": phase,
             "ready": deck.ready(super::clock::now()).is_some(),
+            "press_counts": self.shell.deck.press_counts(super::clock::now()),
             "return_counts": self.shell.deck.return_counts(super::clock::now()),
             "armed": armed.map(|armed| armed.caution.word()),
             "flags": card.map_or(0, |card| card.flags.len()),
@@ -580,7 +581,7 @@ mod simulator {
                     break;
                 }
             }
-            let mut told = (false, false);
+            let mut told = (false, false, false);
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
@@ -588,7 +589,11 @@ mod simulator {
                 let seen = weak.update(cx, |this, cx| {
                     let now = crate::shell::deck::clock::now();
                     let deck = &this.shell.deck;
-                    let takes = (deck.deck.ready(now).is_some(), deck.return_counts(now));
+                    let takes = (
+                        deck.deck.ready(now).is_some(),
+                        deck.press_counts(now),
+                        deck.return_counts(now),
+                    );
                     if takes != told {
                         cx.notify();
                     }

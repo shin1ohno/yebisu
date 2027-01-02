@@ -32,7 +32,7 @@ fn night<'a>(cx: &'a mut TestAppContext, slot: &str) -> Test<'a> {
 
 /// The card of this command, which takes two steps for Yes, and No as the
 /// suggestion.
-fn harmful() -> (Value, Value) {
+pub(super) fn harmful() -> (Value, Value) {
     let value = permission(1, "rm -rf build");
     let made = recommend(&value, "stop", "low");
     (value, made)
@@ -60,12 +60,12 @@ impl Test<'_> {
     }
 
     /// Return sent nothing: it spelled out what it would send, if `read`.
-    fn unsent(&mut self, read: bool, case: &str) {
+    pub(super) fn unsent(&mut self, read: bool, case: &str) {
         assert_eq!((self.held(), self.written()), (0, Vec::new()), "{case}");
         assert_eq!(self.spelled(), read, "{case}");
     }
 
-    fn choice_sent(&mut self) -> String {
+    pub(super) fn choice_sent(&mut self) -> String {
         let sent = self.sent(1);
         assert_eq!(sent.len(), 1);
         let choice = sent[0]["answer"]["choice"].as_str();
@@ -251,7 +251,7 @@ fn a_set_with_a_dropped_digit_is_read_first(cx: &mut TestAppContext) {
 
 /// A form of Codex: the digit for the second question is a refusal of the
 /// first.
-fn form_of_codex(asks: &[Value]) -> Value {
+pub(super) fn form_of_codex(asks: &[Value]) -> Value {
     with_card(&set(asks), |card| {
         card["agent"] = "codex".into();
         card["choices"] = json!([
@@ -318,7 +318,7 @@ fn return_after_escape_sends_nothing(cx: &mut TestAppContext) {
 }
 
 /// Two cards that take one step, with Yes as the suggestion.
-fn two_plain(cx: &mut TestAppContext) -> Test<'_> {
+pub(super) fn two_plain(cx: &mut TestAppContext) -> Test<'_> {
     let (one, two) = (permission(1, "npm test"), permission(2, "make"));
     let slots = [(3, one.clone()), (4, two.clone())];
     let mut test = connected(cx, "default", &slots);
@@ -362,7 +362,7 @@ fn return_behind_a_number_that_took_one_step_is_for_no_card(cx: &mut TestAppCont
     );
     test.open_with(2);
     test.keys("1");
-    test.rest(450);
+    test.reads();
     test.keys("1");
     test.rest(450);
     test.keys("enter");
@@ -390,11 +390,13 @@ fn a_set_that_was_left_is_still_begun(cx: &mut TestAppContext) {
             }
             if way == "undo" {
                 // The card before is answered again.
-                test.slowly("1 2");
+                test.keys("1");
+                test.reads();
+                test.slowly("2");
                 test.keys("u");
                 test.pass();
                 test.slowly("3");
-                test.rest(1000);
+                test.reads();
             } else {
                 test.slowly("right 2");
                 test.slowly(way);
@@ -591,6 +593,9 @@ fn the_recorded_night_takes_no_press_more(cx: &mut TestAppContext) {
                     test.keys("enter");
                 }
                 test.pass();
+            }
+            if touch {
+                test.reads();
             }
             presses += steps;
             most = most.max(steps);

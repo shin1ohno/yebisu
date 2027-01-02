@@ -23,8 +23,11 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
     while test.standing().is_some() {
         presses += 1;
         assert!(presses < 4 * cards, "the night does not end");
-        // Behind a number Return waits a second.
-        test.wait("Return", |this| this.shell.deck.return_counts(clock::now()));
+        // He reads the next card for a second.
+        test.wait("him", |this| {
+            let (deck, now) = (&this.shell.deck, clock::now());
+            deck.return_counts(now) && deck.press_counts(now)
+        });
         test.pass();
         let before = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
         let shown = test.read(|this| {
@@ -100,14 +103,24 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
 /// What DeckQA.swift waits for before it presses.
 #[gpui::test]
 fn qa_state_tells_when_the_screen_takes_presses(cx: &mut TestAppContext) {
-    let mut test = connected(cx, "default", &[(3, permission(1, "npm test"))]);
-    test.open_with(1);
-    test.pass();
-    let ready = |this: &Smoke| this.answer_deck_state(view::Class::Wide)["ready"].clone();
-    assert_eq!(test.read(ready), json!(true));
+    let slots = [(3, permission(1, "npm test")), (4, permission(2, "make"))];
+    let mut test = connected(cx, "default", &slots);
+    test.open_with(2);
+    let told = |this: &Smoke| {
+        let state = this.answer_deck_state(view::Class::Wide);
+        ["ready", "press_counts", "return_counts"].map(|name| state[name] == json!(true))
+    };
+    assert_eq!(test.read(told), [true, true, true]);
     let covered = test.view.update(test.cx, |this, _| {
         this.shell.deck.deck.covered(clock::now());
-        ready(this)
+        told(this)
     });
-    assert_eq!(covered, json!(false));
+    assert_eq!(covered, [false, true, true]);
+    test.pass();
+    // Behind an answer the next card is there before anybody can have read it.
+    test.keys("1");
+    test.pass();
+    assert_eq!(test.read(told), [true, false, false]);
+    clock::pass(Duration::from_secs(1));
+    assert_eq!(test.read(told), [true, true, true]);
 }

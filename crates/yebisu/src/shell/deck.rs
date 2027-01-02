@@ -29,6 +29,7 @@ mod sequence;
 mod sight;
 mod suggestion;
 mod tap;
+mod unread;
 mod view;
 mod watch;
 mod words;
@@ -95,8 +96,10 @@ pub(crate) struct Visit {
     deaf_until: Option<Instant>,
     /// When a digit came too soon: until there was a pause none counts.
     hasty: Option<Instant>,
-    /// When a number answered a card in one step.
-    numbered: Option<Instant>,
+    /// When a card was answered with anything but Return, and when one was
+    /// with anything, or a press came too soon behind that (`unread.rs`).
+    by_hand: Option<Instant>,
+    unread: Option<Instant>,
     /// The deck goes once the answers for this terminal's host are written.
     leaving: Option<leave::Leaving>,
     /// The finger or the button that is down, and what it went down on.
@@ -203,7 +206,8 @@ impl Smoke {
             sight: Sight::default(),
             deaf_until: None,
             hasty: None,
-            numbered: None,
+            by_hand: None,
+            unread: None,
             leaving: None,
             down: None,
             keys: BTreeSet::new(),
@@ -473,8 +477,16 @@ impl Smoke {
         state.synced_at = Some(now);
         self.sync_deck(now, cx);
         // Only now: the last reading may have changed a held question.
-        let due = self.shell.deck.deck.due(now);
+        let kept = self.kept_by_undo();
+        let due = self
+            .shell
+            .deck
+            .deck
+            .due(now.checked_sub(kept).unwrap_or(now));
         if !due.is_empty() {
+            if kept > Duration::ZERO && self.shell.deck.deck.last_held().is_none() {
+                self.undo_came_too_late(cx);
+            }
             let opened = self.shell.deck.visit.as_ref().map(|visit| visit.opened);
             self.send_deck_answers(due, opened);
             cx.notify();
@@ -623,6 +635,8 @@ impl Smoke {
                 if let Some(visit) = &mut self.shell.deck.visit {
                     visit.last_answer = Some(now);
                 }
+                let by_return = key && matches!(down.press, Press::Suggested | Press::Text);
+                self.shell.deck.note_answer(by_return, now);
                 if key {
                     self.shell.deck.by_key.insert(down.question().to_owned());
                 }
@@ -655,8 +669,11 @@ impl Smoke {
     pub(crate) fn undo_deck_answer(&mut self, cx: &mut Context<Self>) {
         self.take_deck_words(cx);
         if self.shell.deck.deck.undo() {
+            self.shell.deck.forget_answer();
             self.deck_journal().record(journal::undone(now_ms()));
             cx.notify();
+        } else {
+            self.undo_came_too_late(cx);
         }
     }
 

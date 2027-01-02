@@ -183,6 +183,7 @@ fn what_is_on_no_button_is_spelled_out(cx: &mut TestAppContext) {
     assert!(test.spelled() && test.held() == 0);
     test.slowly("enter");
     assert_eq!(test.command(), "npm run build");
+    test.reads();
     test.slowly("2");
     assert!(test.spelled(), "its button cuts the second rule");
     test.slowly("enter");

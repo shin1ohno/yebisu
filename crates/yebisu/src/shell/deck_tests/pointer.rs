@@ -121,7 +121,7 @@ fn a_note_moves_no_button(cx: &mut TestAppContext) {
     let mut test = connected(cx, "default", &slots);
     test.open_with(4);
     test.keys("3");
-    test.pass();
+    test.reads();
     test.keys("3");
     test.pass();
     let written = test.sent(2);

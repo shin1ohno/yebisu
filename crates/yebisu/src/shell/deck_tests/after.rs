@@ -305,7 +305,8 @@ fn answers_to_a_host_that_is_away_are_not_gone_without_a_word(cx: &mut TestAppCo
     let slots = [(3, permission(1, "npm test")), (4, permission(2, "make"))];
     let mut test = connected(cx, "default", &slots);
     test.open_with(2);
-    test.slowly("1");
+    test.keys("1");
+    test.reads();
     test.keys("1");
     test.drop_link();
     test.wait("their end", |this| {

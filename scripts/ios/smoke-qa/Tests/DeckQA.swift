@@ -166,8 +166,8 @@ extension DeckQA {
     /// Return, and what it did; nil when XCTest cannot press it here.
     private func returnKey(_ app: XCUIApplication, _ qa: QAAx, _ deck: QADeck) throws -> QADeck? {
         while let way = Self.returns.first {
-            // Right behind a number that answered a card, Return is dropped.
-            try wait(qa, "the screen takes Return", timeout: 10) { $0.ready && $0.returnCounts }
+            // Right behind a number or a tap that answered a card, Return is dropped.
+            try wait(qa, "the screen takes Return", timeout: 10) { $0.takesPresses && $0.returnCounts }
             way.press(app)
             guard let arrived = try? wait(qa, "Return (\(way.name)) reaches the deck", timeout: 2, { $0.keys > deck.keys }) else {
                 print("DECK RETURN \(way.name) never reached the deck")
@@ -476,10 +476,11 @@ extension DeckQA {
         }
     }
 
-    /// What is on the screen has been there, unchanged, for long enough to take a press.
+    /// What is on the screen has been there, unchanged, for long enough to take a press, and the last
+    /// answer is a second old.
     @discardableResult
     private func ready(_ qa: QAAx) throws -> QADeck {
-        try wait(qa, "the screen takes presses", timeout: 10) { $0.ready }
+        try wait(qa, "the screen takes presses", timeout: 10) { $0.takesPresses }
     }
 
     /// The pressed button of the choice at `place`; its page is turned to when it is not drawn.
@@ -520,7 +521,7 @@ extension DeckQA {
     private func pressed(_ qa: QAAx, _ id: String, _ what: String, for time: TimeInterval? = nil,
                          _ until: @escaping (QADeck) -> Bool) throws -> QADeck {
         let element = try qa.find(id)
-        let before = try qa.waitState("\(id) takes presses", timeout: 10) { $0.deck?.ready == true }
+        let before = try qa.waitState("\(id) takes presses", timeout: 10) { $0.deck?.takesPresses == true }
         for attempt in 1...2 {
             let centre = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             if let time { centre.press(forDuration: time) } else { centre.tap() }
@@ -588,7 +589,9 @@ struct QADeck: CustomStringConvertible {
     var open: Bool { raw["open"] as? Bool ?? false }
     /// The screen has not changed for 400 ms, so a press counts.
     var ready: Bool { raw["ready"] as? Bool ?? false }
-    /// Return is not dropped as one that was meant for the card before.
+    /// A number, or a tap for an answer, is not dropped as one that was meant for the card before.
+    var takesPresses: Bool { ready && (raw["press_counts"] as? Bool ?? false) }
+    /// The same of Return.
     var returnCounts: Bool { raw["return_counts"] as? Bool ?? false }
     /// The first eight characters of the question's id; empty on the end screen and on a card
     /// without a question.

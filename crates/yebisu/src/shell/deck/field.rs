@@ -79,7 +79,12 @@ impl Painted {
         ))
     }
 
+    /// The byte of the text at `position`.
     fn byte_at(&self, position: Point<Pixels>) -> usize {
+        // What is drawn then are the words of the empty field, not the text.
+        if self.text.is_empty() {
+            return 0;
+        }
         let at = position - self.origin;
         let index = (f32::from(at.y) / LINE_HEIGHT).max(0.) as usize;
         let Some(row) = self.rows.get(index.min(self.rows.len().saturating_sub(1))) else {
@@ -190,7 +195,9 @@ impl AnswerField {
     }
 
     fn utf16(&self, byte: usize) -> usize {
-        self.input.text[..byte].encode_utf16().count()
+        let before = self.input.text.char_indices();
+        let before = before.take_while(|(at, _)| *at < byte);
+        before.map(|(_, ch)| ch.len_utf16()).sum()
     }
 
     /// The caret one row up or down, at the same place across.

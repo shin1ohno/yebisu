@@ -577,3 +577,65 @@ fn a_scroll_that_begins_right_after_the_close_ends_there(cx: &mut TestAppContext
         assert!(!test.wired().is_empty(), "{notch}: a later one is its own");
     }
 }
+
+/// A phrase typed on over the closing Escape: the key that the pause holds
+/// back takes the next ones with it.
+#[gpui::test]
+fn a_phrase_behind_the_closing_escape_reaches_nobody(cx: &mut TestAppContext) {
+    for keys in ["1 enter", "3 enter", "1 1 enter"] {
+        for pace in [120, 210, 300, 390] {
+            let mut test = two(cx);
+            test.terminal("");
+            test.open();
+            test.pass();
+            test.keys("escape");
+            for key in keys.split(' ') {
+                test.rest(pace);
+                test.keys(key);
+            }
+            assert_eq!(test.wired(), Vec::<String>::new(), "{keys} {pace}");
+            // After a rest the keys are the terminal's.
+            test.rest(401);
+            test.keys("1");
+            assert_eq!(test.wired(), ["1"], "{keys} {pace}");
+        }
+    }
+}
+
+/// With Japanese input on, UIKit gives a printable key to the IME, unless the
+/// terminal's text input handler wants it as a key. In the pause it does: an
+/// IME's text would go past it.
+#[gpui::test]
+fn no_key_goes_to_the_ime_in_the_pause(cx: &mut TestAppContext) {
+    let mut test = two(cx);
+    test.terminal("");
+    let to_the_ime = |test: &mut Test<'_>| {
+        let view = test.view.clone();
+        // UIKit's receipt ends the fence that the closing deck put up.
+        view.update(test.cx, |this, _| {
+            let revision = this.terminal.input.retirement_revision();
+            this.terminal.input.acknowledge_retirement(revision);
+        });
+        test.cx.update(|window, cx| {
+            let bounds = gpui::Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.)));
+            let handler = crate::actions::herdr_keys::TerminalInputHandler::new(bounds, view);
+            let mut handler: Box<dyn gpui::InputHandler> = Box::new(handler);
+            handler.prefers_ime_for_printable_keys(window, cx)
+        })
+    };
+    test.open();
+    test.keys("cmd-j");
+    assert!(to_the_ime(&mut test), "as ever");
+    test.keys("cmd-j");
+    test.pass();
+    test.keys("escape");
+    for _ in 0..3 {
+        test.rest(250);
+        assert!(!to_the_ime(&mut test));
+        // It comes as a key, and begins the pause again.
+        test.keys("1");
+    }
+    test.rest(401);
+    assert!(to_the_ime(&mut test));
+    assert_eq!(test.wired(), Vec::<String>::new());
+}

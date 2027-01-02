@@ -133,6 +133,11 @@ impl Smoke {
             return;
         }
         self.take_deck_words(cx);
+        if let Tap::Press(press) = &tap
+            && self.drop_unread_press(Some(press), cx)
+        {
+            return;
+        }
         let now = super::clock::now();
         let deck = &mut self.shell.deck.deck;
         let generation = deck.ready(now);
@@ -169,6 +174,12 @@ impl Smoke {
         };
         cx.notify();
         if went != *tap || !near {
+            // Whether he called it off or the finger slid: it was for an
+            // answer and did nothing.
+            if let Tap::Press(press) = &went {
+                self.shell.deck.deck.lose(Some(press));
+                self.say_in_deck("answer-deck-slid", cx);
+            }
             return;
         }
         if let Some(down) = down {

@@ -28,6 +28,8 @@ mod screen;
 mod sets;
 #[path = "deck_tests/typing.rs"]
 mod typing;
+#[path = "deck_tests/unread.rs"]
+mod unread;
 
 const HOST: &str = "me@pro-dev";
 const BOUND: Duration = Duration::from_secs(20);
@@ -156,6 +158,12 @@ impl Test<'_> {
         self.cx.run_until_parked();
         clock::pass(READ);
         self.cx.run_until_parked();
+    }
+
+    /// The owner reads the card that came behind an answer.
+    fn reads(&mut self) {
+        clock::pass(Duration::from_secs(1));
+        self.pass();
     }
 
     fn click(&mut self, name: &'static str) {
