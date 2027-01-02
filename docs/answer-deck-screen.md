@@ -113,7 +113,7 @@ Common order: marked lines, question in the agent's words, evidence, agent's las
 ## 8. Changed questions and failures
 | Event | Screen |
 |---|---|
-| Front card changed, answered elsewhere, given back to its terminal, or ended without an answer | text stays, grey, choices gone, confirm row says which of these, such as "This question changed. Nothing was sent." Next (Return or tap, after 400 ms). A new version comes next as its own card |
+| Front card changed, answered elsewhere, given back to its terminal, or ended without an answer | text stays, grey, choices gone, confirm row says which of these, such as "This question changed. Nothing was sent." Next (Return or tap, after 400 ms). A new version comes next as its own card, behind a card that came back after it (section 4) |
 | `Changed` / `Replaced` after sending | next card, "You answered Yes to an earlier version. Nothing was sent", changed parts named (`differences`) |
 | `NotSent` / `Returned` | same question again, with the reason |
 | `NotSent` / `Returned`, and the question is gone before its card was shown | a note |
