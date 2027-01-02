@@ -206,10 +206,11 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   content and only while that lies there; if somebody took it away it is `waiting`, and `install` puts it back without a
   question. It is `asks` where the content is approved and a change of it to a file of the person is not, for example
   because they wrote something of their own there since. What an entry has in place is allowed, whatever other entries
-  add or take away below it: it is not asked for again, and comes back after a `stop`. So an `approval` of content that
-  is approved has a step that `asks`, and one of other content has only steps that wait or that the host will not do. In
-  an `approval` a step that is `done` and runs nothing has no `difference`, because a yes changes nothing there;
-  `details` say what it did.
+  add or take away below it: it is not asked for again, and comes back after a `stop`. Only where another entry added
+  something to a file that is as a whole of this one it asks, because to write that file again would take the other's
+  part away. So an `approval` of content that is approved has a step that `asks`, and one of other content has only
+  steps that wait or that the host will not do. In an `approval` a step that is `done` and runs nothing has no
+  `difference`, because a yes changes nothing there; `details` say what it did.
 - **The card says what will be written,** with the names that the mods of the entry get on this host: a hook that runs a
   file of a mod stands there with the folder that this mod will have. If such a name changes before the answer, the
   `hash` is another one and the card comes again. An entry keeps its names over updates and while it is stopped.
